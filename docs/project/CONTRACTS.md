@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.14 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035)
+# Kufang v2 · P3 prototype contract · Version 1.0.15 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -305,6 +305,42 @@ b441d140a796dafeb97b799d93b635512fa7519305d2696d47e1cdf2860945e1|{"effectiveAt":
 
 **Recommendation.** Queue a draft via `draft_post` with `{draftId,expectedVersion,requestKey,sessionDigest}`, effect key `draftId:expectedVersion` and an internal receipt. Capture the initiating session digest at queue time. Recheck current authorization, session and draft version and execute the normal posting service. Use a narrowly provisioned joint-role service connection (inherits app and worker permissions) for this operation so stock, receipt, outbox effect and terminal state commit together. Fence publication on the lease token after obtaining the business guards. Once a command fails permanently, publish terminal failure without stock effects. A retry of the successful queue request replays the queue response. [P1R2-04/05](REVIEW_FINDINGS.md), [G ADV-21/29](../investigation/G-testing-strategy.md).
 
+**Normative (1.0.15, D-038, CONTRACT ISSUEs P3B-01..04).** Drafts, approvals, report exports and uploads. Unless stated otherwise, "visible" means stage 4 and failure there is 404 `NOT_FOUND` with field null. A recheck under the guards uses the same stage mapping as the first check.
+
+- **Drafts (P3B-01).**
+  - **Visibility.** A draft is visible only to its creating account, and only while that account holds current `read` on every place, item and upload reference in the draft's current input. For a removed draft that completed an operation, use the retained original scope (§3). Any other account gets 404 whatever its grants. A removed draft without a completed operation is 404.
+  - **Create and update.** `POST /drafts` and `PUT /drafts/{id}` run stage 3 on `input` with the schema of its `kind`'s direct command. They run stage 4 on its references. At stage 6 they require the underlying command's capability at every affected endpoint, in direct or approval mode. Otherwise the result is 403 `FORBIDDEN`, field null. Stages 7–8 do not run at create or update.
+  - **Version.** For `PUT`, `DELETE`, `confirm` and `queue`, the stage 5 check comes after the idempotency replay check. If `expectedVersion` differs from the current version, or the draft is already posted, the result is 409 `STALE_VERSION`, field null.
+  - **Delete.** `DELETE` needs only the visibility above; it needs no capability.
+  - **Confirm and queue.** Both apply the direct command's stages 6–8 (an approval-mode grant gives 409 `APPROVAL_REQUIRED`). The queued execution rechecks them (`draft_post` above).
+- **Approvals (P3B-02).**
+  - **Visibility for `GET` and `approve`.** The proposer can see an approval while it holds current `read` on every scope place and reference. So can a distinct active account that holds current `read` and direct `approve` at every scope place (§2). Anyone else gets 404.
+  - **Stage 5, after the idempotency replay check:**
+    1. An approval already approved under another request key gives 409 `STALE_VERSION`, field null.
+    2. A supplied `basisDigest` that differs from the stored one gives 409 `REVIEW_REQUIRED` at `/basisDigest`.
+    3. A basis re-evaluated at the pinned `effectiveAt` that differs from the stored basis gives 409 `REVIEW_REQUIRED`, field null.
+
+    For `count_confirm`, a count that is no longer pending keeps the count rules (§3).
+  - **Stage 6.** Self-approval gives 403 `FORBIDDEN`, field null. So does a proposer that is inactive or no longer holds the command's grant (approval or direct mode) at every affected endpoint, or `backdate` when the reviewed input was explicitly historical. Stages 7–8 then follow the direct command.
+- **Grant replacement.** `PUT /admin/grants` increments the account's `auth_rev` and does **not** end its sessions. Every request and queued job evaluates current grants. If an in-flight command finds a changed `auth_rev` under its guards, it re-evaluates authorization against current grants; the revision change alone does not deny it. Only logout, password reset, account disable and expiry end a session (ADV-21).
+- **Report exports (P3B-03).**
+  - **Request.** `POST /reports` is a keyed mutation. The server generates the report `id` as a UUID, and an authorized replay returns the same `id`.
+  - **Request stages:**
+    - Stage 4: an explicit filter reference that is not visible gives 404.
+    - Stage 6: an explicitly referenced place without `report` gives 403 `FORBIDDEN`, field null. So does an actor with `report` at no storable place.
+  - **Frozen leaf set.** At request time, freeze the storable places where the requester holds both `read` and `report` (deny wins), intersected with the filter's place constraint under browse semantics. Store this set with the report.
+  - **Publication.** At publication the worker rechecks that the requester is active and holds `read` and `report` on every frozen leaf. If not, it publishes terminal `failed` with `attachmentId` and `manifest` null, and does not regenerate with a narrower scope.
+  - **Reading the report.** `GET /reports/{id}` and the report artifact's `GET /attachments/{id}/original` are visible only to the requester, and only while it is active and holds `read` and `report` on every frozen leaf. Otherwise the result is 404, including for every other account. The report artifact has no thumbnail; that route gives 404.
+- **Uploads (P3B-04).**
+  - **Stage 1:**
+    - A body over 16 MiB, or more than 50 decoded megapixels, gives 413 `LIMIT`.
+    - A `Content-Type` other than `image/jpeg` or `image/png` gives 415 `UNSUPPORTED_MEDIA`, field null.
+    - Bytes that are not a well-formed image of the declared type (wrong signature, truncated or undecodable) also give 415 `UNSUPPORTED_MEDIA`, field null.
+  - **Stage 3.** A missing `X-Content-Sha256`, one that is not 64 lowercase hex digits, or one that differs from the SHA-256 of the body gives 422 `INVALID_FIELD` at `/digest`. Nothing is staged and no key is claimed.
+  - **Staging expiry.** An unassociated staged upload expires 24 hours after its staging instant on the server clock. Engines make the expiry injectable for tests.
+  - **New postings.** A new posting whose evidence entry `n` names an owned upload that has expired is rejected with 409 `FILE_REQUIRED` at `/evidence/{n}/uploadId` (stage 8, required bytes). The same applies when the upload's staged bytes are missing or don't match its digest. `n` is the submitted index.
+  - **Replays.** An exact replay of a completed posting still replays after expiry (§3).
+
 **Recommendation.** The shared Vue/Inertia client covers password login, holdings browse, receipt/transfer review, loan settlement, count review, an authorized printable record and a report read. Use the same scoped services for pages and JSON. Test initial visit, partial reload, validation return, version mismatch, revocation during a write and during browser-back navigation. Send private no-store responses for sensitive props and clear privileged stale props on revocation. Test desktop and narrow mobile. Retain the two UI library evaluations in the investigation plan and physical iPhone photo-picker acceptance for release (P2R-14). [D-012/D-018](DECISIONS.md), [P1R2-05](REVIEW_FINDINGS.md), [P3 plan](../investigation/PLAN.md).
 
 ### Wire examples
@@ -440,6 +476,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.15 (root amendment, D-038):** P3B-01..04: draft visibility, capability and version codes; approval visibility, digest and self-approval codes; grant replacement keeps sessions; report frozen leaf set and requester-only access; upload transport codes, 24-hour staging expiry and `FILE_REQUIRED` pointer. No vectors change.
 - **1.0.14 (root amendment, D-035):** Any correction of a count confirmation returns stage 8, 409 `DEPENDENCY` with field null, after 404/403. No vectors change.
 - **1.0.13 (root amendment, D-034):** A retired item in a new line returns 409 `DEPENDENCY` at `/lines/{n}/itemId`, checked after conversion. A terminated database session returns 503 `RETRYABLE` with the key unclaimed. No vectors change.
 - **1.0.12 (root amendment, D-033):** An unknown entry unit returns 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/entryUnit`. No vectors change.
