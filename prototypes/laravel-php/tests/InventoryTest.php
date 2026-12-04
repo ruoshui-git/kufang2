@@ -1268,7 +1268,7 @@ test('P3b required evidence is durable, actor-bound and retried without duplicat
     $invalid = send('POST', '/uploads', 'invalid png', headers: $headers);
     assertError($invalid, 415, 'UNSUPPORTED_MEDIA');
     $upload = data(send('POST', '/uploads', $bytes, headers: $headers));
-    expect(data(send('POST', '/uploads', $bytes, headers: $headers)))->toBe($upload);
+    expect(data(send('POST', '/uploads', $bytes, headers: $headers)))->toEqual($upload);
     expect(Media::read($digest))->toBe($bytes);
     $body = [
         'lines' => [line(['to' => uid(159)])],

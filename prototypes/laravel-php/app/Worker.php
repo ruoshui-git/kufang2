@@ -103,6 +103,9 @@ final class Worker
                 default => throw new \LogicException('Claimed unsupported job'),
             };
         } catch (PDOException|RuntimeException $error) {
+            if (! $error instanceof ApiError) {
+                report($error);
+            }
             $completed = $this->retry($job, $error instanceof ApiError && $error->error !== 'RETRYABLE' ? $error->error : null);
         }
         if ($completed) {
@@ -158,7 +161,7 @@ final class Worker
     private function report(stdClass $job): bool
     {
         $artifact = $this->transaction(function () use ($job): ?array {
-            if (! $this->store->table('account')->where('id', $job->actor_id)->where('enabled', true)->exists()) {
+            if (! $this->store->table('account')->select('id')->where('id', $job->actor_id)->where('enabled', true)->exists()) {
                 return null;
             }
             $access = Access::principal($this->store, $job->actor_id);
