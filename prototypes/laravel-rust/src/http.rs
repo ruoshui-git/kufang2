@@ -500,6 +500,7 @@ async fn dispatch(
                 acl,
                 Plan::new(kind, actor, now, at, places),
                 input,
+                submitted,
                 command,
             )
             .await

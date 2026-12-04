@@ -5,6 +5,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::{
+    catalog,
     db::{self, Acl, Scope},
     error::{Error, Result},
     wire::{self, Input},
@@ -132,8 +133,8 @@ impl Discovery {
                 {
                     d.place(id);
                 }
-                for (item, lot, unit) in sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>)>(
-                    "SELECT item_id,lot_id,tracked_unit_id FROM count_row WHERE count_id=$1",
+                for (item, lot, unit, damage) in sqlx::query_as::<_, (Uuid, Option<Uuid>, Option<Uuid>, Value)>(
+                    "SELECT item_id,lot_id,tracked_unit_id,damage_from FROM count_row WHERE count_id=$1",
                 )
                 .bind(count)
                 .fetch_all(&mut *db)
@@ -142,6 +143,9 @@ impl Discovery {
                     d.scope.item_ids.insert(item);
                     d.lots.extend(lot);
                     d.units.extend(unit);
+                    for source in damage.as_array().into_iter().flatten() {
+                        d.damage.insert(source.event("deltaId"));
+                    }
                 }
             }
             "POST /places/{id}/retire" | "POST /rooms/{id}/go-live" | "POST /openings/replace" => {
@@ -232,9 +236,6 @@ impl Discovery {
                     .fetch_optional(&mut *db)
                     .await?;
                 let Some(row) = row else {
-                    if command == "POST /custody-recoveries" {
-                        continue;
-                    }
                     return Err(Error::code("NOT_FOUND"));
                 };
                 events.push(*event);
@@ -298,9 +299,6 @@ impl Discovery {
                     ON (a.event_id,a.line_no,a.allocation_no)=(l.checkout_id,l.line_no,l.allocation_no) WHERE l.id=$1")
                 .bind(loan).fetch_optional(&mut *db).await?;
             let Some((place, item, lot, unit)) = row else {
-                if command == "POST /custody-recoveries" {
-                    continue;
-                }
                 return Err(Error::code("NOT_FOUND"));
             };
             d.place(place);
@@ -309,17 +307,16 @@ impl Discovery {
             d.units.extend(unit);
         }
         for delta in &d.damage {
-            if let Some((place, item)) = sqlx::query_as::<_, (Uuid, Uuid)>(
+            let (place, item) = sqlx::query_as::<_, (Uuid, Uuid)>(
                 "SELECT h.place_id,h.item_id FROM stock_delta sd
                 JOIN holding h ON h.id=sd.holding_id WHERE sd.id=$1",
             )
             .bind(delta)
             .fetch_optional(&mut *db)
             .await?
-            {
-                d.scope.place_ids.insert(place);
-                d.scope.item_ids.insert(item);
-            }
+            .ok_or_else(|| Error::code("NOT_FOUND"))?;
+            d.scope.place_ids.insert(place);
+            d.scope.item_ids.insert(item);
         }
         let new_lot = (command == "POST /lots").then(|| input.uuid("id"));
         for lot in &d.lots {
@@ -343,12 +340,14 @@ impl Discovery {
                     .bind(unit)
                     .fetch_optional(&mut *db)
                     .await?;
-            match owner {
-                Some(item) => {
-                    d.scope.item_ids.insert(item);
-                }
-                None if command == "POST /custody-recoveries" => (),
-                None => return Err(Error::code("NOT_FOUND")),
+            d.scope
+                .item_ids
+                .insert(owner.ok_or_else(|| Error::code("NOT_FOUND"))?);
+            if command == "POST /custody-recoveries"
+                && input.opt_uuid("unitId") == Some(*unit)
+                && !catalog::unit_visible(db, acl, *unit).await?
+            {
+                return Err(Error::code("NOT_FOUND"));
             }
         }
         let members: i64 = sqlx::query_scalar("SELECT count(*) FROM member WHERE id=ANY($1)")

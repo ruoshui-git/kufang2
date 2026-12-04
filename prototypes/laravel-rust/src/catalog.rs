@@ -324,6 +324,24 @@ pub async fn write_unit(db: &mut PgConnection, acl: &Acl, input: &Value) -> Resu
     Ok(input.clone())
 }
 
+pub async fn unit_visible(db: &mut PgConnection, acl: &Acl, id: Uuid) -> Result<bool> {
+    let custody: Option<Uuid> = sqlx::query_scalar(
+                "SELECT coalesce(
+                    (SELECT place_id FROM holding WHERE tracked_unit_id=$1 AND qty>0),
+                    (SELECT la.source_place_id FROM loan_allocation la JOIN allocation a
+                       ON (a.event_id,a.line_no,a.allocation_no)=(la.checkout_id,la.line_no,la.allocation_no)
+                       WHERE a.tracked_unit_id=$1 AND la.remaining>0),
+                    (SELECT h.place_id FROM stock_delta d JOIN holding h ON h.id=d.holding_id
+                       WHERE h.tracked_unit_id=$1 ORDER BY d.effective_at DESC,d.event_id DESC,d.id DESC LIMIT 1)
+                )",
+            ).bind(id).fetch_one(&mut *db).await?;
+    Ok(
+        custody.map_or(acl.mode("catalog_read", None) == Mode::Direct, |place| {
+            acl.can_read(place)
+        }),
+    )
+}
+
 pub async fn scan(db: &mut PgConnection, acl: &Acl, code: &str) -> Result<Value> {
     let candidates: Vec<(String, Uuid, Uuid)> = sqlx::query_as("SELECT 'item',item_id,item_id FROM item_code WHERE code=$1
         UNION SELECT 'unit',id,item_id FROM tracked_unit WHERE asset_tag=$1 OR manufacturer_serial=$1")
@@ -334,17 +352,7 @@ pub async fn scan(db: &mut PgConnection, acl: &Acl, code: &str) -> Result<Value>
         let visible = if kind == "item" {
             catalog_visible
         } else {
-            let custody: Option<Uuid> = sqlx::query_scalar(
-                "SELECT coalesce(
-                    (SELECT place_id FROM holding WHERE tracked_unit_id=$1 AND qty>0),
-                    (SELECT la.source_place_id FROM loan_allocation la JOIN allocation a
-                       ON (a.event_id,a.line_no,a.allocation_no)=(la.checkout_id,la.line_no,la.allocation_no)
-                       WHERE a.tracked_unit_id=$1 AND la.remaining>0),
-                    (SELECT h.place_id FROM stock_delta d JOIN holding h ON h.id=d.holding_id
-                       WHERE h.tracked_unit_id=$1 ORDER BY d.effective_at DESC,d.event_id DESC,d.id DESC LIMIT 1)
-                )",
-            ).bind(id).fetch_one(&mut *db).await?;
-            custody.map_or(catalog_visible, |place| acl.can_read(place))
+            unit_visible(db, acl, id).await?
         };
         if visible {
             if result.is_some() {

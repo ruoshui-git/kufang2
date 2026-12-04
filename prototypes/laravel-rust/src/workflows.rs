@@ -233,7 +233,8 @@ pub async fn confirm(
     db::check_boundary(db, places, at, None).await?;
     let mut plan = Plan::new("count", actor, now, at, places);
     for row in rows {
-        let damage = Use::requested(&json!({"damageFrom":row.damage_from}));
+        let sources = json!({"damageFrom":row.damage_from});
+        let damage = Use::requested(&sources, &sources, "");
         if row.observed.as_ref().is_some_and(|qty| qty > &Qty::from(0))
             && let Some(unit) = row.key.unit_id
             && !count_custody(db, unit, row.key.place_id).await?
@@ -288,6 +289,7 @@ async fn opening_damage(
             arrival: id,
             qty: take,
             reverses: None,
+            pointer: String::new(),
         });
         if requested == 0 {
             break;

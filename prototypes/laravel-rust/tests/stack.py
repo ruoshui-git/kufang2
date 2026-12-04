@@ -510,7 +510,12 @@ def damage_and_expiry(db):
             )
         ]
     )
-    deny(call("/repairs", bad), 409, "DEPENDENCY")
+    deny(
+        call("/repairs", bad),
+        422,
+        "ALLOCATION_MISMATCH",
+        "/lines/0/allocations/0/damageFrom",
+    )
     repair = at(
         lines=[
             line(
@@ -567,6 +572,126 @@ def damage_and_expiry(db):
     eq(balance(1, 6)["fit"], "2.5")
 
 
+def damage_source_fields(db):
+    first = allow(
+        call("/damage", at(lines=[line("2", **{"from": uid(1), "to": uid(1)})]))
+    )
+    qty = "SELECT id FROM stock_delta WHERE event_id=%s AND qty>0"
+    first_id = str(query(db, qty, [first["eventId"]])[0])
+    one = {"deltaId": first_id, "qty": "1"}
+    allow(
+        call(
+            "/repairs",
+            at(lines=[line(sources=[one], **{"from": uid(1), "to": uid(1)})]),
+        )
+    )
+    second = allow(call("/damage", at(lines=[line(**{"from": uid(1), "to": uid(1)})])))
+    second_id = str(query(db, qty, [second["eventId"]])[0])
+    two = {"deltaId": second_id, "qty": "1"}
+    pair = [{"deltaId": second_id, "qty": "1"}, {"deltaId": first_id, "qty": "2"}]
+    before = state(db)
+    request_key = str(uuid4())
+    deny(
+        call(
+            "/repairs",
+            at(lines=[line("3", sources=pair, **{"from": uid(1), "to": uid(1)})]),
+            key=request_key,
+        ),
+        409,
+        "DEPENDENCY",
+        "/lines/0/allocations/0/damageFrom/1",
+    )
+    deny(
+        call(
+            "/repairs",
+            at(
+                lines=[
+                    line(
+                        sources=[{"deltaId": "9223372036854775806", "qty": "1"}],
+                        **{"from": uid(1), "to": uid(1)},
+                    )
+                ]
+            ),
+            key=request_key,
+        ),
+        404,
+        "NOT_FOUND",
+    )
+    deny(
+        call("/issues", issue(sources=[one])),
+        422,
+        "ALLOCATION_MISMATCH",
+        "/lines/0/allocations/0/damageFrom",
+    )
+    correction = at(
+        mode="adjust",
+        reason="Synthetic allocation",
+        adjustments=[
+            {"key": key(1, condition="damaged"), "delta": "-2", "damageFrom": [one]}
+        ],
+    )
+    deny(
+        call("/events/" + first["eventId"] + "/corrections", correction),
+        422,
+        "ALLOCATION_MISMATCH",
+        "/adjustments/0/damageFrom",
+    )
+    eq(state(db), before)
+    allow(
+        call(
+            "/repairs",
+            at(lines=[line("2", sources=[two, one], **{"from": uid(1), "to": uid(1)})]),
+            key=request_key,
+        )
+    )
+
+    receive = receipt("2", place=16, item=6, entry="lb")
+    allow(call("/receipts", receive | {"effectiveAt": "2026-10-15T15:00:00Z"}))
+    loss = at(
+        effectiveAt="2026-10-15T15:30:00Z",
+        lines=[line("2", item=6, entry="lb", **{"from": uid(16), "to": uid(16)})],
+    )
+    damaged = allow(call("/damage", loss))
+    source = str(query(db, qty, [damaged["eventId"]])[0])
+    repair = at(
+        effectiveAt="2026-10-15T15:40:00Z",
+        lines=[
+            line(
+                item=6,
+                entry="lb",
+                sources=[{"deltaId": source, "qty": "1"}],
+                **{"from": uid(16), "to": uid(16)},
+            )
+        ],
+    )
+    repaired = allow(call("/repairs", repair))
+    allow(
+        call(
+            "/events/" + repaired["eventId"] + "/corrections",
+            at(
+                effectiveAt="2026-10-15T15:50:00Z",
+                mode="reverse",
+                reason="Synthetic reversal",
+            ),
+        )
+    )
+    backdated = at(
+        effectiveAt="2026-10-15T15:35:00Z",
+        lines=[
+            line(
+                "2",
+                item=6,
+                entry="lb",
+                sources=[{"deltaId": source, "qty": "2"}],
+                **{"from": uid(16), "to": uid(16)},
+            )
+        ],
+    )
+    before = state(db)
+    deny(call("/repairs", backdated), 409, "DEPENDENCY")
+    eq(state(db), before)
+
+
 def custody(db):
     allow(call("/receipts", receipt(item=4, unit=24)))
     loan_id = uid(40)
@@ -602,7 +727,7 @@ def custody(db):
             }
         ]
     )
-    deny(call("/settlements", wrong), 409, "IDENTITY_CONFLICT")
+    deny(call("/settlements", wrong), 409, "DEPENDENCY", "/lines/0")
     wrong["lines"][0]["memberId"] = uid(30)
     lost = allow(call("/settlements", wrong))
     eq(allow(call(loan_path), 200)["allocations"][0]["remaining"], "0")
@@ -619,7 +744,29 @@ def custody(db):
         condition="damaged",
         reason="Synthetic discovery",
     )
-    found = allow(call("/custody-recoveries", discovery))
+    before = state(db)
+    recovery_key = str(uuid4())
+    for bad_ref in (
+        {"sourceEventId": "9223372036854775806"},
+        {"loanAllocationId": uid(81)},
+        {"unitId": uid(81)},
+    ):
+        deny(
+            call("/custody-recoveries", discovery | bad_ref, key=recovery_key),
+            404,
+            "NOT_FOUND",
+        )
+    deny(
+        call(
+            "/custody-recoveries",
+            discovery | {"fromState": "on_loan"},
+            key=recovery_key,
+        ),
+        409,
+        "DEPENDENCY",
+    )
+    eq(state(db), before)
+    found = allow(call("/custody-recoveries", discovery, key=recovery_key))
     eq(found["originalId"], lost["eventId"])
     deny(call("/custody-recoveries", discovery), 409, "DEPENDENCY")
     reversal = allow(
@@ -685,11 +832,21 @@ def prefixes_and_more_custody(db):
         "outcome": "lost",
     }
     backdated = at(effectiveAt="2026-10-15T15:59:59.999999Z", lines=[returned])
-    deny(call("/settlements", backdated), 409, "LOAN_CHRONOLOGY")
+    deny(call("/settlements", backdated), 409, "LOAN_CHRONOLOGY", "/lines/0")
     mixed = allow(call("/settlements", at(lines=[returned, lost])))
     eq(mixed["loanAllocationIds"], [uid(41), uid(42)])
     eq(balance(16, 5)["outstanding"], "2")
-    deny(call("/settlements", at(lines=[{**lost, "qty": "2"}])), 409, "LOAN_REMAINDER")
+    deny(
+        call("/settlements", at(lines=[{**lost, "qty": "2"}])),
+        409,
+        "LOAN_REMAINDER",
+        "/lines/0",
+    )
+    before = state(db)
+    deny(
+        call("/settlements", at(lines=[lost, lost])), 409, "LOAN_REMAINDER", "/lines/1"
+    )
+    eq(state(db), before)
     allow(call("/settlements", at(lines=[{**returned, "outcome": "damaged"}])))
     eq(balance(16, 5)["damaged"], "1")
 
@@ -1175,6 +1332,7 @@ def main():
             site_date_floor,
             holdings_and_permissions,
             damage_and_expiry,
+            damage_source_fields,
             custody,
             prefixes_and_more_custody,
             serial_count_custody,

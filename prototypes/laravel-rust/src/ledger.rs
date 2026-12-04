@@ -43,18 +43,48 @@ pub struct Use {
     pub arrival: i64,
     pub qty: Qty,
     pub reverses: Option<i64>,
+    pub pointer: String,
 }
 
 impl Use {
-    pub fn requested(row: &Value) -> Vec<Self> {
+    pub fn requested(row: &Value, submitted: &Value, field: &str) -> Vec<Self> {
+        let indexes: BTreeMap<_, _> = submitted
+            .array("damageFrom")
+            .iter()
+            .enumerate()
+            .map(|(index, use_)| (use_.event("deltaId"), index))
+            .collect();
         row.array("damageFrom")
             .iter()
-            .map(|entry| Self {
-                arrival: entry.event("deltaId"),
-                qty: entry.number("qty"),
-                reverses: None,
+            .map(|entry| {
+                let arrival = entry.event("deltaId");
+                let pointer = if field.is_empty() {
+                    String::new()
+                } else {
+                    format!("{field}/{}", indexes[&arrival])
+                };
+                Self {
+                    arrival,
+                    qty: entry.number("qty"),
+                    reverses: None,
+                    pointer,
+                }
             })
             .collect()
+    }
+}
+
+fn damage_shape(condition: &str, delta: &Qty, portions: &[Use], field: &str) -> Result<()> {
+    let valid = if condition == "damaged" && delta < &Qty::from(0) {
+        let sum: Qty = portions.iter().map(|row| &row.qty).sum();
+        sum == -delta && portions.iter().all(|row| row.qty > 0)
+    } else {
+        portions.is_empty()
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::at("ALLOCATION_MISMATCH", field))
     }
 }
 
@@ -327,39 +357,45 @@ impl Plan {
     }
 
     async fn validate_physical(&self, db: &mut PgConnection) -> Result<BTreeMap<Key, Qty>> {
+        let mut consumed = BTreeMap::<i64, Qty>::new();
         for (_, leg) in self.effects() {
-            if leg.key.condition == "damaged" && leg.qty < 0 {
-                let sum: Qty = leg.damage_from.iter().map(|row| &row.qty).sum();
-                if sum != -&leg.qty || leg.damage_from.iter().any(|row| row.qty <= 0) {
-                    return Err(Error::code("DEPENDENCY"));
-                }
-            }
             for portion in &leg.damage_from {
                 let row = sqlx::query_as::<_, DamageSource>(
-                    "SELECT sd.effective_at,sd.qty::numeric,
-                        h.place_id,h.item_id,h.condition,h.lot_id,h.tracked_unit_id,
-                        EXISTS(SELECT 1 FROM damage_use WHERE effect_id=sd.id AND qty<0)
+                    "SELECT sd.effective_at,sd.qty::numeric,h.place_id,h.item_id,h.condition,h.lot_id,h.tracked_unit_id,
+                        EXISTS(SELECT 1 FROM damage_use WHERE effect_id=sd.id AND qty<0),
+                        sd.qty-coalesce((SELECT sum(u.qty) FROM damage_use u WHERE u.arrival_id=sd.id),0)
                      FROM stock_delta sd JOIN holding h ON h.id=sd.holding_id WHERE sd.id=$1",
-                )
-                .bind(portion.arrival)
-                .fetch_optional(&mut *db)
-                .await?;
-                if !row.is_some_and(
-                    |(date, qty, place_id, item_id, condition, lot_id, unit_id, restoration)| {
-                        date <= self.effective
-                            && qty > 0
-                            && !restoration
-                            && leg.key
-                                == (Key {
-                                    place_id,
-                                    item_id,
-                                    condition,
-                                    lot_id,
-                                    unit_id,
-                                })
-                    },
-                ) {
-                    return Err(Error::code("DEPENDENCY"));
+                ).bind(portion.arrival).fetch_optional(&mut *db).await?;
+                let Some((
+                    date,
+                    qty,
+                    place_id,
+                    item_id,
+                    condition,
+                    lot_id,
+                    unit_id,
+                    restoration,
+                    available,
+                )) = row
+                else {
+                    return Err(Error::code("NOT_FOUND"));
+                };
+                let amount = consumed.entry(portion.arrival).or_default();
+                *amount += &portion.qty;
+                if date > self.effective
+                    || qty <= 0
+                    || restoration
+                    || leg.key
+                        != (Key {
+                            place_id,
+                            item_id,
+                            condition,
+                            lot_id,
+                            unit_id,
+                        })
+                    || portion.qty > 0 && *amount > available
+                {
+                    return Err(Error::at("DEPENDENCY", &portion.pointer));
                 }
             }
         }
@@ -426,7 +462,10 @@ impl Plan {
             WHERE d.loan_allocation_id=ANY($1) GROUP BY d.loan_allocation_id,e.effective_at,e.id) q
             JOIN loan_allocation la ON la.id=q.loan_allocation_id WHERE q.balance<0 OR q.balance>la.lent)")
             .bind(Vec::from_iter(loans.iter().copied())).fetch_one(db).await?;
-        if physical || damage || loan {
+        if damage {
+            return Err(Error::code("DEPENDENCY"));
+        }
+        if physical || loan {
             return Err(Error::code(if self.kind == "reverse" {
                 "DEPENDENCY"
             } else {
@@ -447,6 +486,7 @@ type DamageSource = (
     Option<Uuid>,
     Option<Uuid>,
     bool,
+    Qty,
 );
 
 pub async fn posted(db: &mut PgConnection, id: i64) -> Result<Value> {
@@ -608,9 +648,12 @@ pub async fn base_line(
         return Err(Error::at("UNREPRESENTABLE_QTY", &pointer));
     }
     let lot = trace_revision(db, &item, key.lot_id, key.unit_id, &qty, &pointer).await?;
-    if !damage_from.is_empty() && (key.condition != "damaged" || delta >= 0) {
-        return Err(Error::at("ALLOCATION_MISMATCH", &pointer));
-    }
+    let damage_field = if pointer.is_empty() {
+        String::new()
+    } else {
+        format!("{pointer}/damageFrom")
+    };
+    damage_shape(&key.condition, &delta, &damage_from, &damage_field)?;
     Ok(Line {
         item: key.item_id,
         entry_unit: item.base_unit,
@@ -640,6 +683,7 @@ pub async fn ordinary(
     acl: &Acl,
     mut plan: Plan,
     input: &Value,
+    submitted: &Value,
     command: &str,
 ) -> Result<Value> {
     plan.donor = input.opt_uuid("donorId");
@@ -783,10 +827,11 @@ pub async fn ordinary(
                     unit_id: unit,
                 };
                 let mut legs = Vec::new();
-                let damage_from = Use::requested(allocation);
-                if !damage_from.is_empty() && (from.is_none() || outgoing != "damaged") {
-                    return Err(Error::at("ALLOCATION_MISMATCH", format!("{at}/damageFrom")));
-                }
+                let damage_field = format!("{at}/damageFrom");
+                let original_allocation = &submitted["lines"][index]["allocations"][a];
+                let damage_from = Use::requested(allocation, original_allocation, &damage_field);
+                let outgoing_qty = if from.is_some() { -&qty } else { Qty::from(0) };
+                damage_shape(outgoing, &outgoing_qty, &damage_from, &damage_field)?;
                 if let Some(place) = from {
                     legs.push(Leg {
                         key: key(place, outgoing),
@@ -865,7 +910,7 @@ async fn settlement(db: &mut PgConnection, plan: &Plan, input: &Value) -> Result
         if loan.member_id != line.uuid("memberId")
             || (lot, unit) != (loan.lot_id, loan.tracked_unit_id)
         {
-            return Err(Error::code("IDENTITY_CONFLICT"));
+            return Err(Error::at("DEPENDENCY", &pointer));
         }
         if (outcome == "lost") != to.is_none() || qty <= 0 {
             return Err(Error::at("ALLOCATION_MISMATCH", &pointer));
@@ -898,7 +943,12 @@ async fn settlement(db: &mut PgConnection, plan: &Plan, input: &Value) -> Result
             ));
         }
         *totals.entry(id).or_default() += &qty;
-        checks.push((loan.effective_at, totals[&id].clone(), loan.remaining));
+        checks.push((
+            pointer.clone(),
+            loan.effective_at,
+            totals[&id].clone(),
+            loan.remaining,
+        ));
         lines.push(Line {
             item: loan.item_id,
             entry_unit: item.base_unit,
@@ -923,12 +973,12 @@ async fn settlement(db: &mut PgConnection, plan: &Plan, input: &Value) -> Result
             }],
         });
     }
-    for (checkout, total, remainder) in checks {
+    for (pointer, checkout, total, remainder) in checks {
         if plan.effective < checkout {
-            return Err(Error::code("LOAN_CHRONOLOGY"));
+            return Err(Error::at("LOAN_CHRONOLOGY", pointer));
         }
         if total > remainder {
-            return Err(Error::code("LOAN_REMAINDER"));
+            return Err(Error::at("LOAN_REMAINDER", pointer));
         }
     }
     Ok(lines)

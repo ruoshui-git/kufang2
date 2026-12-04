@@ -122,7 +122,11 @@ pub async fn correction(
                         db,
                         key,
                         delta,
-                        Use::requested(row),
+                        Use::requested(
+                            row,
+                            &submitted["adjustments"][index],
+                            &format!("/adjustments/{index}/damageFrom"),
+                        ),
                         "correction",
                         format!("/adjustments/{index}"),
                     )
@@ -191,6 +195,7 @@ async fn inverse(db: &mut PgConnection, original: i64) -> Result<Vec<Line>> {
                 arrival: leg.id,
                 qty: leg.qty.clone(),
                 reverses: None,
+                pointer: String::new(),
             }]
         } else {
             let portions: Vec<(i64,Qty)> = sqlx::query_as("SELECT arrival_id,qty::numeric FROM damage_use WHERE effect_id=$1 ORDER BY arrival_id")
@@ -201,6 +206,7 @@ async fn inverse(db: &mut PgConnection, original: i64) -> Result<Vec<Line>> {
                     arrival,
                     qty: -qty,
                     reverses: Some(leg.id),
+                    pointer: String::new(),
                 })
                 .collect()
         };
