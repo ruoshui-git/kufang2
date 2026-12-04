@@ -395,8 +395,7 @@ final class Api
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);
         $inventory = new InventoryRead($store, $access, $now);
         $result = match ($command) {
-            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' =>
-                $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $key, $session),
+            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $key, $session),
             'POST /approvals' => $approvals->propose($input, $places, $locks, $now),
             'POST /approvals/{id}/approve' => $approvals->approve($approval, $input['basisDigest'], $places, $locks, $now),
             'POST /uploads' => (new Media($store))->stage($input['digest'], $input['mediaType'], $upload, $access, $now),
@@ -419,11 +418,14 @@ final class Api
         $status = match (true) {
             in_array($command, ['POST /drafts/{id}/queue', 'POST /reports'], true) => 202,
             str_starts_with($command, 'PUT '), str_starts_with($command, 'DELETE '),
-                in_array($command, ['POST /places/{id}/retire', 'POST /rooms/{id}/go-live'], true) => 200,
+            in_array($command, ['POST /places/{id}/retire', 'POST /rooms/{id}/go-live'], true) => 200,
             default => 201,
         };
 
         $targets = $scope->targets();
+        if (isset($result['attachmentIds'])) {
+            $targets['attachmentIds'] = $result['attachmentIds'];
+        }
         if ($command === 'POST /uploads') {
             $targets['uploadIds'][] = $result['uploadId'];
         }

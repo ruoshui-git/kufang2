@@ -129,7 +129,15 @@ final class Session
         $this->hooks->gate('Before-Commit');
         $access->assertSessionAt($this->hooks->now());
 
-        return self::json(['data' => ['signedOut' => true]])->withCookie($this->cookie('', 1));
+        $clear = new class('kufang_session', '', 1, '/', null, true, true, false, Cookie::SAMESITE_LAX) extends Cookie
+        {
+            public function __toString(): string
+            {
+                return 'kufang_session='.strstr(parent::__toString(), ';');
+            }
+        };
+
+        return self::json(['data' => ['signedOut' => true]])->withCookie($clear);
     }
 
     public static function json(array $body, int $status = 200, array $headers = []): JsonResponse

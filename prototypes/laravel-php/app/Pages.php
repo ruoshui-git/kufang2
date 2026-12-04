@@ -22,6 +22,7 @@ final class Pages
 
     public function show(Request $request, string $component, ?string $query): Response
     {
+        $inertia = $request->header('X-Inertia') === 'true';
         $store = new Store;
         $hooks = new Harness($store, $request);
         try {
@@ -45,10 +46,15 @@ final class Pages
                 return ['session' => $access?->session(), 'data' => $data];
             });
         } catch (ApiError $error) {
+            if ($error->error === 'UNAUTHENTICATED') {
+                return $inertia
+                    ? new Response('', 409, self::HEADERS + ['X-Inertia-Location' => '/login'])
+                    : new Response('', 302, self::HEADERS + ['Location' => '/login']);
+            }
+
             return new JsonResponse(['error' => ['code' => $error->error, 'field' => $error->field]], $error->status(), self::HEADERS);
         }
 
-        $inertia = $request->header('X-Inertia') === 'true';
         $versionFile = public_path('build/version.txt');
         $version = is_file($versionFile) ? trim((string) file_get_contents($versionFile)) : 'p3b';
         if ($inertia) {
@@ -65,7 +71,10 @@ final class Pages
                 $props = array_diff_key($props, array_fill_keys(explode(',', $except), true));
             }
         }
-        $page = ['component' => $component, 'props' => (object) $props, 'url' => $request->getRequestUri(), 'version' => $version];
+        $page = [
+            'component' => $component, 'props' => (object) $props, 'url' => $request->getRequestUri(),
+            'version' => $version, 'encryptHistory' => true,
+        ];
         if ($inertia) {
             return new JsonResponse($page, 200, self::HEADERS + ['X-Inertia' => 'true']);
         }

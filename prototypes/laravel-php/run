@@ -17,7 +17,7 @@ fi
 
 build() {
     DOCKER_BUILDKIT=0 /usr/bin/time -f 'docker-build wall=%e sec' \
-        docker build --memory=768m --memory-swap=768m --cpu-quota=100000 \
+        docker build --force-rm --memory=768m --memory-swap=768m --cpu-quota=100000 \
         --target "$P3B_PROFILE" "$@" -t "kufang2-p3b-s1-app:$P3B_PROFILE" .
 }
 
@@ -47,6 +47,7 @@ case "$target" in
         '
         ;;
     contract)
+        export P3B_ENGINE_RUN=${P3B_ENGINE_RUN:-$PWD/run}
         cd ../..
         uv run --locked --project prototypes/shared python -m p3a contract \
             --base-url "${BASE_URL:-http://127.0.0.1:${P3A_HTTP_PORT:-8310}}" \
@@ -58,23 +59,23 @@ case "$target" in
         "${compose[@]}" up --wait --no-build
         ;;
     password-reset)
-        "${compose[@]}" exec -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console password-reset "$@"
+        "${compose[@]}" exec -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console.php password-reset "$@"
         ;;
     test-media)
-        "${compose[@]}" exec -T -u www-data app php docker/console test-media "$@"
+        "${compose[@]}" exec -T -u www-data app php docker/console.php test-media "$@"
         ;;
     worker-once)
         "${compose[@]}" exec -T -u www-data \
             -e "P3B_WORKER_FAULT=${P3B_WORKER_FAULT:-}" \
             -e "P3B_WORKER_CLOCK=${P3B_WORKER_CLOCK:-}" \
             -e "P3B_WORKER_GATE_BEFORE_PUBLISH=${P3B_WORKER_GATE_BEFORE_PUBLISH:-}" \
-            -e "P3B_WORKER_GATE_AFTER_COMMIT=${P3B_WORKER_GATE_AFTER_COMMIT:-}" app php docker/console worker-once "$@"
+            -e "P3B_WORKER_GATE_AFTER_COMMIT=${P3B_WORKER_GATE_AFTER_COMMIT:-}" app php docker/console.php worker-once "$@"
         ;;
     down)
         "${compose[@]}" down --volumes --remove-orphans
         ;;
     lint)
-        "${compose[@]}" exec -T app find app bootstrap config public routes tests -name '*.php' -print0 \
+        "${compose[@]}" exec -T app find app bootstrap config docker public routes tests -name '*.php' -print0 \
             | "${compose[@]}" exec -T app xargs -0 -n1 php -l
         ;;
     static)

@@ -283,6 +283,11 @@ final class WriteScope
         foreach ($targets['uploadIds'] as $id) {
             ApiError::require($store->table('staged_upload')->where('id', $id)->where('actor_id', $access->actor)->exists(), 'NOT_FOUND');
         }
+        foreach ($targets['attachmentIds'] ?? [] as $id) {
+            $attachment = $store->table('attachment')->where('id', $id)->where('detached', false)->first();
+            ApiError::require($attachment !== null, 'NOT_FOUND');
+            (new Media($store))->authorize($attachment, $access);
+        }
         foreach ($targets['resources'] as $resource) {
             ApiError::require($resource['ownerId'] === $access->actor, 'NOT_FOUND');
         }

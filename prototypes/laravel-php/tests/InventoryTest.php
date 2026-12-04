@@ -1,6 +1,8 @@
 <?php
 
 use App\Harness;
+use App\Media;
+use App\Session;
 use App\Wire;
 
 function uid(int $number): string
@@ -30,7 +32,7 @@ function httpOptions(string $method, ?string $body, int $actor, array $headers):
     ];
 
     return ['http' => [
-        'method' => $method, 'ignore_errors' => true, 'timeout' => 18,
+        'method' => $method, 'ignore_errors' => true, 'timeout' => 18, 'follow_location' => 0,
         'header' => implode("\r\n", array_map(static fn ($k, $v) => "$k: $v", array_keys($headers + $base), $headers + $base)),
         'content' => $body ?? '',
     ]];
@@ -1157,7 +1159,7 @@ test('all correction modes on a confirmed count honor visibility and action befo
 test('P3b login rotates and logout revokes tokens; login failures share a source window', function (): void {
     $db = fixtureDb();
     $password = 'synthetic fixture '.bin2hex(random_bytes(8));
-    $hash = \App\Session::hash($password);
+    $hash = Session::hash($password);
     expect(password_get_info($hash)['options'])->toBe(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]);
     $db->prepare('INSERT INTO kufang.account (id,login,password_hash) VALUES (?,?,?)')->execute([uid(480), 'p3b-login', $hash]);
     $attempt = ['login' => 'P3B-LOGIN', 'password' => $password];
@@ -1195,7 +1197,7 @@ test('P3b login rotates and logout revokes tokens; login failures share a source
 
 function workerOnce(string $id, array $env = []): void
 {
-    $process = proc_open([PHP_BINARY, 'docker/console', 'worker-once', $id], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+    $process = proc_open([PHP_BINARY, 'docker/console.php', 'worker-once', $id], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
         env_vars: $env + getenv());
     $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
     fclose($pipes[1]);
@@ -1251,7 +1253,7 @@ test('P3b disposal binds the reviewed signed effect and the independent reviewer
     assertError(send('POST', $approve, $digest, 86), 404, 'NOT_FOUND');
     assertError(send('POST', $approve, ['basisDigest' => str_repeat('0', 64)], 82), 409, 'REVIEW_REQUIRED', '/basisDigest');
     $posted = data(send('POST', $approve, $digest, 82));
-    $event = $db->query("SELECT actor_id,approver_id FROM kufang.event WHERE id = ".(int) $posted['eventId'])->fetch(PDO::FETCH_ASSOC);
+    $event = $db->query('SELECT actor_id,approver_id FROM kufang.event WHERE id = '.(int) $posted['eventId'])->fetch(PDO::FETCH_ASSOC);
     expect($event)->toBe(['actor_id' => uid(80), 'approver_id' => uid(82)]);
     assertError(send('POST', $approve, $digest, 82), 409, 'STALE_VERSION');
 });
@@ -1267,7 +1269,7 @@ test('P3b required evidence is durable, actor-bound and retried without duplicat
     assertError($invalid, 415, 'UNSUPPORTED_MEDIA');
     $upload = data(send('POST', '/uploads', $bytes, headers: $headers));
     expect(data(send('POST', '/uploads', $bytes, headers: $headers)))->toBe($upload);
-    expect(\App\Media::read($digest))->toBe($bytes);
+    expect(Media::read($digest))->toBe($bytes);
     $body = [
         'lines' => [line(['to' => uid(159)])],
         'evidence' => [['uploadId' => $upload['uploadId'], 'filename' => 'synthetic.png', 'required' => true]],
@@ -1283,7 +1285,7 @@ test('P3b required evidence is durable, actor-bound and retried without duplicat
     expect(sendRaw('GET', $path.'/original', actor: 82)[0])->toBe(404);
     expect(sendRaw('GET', $path.'/thumbnail')[0])->toBe(409);
     $lookup = $db->prepare("SELECT id FROM kufang.outbox WHERE topic = 'thumbnail' AND effect_key = ?");
-    $lookup->execute([$digest.':'.\App\Media::PROFILE]);
+    $lookup->execute([$digest.':'.Media::PROFILE]);
     $job = (string) $lookup->fetchColumn();
     workerOnce($job);
     [$status, $thumbnail] = sendRaw('GET', $path.'/thumbnail');
@@ -1318,6 +1320,11 @@ test('P3b report worker makes a frozen manifest, repairs a transient attempt and
 });
 
 test('P3b Inertia authorizes the underlying read before version or partial handling', function (): void {
+    [$status, , $guestHeaders] = sendRaw('GET', '/holdings', headers: ['Cookie' => '']);
+    expect($status)->toBe(302)->and($guestHeaders)->toContain('Location: /login');
+    [$status, , $guestHeaders] = sendRaw('GET', '/holdings', headers: ['Cookie' => '', 'X-Inertia' => 'true']);
+    expect($status)->toBe(409)->and($guestHeaders)->toContain('X-Inertia-Location: /login');
+    assertError(send('GET', '/holdings', headers: ['Cookie' => '']), 401, 'UNAUTHENTICATED');
     [$status, $html, $headers] = sendRaw('GET', '/holdings');
     expect($status)->toBe(200)->and($html)->toContain('data-page=')->toContain('p3b.js')
         ->and(array_map('strtolower', $headers))->toContain('cache-control: no-store, private');

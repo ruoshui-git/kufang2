@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+if [ -z "${KUFANG_CURSOR_KEY_HEX:-}" ] && [ "${KUFANG_P3A_TEST_HOOKS:-0}" != 1 ]; then
+    KUFANG_CURSOR_KEY_HEX="$(php -r 'echo bin2hex(random_bytes(32));')"
+    export KUFANG_CURSOR_KEY_HEX
+fi
+exec "$@"

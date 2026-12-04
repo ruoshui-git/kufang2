@@ -289,9 +289,11 @@ final class Worker
             if (! self::fence($store, $job, $fresh)) {
                 throw new ApiError('RETRYABLE');
             }
+            $targets = $scope->targets();
+            $targets['attachmentIds'] = $result['attachmentIds'];
             $store->table('request_receipt')->insert($receipt + [
                 'digest' => Wire::digest(['contractVersion' => 1, 'command' => 'draft_post', 'target' => ['id' => $id], 'input' => $input]),
-                'targets' => Wire::canonical($scope->targets()), 'response' => Wire::canonical(['data' => $result]), 'http_status' => 201,
+                'targets' => Wire::canonical($targets), 'response' => Wire::canonical(['data' => $result]), 'http_status' => 201,
             ]);
             self::finish($store, $job, $fresh, null, ['eventId' => $result['eventId']]);
 

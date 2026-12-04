@@ -72,8 +72,11 @@ final class Approvals
         $this->store->table('approval')->insert([
             'id' => $id, 'proposer_id' => $this->access->actor, 'command' => $command,
             'input' => Wire::canonical($body), 'input_digest' => $inputDigest, 'basis_digest' => $digest,
-            'basis' => Wire::canonical($basis + ['explicitBackdate' => $pin['explicitBackdate']]),
+            'basis' => Wire::canonical($basis),
         ]);
+
+        $this->store->audit($this->access->actor, $now, 'approval', $id, 'propose',
+            ['explicitBackdate' => $pin['explicitBackdate'], 'basisDigest' => $digest]);
 
         return ['id' => $id, 'basisDigest' => $digest, 'status' => 'pending'];
     }
@@ -88,8 +91,11 @@ final class Approvals
             $count = $this->store->table('count_session')->where('id', $body['countId'])->first();
             ApiError::require($count->event_id === null && hash_equals($count->review_digest, $body['reviewDigest']), 'REVIEW_REQUIRED');
         }
-        $pin = ['effectiveAt' => $basis['effectiveAt'], 'explicitBackdate' => $basis['explicitBackdate']];
-        unset($basis['explicitBackdate']);
+        $evidence = $this->store->table('audit')->where([
+            'object_type' => 'approval', 'object_key' => $row->id, 'action' => 'propose',
+        ])->value('evidence');
+        $review = $evidence === null ? [] : json_decode($evidence, true, 512, JSON_THROW_ON_ERROR);
+        $pin = ['effectiveAt' => $basis['effectiveAt'], 'explicitBackdate' => $review['explicitBackdate'] ?? false];
         $current = $this->refresh($basis, $locks);
         ApiError::require(hash_equals($digest, Wire::digest($current)), 'REVIEW_REQUIRED');
 

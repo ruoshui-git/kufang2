@@ -55,10 +55,12 @@ final class Drafts
         } else {
             ApiError::require($draft !== null && $draft->event_id === null && ! $draft->removed
                 && $input['expectedVersion'] === $draft->version, 'STALE_VERSION');
+            if (in_array($command, ['PUT /drafts/{id}', 'DELETE /drafts/{id}'], true)) {
+                ApiError::require($draft->version < 2147483647, 'STALE_VERSION');
+            }
         }
         $kind = $new ? $input['kind'] : $draft->kind;
         if ($command === 'DELETE /drafts/{id}') {
-            ApiError::require($draft->version < 2147483647, 'STALE_VERSION');
             $this->store->table('draft')->where('id', $id)->update(['removed' => true, 'version' => $draft->version + 1]);
 
             return ['id' => $id, 'removed' => true];
@@ -70,7 +72,6 @@ final class Drafts
             $operation = Posting::operation($kind, $body['purpose'] ?? $kind);
             $this->access->action($operation, array_keys($scope->places), allowProposal: true);
             $version = $new ? 1 : $draft->version + 1;
-            ApiError::require($version <= 2147483647, 'STALE_VERSION');
             $values = ['input' => Wire::canonical($body), 'version' => $version];
             if ($new) {
                 $this->store->table('draft')->insert($values + ['id' => $id, 'owner_id' => $this->access->actor, 'kind' => $kind]);

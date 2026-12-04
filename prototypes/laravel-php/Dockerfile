@@ -17,6 +17,8 @@ COPY . .
 RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufang/private \
     && chown -R www-data:www-data storage /var/lib/kufang/private
 
+ENTRYPOINT ["docker/start"]
+
 FROM dependencies AS production
 RUN cp docker/nginx.conf /etc/nginx/nginx.conf \
     && cp docker/fpm.ini "$PHP_INI_DIR/conf.d/zz-kufang.ini" \
@@ -26,4 +28,4 @@ CMD ["docker/production"]
 FROM dependencies AS dev
 USER www-data
 ENV PHP_CLI_SERVER_WORKERS=4
-CMD ["php", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "post_max_size=17M", "-S", "0.0.0.0:8310", "-t", "public", "public/index.php"]
+CMD ["php", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "post_max_size=17M", "-d", "memory_limit=320M", "-S", "0.0.0.0:8310", "-t", "public", "public/index.php"]
