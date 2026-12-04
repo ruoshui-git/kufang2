@@ -147,6 +147,7 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **Verified:** psycopg 3.3.9 and psycopg-binary 3.3.9 declare `LGPL-3.0-only` (PyPI JSON metadata). psycopg2 2.9.13 is "LGPL with exceptions". Django 5.2 supports only these two PostgreSQL drivers, so no permissive-licensed option exists.
 - Decision: the disposable P3a Django comparator may use psycopg 3 as briefed. It is never distributed, and D-019's permissive-license rule is not otherwise relaxed.
 - **Owner question (bundled with the D-019 Django continuation decision):** for a self-hosted server that is never distributed, LGPL is commonly regarded as low-obligation. Would an LGPL database driver be acceptable if Django went to production? If not, Django is ineligible for production.
+- Scope extended to test tooling (P3a review): the shared oracle's psycopg 3 dependency is also allowed. It is test tooling and never shipped.
 - **Approved by:** root (prototype scope only).
 
 ## D-025: Canonical commissioning evidence rows (2026-12-04)
