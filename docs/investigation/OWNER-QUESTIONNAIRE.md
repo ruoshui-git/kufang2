@@ -23,9 +23,9 @@ feed the P2 domain model. Source report in brackets.
 14. **Capture.** Keep Kufang Capture separate with a reviewed ZIP import, or also an authorized pull from Capture? *Default: ZIP import first.* [B]
 
 ## 3. Technology and operations
-15. **Framework maturity.** Production only on a framework with a published stable support policy (Laravel PHP), or allow a pre-1.0 beta (Laravel Rust) if it passes every prototype test? *Default: stable policy required; Rust still prototyped.* [D]
-16. **Login.** Password sessions with optional TOTP at launch, or passkeys required? *Default: password + optional TOTP.* [D]
-17. **Performance budget.** Size for normal single-operator use only, or also an import + report peak at the same time? *Default: include the peak.* [D]
+15. ✅ **Answered → D-008: allow a pre-1.0 beta if it passes every prototype test.** ~~**Framework maturity.** Production only on a framework with a published stable support policy (Laravel PHP), or allow a pre-1.0 beta (Laravel Rust) if it passes every prototype test? *Default: stable policy required; Rust still prototyped.* [D]~~
+16. ✅ **Answered → D-007: password + optional TOTP; passkeys optional.** ~~**Login.** Password sessions with optional TOTP at launch, or passkeys required? *Default: password + optional TOTP.* [D]~~
+17. ✅ **Answered → D-009: include peaks and multiple users; don't plan only for one person.** ~~**Performance budget.** Size for normal single-operator use only, or also an import + report peak at the same time? *Default: include the peak.* [D]~~
 18. **Component licensing.** MIT-only libraries, or would you consider a renewable paid license (PrimeVue 5)? *Default: MIT-only.* [F]
 19. **Recovery targets.** Accept ≤15 min data loss and ≤2 h recovery? *Default: accept.* [H]
 20. **File storage.** Local volume with off-host backups, or private object storage (S3/B2) from launch? *Default: local volume + off-host backup.* [H]

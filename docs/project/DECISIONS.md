@@ -28,3 +28,15 @@ Each entry records the decision, the reason, the rejected alternatives and who a
 - Day-to-day there is one operator; a supervisor occasionally views. Workflow study and requirement questions go to the owner directly (questionnaire after the requirements inventory).
 - Implication for design: optimize for a single expert operator now; keep multi-user roles and multi-temple scope as realistic future needs, not as heavy present-day machinery.
 - **Approved by:** owner.
+
+## D-007: Login (2026-12-04)
+- Traditional password login with optional TOTP two-factor; passkeys optional (offered, not required).
+- **Approved by:** owner.
+
+## D-008: Pre-1.0 frameworks allowed if they pass the prototype gate (2026-12-04)
+- A pre-1.0 beta (e.g. Laravel Rust 0.2) may be chosen for production if it passes every P3 correctness, operational, upgrade and recovery test. A stable support policy is a tiebreaker, not a requirement.
+- **Approved by:** owner.
+
+## D-009: Size for more than one person (2026-12-04)
+- Performance and concurrency budgets include concurrent imports, reporting peaks and multiple simultaneous users, not only the single operator. Refines D-006: the sole-operator fact shapes today's workflows and UX priorities, but architecture, permissions and concurrency must not assume a single person.
+- **Approved by:** owner.
