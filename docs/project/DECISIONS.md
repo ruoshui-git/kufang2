@@ -247,3 +247,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **P3B-04, uploads:** 413 `LIMIT` for size or megapixels; 415 for media type or malformed bytes; 422 `INVALID_FIELD` at `/digest` for a missing, malformed or mismatched header. Normative 24-hour staging expiry, injectable for tests. An expired upload, or missing or corrupt bytes, on a new posting → 409 `FILE_REQUIRED` at `/evidence/{n}/uploadId`.
 - **Integration conventions** (not contract): the P3a runner's `kufang_session` cookie name and `X-CSRF-Token` header carry forward to P3b.
 - **Approved by:** root (the owner delegated contract rulings within the investigation).
+
+## D-039: P3b contract gaps P3B-05/06 (contract 1.0.16) (2026-12-04)
+- **P3B-05:** each engine owns the namespace and derivation of the `draft_post` `requestKey` and its internal receipt. The key must stay stable across deliveries. At most one internal receipt and one posting may commit per successful intent. The key must never collide with a client `Idempotency-Key`. The runner checks these through effects and reconciliation, not key format. This is the orchestrator's recommendation, adopted.
+- **P3B-06:** after the derivative fails terminally, a visible original's thumbnail returns 404 `NOT_FOUND` (field null, no bytes). Access to the original is unchanged. This is the recommendation, adopted.
+- **Approved by:** root.
