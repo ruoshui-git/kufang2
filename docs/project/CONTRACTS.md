@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.3 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023)
+# Kufang v2 · P3 prototype contract · Version 1.0.4 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -33,6 +33,20 @@
 **Recommendation.** For live counts, preview preserves the exact selected storable places even when empty, recorded snapshot, per-place revisions, effective baseline rows (including historical positive/current zero), explicit new rows and observations. Blank leaves quantity unchanged. Require at least one explicit observation in the session, which may be zero in an empty place. Confirm under the same scope and revisions with a signed event or a zero-delta match. The P3 rule applies a place-wide boundary to every selected place, including blanks and selected empty places. A newer effective count supersedes the boundary and preserves both sessions. Revisions make even a zero-net intervening movement or same-time count stale. Keep the recheck without a dedicated stale-count UI (P2R-02, D-016). Root confirmation of the whole-place boundary for partial tallies is recorded as a freeze question in §7. [G INV-08/09/11](../investigation/G-invariants.md), [G ADV-06/07/22](../investigation/G-testing-strategy.md).
 
 **Recommendation.** For commissioning, `/openings/replace` is the only intake command in P3 (P2R-02/09, D-016). Lock one room and all active storable descendants (including the room if storable), match expected room revision, and require `commission` across the covered scope. The submitted list is a complete nonnegative target for that room. Omitted keys are zero. A replacement uses one server upload/record instant and one event, including for an unchanged or empty room. Keep immutable before and after rows (positive rows only) and the delta effects needed to rebuild the projection. No per-leaf anchors or user-controlled effective times. Reject any active stock/loan/count history in that room other than its commissioning replacements. For damaged commissioning targets use oldest-arrival-first consumption within each exact key when deriving a debit. A serial can move between shelves in the same replacement using one atomic leg pair, or be newly stocked if it has never been active. A serial removed by commissioning can be reintroduced in the same still-commissioning room if it has no subsequent custody history. Serialize go-live on the same room guard, require at least one complete reviewed replacement (possibly empty), and close the room permanently. Ordinary operations require live rooms. Both live and commissioning histories preserve audit evidence for their own operations. [D-011/D-016](DECISIONS.md), [G ADV-25](../investigation/G-testing-strategy.md).
+
+**Normative (1.0.4, D-025, CONTRACT ISSUE P3A-05).** The commissioning evidence in `opening_revision.before_rows` and `target_rows` is stored in a fixed JSONB layout.
+- **Shape.** Each column holds a JSONB array of `{key,qty}`, the same shape as `Opening.targets`.
+  - `key` is the full `HoldingKey`: `placeId`, `itemId`, `condition`, `lotId` and `unitId`. Lowercase UUID strings. `lotId` and `unitId` are always present, with an explicit JSON `null` when unused.
+  - `qty` is a canonical §3 decimal **string** (never a JSON number), and it is strictly positive.
+  - There is one row per full key, sorted in §3 holding-key order with null first. An empty side is `[]`.
+- **What each column holds.**
+  - `before_rows` holds the positive current holdings of the covered scope (the room plus its active storable descendants), read under the room guard before the replacement.
+  - `target_rows` holds the normalized submitted targets with zero targets dropped. Omitted and zero keys mean zero.
+- **Cross-engine comparison.**
+  - Compare the stored value with PostgreSQL `jsonb` equality, or by structural equality after `jsonb` → text → parse. Object member order is irrelevant; array order and string values are exact.
+  - The digest of the RFC 8785 serialization of each column must be identical across engines for the same fixture.
+  - The `/openings/replace` wire vector stores `before_rows = []` and `target_rows = []`.
+
 
 **Recommendation.** Before publishing an attachment, stream to a private staging file, enforce type/size/digest, sync bytes, rename to the content-addressed path on the same filesystem and sync its directory. Store `blob` and actor-owned staging receipt after bytes are durable. Check staged ownership and byte integrity before committing visible required associations and stock. Hash durable originals again in restore verification. Retries can leave an unassociated file after a crash. Collect only unreferenced files outside the approved backup/media retention horizon, using the same per-digest guard as association and publication. Default authorizers reject detached or inaccessible associations with no blob existence details. [D-014, lines 80–83](DECISIONS.md), [G-ADV ADV-15–20](../investigation/G-adversarial-catalogue.md), [H, lines 35–56](../investigation/H-infrastructure.md).
 
@@ -363,6 +377,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.4 (root amendment, D-025):** P3A-05: defined the canonical JSONB layout of `opening_revision.before_rows`/`target_rows`: positive `{key,qty}` rows with a full key, decimal strings, holding-key order, and `[]` when empty. No vectors change.
 - **1.0.3 (root amendment, D-023):** P3A-04: added the America/New_York site-date floor `0001-01-01T04:56:02.000000Z` for every input instant (stage 3, `INVALID_TIME`). No vectors change.
 - **1.0.2 (root amendment, D-022):** P3A-02: U+0000 in any text is rejected as stage-3 `INVALID_FIELD`. P3A-03: a transfer line with `from == to` is rejected as stage-3 `INVALID_FIELD` at `/lines/{n}/to`. No vectors change.
 - **1.0.1 (root amendment, D-021):** CONTRACT ISSUE P3A-01 resolved. Defined the exact count and approval basis preimages and added basis golden vectors. All existing wire vectors are unchanged; `30ca1e…` was reproduced from the defined preimage.
