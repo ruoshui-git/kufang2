@@ -201,3 +201,10 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - a historical dependency with no single source is body-level.
 - Custody recovery: a known but incorrect identity is 409 `DEPENDENCY` with field null.
 - **Approved by:** root.
+
+## D-032: Recovery unit visibility; empty-room opening scope (2026-12-04)
+- Resolves the two CONTRACT ISSUEs left open in the P3A-R1 fix round, with contract amendment 1.0.11.
+- (1) A custody recovery's `unitId` is checked at stage 4 with the D-028 custody visibility rule. A hidden unit returns 404. A visible but unrelated unit returns 409 `DEPENDENCY` with field null.
+- (2) An opening with no storable coverage has the scope set `[roomId]`, stored as a single `event_place` row. Corrections, including zero-effect provenance, record and return the original's scope set as `Posted.placeIds`. There is no global-grant fallback.
+- Rationale: one visibility rule for units everywhere. No event has an empty scope, so authorization can never silently widen.
+- **Approved by:** root.

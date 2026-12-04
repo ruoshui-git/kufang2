@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.10 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031)
+# Kufang v2 · P3 prototype contract · Version 1.0.11 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -45,6 +45,21 @@
   - *Allocation check.* For a damaged withdrawal, the `damageFrom` quantities must sum to the withdrawn quantity. A non-damaged withdrawal must have `damageFrom` empty. Either violation fails with 422 `ALLOCATION_MISMATCH` at `/lines/{n}/allocations/{m}/damageFrom`. For a correction adjustment, the pointer is `/adjustments/{n}/damageFrom`.
   - *Damage-source check.* A visible source that is not an earlier positive damaged arrival at the identical holding key, that is a bookkeeping restoration, or whose remaining unconsumed quantity is too small fails with 409 `DEPENDENCY` at the source's own pointer, `…/damageFrom/{k}`. If the conflict is a historical consumption dependency that names no single submitted source, for example in a backdated insertion, the result is 409 `DEPENDENCY` with `field: null`.
 - **Custody recovery (P3A-13).** An unknown or hidden `sourceEventId`, `loanAllocationId` or `unitId` is stage 4, 404. A known, visible reference that is wrong fails with 409 `DEPENDENCY`, field `null`, at stage 8. Wrong here means a source that is not the unit's checkout or loss, an allocation that doesn't belong to that source or unit, a `fromState` mismatch, a fresh duplicate after an earlier recovery, or losing a race to a settlement. The `POST /custody-recoveries` row is read with this split.
+
+**Normative (1.0.11, D-032, P3A-R1 follow-ups).**
+- **Recovery unit visibility.** In `POST /custody-recoveries`, `unitId` is a referenced resource, and stage 4 checks it with the D-028 custody visibility rule:
+  - a unit in physical custody needs `read` at its current place;
+  - a unit on loan needs `read` at its allocation's origin;
+  - a lost or terminal unit needs `read` at the place of its last physical custody;
+  - a unit that was never stocked needs `catalog_read`.
+  - Deny wins.
+
+  A hidden unit is 404 even when the source event is visible. A visible unit that is unrelated to the visible source is stage 8, 409 `DEPENDENCY` with field `null` (D-031).
+- **Event scope set.** An event's scope set is its `event_place` rows. There is one exception. An opening (room replacement) whose covered scope contains no storable place has the scope set `[roomId]`. That opening stores one `event_place` row for its room, so its scope set is never empty.
+  - A correction of any mode, including zero-effect `provenance`, records the original's scope set as its own `event_place` rows.
+  - It returns that set as `Posted.placeIds`, sorted by UUID bytes.
+  - Visibility (404) and capability use that set and never fall back to a global grant.
+  - For a provenance correction of an empty-room opening, `Posted.placeIds` is `[roomId]`.
 
 
 **Recommendation.** For live counts, preview preserves the exact selected storable places even when empty, recorded snapshot, per-place revisions, effective baseline rows (including historical positive/current zero), explicit new rows and observations. Blank leaves quantity unchanged. Require at least one explicit observation in the session, which may be zero in an empty place. Confirm under the same scope and revisions with a signed event or a zero-delta match. The P3 rule applies a place-wide boundary to every selected place, including blanks and selected empty places. A newer effective count supersedes the boundary and preserves both sessions. Revisions make even a zero-net intervening movement or same-time count stale. Keep the recheck without a dedicated stale-count UI (P2R-02, D-016). Root confirmation of the whole-place boundary for partial tallies is recorded as a freeze question in §7. [G INV-08/09/11](../investigation/G-invariants.md), [G ADV-06/07/22](../investigation/G-testing-strategy.md).
@@ -421,6 +436,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.11 (root amendment, D-032):** Recovery `unitId` uses D-028 custody visibility at stage 4. An empty-room opening's scope set is `[roomId]`, which also covers its corrections' `event_place` and `Posted.placeIds`. No vectors change.
 - **1.0.10 (root amendment, D-031):** P3A-11/12/13: exact codes and pointers for settlement identity/chronology/remainder, damaged-use sum and source lineage, and the custody-recovery 404-versus-`DEPENDENCY` split. No vectors change.
 - **1.0.9 (root amendment, D-030):** P3A-10: an observation outside `placeIds` is a stage-3 `INVALID_FIELD` at `/observations/{n}/key/placeId`. Error pointers always use submitted indices. No vectors change.
 - **1.0.8 (root amendment, D-029):** P3A-09: an unknown member or donor returns 404 `NOT_FOUND` (stage 4). An inactive one on a new loan or receipt returns 409 `DEPENDENCY` at `/memberId` or `/donorId` (stage 8). Settlements are unaffected. No vectors change.
