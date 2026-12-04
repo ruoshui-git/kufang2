@@ -34,6 +34,7 @@ class CaseReport:
     denied: int = 0
     retries: int = 0
     reconciliation_failures: int = 0
+    elapsed_seconds: float | None = None
     checkpoints: list = field(default_factory=list)
     opening_evidence: list = field(default_factory=list)
     failure: str | None = None
@@ -101,6 +102,8 @@ class Report:
             status = "Failed" if case.error else "Skipped" if case.skip else "Passed"
             detail = (f"{case.assertions} assertions, {case.allowed} allowed, {case.denied} denied"
                       if not (case.error or case.skip) else case.error or case.skip)
+            if case.elapsed_seconds is not None:
+                detail += f" ({case.elapsed_seconds:.3f} s)"
             lines.append(f"- **{status}** {case.name} — {detail}")
         lines += ["", "## Commissioning evidence digests", "",
                   "| Fixture | Basis revision | Before SHA-256 | Target SHA-256 |",

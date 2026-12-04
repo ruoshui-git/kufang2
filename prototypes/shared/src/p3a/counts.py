@@ -245,6 +245,68 @@ def recovery(case, *, lost):
                     original=hidden_source, places=(f.a, f.b), effects=effects((f.stock_key(item, unit=y), "1")))
 
 
+def rediscovery_after_reversal(case):
+    f = case.fixture()
+    item, count_item = f.item(tracking="serial"), f.item(1)
+    unit = f.unit(item, 0)
+    b, c = (f.stock_key(item, place=place, unit=unit) for place in (f.b, f.c))
+    route = "/custody-recoveries"
+    case.mutate("/receipts", receipt(item, f.a, unit=unit, when=time_at(-20)))
+    loss = case.mutate("/issues", issue(item, f.a, unit=unit, purpose="loss", when=time_at(-19)))["eventId"]
+    first = case.posted(case.mutate(route, recovery_body(unit, loss, f.b, state="lost", when=time_at(-18))),
+                        kind="custody_recovery", original=loss, places=(f.a, f.b),
+                        effective=time_at(-18), effects=effects((b, "1")))
+    undo = case.posted(case.mutate(f"/events/{first}/corrections", correction("reverse", time_at(-17))),
+                       kind="reverse", original=first, places=(f.a, f.b),
+                       effective=time_at(-17), effects=effects((b, "-1")))
+    case.equal(case.get("/holdings", unitId=unit)["rows"], [], "reversal restored terminal custody")
+    losses = case.get("/losses", placeId=f.a)
+    case.equal([(row["eventId"], row["unitId"], row["kind"]) for row in losses["rows"]],
+               [(loss, unit, "physical")], "the original loss remains recorded at A")
+
+    actor = "ab-operator"
+    actor_id = principal(actor).id
+    body = recovery_body(unit, undo, f.c, state="lost", when=time_at(-16))
+    # Keep the correction readable at A and B when isolating recovery capability.
+    for place in (f.a, f.c):
+        for name, status, code in (("recover_custody", 403, "FORBIDDEN"), ("read", 404, "NOT_FOUND")):
+            case.seed.execute("INSERT INTO kufang.capability VALUES (%s,%s,%s,'deny')", (actor_id, name, place))
+            try:
+                case.mutate(route, body, actor=actor, status=status, code=code, field=None)
+            finally:
+                case.seed.execute("DELETE FROM kufang.capability WHERE account_id=%s AND name=%s AND place_id=%s",
+                                  (actor_id, name, place))
+
+    def count_at(index, place, minute):
+        when = time_at(minute)
+        review = count_preview(case, f.id("count", index), [place],
+                               [observation(f.stock_key(count_item, place=place), "0")], when=when)
+        case.posted(confirm(case, review), kind="count", effects=(), effective=when, places=(place,))
+
+    count_at(0, f.a, -15)
+    case.mutate(route, body, actor=actor, status=409, code="COUNT_BOUNDARY", field=None)
+    count_at(1, f.c, -13)
+    case.mutate(route, body | {"effectiveAt": time_at(-14)}, actor=actor,
+                status=409, code="COUNT_BOUNDARY", field=None)
+    count_at(2, f.b, -10)
+    case.seed.execute("INSERT INTO kufang.capability VALUES (%s,'recover_custody',%s,'deny')", (actor_id, f.b))
+    try:
+        when = time_at(-12)
+        posted = case.mutate(route, body | {"effectiveAt": when}, actor=actor, status=201)
+    finally:
+        case.seed.execute("""DELETE FROM kufang.capability
+                             WHERE account_id=%s AND name='recover_custody' AND place_id=%s""", (actor_id, f.b))
+    event = case.posted(posted, kind="custody_recovery", original=undo, places=(f.a, f.c),
+                        effective=when, effects=effects((c, "1")), loans=[])
+    case.equal(case.db.event_scope(event), sorted((f.a, f.c)), "durable rediscovery scope is exactly A and C")
+    case.equal(case.db.event_counts(event)["loan"], 0, "physical rediscovery posts no loan effect")
+    case.equal(case.get("/losses", placeId=f.a), losses, "rediscovery leaves the original physical loss intact")
+    expect_balance(case, item, f.a, "0")
+    expect_balance(case, item, f.b, "0")
+    expect_balance(case, item, f.c, "1")
+    case.reconcile()
+
+
 def opening_evidence(case, event_id, revision, before, target):
     with case.db.snapshot():
         stored = case.db.one("SELECT basis_revision,before_rows,target_rows FROM opening_revision WHERE event_id=%s",

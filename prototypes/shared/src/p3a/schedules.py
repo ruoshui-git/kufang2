@@ -1,11 +1,11 @@
 """Two HTTP writers and a PostgreSQL controller. Schedules use lock observations."""
 
-import http.client
 from urllib.parse import urlencode
 
 from .commands import (at, checkout, confirm, count_preview, effects, expect_balance, from_line, issue,
                        line, move, observation, receipt, settle, time_at)
 from .counts import recovery_body
+from .db import connect
 from .runner import Gates
 from .setup import principal
 
@@ -151,26 +151,95 @@ def retry_and_terminated_connection(case):
     before = case.db.state_hash()
     with Gates(case.controller_dsn, case) as gates:
         gate = gates.hold("Before-Commit")
-        conn = case.client.start("POST", route, body, request_key=terminated_key, headers=gate)
+        pending = launch(gates, request(case, route, body, key=terminated_key), gate)
         try:
-            try:
-                pid = gates.arrived(gate)
-                case.equal(last_event_identity(), initial + 1, "interrupted request staged an event identity")
-                case.equal(case.db.state_hash(), before, "staged effects are still invisible")
-                gates.terminate_staged_writer(gate, pid)
-            finally:
-                gates.release(gate)
-            try:
-                response = conn.getresponse()
-                case.check(500 <= response.status < 600, "terminated request returned a server error")
-            except (ConnectionError, http.client.HTTPException):
-                case.check(True, "terminated request lost its HTTP connection")
+            pid = gates.arrived(gate)
+            case.equal(last_event_identity(), initial + 1, "interrupted request staged an event identity")
+            case.equal(case.db.state_hash(), before, "staged effects are still invisible")
+            gates.terminate_staged_writer(gate, pid)
         finally:
-            conn.close()
+            gates.release(gate)
+        case.expect(pending.result(timeout=25), 503, code="RETRYABLE", field=None)
     case.equal(case.db.state_hash(), before, "backend termination rolled back every staged effect")
     case.equal(case.db.receipt(actor, terminated_key, "POST /receipts"), None, "termination leaves key unclaimed")
     check_success(terminated_key, case.mutate(route, body, request_key=terminated_key))
     expect_balance(case, item, f.a, "8")
+
+
+def database_deadlocks(conn):
+    return conn.execute("SELECT deadlocks FROM pg_stat_database WHERE datname=current_database()").fetchone()[0]
+
+
+def interlock_places(gates, holder, places, start_writer):
+    """Form a cycle against two canonical place guards in their documented order."""
+    first, second = sorted(places)
+    row_lock = "SELECT id FROM kufang.place WHERE id=%s FOR UPDATE"
+    holder_pid = holder.info.backend_pid
+    holder.execute("SET LOCAL deadlock_timeout TO '10s'")
+    holder.execute("SET LOCAL statement_timeout TO '6s'")
+    holder.execute(row_lock, (second,)).fetchone()
+    pending = start_writer()
+    writer, xid = gates.wait_for(lambda: gates.conn.execute("""
+        SELECT pid, backend_xid::text FROM pg_stat_activity
+        WHERE datname=current_database() AND backend_xid IS NOT NULL
+          AND wait_event_type='Lock' AND %s=ANY(pg_blocking_pids(pid))
+    """, (holder_pid,)).fetchone(), "writer waiting on the second place row")
+    waiting = gates.executor.submit(holder.execute, row_lock, (first,))
+    gates.wait_for(lambda: gates.conn.execute("""
+        SELECT writer.pid, holder.pid, writer.backend_xid::text
+        FROM pg_stat_activity writer CROSS JOIN pg_stat_activity holder
+        WHERE writer.pid=%s AND holder.pid=%s AND writer.backend_xid::text=%s
+          AND holder.pid=ANY(pg_blocking_pids(writer.pid))
+          AND writer.pid=ANY(pg_blocking_pids(holder.pid))
+    """, (writer, holder_pid, xid)).fetchone(), "two-way PostgreSQL place-row deadlock")
+    gates.case.equal(str(waiting.result(timeout=7).fetchone()[0]), first,
+                     "oracle acquired the first row after PostgreSQL aborted the writer")
+    return pending, xid
+
+
+def database_detected_deadlock(case):
+    f = case.fixture()
+    item = f.item()
+    route = "/transfers"
+    body = move(item, f.a, f.b, "2")
+    opening = case.mutate("/receipts", receipt(item, f.a, "5"))
+    key = case.request_key()
+    actor = principal("admin").id
+    baseline = case.db.state_hash()
+    with Gates(case.controller_dsn, case) as gates, connect(case.controller_dsn) as holder:
+        before = database_deadlocks(gates.conn)
+        gate = gates.hold("Before-Commit")
+        with holder.transaction():
+            pending, first_xid = interlock_places(gates, holder, (f.a, f.b),
+                                                  lambda: launch(gates, request(case, route, body, key=key), gate))
+            case.equal(case.db.state_hash(), baseline, "deadlock victim left no committed partial effects")
+            case.equal(case.db.receipt(actor, key, "POST /transfers"), None, "deadlock victim did not claim the key")
+        retry_pid = gates.arrived(gate)
+        retry_xid, = gates.conn.execute("SELECT backend_xid::text FROM pg_stat_activity WHERE pid=%s",
+                                        (retry_pid,)).fetchone()
+        case.check(retry_xid is not None and retry_xid != first_xid, "retried command reached commit in a new transaction")
+        case.equal(case.db.state_hash(), baseline, "retry effects remain invisible before commit")
+        gates.release(gate)
+        posted = case.expect(pending.result(timeout=25), 201)
+        observed, = gates.wait_for(
+            lambda: (count,) if (count := database_deadlocks(gates.conn)) > before else None,
+            "PostgreSQL recorded a database-detected deadlock",
+        )
+        case.equal(observed, before + 1, "exactly one database-detected deadlock")
+        case.result.retries += 1
+
+    event = case.posted(posted, kind="transfer", places=(f.a, f.b), line_count=1,
+                        effects=effects((f.stock_key(item), "-2"), (f.stock_key(item, place=f.b), "2")))
+    with case.db.snapshot():
+        rows = case.db.rows("SELECT id FROM event WHERE id>%s ORDER BY id", (opening["eventId"],))
+    case.equal(rows, [{"id": int(event)}], "only the successful retry committed an event")
+    stored = case.db.receipt(actor, key, "POST /transfers")
+    case.check(stored is not None, "retry claimed the original key")
+    case.equal((stored["http_status"], stored["response"]), (201, {"data": posted}), "one finalized keyed transfer")
+    case.equal(case.mutate(route, body, request_key=key, replay=True), posted, "same key returns the committed transfer")
+    expect_balance(case, item, f.a, "3")
+    expect_balance(case, item, f.b, "2")
+    case.reconcile()
 
 
 def gross_race(case):

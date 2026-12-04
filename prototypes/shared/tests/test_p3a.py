@@ -6,13 +6,14 @@ import unittest
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from p3a import __main__ as cli, goldens
 from p3a.__main__ import CASES
+from p3a.commands import time_at
 from p3a.counts import opening_evidence
 from p3a.db import validate_url
-from p3a.generated import SEEDS, WORKFLOW_COHORTS, trace, workflow
+from p3a.generated import STOCK_CUTOFFS, CustodyHistory, SEEDS, WORKFLOW_COHORTS, affected_cutoffs, trace, workflow
 from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Recovery, Stock, StockModel, Use,
                         Violation, converted, fold, legacy_balance, minor, ordinal, quantity)
 from p3a.runner import ADV, INV, Case, CaseReport, Client, Report, Response
@@ -273,6 +274,29 @@ class OracleTests(Checks):
         restored = fold([received, physical_loss, physical_recovery, undo_recovery, undo_loss])
         self.assertEqual((restored.stock[a], restored.stock[b]), (minor(1), 0))
 
+    def test_rediscovery_uses_restored_loss_origin_and_new_destination(self):
+        a = Key("A", "tracked", unit="unit")
+        b, c = (a._replace(place=place) for place in ("B", "C"))
+        history = [
+            Event(1, self.at, (Stock(a, minor(1)),), kind="receipt"),
+            Event(2, self.at, (Stock(a, minor(-1)),), kind="issue", loss_keys=(a,)),
+            Event(3, self.at, (Stock(b, minor(1)),), kind="custody_recovery", original=2,
+                  recovery=Recovery(a.unit, 2, None, "A", "B", "lost"), places=frozenset({"A", "B"})),
+            Event(4, self.at, (Stock(b, minor(-1)),), kind="reverse", original=3, places=frozenset({"A", "B"})),
+        ]
+        discovery = Event(5, self.at, (Stock(c, minor(1)),), kind="custody_recovery", original=4,
+                          recovery=Recovery(a.unit, 4, None, "A", "C", "lost"), places=frozenset({"A", "C"}))
+        projection = fold([*history, discovery])
+        self.assertEqual((projection.stock[a], projection.stock[b], projection.stock[c]), (0, 0, minor(1)))
+        self.assertEqual(projection.intervals[-1].position, c)
+        for forged in (
+            replace(discovery, places=frozenset({"A", "B", "C"})),
+            replace(discovery, places=frozenset({"B", "C"}), recovery=replace(discovery.recovery, origin="B")),
+            replace(discovery, stock=(Stock(b, minor(1)),)),
+        ):
+            with self.subTest(forged=forged), self.assertRaisesRegex(Violation, "recovery"):
+                fold([*history, forged])
+
     def test_damage_conservation_and_exact_undo(self):
         k = Key("A", "item", "damaged")
         first = Event(1, self.at, (Stock(k, minor(2), 1),), kind="damage")
@@ -296,13 +320,16 @@ class OracleTests(Checks):
         self.assertEqual(legacy_balance(reversed(rows), self.at), {self.a: 0})
 
     def test_128_model_histories_are_repeatable_and_cover_denials(self):
-        allowed = denied = 0
+        allowed = denied = prefix_reads = 0
         for seed in SEEDS:
             for cohort_no in range(32):
                 events = list(trace(seed, cohort_no, (self.a, self.b)))
                 self.assertEqual(events, list(trace(seed, cohort_no, (self.a, self.b))))
                 model = StockModel()
-                for event, *_ in events:
+                seen = {CLOCK}
+                for event, _, _, _, when in events:
+                    checked = affected_cutoffs(seen, when)
+                    prefix_reads += len(checked)
                     prior = model
                     model, result = model.post(event)
                     if result:
@@ -311,9 +338,30 @@ class OracleTests(Checks):
                     else:
                         self.assertEqual(fold(model.events).stock, fold(reversed(model.events)).stock)
                         allowed += 1
+                prefix_reads += len(set(STOCK_CUTOFFS).difference(checked))
         self.assertEqual(allowed + denied, 1024)
+        self.assertEqual(prefix_reads, 1811)
         self.assertGreater(allowed, 0)
         self.assertGreater(denied, 0)
+
+    def test_custody_prefixes_include_prior_cutoffs_affected_by_a_late_command(self):
+        case = MagicMock()
+        case.posted.side_effect = ["41", "44", "49"]
+        key = {"placeId": "A", "itemId": "item", "condition": "fit"}
+        history = CustodyHistory(case, key, "loan", 2)
+        a = Key.wire(key)
+        with patch("p3a.generated.expect_balance") as read:
+            history.posted({}, "receipt", ("A",), ((a, minor(5)),), when=time_at(-10))
+            history.posted({}, "checkout", ("A",), ((a, minor(-2)),), when=time_at(-5),
+                           loan_change=(2, "checkout"))
+            read.reset_mock()
+            history.posted({}, "damage", ("A",), ((a, minor(-1)), (a._replace(condition="damaged"), minor(1))),
+                           when=time_at(-7))
+            self.assertEqual(read.call_args_list, [
+                call(case, "item", "A", "4", asOf=time_at(-7), damaged="1", outstanding="0"),
+                call(case, "item", "A", "2", asOf=time_at(-5), damaged="1", outstanding="2"),
+                call(case, "item", "A", "2", asOf=CLOCK, damaged="1", outstanding="2"),
+            ])
 
     def test_generated_workflows_are_bounded_and_cover_both_settlement_conditions(self):
         plans = [workflow(seed, cohort) for seed in SEEDS for cohort in range(WORKFLOW_COHORTS)]
@@ -346,6 +394,7 @@ class RunnerTests(Checks):
             self.assertEqual(stderr.getvalue(), "FAIL empty\n")
             results = json.loads((Path(directory) / "contract.json").read_text())
             self.assertEqual((results["passed"], results["failed"]), (0, 1))
+            self.assertGreaterEqual(results["cases"][0]["elapsed_seconds"], 0)
 
     def test_coverage_registry(self):
         self.assertEqual(set((*INV, *ADV)), {item for _, covers, _ in CASES for item in covers})

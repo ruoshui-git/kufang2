@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import json
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -46,6 +47,7 @@ CASES = (
     ("catalog-lot-and-serial-wire", tagged(10, 14, 15, 22), domain.catalog_resources),
     ("conversion-and-aliases", ids(13, 7, 12, 15, 22), domain.conversion_and_catalog),
     ("unconfigured-entry-unit", ids(13, 6, 12), domain.unconfigured_entry_unit),
+    ("retired-item-line-precedence", ids(13, 4, 6, 12, 22), domain.retired_line_precedence),
     ("atomic-thousand-line-receipt", ids(14, 4, 5, 6, 20), schedules.batch),
     ("scope-and-cross-temple-traces", (*ids(18, 5, 13, 15, 22), "ADV-27"), domain.scoped),
     ("scan-catalog-and-custody", ids(18, 3, 15, 22), domain.scan_scope),
@@ -54,8 +56,8 @@ CASES = (
     ("matched-blank-and-zero-counts", ids(22, 1, 8, 9, 11), counts.tally),
     ("effective-and-recorded-history", ids(23, 1, 10, 11, 14), domain.time_and_history),
     ("fixed-model-trace", ids(24, 1, 2, 4, 6, 8, 9), generated.smoke),
-    ("seeded-model-histories", ids(24, 1, 2, 4, 10, 12), generated.run),
-    ("seeded-custody-and-count-histories", ids(24, 3, 7, 8, 9, 11, 13), generated.custody_workflows),
+    ("seeded-model-histories", ids(24, 1, 2, 4, 10, 11, 12), generated.run),
+    ("seeded-custody-and-count-histories", ids(24, 1, 3, 7, 8, 9, 10, 11, 13), generated.custody_workflows),
     ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
     ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
     ("empty-opening-provenance-scope", ids(25, 7, 15, 21), counts.empty_opening_provenance),
@@ -64,10 +66,12 @@ CASES = (
     ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
     ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),
     ("bulk-and-transfer-overlap", ids(30, 4, 6, 20), schedules.concurrent_batch),
+    ("database-detected-deadlock", ids(30, 1, 4, 6, 20), schedules.database_detected_deadlock),
     ("open-loan-recovery", ids(31, 3, 6, 11, 13, 15), lambda case: counts.recovery(case, lost=False)),
     ("recovery-unit-visibility", ids(31, 3, 13, 15), counts.recovery_unit_visibility),
     ("concurrent-return-recovery", ids(31, 3, 13, 20), schedules.recovery_race),
     ("recorded-loss-recovery", ids(32, 3, 6, 11, 13, 15), lambda case: counts.recovery(case, lost=True)),
+    ("reversed-physical-loss-rediscovery", ids(32, 3, 6, 7, 8, 11, 13, 15), counts.rediscovery_after_reversal),
     ("legacy-running-balance", tagged(21), domain.legacy),
     ("projection-rebuild", tagged(1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14), lambda case: case.reconcile()),
 )
@@ -105,10 +109,13 @@ def contract(args):
         for name, requirements, action in CASES:
             entry = CaseReport(name, requirements)
             report.cases.append(entry)
+            started = time.monotonic()
             try:
                 action(Case(entry, client, reader, seed, args.seed_dsn))
             except (AssertionError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, OSError, http.client.HTTPException, psycopg.Error) as error:
                 entry.failure = f"{type(error).__name__}: {error}"
+            finally:
+                entry.elapsed_seconds = round(time.monotonic() - started, 3)
             print(f"{'FAIL' if entry.error else 'PASS'} {name}", file=sys.stderr, flush=True)
         for name, requirements, reason in DEFERRED:
             report.cases.append(CaseReport(name, requirements, skip=reason))

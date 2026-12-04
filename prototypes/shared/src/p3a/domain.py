@@ -172,6 +172,29 @@ def unconfigured_entry_unit(case):
                 effects=effects((f.stock_key(weight), "1"), (f.stock_key(packages), "4")))
 
 
+def retired_line_precedence(case):
+    f = case.fixture()
+    retired, active = f.item(), f.item(1)
+    member, loan = f.members[0], f.id("loan", 0)
+    case.mutate("/receipts", receipt(retired, f.a, "4"))
+    case.seed.execute("UPDATE kufang.item SET retired=true WHERE id=%s", (retired,))
+    for route, body, kind, expected in (
+        ("/receipts", receipt(retired, f.a, "4"), "receipt", effects((f.stock_key(active), "4"))),
+        ("/transfers", move(retired, f.a, f.b), "transfer",
+         effects((f.stock_key(active), "-1"), (f.stock_key(active, place=f.b), "1"))),
+        ("/loans", checkout(retired, f.a, member, loan), "checkout", effects((f.stock_key(active), "-1"))),
+    ):
+        entry, = body["lines"]
+        key = case.request_key()
+        case.mutate(route, body | {"lines": [entry | {"entryUnit": "unknown-unit"}]}, request_key=key,
+                    status=422, code="UNREPRESENTABLE_QTY", field="/lines/0/entryUnit")
+        case.mutate(route, body, request_key=key, status=409, code="DEPENDENCY", field="/lines/0/itemId")
+        posted = case.mutate(route, body | {"lines": [entry | {"itemId": active}]}, request_key=key, status=201)
+        case.posted(posted, kind=kind, effects=expected, line_count=1)
+    expect_balance(case, retired, f.a, "4")
+    expect_balance(case, active, f.a, "2", outstanding="1")
+
+
 def conversion_and_catalog(case):
     f = case.fixture()
     packages = f.item(2, factor="2")
