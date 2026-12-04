@@ -463,6 +463,13 @@ impl Acl {
         self.places.contains_key(&id) && self.mode("read", Some(id)) == Mode::Direct
     }
 
+    pub fn read_place(&self, id: Uuid) -> Result<&Place> {
+        self.places
+            .get(&id)
+            .filter(|_| self.can_read(id))
+            .ok_or_else(|| Error::code("NOT_FOUND"))
+    }
+
     pub fn visible_place(&self, id: Uuid) -> Result<&Place> {
         self.places
             .get(&id)

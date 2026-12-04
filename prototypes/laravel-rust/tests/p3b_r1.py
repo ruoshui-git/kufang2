@@ -269,20 +269,24 @@ def operator_revocation(db):
 
 
 def report_replay(db):
-    grant(db, 11, "read", 17)
+    for place in (13, 14, 15):
+        grant(db, 11, "read", place)
     grant(db, 11, "report")
     request_key = str(uuid4())
-    original = {"filters": {"placeId": uid(17)}}
-    replacement = {"filters": {"placeId": uid(1)}}
+    original = {"filters": {"placeId": uid(13)}}
+    replacement = {"filters": {"placeId": uid(14)}}
     first = allow(call("/reports", original, key=request_key, actor=11), 202)
-    eq(query(db, "SELECT cardinality(scope) FROM report WHERE id=%s", [first["id"]]), (0,))
+    eq(query(db, "SELECT cardinality(scope) FROM report WHERE id=%s", [first["id"]]), (2,))
     (targets,) = query(db, "SELECT targets::text FROM request_receipt WHERE request_key=%s", [request_key])
-    eq({"type": "report_filter_place", "id": uid(17), "ownerId": uid(11)}
+    eq({"type": "report_filter_place", "id": uid(13), "ownerId": uid(11)}
        in json.loads(targets)["resources"], True)
     eq(allow(call("/reports", original, key=request_key, actor=11), 202), first)
     deny(call("/reports", replacement, key=request_key, actor=11), 409, "KEY_CONFLICT")
     query(db, "DELETE FROM capability WHERE account_id=%s AND name='read' AND place_id=%s",
-          [uid(11), uid(17)])
+          [uid(11), uid(13)])
+    deny(call(f"/places/{uid(13)}", actor=11), 404, "NOT_FOUND")
+    allow(call(f"/places/{uid(14)}", actor=11), 200)
+    allow(call(f"/reports/{first['id']}", actor=11), 200)
     for request in (original, replacement):
         deny(call("/reports", request, key=request_key, actor=11), 404, "NOT_FOUND")
 

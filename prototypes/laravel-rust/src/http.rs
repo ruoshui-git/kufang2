@@ -235,7 +235,7 @@ pub async fn read_data(
                 .response(&mut *tx)
                 .await?
         }
-        "/places/{id}" => acl.visible_place(target.uuid("id"))?.wire(),
+        "/places/{id}" => acl.read_place(target.uuid("id"))?.wire(),
         "/scan" => {
             let code = params
                 .get("code")

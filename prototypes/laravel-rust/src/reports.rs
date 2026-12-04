@@ -78,7 +78,7 @@ pub async fn references(
     let filter = filter(query)?;
     let mut scope = Scope::default();
     if let Some(place) = filter.place
-        && acl.visible_place(place)?.storable
+        && acl.read_place(place)?.storable
     {
         scope.place_ids.insert(place);
     }
