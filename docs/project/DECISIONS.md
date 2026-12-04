@@ -157,3 +157,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 ## D-026: Stale revision before room phase (2026-12-04)
 - Resolves CONTRACT ISSUE P3A-06 with contract amendment 1.0.5. The §3 stage order stands: a stale `expectedRevision` gives 409 `STALE_VERSION` (stage 5) before any room-phase check. The fresh-key commissioning example after go-live uses the current revision 2 and yields 409 `ROOM_PHASE` (stage 7). Replaying the original key returns the original 201.
 - **Approved by:** root.
+
+## D-027: Count preview denies custody-conflicting serial observations (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-07 with contract amendment 1.0.6. When a positive count observation names a tagged unit that is on loan, lost, or held outside the counted scope, or is observed anywhere except its current physical position (a count never relocates a unit, per ADV-11), the count is denied at **preview** with 409 `DEPENDENCY` at `/observations/{n}`. Confirmation re-runs the check and returns 409 `DEPENDENCY` with field null if custody changed in a way the revision check did not catch.
+- Rationale (root chose this over the orchestrator's alternative of keeping the preview and denying only at confirm): the error points at the exact row while the counter still has the input in hand. A review that could never be confirmed is not stored. Confirm-only denial could report only `field: null`, because confirmation carries only `reviewDigest`. The fix path is custody recovery (ADV-31/32) or a transfer, followed by a fresh count.
+- **Approved by:** root.
