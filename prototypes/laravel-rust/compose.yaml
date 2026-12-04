@@ -1,0 +1,91 @@
+name: kufang2-p3a-s2
+
+services:
+  db:
+    image: postgres:18.7-bookworm
+    container_name: kufang2-p3a-s2-db
+    cpus: 1
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment:
+      POSTGRES_USER: p3a_owner
+      POSTGRES_DB: kufang
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_INITDB_ARGS: --encoding=UTF8 --locale=C.UTF-8
+    command: ["postgres", "-c", "shared_buffers=48MB", "-c", "max_connections=35"]
+    ports:
+      - "127.0.0.1:8321:5432"
+    volumes:
+      - pg:/var/lib/postgresql
+      - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      - ./scripts/roles.sh:/docker-entrypoint-initdb.d/20-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U p3a_owner -d kufang"]
+      interval: 1s
+      timeout: 2s
+      retries: 20
+  toolchain:
+    profiles: ["tools"]
+    build:
+      context: .
+      target: toolchain
+    image: kufang2-p3a-s2-toolchain
+    cpus: 2
+    mem_limit: 2800m
+    memswap_limit: 2800m
+    volumes:
+      - cache:/cache
+      - .:/app
+      - ../../docs/project:/contract:ro
+    environment:
+      RUSTC_WRAPPER: sccache
+      KUFANG_CONTRACT_MD: /contract/CONTRACTS.md
+    command: ["cargo", "build", "--locked"]
+  app:
+    build:
+      context: .
+      target: runtime
+    image: kufang2-p3a-s2-runtime
+    container_name: kufang2-p3a-s2-app
+    cpus: 1
+    mem_limit: 192m
+    memswap_limit: 192m
+    ports:
+      - "127.0.0.1:8320:8320"
+    volumes:
+      - cache:/cache:ro
+    environment:
+      APP_ENV: testing
+      KUFANG_DB_URL: ${KUFANG_DB_URL:-postgres://p3a_app@db/kufang}
+      KUFANG_BIND: 0.0.0.0:8320
+      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
+    depends_on:
+      db:
+        condition: service_healthy
+  tests:
+    profiles: ["tools"]
+    build:
+      context: .
+      target: test-client
+    image: kufang2-p3a-s2-tests
+    cpus: 1
+    mem_limit: 160m
+    memswap_limit: 160m
+    working_dir: /tests
+    volumes:
+      - ./tests:/tests:ro
+    environment:
+      KUFANG_TEST_URL: http://app:8320
+      KUFANG_TEST_DSN: postgres://p3a_owner@db/kufang
+    command: ["python", "-u", "stack.py"]
+
+volumes:
+  pg:
+    name: kufang2-p3a-s2-pg
+  cache:
+    name: kufang2-p3a-s2-cache
+
+networks:
+  default:
+    name: kufang2-p3a-s2-network
