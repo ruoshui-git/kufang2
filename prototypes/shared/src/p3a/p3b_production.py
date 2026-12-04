@@ -18,12 +18,7 @@ from .wire import instant, instant_text
 
 
 HOOK_VARIABLE = "KUFANG_P3A_TEST_HOOKS"
-HOOK_REFUSAL = re.compile(
-    rf"\b(?:refus\w*|reject\w*|forbid\w*)\s+(?:(?:to start|startup) (?:with|when) )?{HOOK_VARIABLE}\b"
-    rf"|\b{HOOK_VARIABLE}\s+(?:(?:is )?(?:forbidden|not allowed|not permitted)|must (?:be )?unset|"
-    r"must not be set|cannot be (?:set|enabled))\b",
-    re.IGNORECASE,
-)
+HOOK_REFUSAL = "production refuses KUFANG_P3A_TEST_HOOKS"  # documented diagnostic (README, D-040)
 
 
 def refusal(args):
@@ -42,7 +37,7 @@ def refusal(args):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     require(attempt.returncode > 0, "production up must reject enabled hooks with a nonzero exit")
     require(not stack_containers(), "the refused production up left containers behind")
-    require(any(HOOK_VARIABLE in line and HOOK_REFUSAL.search(line) for line in attempt.stdout.splitlines()),
+    require(any(HOOK_REFUSAL in line for line in attempt.stdout.splitlines()),
             f"production up lacked a hook-refusal diagnostic naming {HOOK_VARIABLE}")
     print("PASS production-start-refuses-hooks")
 

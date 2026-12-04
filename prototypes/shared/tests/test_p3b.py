@@ -129,6 +129,9 @@ class P3bVerifierTests(unittest.TestCase):
             (1, "", "Docker daemon unavailable\n", "hook-refusal diagnostic"),
             (1, "", "KUFANG_P3A_TEST_HOOKS=1\nDocker connection refused\n", "hook-refusal diagnostic"),
             (1, "", "KUFANG_P3A_TEST_HOOKS=1: Docker connection refused\n", "hook-refusal diagnostic"),
+            (1, "", "KUFANG_P3A_TEST_HOOKS must be unset\n", "hook-refusal diagnostic"),
+            (1, "", "reject KUFANG_P3A_TEST_HOOKS\n", "hook-refusal diagnostic"),
+            (1, "", "production refuses KUFANG_P3A_TEST_HOOK\n", "hook-refusal diagnostic"),
             (1, "another-stack-app-1", diagnostic, None),
         ):
             with (
