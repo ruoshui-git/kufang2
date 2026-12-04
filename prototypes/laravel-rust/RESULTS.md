@@ -201,7 +201,7 @@
 
 **Verified.** The production refusal probe passed on a clean stack. The shared hooks-off HTTP smoke passed with 126 assertions, 5 allowed outcomes, and 14 denied outcomes. The native R2 production checks passed with 36 assertions, 10 allowed outcomes, and 3 denied outcomes. The three denials were session expiry during a guarded replay of an ordinary command, a draft update, and an upload. Production and production-test used the same release executable, SHA-256 `4406cb6f287c3215a0c3847a6be9d337a9dda229f45cfebb353c124fddcd6a6f`. [Shared smoke](../shared/src/p3a/p3b_production.py), [native production cases](tests/p3b_r2.py#L66).
 
-**Verified.** The final `contract --phase p3b` runs used engine revision `5795b64`, fresh databases, and the S0 runner at `7a3e984`. The three skips are P3c deferrals. [Runner](../shared/src/p3a/__main__.py).
+**Verified.** The initial R2 `contract --phase p3b` runs used engine revision `5795b64`, fresh databases, and the S0 runner at `7a3e984`. The three skips are P3c deferrals. [Runner](../shared/src/p3a/__main__.py).
 
 | Profile | Passed | Failed | Deferred | Allowed | Denied | Assertions | Retries | Reconciliation failures | Wall time |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -209,3 +209,25 @@
 | Production-test | 84 | 0 | 3 | 5,146 | 1,073 | 39,747 | 14 | 0 | 313.32 s |
 
 **Verified.** App cgroup memory peaked at 196,263,936 bytes in dev and 219,373,568 bytes in production-test. The final `down` returned zero and the worker's containers, volumes, and network were removed. The browser suite and physical PITR smoke were outside this worker run. [Container limits](compose.yaml), [cleanup command](scripts/run.sh).
+
+## CI-D worker fence verification
+
+**Verified.** At `360a18b`, native tests cover deletion before and after a claim, preservation of the active lease token and deadline, a queued version mismatch, and job visibility for the owner while they hold the scope recorded at queue time. The worker publishes terminal `STALE_VERSION` through the existing lease fence. Event and draft-post receipt counts stay unchanged, and the failed jobs have no outbox effects. Schema-only PostgreSQL dumps of the runtime schema and a database loaded from the frozen schema matched after excluding ownership and grants. [Queue tests](tests/p3b_r2.py#L393), [worker version check](src/drafts.rs#L405), [failure fence](src/worker.rs#L315), [canonical schema](../../docs/project/contract/schema.sql), [role setup](scripts/roles.sh).
+
+**Verified.** Each of `dev` and `production-test` passed 11 Rust unit tests, 23 retained HTTP groups (676 assertions), 10 R1 groups (207 assertions), 7 R2 groups (196 assertions), and three runs of six PostgreSQL reconciliation assertions. Rustfmt passed. [Verification commands](scripts/run.sh), [suites](tests).
+
+**Verified.** The production refusal smoke exited nonzero with the required diagnostic and left no stack containers. The hooks-off HTTP smoke passed 126 assertions, and the two native hooks-off suites passed 48 assertions. The production and production-test executable checksums matched. [Production smoke](../shared/src/p3a/p3b_production.py), [native production cases](tests/p3b_r1.py), [native R2 production cases](tests/p3b_r2.py).
+
+| Build | Wall time | Peak RSS | Cgroup memory peak |
+| --- | ---: | ---: | ---: |
+| Debug | 188.71 s | 747,364 KiB | 2,814,939,136 bytes |
+| Optimized | 497.53 s | 946,832 KiB | 2,392,875,008 bytes |
+
+**Verified.** The P3b runner at `7a3e984` ran against fresh PostgreSQL databases. Each profile recorded 5,146 allowed outcomes, 1,073 denied outcomes, 14 retries, and zero reconciliation failures. The three deferrals are assigned to P3c. [Runner](../shared/src/p3a/__main__.py).
+
+| Profile | Passed | Failed | Deferred | Assertions | Wall time | App cgroup memory peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dev | 84 | 0 | 3 | 39,747 | 441.17 s | 195,080,192 bytes |
+| Production-test | 84 | 0 | 3 | 39,747 | 308.41 s | 193,335,296 bytes |
+
+**Verified.** The follow-up took about 19 minutes including both builds. Stack cleanup removed the worker containers, volumes, and network. The browser suite and physical PITR smoke were outside this follow-up. [Cleanup command](scripts/run.sh).
