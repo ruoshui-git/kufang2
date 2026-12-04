@@ -37,6 +37,11 @@ services:
       - "127.0.0.1:${P3A_HTTP_PORT:-8310}:8310"
     volumes:
       - media:/var/lib/kufang/private
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(str_contains((@get_headers('http://127.0.0.1:8310/login')[0] ?? ''), ' 200 ') ? 0 : 1);"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
     depends_on:
       db:
         condition: service_healthy

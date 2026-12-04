@@ -15,7 +15,7 @@ RUN /usr/bin/time -f 'composer-install wall=%e sec max-process-rss=%M KiB' compo
     && if [ -r /sys/fs/cgroup/memory.peak ]; then printf 'dependencies-run cgroup-peak-bytes='; cat /sys/fs/cgroup/memory.peak; fi
 COPY . .
 RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufang/private \
-    && chown -R www-data:www-data storage /var/lib/kufang/private
+    && chown -R www-data:www-data bootstrap/cache storage /var/lib/kufang/private
 
 ENTRYPOINT ["docker/start"]
 
