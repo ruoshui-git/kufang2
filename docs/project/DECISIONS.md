@@ -85,3 +85,20 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **Labels (Q24):** old codes/barcodes remain as aliases; item merge deferred.
 - **Cutover (Q25):** one-day write freeze acceptable; cutover is paused until the owner says otherwise.
 - **Approved by:** owner.
+
+## D-015: The whole staging/sample server is available to v2 (2026-12-04)
+- Refines D-014. The owner allows removing the ERPNext **staging** stack too, or everything on that server ("I'll just rebuild staging when I need it"). v2 may use the whole server (2 vCPU, ~3.8 GiB RAM, minus the shared Traefik edge). Production server remains off-limits.
+- Benchmark envelope becomes 2 vCPU / 3 GiB for the whole v2 stack (leaving headroom for the edge and OS); the 1.5 GiB run is kept as a stress variant.
+- Root still confirms the concrete removal/deploy plan with the owner before the first write to that server.
+- **Approved by:** owner.
+
+## D-016: Owner answers, round 2 (2026-12-04)
+- **Backdating rule confirmed** (D-011): any effective date with backdating permission, except before the latest confirmed count of an affected place; then a dated, linked correction after the count.
+- **Counting reality:** there are no daily counts. Today is the **commissioning phase**: the owner counts room by room and uploads a room when it is finished; re-uploads simply replace that room's quantities and history is unimportant. Once the baseline is established, history **is** important. Hence: commissioning replacement is per room, takes effect at upload time, and keeps only before/after evidence; after a room goes live, counts are ordinary count sessions over whichever places they cover, a newer count supersedes an older one, and confirmed counts are never reversed in place.
+- **Concurrent count + movement:** impossible in practice today (one person). The design keeps the cheap baseline recheck for correctness under D-009 but adds no UX for it.
+- **Agent import API:** the owner will design it in a later step together with item codes. It is **removed from the P3 prototype contract** except the core commissioning room-replacement command it will rely on.
+- **Expired stock:** may be transferred or lent (unusual; lot-tracked goods are normally given out, not lent).
+- **Undated lots:** recorded as "expiry unknown" deliberately at receipt (not blank); never flagged expired; sorted after dated lots in FEFO suggestions; listed in an "unknown expiry" report so dates can be filled in later. (Root recommendation, owner asked for one.)
+- **2FA recovery:** server command-line reset only for now; no email dependency; recovery codes not required in R1.
+- **Future effective times:** reject more than 5 minutes ahead (default, not objected to).
+- **Approved by:** owner (root recommendation for undated lots).
