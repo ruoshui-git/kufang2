@@ -47,3 +47,41 @@ Each entry records the decision, the reason, the rejected alternatives and who a
 - Instants are stored as `timestamptz`; business dates and site civil time (America/New_York) are modelled separately (P1R1-05, P1R2-03).
 - PHP pins come from a clean Composer solve (P1R2-02).
 - **Approved by:** root (technical, reversible; within D-002 investigation scope).
+
+## D-011: Owner questionnaire answers — domain and workflows (2026-12-04)
+Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brackets).
+- **Ownership (Q1):** one organization owns everything; temples are places. No ownership dimension on stock now.
+- **Cross-site transfer (Q2):** one-step transfer; no in-transit state.
+- **Lending (Q3):** only members borrow now. Managed borrower list, checkout with optional due date, no reservations.
+- **Sets (Q4):** a set is lent and counted as one unit. Kits deferred; keep a design hook to later break a unit into tracked pieces.
+- **Repairs (Q5):** no off-site repair custody now; record damage and repair outcomes only.
+- **Counting (Q6):** no freeze; baseline recheck before confirming; matched counts recorded as a session with no adjustment.
+- **Initial counting (Q7):** rooms switch to transactions individually.
+- **Expiry (Q8):** suggest FEFO, never enforce; expired stock may be received (flagged) and disposed; issuing expired stock needs explicit confirmation.
+- **Backdating (Q9 + Q26):** effective dates may be arbitrarily far back (no period window), **except** that no event may take effect before the latest confirmed count of any affected location; an event dated before a later count is never cancelled/amended in place — a dated correction after the count is linked to it. Backdating is a grantable permission.
+- **Permissions and approvals (Q9):** flexible per-account capabilities: e.g. some accounts may not dispose/adjust at all; some accounts' disposals/adjustments require a second approver; administrators need none. Second-approver is a first-release feature.
+- **Donations and value (Q10):** optional donor reference; quantities only, with an optional declared value field. No costing/GL (RN-04).
+- **Initial-count replacement (Q27):** commissioning-only tool, switched off per room once that room goes live.
+- **Approved by:** owner.
+
+## D-012: Owner answers — first-release scope (2026-12-04)
+- **Phone (Q11):** every workflow except bulk import and exports must work on a phone.
+- **Printing (Q12):** records/reports at launch; barcode/QR label printing is expected soon — design for it now (stable printable identifiers, label templates as a near-term phase), not deferred indefinitely.
+- **Images (Q13):** standard file/image picker; tested on the owner's iPhone.
+- **Data intake (Q14):** no ZIP import. The owner's real workflow is the `kufang-uploads` pipeline: agents pull from the Capture server, clean data, the owner reviews in a purpose-built local site, and agents push through the app's HTTP API. v2 must expose a first-class, idempotent, reviewable **agent import API** (target-based room balances during commissioning; operations afterwards).
+- **Admin surface (Q28):** focused admin area (items, locations, users, permissions, settings); no generic record editor.
+- **Approved by:** owner.
+
+## D-013: Production framework must have a stable support policy; Rust is still prototyped (2026-12-04)
+- Supersedes D-008. Production uses a framework with a published stable support policy (currently Laravel PHP 13). Laravel Rust 0.2.0 is still prototyped on the same contract for comparison and future reconsideration.
+- MIT/free libraries only (Q18; PrimeVue 5 excluded).
+- **Approved by:** owner.
+
+## D-014: Operations, migration and hosting (2026-12-04)
+- **Recovery (Q19):** RPO ≤ 15 min, RTO ≤ 2 h.
+- **Files (Q20):** local volume with off-host backups.
+- **Hosting (Q21 + owner note):** v2 is hosted on the **staging/sample server, never on the production server**. The existing *sample* deployment there may be removed and replaced by v2 (nobody uses it). Production ERPNext keeps running untouched. Root confirms the concrete plan with the owner before the first write to that server.
+- **Migration (Q22, Q23):** v2 is populated by re-running the `kufang-uploads` pipeline against v2, not by migrating ERPNext's database. ERPNext stays a reference only. Pre-furniture costume loans are **not** imported; the most current `kufang-uploads` data is authoritative.
+- **Labels (Q24):** old codes/barcodes remain as aliases; item merge deferred.
+- **Cutover (Q25):** one-day write freeze acceptable; cutover is paused until the owner says otherwise.
+- **Approved by:** owner.

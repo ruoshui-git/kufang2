@@ -1,4 +1,6 @@
-# Owner questionnaire (draft v1, 2026-12-04)
+# Owner questionnaire (answered 2026-12-04 → D-011..D-014)
+
+**All questions answered.** The decisions are authoritative: see `docs/project/DECISIONS.md` D-007, D-009, D-011–D-014. Text below is the original questionnaire for context.
 
 Consolidated from P1 reports (A, B, C, D, F, H, I). Production evidence (RN-04): valuation is unused, so Q10 defaults to quantities only. Each question has a **proposed default**
 (root's recommendation) so "accept default" is a valid answer. Answers become `D-NNN` decisions and
