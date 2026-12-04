@@ -249,10 +249,12 @@ impl Discovery {
             if command == "POST /events/{E}/corrections" {
                 d.guards.extend(places);
                 d.business.extend(
-                    sqlx::query_scalar::<_, Uuid>("SELECT place_id FROM event_place WHERE event_id=$1")
-                        .bind(target.event("E"))
-                        .fetch_all(&mut *db)
-                        .await?,
+                    sqlx::query_scalar::<_, Uuid>(
+                        "SELECT place_id FROM event_place WHERE event_id=$1",
+                    )
+                    .bind(target.event("E"))
+                    .fetch_all(&mut *db)
+                    .await?,
                 );
             }
             let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
