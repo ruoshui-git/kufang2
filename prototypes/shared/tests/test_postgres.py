@@ -14,7 +14,7 @@ from p3a.p3b_delivery import seed_unsupported_thumbnail
 from p3a.p3b_workflows import posting_receipt_key
 from p3a.runner import Case, CaseReport, GATE_CLASS, Gates
 from p3a.schedules import database_deadlocks, interlock_places
-from p3a.setup import Fixture, prepare, principal, prior_receipt
+from p3a.setup import Fixture, prepare, principal, prior_receipt, token_digest
 
 SEED = os.environ.get("P3A_TEST_SEED_DSN")
 READ = os.environ.get("P3A_TEST_READ_DSN")
@@ -39,6 +39,23 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(before, self.read.state_hash())
         with self.assertRaisesRegex(Violation, "SELECT-only"):
             Reader(SEED)
+
+    def test_case_owned_viewer_stays_scoped_when_shared_viewer_has_global_read(self):
+        with self.seed.transaction(force_rollback=True):
+            self.seed.execute("INSERT INTO kufang.capability VALUES (%s,'read',NULL,'direct')",
+                              (principal("a-viewer").id,))
+            for suffix in ("first", "second"):
+                f = Fixture(self.seed, f"sql-scoped-viewer-{suffix}")
+                name = f.actor("viewer", "read")
+                grants = self.seed.execute("""
+                    SELECT name, place_id::text, mode FROM kufang.capability
+                    WHERE account_id=%s ORDER BY name
+                """, (principal(name).id,)).fetchall()
+                self.assertEqual(grants, [("catalog_read", None, "direct"), ("read", f.temple_a, "direct")])
+                session = self.seed.execute("""
+                    SELECT csrf_digest FROM kufang.auth_session WHERE account_id=%s AND token_digest=%s
+                """, (principal(name).id, token_digest("session", name))).fetchone()
+                self.assertEqual(session, (token_digest("csrf", name),))
 
     def test_fold_matches_canonical_projection_and_detects_forgery(self):
         f = Fixture(self.seed, "sql-fold")

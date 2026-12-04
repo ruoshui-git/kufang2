@@ -126,6 +126,7 @@ def download(case, aid, *, variant="original", actor="admin", headers=None, stat
 
 def upload_validation(case):
     f = case.fixture()
+    operator = f.actor("operator", "read", "receipt", "attach")
     item = f.item()
     data = png(601)
     for supplied in ("", sha256(data).upper(), "a" * 63, "0" * 64):
@@ -138,7 +139,7 @@ def upload_validation(case):
     key = case.request_key()
     uid = staged(case, data, request_key=key)
     case.equal(upload(case, data, request_key=key, replay=True)["uploadId"], uid, "exact upload replay")
-    case.mutate("/receipts", bearing(item, f.a, uid), actor="a-operator", status=404, code="NOT_FOUND")
+    case.mutate("/receipts", bearing(item, f.a, uid), actor=operator, status=404, code="NOT_FOUND")
     held = staged(case, png(602), clock=time_at(-1440, microseconds=-1))
     case.mutate("/receipts", bearing(item, f.a, held), status=409, code="FILE_REQUIRED", field="/evidence/0/uploadId")
     request_key = case.request_key()
@@ -156,22 +157,23 @@ def upload_validation(case):
 
 def media_and_fencing(case):
     f = case.fixture()
+    operator = f.actor("operator", "read", "receipt", "attach")
     item = f.item()
     data = image()
     wanted = sha256(data)
-    a_upload = staged(case, data, actor="a-operator")
+    a_upload = staged(case, data, actor=operator)
     b_upload = staged(case, data)
-    a = case.mutate("/receipts", bearing(item, f.a, a_upload), actor="a-operator")
+    a = case.mutate("/receipts", bearing(item, f.a, a_upload), actor=operator)
     b = case.mutate("/receipts", bearing(item, f.b, b_upload))
     aid, job = attachment(case, a, wanted)
     bid, bjob = attachment(case, b, wanted)
     case.check(aid != bid, "deduplication preserves separate private associations")
     case.equal(bjob, job, "the same digest shares one derivative intent")
-    case.equal(download(case, aid, actor="a-operator"), data, "A parent permits original")
+    case.equal(download(case, aid, actor=operator), data, "A parent permits original")
     case.equal(download(case, bid), data, "B parent permits original for a scoped administrator")
-    download(case, aid, variant="thumbnail", actor="a-operator", status=409, code="FILE_PENDING")
-    download(case, bid, actor="a-operator", status=404, code="NOT_FOUND")
-    download(case, bid, variant="thumbnail", actor="a-operator", status=404, code="NOT_FOUND")
+    download(case, aid, variant="thumbnail", actor=operator, status=409, code="FILE_PENDING")
+    download(case, bid, actor=operator, status=404, code="NOT_FOUND")
+    download(case, bid, variant="thumbnail", actor=operator, status=404, code="NOT_FOUND")
     download(case, bid, actor=None, status=401, code="UNAUTHENTICATED")
     with Gates(case.controller_dsn, case) as gates:
         old, new = gates.hold("Worker-Old"), gates.hold("Worker-New")
@@ -201,9 +203,9 @@ def media_and_fencing(case):
     case.result.retries += 1
     worker_invariants(case)
     thumbnail(case, aid, wanted, (256, 128))
-    case.equal(download(case, aid, variant="thumbnail", actor="a-operator"),
+    case.equal(download(case, aid, variant="thumbnail", actor=operator),
                download(case, bid, variant="thumbnail"), "both authorized parents see the same derivative bytes")
-    download(case, bid, variant="thumbnail", actor="a-operator", status=404, code="NOT_FOUND")
+    download(case, bid, variant="thumbnail", actor=operator, status=404, code="NOT_FOUND")
 
     owner, login = account(case, "p3b-media-viewer")
     set_grants(case, owner, [grant("read", f.a), grant("catalog_read")])
@@ -609,10 +611,12 @@ def transient_worker(case):
         posted = case.mutate("/receipts", bearing(item, f.b, uid))
         aid, job = attachment(case, posted, sha256(original))
         if terminal:
+            viewer = f.actor("viewer", "read")
+            case.get(f"/places/{f.a}", actor=viewer)
             case.equal(download(case, aid), original, "visible original before thumbnail failure")
             download(case, aid, variant="thumbnail", status=409, code="FILE_PENDING")
-            download(case, aid, actor="a-viewer", status=404, code="NOT_FOUND")
-            download(case, aid, variant="thumbnail", actor="a-viewer", status=404, code="NOT_FOUND")
+            download(case, aid, actor=viewer, status=404, code="NOT_FOUND")
+            download(case, aid, variant="thumbnail", actor=viewer, status=404, code="NOT_FOUND")
         business_before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
         seconds = 0
         for delay in (1, 2, 4, 8) if terminal else (1, 2):
@@ -635,9 +639,9 @@ def transient_worker(case):
             state = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
             case.check(state["state"] == "failed" and state["error_code"], "exhausted retries publish terminal reason")
             download(case, aid, variant="thumbnail", status=404, code="NOT_FOUND")
-            download(case, aid, variant="thumbnail", actor="a-viewer", status=404, code="NOT_FOUND")
+            download(case, aid, variant="thumbnail", actor=viewer, status=404, code="NOT_FOUND")
             case.equal(download(case, aid), original, "exhausted thumbnail work preserves the original")
-            download(case, aid, actor="a-viewer", status=404, code="NOT_FOUND")
+            download(case, aid, actor=viewer, status=404, code="NOT_FOUND")
             case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
                        "exhausted retries publish no derivative or other business state")
         else:
