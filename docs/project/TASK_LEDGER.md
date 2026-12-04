@@ -51,3 +51,4 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.24 | P3b quiet-machine timing rerun (production-test, PHP/Rust/Rust/PHP) | integration worktree | root | — | `integration/p3b` @ 9c88254 | Done: all 84/0/3; runner PHP 418/408 s, Rust 289/280 s; within ~4% of the shared-host gate; merged to main with P3B-RESULTS |
 | 3.23 | P3b narrow re-review R3 (R2 fixes only) | own detached worktree | codex / gpt-6.2-sol high | `76791350` | — | Done: gate NOT met (2 High, 7 Medium, 1 Low); owner accepted with deferrals (D-044) |
 | 4.0 | P4: D-045..D-048, contract 1.0.21, `16-implementation-plan.md`, M1 brief | main | root | — | main | Done |
+| 5.1 | M1 orchestrator: foundation and engine port | own worktree | codex_ws2 / gpt-6.2-sol high | `152caf99` | `integration/m1` | Running (phase 0: skeleton + contracts/M1.md, waits for root freeze) |
