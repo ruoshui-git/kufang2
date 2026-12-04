@@ -5,13 +5,16 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from p3a.commands import time_at
 from p3a.db import Reader, connect
 from p3a.oracle import Key, Violation, minor
+from p3a.p3b_delivery import seed_unsupported_thumbnail
+from p3a.p3b_workflows import posting_receipt_key
 from p3a.runner import Case, CaseReport, GATE_CLASS, Gates
 from p3a.schedules import database_deadlocks, interlock_places
-from p3a.setup import Fixture, prepare, prior_receipt
+from p3a.setup import Fixture, prepare, principal, prior_receipt
 
 SEED = os.environ.get("P3A_TEST_SEED_DSN")
 READ = os.environ.get("P3A_TEST_READ_DSN")
@@ -58,6 +61,46 @@ class PostgresTests(unittest.TestCase):
                 self.seed.execute("SET LOCAL ROLE kufang_app")
                 self.seed.execute("DELETE FROM kufang.event")
         self.assertEqual(self.read.state_hash(), before)
+
+    def test_queued_receipt_reconciliation_uses_event_across_namespaces(self):
+        f = Fixture(self.seed, "sql-queued-receipts")
+        item = f.item()
+        event = str(prior_receipt(self.seed, f.a, item, 2, time_at(-1)))
+        case = Case(CaseReport("queued-receipts", ()), None, self.read, self.seed, SEED)
+
+        def store(command, key, status):
+            self.seed.execute("""INSERT INTO kufang.request_receipt
+                VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                              (principal("admin").id, command, key, "0" * 64, Jsonb({}),
+                               Jsonb({"data": {"eventId": event}}), status))
+
+        with self.assertRaisesRegex(AssertionError, "exactly one internal posting receipt"):
+            posting_receipt_key(case, event)
+        key = f.id("internal-receipt", 0)
+        store("synthetic private request", key, 201)
+        self.assertEqual(posting_receipt_key(case, event), key)
+        store("synthetic other namespace", f.id("internal-receipt", 1), 200)
+        with self.assertRaisesRegex(AssertionError, "exactly one internal posting receipt"):
+            posting_receipt_key(case, event)
+        self.assertEqual(case.result.reconciliation_failures, 2)
+
+    def test_unsupported_thumbnail_fixture_reinserts_with_canonical_guards(self):
+        jobs = []
+        for label in ("parked", "compatible"):
+            job = self.seed.execute("""
+                INSERT INTO kufang.outbox (topic,schema_version,effect_key,actor_id,payload,state,run_after)
+                VALUES ('thumbnail',1,%s,%s,%s,'ready',%s) RETURNING id
+            """, ("a" * 64 + ":" + label, principal("admin").id, Jsonb({"purpose": label}), time_at())).fetchone()[0]
+            jobs.append(job)
+        parked, _ = jobs
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.seed.execute("UPDATE kufang.outbox SET schema_version=32767 WHERE id=%s", (parked,))
+        with self.read.snapshot():
+            original = self.read.rows("SELECT * FROM outbox WHERE id=ANY(%s) ORDER BY id", (jobs,))
+        seed_unsupported_thumbnail(self.seed, parked)
+        with self.read.snapshot():
+            actual = self.read.rows("SELECT * FROM outbox WHERE id=ANY(%s) ORDER BY id", (jobs,))
+        self.assertEqual(actual, [original[0] | {"schema_version": 32767}, original[1]])
 
     def test_controller_observes_actual_gate_and_waiting_writer(self):
         with connect(SEED) as a, connect(SEED) as b, ThreadPoolExecutor(max_workers=2) as workers:

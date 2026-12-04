@@ -15,11 +15,12 @@ from .oracle import MICRO, Event, Interval, Key, Loan, Obligation, Recovery, Sto
 from .wire import SITE
 
 BUSINESS = (
-    "account", "auth_session", "member", "donor", "place", "capability", "item", "item_code", "conversion", "lot",
+    "account", "auth_session", "member", "donor", "place", "capability", "unit", "item", "item_code", "conversion", "lot",
     "lot_revision", "tracked_unit", "event", "event_place", "event_line", "allocation", "holding",
     "stock_delta", "damage_use", "loan", "loan_allocation", "loan_delta", "custody_recovery",
     "serial_presence", "count_session", "count_scope", "count_row", "opening_revision", "audit",
-    "request_receipt", "attachment", "outbox",
+    "request_receipt", "draft", "approval", "report", "blob", "staged_upload", "attachment",
+    "derivative", "outbox", "outbox_effect",
 )
 
 
@@ -89,11 +90,13 @@ class Reader:
     def one(self, sql, values=()):
         return self.conn.execute(sql, values).fetchone()
 
-    def state_hash(self):
+    def state_hash(self, *, exclude=()):
         with self.snapshot():
             # Sequence values are deliberately excluded because PostgreSQL sequences do not roll back.
             parts = []
             for table in BUSINESS:
+                if table in exclude:
+                    continue
                 result = self.one(f"""
                     SELECT count(*) AS n, md5(coalesce(string_agg(h, '' ORDER BY h),'')) AS hash
                     FROM (SELECT md5(to_jsonb(row_item)::text) AS h FROM {table} row_item) rows

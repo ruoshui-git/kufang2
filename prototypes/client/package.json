@@ -1,0 +1,28 @@
+{
+  "name": "kufang-p3b-client",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": { "node": ">=24.8.0" },
+  "scripts": {
+    "check": "vue-tsc --noEmit",
+    "build": "vite build && node scripts/version.mjs",
+    "test:browser": "playwright test",
+    "audit": "pnpm audit",
+    "licenses": "pnpm licenses list"
+  },
+  "dependencies": {
+    "@inertiajs/vue3": "2.3.29",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vite": "8.4.1",
+    "vue-tsc": "3.3.14"
+  }
+}
