@@ -1,0 +1,35 @@
+{
+  "name": "kufang",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": { "node": ">=24.8.0" },
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "check": "vue-tsc --noEmit",
+    "lint": "eslint .",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "@inertiajs/vue3": "3.11.0",
+    "@nuxt/ui": "4.13.1",
+    "tailwindcss": "4.3.5",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "@vitejs/plugin-vue": "6.1.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-vue": "10.13.0",
+    "laravel-vite-plugin": "3.2.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vite": "8.4.1",
+    "vue-eslint-parser": "10.5.1",
+    "vue-tsc": "3.3.14"
+  }
+}
