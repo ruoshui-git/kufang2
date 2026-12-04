@@ -4,7 +4,8 @@ Updated 2026-12-04. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
-**P1R challenge + P2 prep: running** — rows 1.7, 1.8 (independent reviews), 2.1 (adversarial test catalogue).
+**P1R challenge: done** (rows 1.7, 1.8; 27 findings, all accepted, see REVIEW_FINDINGS). **G-ADV catalogue: done** (row 2.1; 20 INV, 30 ADV). No delegates running.
+**P2 domain model: waiting on owner questionnaire answers** (Q1–14, Q18–28).
 Owner is answering `docs/investigation/OWNER-QUESTIONNAIRE.md` (Q15–17 answered → D-007..D-009).
 
 ## Baseline on `main`
@@ -15,7 +16,7 @@ Docs only. No code, no tests yet.
 
 ## Open
 - **Waiting on the owner:** questionnaire answers (Q1–14, Q18–28).
-- **Unverified:** P1 recommendations pending P1R reviews.
+- **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
 1. Disposition P1R findings in `REVIEW_FINDINGS.md`; fold into reports or ROOT-NOTES.
