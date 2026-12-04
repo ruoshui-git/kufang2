@@ -1,0 +1,13 @@
+# Task Ledger
+
+Root adds a row when it delegates and updates it on completion. A retry gets a suffixed number (`3.2b`). "Done" means root re-verified the result, and the row records root's counts.
+
+| # | Task | Env | Provider / model | Task / thread id (prefix) | Branch / output | Status |
+|---|---|---|---|---|---|---|
+| 0.1 | Preflight: environment, bootstrap repo | WSL | root | — | `ENVIRONMENT.md`, `bbc0fbf` | Done |
+| 1.1 | R1 Audit existing app + ERPNext contribution matrix (A) | WSL shared | codex_ws1 / gpt-6.2-sol high | `d6816e38` | `A-existing-audit.md`, `A-contribution-matrix.md` | Running |
+| 1.2 | R2 Requirements + domain critique + Capture (B) | WSL shared | codex_ws2 / gpt-6.2-sol high | `032a02b1` | `B-requirements.md`, `B-domain-critique.md`, `B-capture.md` | Running |
+| 1.3 | R3 Inventory domain research (C) | WSL shared | codex_ws3 / gpt-6.2-sol high | `9023c1c4` | `C-domain-research.md`, `C-feature-matrix.md`, `C-glossary.md` | Running |
+| 1.4 | R4 Backend tech: Laravel PHP vs Rust (D) | WSL shared | codex_ws4 / gpt-6.2-sol high | `b352817b` | `D-backend-tech.md` | Running |
+| 1.5 | R5 Frontend research + component matrix (F) | WSL shared | codex_ws5 / gpt-6.2-sol high | `e1ab2c31` | `F-frontend-research.md`, `F-component-matrix.md` | Running |
+| 1.6 | R6 Infrastructure + migration (H, I) | WSL shared | codex / gpt-6.2-sol high | `dcd0ddaf` | `H-infrastructure.md`, `I-migration.md` | Running |
