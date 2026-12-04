@@ -347,3 +347,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
     - milestones M1–M6.
 - The CONTRACTS.md P3 interface (v1.0.20 + D-047 → 1.0.21) becomes the production app's `/api/v1` baseline.
 - **Approved by:** root under D-046.
+
+## D-049: Count-confirm stage-5 precedence (contract 1.0.22, corrects D-047 R3-06) — root decision under D-046 (2026-12-04)
+- **CONTRACT ISSUE M1-01.** D-047's R3-06 wording ("`STALE_VERSION` pointing at the first stale revision") doesn't fit `POST /counts/{id}/confirm`, whose body is only `{reviewDigest}`. 1.0.19 already gives the combined case's two outcomes, `REVIEW_REQUIRED` with field `null` (scope revision changed) and `REVIEW_REQUIRED` at `/reviewDigest` (digest mismatch).
+- **Ruling.** Stage 5 of direct count confirmation checks in this order, and the first match wins:
+  1. the count is no longer pending (confirmed or superseded) → 409 `STALE_VERSION`, field `null`;
+  2. a scope revision changed since preview → 409 `REVIEW_REQUIRED`, field `null`;
+  3. the supplied `reviewDigest` differs from the stored one → 409 `REVIEW_REQUIRED` at `/reviewDigest`.
+
+  So a changed revision combined with a wrong digest gives `REVIEW_REQUIRED` with field `null`. The `count_confirm` approval path applies the same order.
+- **Verification.** Native tests in the production app cover each state alone and every pair. Each assertion fails if the order is reversed. The shared runner and its baseline counts stay unchanged. This replaces D-047's request for a runner-side check.
+- **Approved by:** root under D-046.
