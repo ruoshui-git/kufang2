@@ -68,8 +68,6 @@ DEFERRED = (
      "P3b/P3c publish required evidence and verify physical WAL/media cutoffs. P3a covers the ledger checkpoints."),
     ("draft-report-and-private-file-branches", ("ADV-18", "ADV-23", "ADV-30"),
      "P3b owns draft authorization, saved reports, and private files. P3c owns the timed backup/receipt peak."),
-    ("opening-evidence-row-shape", ("INV-21", "ADV-25"),
-     "CONTRACT ISSUE: the SQL JSON fields have no specified row encoding. The P3a cases validate independent signed effects, revision and room state."),
     ("approval-upload-draft-report-http-vectors", (),
      "P3b HTTP scope. P3a hashes the frozen request and basis vectors offline."),
 )

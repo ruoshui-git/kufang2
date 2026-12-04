@@ -35,6 +35,7 @@ class CaseReport:
     retries: int = 0
     reconciliation_failures: int = 0
     checkpoints: list = field(default_factory=list)
+    opening_evidence: list = field(default_factory=list)
     failure: str | None = None
     skip: str | None = None
 
@@ -93,6 +94,12 @@ class Report:
             detail = (f"{case.assertions} assertions, {case.allowed} allowed, {case.denied} denied"
                       if not (case.failure or case.skip) else case.failure or case.skip)
             lines.append(f"- **{status}** {case.name} — {detail}")
+        lines += ["", "## Commissioning evidence digests", "",
+                  "| Fixture | Basis revision | Before SHA-256 | Target SHA-256 |",
+                  "| --- | ---: | --- | --- |"]
+        for case in self.cases:
+            for evidence in case.opening_evidence:
+                lines.append(f"| {case.name} | {evidence['revision']} | {evidence['before']} | {evidence['target']} |")
         (directory / "contract.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

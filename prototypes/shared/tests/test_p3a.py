@@ -4,16 +4,17 @@ import json
 import unittest
 from datetime import timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from p3a import goldens
 from p3a.__main__ import CASES
+from p3a.counts import opening_evidence
 from p3a.db import validate_url
 from p3a.generated import SEEDS, trace
 from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Stock, StockModel, Use,
                         Violation, converted, fold, legacy_balance, minor, ordinal, quantity)
 from p3a.runner import ADV, INV, Case, CaseReport, Client, Report, Response
-from p3a.seeds import arena, cohort, history, manifest, png
+from p3a.seeds import arena, cohort, history, key, manifest, png
 from p3a.wire import (CLOCK, SITE, SITE_INSTANT_CEILING, SITE_INSTANT_FLOOR, SiteDateRangeError,
                       civil_date, decimal_input, instant, instant_text, site_civil)
 
@@ -68,6 +69,22 @@ class WireTests(Checks):
         for qty in ("1", "1.5", "-2"):
             with self.subTest(qty=qty), self.assertRaisesRegex(Violation, "UNREPRESENTABLE_QTY"):
                 converted(qty, "1.005", 0, 2)
+
+    def test_d025_opening_evidence_detects_shape_and_order_drift(self):
+        first = key(goldens.P, goldens.ITEM)
+        second = key(goldens.Q, goldens.ITEM)
+        targets = [(second, "1.00"), (first, "2")]
+        correct = [{"key": first, "qty": "2"}, {"key": second, "qty": "1"}]
+        db = MagicMock()
+        record = CaseReport("test opening", ("INV-21",))
+        case = Case(record, None, db, None, None)
+        db.one.return_value = {"basis_revision": 0, "before_rows": [], "target_rows": correct}
+        opening_evidence(case, "42", 0, [(second, "0")], targets)
+        self.assertEqual(len(record.opening_evidence), 1)
+        for wrong in (correct[::-1], [correct[0] | {"qty": 2}, correct[1]]):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(AssertionError, "D-025 target rows"):
+                db.one.return_value["target_rows"] = wrong
+                opening_evidence(case, "42", 0, [], targets)
 
 
 class SeedTests(Checks):

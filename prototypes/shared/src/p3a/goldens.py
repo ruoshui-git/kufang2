@@ -6,6 +6,7 @@ from datetime import timedelta
 import rfc8785
 
 from .commands import confirm, receipt, time_at
+from .counts import opening_evidence
 from .seeds import key
 from .setup import principal, prior_receipt, token_digest
 from .wire import (CLOCK, FILTER, count_basis, cursor, digest, frozen_bases, frozen_cursor, frozen_vectors,
@@ -60,6 +61,7 @@ def runtime(case):
     response = case.mutate("/openings/replace", body, request_key=opening_key)
     case.equal(response, {"roomId": f.a, "revision": 1, "eventId": "42", "effectiveAt": CLOCK},
                "empty opening wire golden with fixture room")
+    opening_evidence(case, response["eventId"], 0, [], [])
     case.mutate(f"/rooms/{f.a}/go-live", {"expectedRevision": 1}, status=200)
     case.equal(case.mutate("/openings/replace", body, request_key=opening_key, replay=True),
                response, "authorized replay after go-live")

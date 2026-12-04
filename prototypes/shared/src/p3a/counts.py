@@ -3,6 +3,7 @@
 from .commands import (checkout, confirm, correction, count_preview, effects, expect_balance, issue, move,
                        observation, receipt, settle, time_at)
 from .setup import prior_receipt
+from .wire import decimal_input, decimal_text, digest, holding_order
 
 
 def tally(case):
@@ -146,9 +147,27 @@ def recovery(case, *, lost):
         expect_balance(case, item, f.b, "1")
 
 
+def opening_evidence(case, event_id, revision, before, target):
+    with case.db.snapshot():
+        stored = case.db.one("SELECT basis_revision,before_rows,target_rows FROM opening_revision WHERE event_id=%s",
+                             (event_id,))
+    case.equal(stored["basis_revision"], revision, "immutable opening basis revision")
+    hashes = {}
+    for side, fixture_rows in (("before", before), ("target", target)):
+        expected = [{"key": key, "qty": decimal_text(qty)} for key, value in fixture_rows
+                    if (qty := decimal_input(value)) > 0]
+        expected.sort(key=lambda row: holding_order(row["key"]))
+        actual = stored[f"{side}_rows"]
+        case.equal(actual, expected, f"D-025 {side} rows")
+        hashes[side] = digest(actual)
+        case.equal(hashes[side], digest(expected), f"D-025 {side} SHA-256")
+    case.result.opening_evidence.append({"revision": revision, **hashes})
+
+
 def open_replacement(case):
     f = case.fixture(live=False, same_room=True)
     item = f.item(tracking="serial")
+    plain = f.stock_key(f.item(1), place=f.a)
     x = f.unit(item, 0)
     old_key, new_key = [f.stock_key(item, unit=x, place=place) for place in (f.a, f.b)]
     case.mutate(f"/rooms/{f.room_a}/go-live", {"expectedRevision": 0}, status=409,
@@ -156,21 +175,26 @@ def open_replacement(case):
     case.mutate("/receipts", receipt(item, f.a, unit=x), status=409, code="ROOM_PHASE")
     case.mutate("/openings/replace", {"roomId": f.room_a, "expectedRevision": 2, "targets": []},
                 status=409, code="STALE_VERSION")
-    first = {"roomId": f.room_a, "expectedRevision": 0, "targets": [{"key": old_key, "qty": "1"}]}
+    old_rows = [(old_key, "1"), (plain, "2")]
+    new_rows = [(old_key, "0"), (new_key, "1.000"), (plain, "2")]
+    first_targets = [{"key": key, "qty": qty} for key, qty in sorted(
+        old_rows, key=lambda row: holding_order(row[0]), reverse=True)]
+    first = {"roomId": f.room_a, "expectedRevision": 0, "targets": first_targets}
     opening = case.mutate("/openings/replace", first)
-    case.effects(opening["eventId"], effects((old_key, "1")))
-    second = {"roomId": f.room_a, "expectedRevision": 1, "targets": [{"key": new_key, "qty": "1"}]}
+    case.effects(opening["eventId"], effects(*old_rows))
+    opening_evidence(case, opening["eventId"], 0, [], old_rows)
+    second = {"roomId": f.room_a, "expectedRevision": 1,
+              "targets": [{"key": key, "qty": qty} for key, qty in new_rows]}
     next_opening = case.mutate("/openings/replace", second)
     case.effects(next_opening["eventId"], effects((old_key, "-1"), (new_key, "1")))
-    with case.db.snapshot():
-        room = case.db.one("SELECT * FROM opening_revision WHERE event_id=%s", (next_opening["eventId"],))
-    case.equal(room["basis_revision"], 1, "immutable opening basis revision")
-    case.check(room["before_rows"] != room["target_rows"], "relocated serial changed room evidence")
+    opening_evidence(case, next_opening["eventId"], 1, old_rows, new_rows)
     empty = {"roomId": f.room_a, "expectedRevision": 2, "targets": []}
     removed = case.mutate("/openings/replace", empty)
-    case.effects(removed["eventId"], effects((new_key, "-1")))
+    case.effects(removed["eventId"], effects((new_key, "-1"), (plain, "-2")))
+    opening_evidence(case, removed["eventId"], 2, new_rows, [])
     restored = case.mutate("/openings/replace", second | {"expectedRevision": 3})
-    case.effects(restored["eventId"], effects((new_key, "1")))
+    case.effects(restored["eventId"], effects((new_key, "1"), (plain, "2")))
+    opening_evidence(case, restored["eventId"], 3, [], new_rows)
     live = case.mutate(f"/rooms/{f.room_a}/go-live", {"expectedRevision": 4}, status=200)
     case.equal(live["phase"], "live", "room closed permanently")
     case.mutate("/openings/replace", empty | {"expectedRevision": live["revision"]}, status=409, code="ROOM_PHASE")
