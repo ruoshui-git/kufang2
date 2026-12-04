@@ -31,8 +31,10 @@ try {
         $output = new ConsoleOutput;
         $prompt = static function (string $label) use ($helper, $input, $output): string {
             $question = (new Question($label))->setHidden(true)->setHiddenFallback(false)->setTrimmable(false);
+            $answer = (string) $helper->ask($input, $output, $question);
 
-            return (string) $helper->ask($input, $output, $question);
+            // The untrimmed response retains the terminal's line delimiter.
+            return str_ends_with($answer, "\n") ? substr($answer, 0, -1) : $answer;
         };
         ApiError::require(stream_isatty(STDIN), 'FORBIDDEN');
         $terminal = exec('stty -g < /dev/tty 2>/dev/null', result_code: $status);
