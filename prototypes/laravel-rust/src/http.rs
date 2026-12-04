@@ -73,6 +73,7 @@ const READS: &[&str] = &[
     "/balances",
     "/fefo",
     "/losses",
+    "/counts/{id}",
     "/drafts/{id}",
     "/approvals/{id}",
     "/reports/{id}",
