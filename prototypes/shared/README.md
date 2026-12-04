@@ -54,7 +54,7 @@ uv run --locked --project prototypes/shared python -m unittest discover -s proto
 **Verified.** `contract --phase p3b` runs the full retained registry followed by the
 [P3b cases](src/p3a/__main__.py). The reports include functional wall time per case,
 allowed and denied HTTP outcomes, observed retry counts, reconciliation failures, and
-the remaining P3c deferrals. The runtime compares against frozen contract v1.0.18 and
+the remaining P3c deferrals. The runtime compares against frozen contract v1.0.19 and
 the canonical PostgreSQL 18.7 schema. [P3b gate](../../docs/project/CONTRACTS.md#p3b--security-and-operational-seam).
 
 **Verified.** The queued-draft case compares the enqueued payload across two
@@ -63,6 +63,25 @@ It exercises client requests with the queue key and the stored receipt UUID.
 The terminal-thumbnail case verifies the exact 404 for scoped and hidden callers
 and checks that original access is unchanged. [Queued drafts](src/p3a/p3b_workflows.py),
 [thumbnail failure](src/p3a/p3b_delivery.py), [D-039](../../docs/project/CONTRACTS.md#drafts-approval-and-background-work).
+
+**Verified.** P3B-R2 cases exercise exact error envelopes and positive controls.
+[Case registry](src/p3a/__main__.py), [review findings](../../docs/project/REVIEW_FINDINGS.md#review-p3b-r2-integrationp3b-at-df34394-the-r1-fix-round).
+
+| Finding | Case |
+| --- | --- |
+| R2-02 | `deleted-draft-update-replay` |
+| R2-04 | `report-replay-serial-filter-visibility` |
+| R2-06 | `approval-clock-before-pin` |
+| R2-08 | `production-start-refuses-hooks` |
+| R2 CI-A | `draft-update-kind-opacity` |
+| R2 CI-B | `upload-validation-expiry-and-bytes` |
+| R2 CI-C | `direct-count-confirmation-stage-five` |
+| R2 CI-D | `queued-draft-current-grants-version-session`, `worker-bounded-transient-backoff` |
+
+**Recommendation.** Cover R2-05 in engine-native tests. The shared gate observes
+guard waits, and `X-P3A-Clock` supplies one instant for the entire HTTP request.
+The available hooks cannot advance that request's clock while it is blocked.
+[HTTP test clock and gates](../P3A-HARNESS.md#concurrent-requests-and-rollback).
 
 ```sh
 uv run --locked --project prototypes/shared python -m p3a contract \
@@ -108,6 +127,12 @@ prototypes/shared/p3b-pitr-smoke.sh
 **Recommendation.** Run the [gate](../p3b-gate.sh) for both engines. It runs the
 oracle and browser suite on `dev` and `production-test` with hooks enabled, then
 uses `python -m p3a production-smoke refusal` and `production-smoke http` to
-check the real `production` profile. The HTTP smoke requires a fresh canonical
-database and the hook variable unset. The timed workload and release recovery
-experiment are tracked in P3c. [D-040](../../docs/project/DECISIONS.md#d-040-p3b-r1-rulings-contract-1017-and-production-profile-rules-2026-12-04).
+check the real `production` profile. For `production-start-refuses-hooks`, emit
+`production refuses KUFANG_P3A_TEST_HOOKS` on stdout or stderr. The probe requires
+refusal wording that names the literal `KUFANG_P3A_TEST_HOOKS` on the same line, a
+nonzero exit code, and no remaining stack containers. The offline negative control rejects
+an unrelated launcher failure even if it exits nonzero and leaves no containers.
+The HTTP smoke requires a fresh canonical database and the hook variable unset.
+The timed workload and release recovery experiment are tracked in P3c.
+[Refusal probe](src/p3a/p3b_production.py), [negative control](tests/test_p3b.py),
+[D-040](../../docs/project/DECISIONS.md#d-040-p3b-r1-rulings-contract-1017-and-production-profile-rules-2026-12-04).
