@@ -3,8 +3,10 @@
 Kufang v2: a planned clean-slate rewrite of Kufang (temple inventory, asset management and equipment
 lending), currently built on ERPNext/Frappe as the `temple_inventory` app. This repository holds the
 **investigation package** (research, audits, disposable prototypes, benchmarks, architecture decisions).
-Private repository. **No production application code is written here until the owner approves the
+**No production application code is written here until the owner approves the
 architecture and implementation plan** (see `docs/project/DECISIONS.md`).
+
+**This repository is PUBLIC on GitHub** (D-004). Everything committed is world-readable.
 
 ## Sources of truth (read before changing anything)
 1. `docs/project/PROJECT_STATE.md` and `docs/investigation/PLAN.md`: current phase and workstreams.
@@ -20,6 +22,13 @@ If these are ambiguous for your task, **ask in your report instead of guessing**
   (its `AGENTS.md` explains layout). Upstream sources: `.../frappe-bench/apps/frappe` (v16.51.0),
   `.../frappe-bench/apps/erpnext` (v16.50.0).
 - Kufang Capture: `/home/ruoshui/code/kufang-capture`.
+- Data-entry workspace (private repo): `/home/ruoshui/code/kufang-uploads` — how real data was collected
+  and imported (Capture → batches → importer → production), the master register, reconciliations.
+  Read its `AGENTS.md` and `docs/`. Never run its tools (`tools/remote.sh`, importer); never read
+  `credentials/` or `backups/`.
+- Production data copies (D-005) live **outside this repo** under `/home/ruoshui/code/kufang2-data/`
+  and in the `kufang2-proddata-*` container. Only root restores or refreshes them. Delegates may run
+  read-only aggregate SQL when their brief says so.
 - **Never** edit, commit, migrate, reset, restart or rebuild anything in those repos or in the running
   `temple_inventory_wsl-*` Docker stack. Read-only SQL (`SELECT`) against `development.localhost` is allowed.
 - **Never** contact staging, production, the VPS, DNS, GitHub settings, or backup storage.
@@ -32,7 +41,9 @@ If these are ambiguous for your task, **ask in your report instead of guessing**
 
 ## Publication rules
 - Never commit secrets, `.env` files, keys, tokens, passwords from the reference repos, or real personal
-  data (donor/borrower names, phone numbers, emails). Aggregate counts are fine.
+  data (donor/borrower/user names, phone numbers, emails, addresses). Never commit production dumps,
+  extracts, photos or row-level production data. Aggregate counts and item-category statistics are fine;
+  generic item names (e.g. a costume type) are fine.
 - No host-specific values (IPs, hostnames of production, T3 environment/project IDs) in committed docs;
   put them in git-ignored `*.local.md`.
 
