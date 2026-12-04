@@ -1,15 +1,15 @@
 # P3a inventory engine comparison
 
-**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the shared independent oracle. The final gate ran on integration code and fixtures at `9212c8d` on WSL2 Linux x86-64. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `ee3e4ba`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
+**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the independent oracle. The review round 2 gates ran on WSL2 Linux x86-64 using Laravel PHP at `7b85f62`, Laravel Rust at `b987f32` and Django at `b987f32`. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `dbdde05`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
 
 ## Integrated gate
 
 | Slice and engine | Stack and lint evidence | Probes pass / fail (allowed / denied / assertions) | Shared pass / fail / defer | Shared allowed / denied / assertions | Shared retry / reconciliation failures |
 | --- | --- | --- | --- | --- | --- |
-| **Verified.** S0 · Independent oracle | 28 tests including the live PostgreSQL 18.7 checks. | — | — | — | — |
-| **Verified.** S1 · Laravel PHP 13.45.0 | 32 Pest tests and 444 assertions on each of two runs. PHP syntax, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
-| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 18 HTTP groups and 537 stack assertions (148 allowed, 105 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
-| **Verified.** S3 · Django 5.2.20 | 25 stack tests on each of two runs (24 HTTP and one retry classifier), plus 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
+| **Verified.** S0 · Independent oracle | 24 offline tests and 7 live PostgreSQL 18.7 tests. | — | — | — | — |
+| **Verified.** S1 · Laravel PHP 13.45.0 | 34 Pest tests and 477 assertions on each of two runs. PHP syntax, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 50 / 0 / 3 | 3,128 / 782 / 25,288 | 5 / 0 |
+| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 20 HTTP groups and 579 stack assertions (162 allowed, 110 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 50 / 0 / 3 | 3,128 / 782 / 25,288 | 5 / 0 |
+| **Verified.** S3 · Django 5.2.20 | 27 stack tests on each of two runs, plus 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 50 / 0 / 3 | 3,128 / 782 / 25,288 | 5 / 0 |
 
 **Verified.** The probe suite loads the canonical schema in each engine's PostgreSQL 18.7 stack. PHP and Rust use a separate probe database in the same service. The common runner rebuilt projections from the ledger on each stack using its independent fold. Rust's SQL check passed six assertions after the stack suite and after the oracle. Django's SQL check returned six zero mismatch counters after stack tests and after the oracle. PHPUnit/Pest and the Rust client report their own assertion counts. Django's unit runner reports test methods. [Canonical probes](../docs/project/contract/probes.sql), [shared fold](shared/src/p3a/oracle.py), [Rust checks](laravel-rust/tests/reconcile.sql), [Django checks](django/scripts/reconcile.sql).
 
@@ -19,11 +19,11 @@
 
 | Gate IDs | Cases per ID |
 | --- | --- |
-| **Verified.** INV-01–15 | INV-01 8/0/0, INV-02 6/0/0, INV-03 11/0/0, INV-04 16/0/0, INV-05 7/0/0, INV-06 18/0/0, INV-07 8/0/0, INV-08 12/0/0, INV-09 7/0/0, INV-10 11/0/0, INV-11 12/0/0, INV-12 6/0/0, INV-13 12/0/0, INV-14 7/0/0, INV-15 17/0/0 |
-| **Verified.** INV-18–22 | INV-18 1/0/1, INV-20 13/0/0, INV-21 7/0/0, INV-22 6/0/0 |
-| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 2/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 2/0/0, ADV-12 1/0/0, ADV-13 2/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
+| **Verified.** INV-01–15 | INV-01 10/0/0, INV-02 6/0/0, INV-03 12/0/0, INV-04 18/0/0, INV-05 7/0/0, INV-06 21/0/0, INV-07 9/0/0, INV-08 13/0/0, INV-09 7/0/0, INV-10 12/0/0, INV-11 14/0/0, INV-12 7/0/0, INV-13 13/0/0, INV-14 7/0/0, INV-15 18/0/0 |
+| **Verified.** INV-18–22 | INV-18 1/0/1, INV-20 14/0/0, INV-21 7/0/0, INV-22 7/0/0 |
+| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 2/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 2/0/0, ADV-12 1/0/0, ADV-13 3/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
 | **Verified.** ADV-18–25 | ADV-18 2/0/1, ADV-22 1/0/0, ADV-23 1/0/1, ADV-24 3/0/0, ADV-25 5/0/0 |
-| **Verified.** ADV-26–32 | ADV-26 1/0/0, ADV-27 1/0/0, ADV-28 1/0/0, ADV-30 1/0/1, ADV-31 3/0/0, ADV-32 1/0/0 |
+| **Verified.** ADV-26–32 | ADV-26 1/0/0, ADV-27 1/0/0, ADV-28 1/0/0, ADV-30 2/0/1, ADV-31 3/0/0, ADV-32 2/0/0 |
 
 ## Exact evidence across the engines
 
@@ -51,11 +51,11 @@
 | **Verified.** S2 Laravel Rust | 5,392 / 1,919 | 144.00 / 0.74 | 3.62 / 0.29 (units) | Build 887,588 / 86,988. Units 601,800 / 87,376. HTTP client 32,112 for 3.969 s. |
 | **Verified.** S3 Django | 3,642 / 1,175 | 25.260 / 2.851 | 10.953 / 10.620 | Builder 148,236 / 101,028. App 231,856 / 233,596. DB 225,660 / 289,300. |
 
-**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the review-round measurement run. LOC counts describe the contract 1.0.12 integration sources. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,643 Python test lines and 104 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
+**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the earlier review measurement run. LOC counts describe the contract 1.0.12 integration sources. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,643 Python test lines and 104 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
 
-**Verified.** The review-round PHP image build took 86.82 s including base-layer pulls. Its largest measured build command used 74,588 KiB. The two integrated Pest runs took 12.89 and 12.05 s and peaked at 43,508 and 43,744 KiB. [Timed build](p3a-gate.sh), [timed tests](laravel-php/run).
+**Verified.** The earlier integrated PHP image build took 86.82 s including base-layer pulls. Its largest measured build command used 74,588 KiB. The two integrated Pest runs took 12.89 and 12.05 s and peaked at 43,508 and 43,744 KiB. [Timed build](p3a-gate.sh), [timed tests](laravel-php/run).
 
-**Verified.** The review-round Rust build from an empty Cargo cache took 156.73 s including downloads and peaked at 675,200 KiB. Its first unit run after the build took 3.51 s and peaked at 596,624 KiB. The HTTP driver took 5.277 s and peaked at 33,596 KiB. Measurements from the contract 1.0.12 gate are in the three current command logs. [Timed Rust commands](p3a-gate.sh).
+**Verified.** The earlier integrated Rust build from an empty Cargo cache took 156.73 s including downloads and peaked at 675,200 KiB. Its first unit run after the build took 3.51 s and peaked at 596,624 KiB. The HTTP driver took 5.277 s and peaked at 33,596 KiB. The timing commands are part of the gate launcher. [Timed Rust commands](p3a-gate.sh).
 
 **Verified.** PHP and Rust use maximum command process RSS. Django samples the sum of container process RSS, which can count shared pages more than once and miss peaks between samples. The RSS values describe distinct measurement scopes. [PHP build](laravel-php/Dockerfile), [Rust timing script](laravel-rust/scripts/timings.sh), [Django sampler](django/scripts/measure.py).
 
@@ -137,7 +137,7 @@
 
 **Verified.** D-033 standardizes the unknown entry-unit error. The oracle verifies stage 7 time precedence, stage 8 `422 UNREPRESENTABLE_QTY` at `/lines/1/entryUnit`, and the exact base quantity for a configured conversion. [Conversion cases](shared/src/p3a/domain.py).
 
-**Verified.** The independent controls are in `f8586db`. The engine fix is `bbe4c00`. The three command logs record all gate exit codes, measurement outputs and teardown. [Decision log](../docs/project/DECISIONS.md).
+**Verified.** The independent controls are in `f8586db`. The engine fix is `bbe4c00`. The contract 1.0.12 command logs recorded invocations and exit codes, including teardown. [Decision log](../docs/project/DECISIONS.md).
 
 **Verified.** The per-case reports and gate logs contain synthetic fixtures and run evidence only. [PHP cases](results/php/contract.md), [PHP exits](results/php/gate.log), [Rust cases](results/rust/contract.md), [Rust exits](results/rust/gate.log), [Django cases](results/django/contract.md), [Django exits](results/django/gate.log).
 
@@ -147,6 +147,80 @@
 
 **Verified.** The first follow-up Rust gate exited 1 in the nonstorable opening fixture, where the newly scoped provenance request was expected to succeed while the fixture room was still commissioning. Commit `9212c8d` verifies `ROOM_PHASE`, takes the room live, and verifies the same correction succeeds. [Rust stack fixture](laravel-rust/tests/stack.py).
 
+## Review round 2
+
+| Finding | Fix commit | Verification |
+| --- | --- | --- |
+| **Verified.** Rediscovery after reversing a physical-loss recovery uses the original loss place. | `cdaf6fe`, `9dcfcd2`, `b987f32` | Each stack tests loss at A, recovery to B, reversal and rediscovery to C. It checks scan visibility at A, the count cutoffs at A and B, a held row lock at B and the persisted and returned endpoints. The independent case also checks authorization and the count cutoff at C. [PHP](laravel-php/tests/InventoryTest.php), [Rust](laravel-rust/tests/stack.py), [Django](django/tests/test_http.py), [oracle](shared/src/p3a/counts.py). |
+| **Verified.** D-034 retirement returns `DEPENDENCY` at `/lines/{n}/itemId` after conversion. | `cdaf6fe`, `665d167` | Each stack checks recovery of the retired item and both valid and unknown entry-unit inputs for a new line. [Contract 1.0.13](../docs/project/CONTRACTS.md#2-transaction-and-policy-rules). |
+| **Verified.** D-034 classifies terminated database sessions and bounds deadlock retries. | `cdaf6fe`, `9dcfcd2` | Each stack terminates the backend at its pre-commit gate, then forces three PostgreSQL deadlocks with a second transaction. It checks the exact 503 response after termination and exhaustion, no business writes, same-key resubmission and replay. [PHP](laravel-php/tests/InventoryTest.php), [Rust](laravel-rust/tests/stack.py), [Django](django/tests/test_http.py). |
+| **Verified.** Gate logs retain run summaries. | `94a6c8b`, `15c576b`, `7b85f62`, `4e7bcfb` | The launcher captures emitting commands and selects summary lines while replacing the worktree root with `<repo>`. [Gate launcher](p3a-gate.sh). |
+
+**Verified.** The first Rust gate stopped at compilation because the conversion pass no longer supplied the submitted line index for damage allocations. Commit `665d167` restores the index during allocation validation. [Rust allocation validation](laravel-rust/src/ledger.rs).
+
+**Verified.** The merged oracle at `dc0b518` adds the retired-line, real deadlock and reversed-loss cases. The per-step ADV-24 checks increased the stock history reads from 384 to 1,811 and custody/count history reads from 16 to 288 per engine. [Case registry](shared/src/p3a/__main__.py), [generated history checks](shared/src/p3a/generated.py).
+
+### Shared runner durations
+
+**Verified.** Each entry is one run in seconds against a fresh database with the same engine build and stack caps. The pre-merge runner is the oracle from `9dcfcd2` with the same per-case monotonic timer added in a disposable copy. The R2 runner uses `dc0b518`. Wall time includes fixture setup and report generation. The pre-merge command invokes the archived runner directly. The R2 command includes the engine’s contract launcher. An em dash marks a case that the runner did not execute. [Timing code](shared/src/p3a/__main__.py), [PHP gate](results/php/gate.log), [Rust gate](results/rust/gate.log), [Django gate](results/django/gate.log).
+
+| Case | PHP before / R2 | Rust before / R2 | Django before / R2 |
+| --- | ---: | ---: | ---: |
+| **Total wall time** | 215.07 / 291.26 | 160.33 / 175.12 | 155.01 / 171.49 |
+| `frozen-digests` | 0.010 / 0.009 | 0.008 / 0.018 | 0.008 / 0.007 |
+| `wire-goldens` | 0.984 / 1.199 | 0.422 / 0.410 | 0.778 / 0.613 |
+| `transport-and-bindings` | 1.670 / 1.076 | 0.707 / 0.679 | 0.638 / 0.621 |
+| `site-instant-floor` | 0.841 / 0.565 | 0.333 / 0.317 | 0.502 / 0.328 |
+| `nul-and-same-place-wire` | 0.519 / 0.500 | 0.272 / 0.266 | 0.318 / 0.249 |
+| `receipt-identity` | 0.561 / 0.573 | 0.402 / 0.380 | 0.365 / 0.378 |
+| `interrupted-ledger-effect` | 0.319 / 0.364 | 0.175 / 0.174 | 0.228 / 0.164 |
+| `retry-exhaustion-and-terminated-writer` | 0.796 / 0.759 | 0.469 / 0.517 | 0.560 / 0.456 |
+| `split-lot-concurrent-issue` | 0.866 / 0.561 | 0.459 / 0.443 | 0.445 / 0.384 |
+| `retirement-and-rollback` | 0.891 / 0.562 | 0.379 / 0.384 | 0.362 / 0.424 |
+| `opposite-transfer` | 0.731 / 0.716 | 0.453 / 0.446 | 0.405 / 0.397 |
+| `count-with-movement` | 1.048 / 1.091 | 0.791 / 0.722 | 0.638 / 0.662 |
+| `count-boundary-and-provenance` | 0.357 / 0.457 | 0.392 / 0.254 | 0.217 / 0.220 |
+| `reversal-dependencies` | 0.598 / 0.638 | 0.447 / 0.384 | 0.396 / 0.338 |
+| `multi-borrower-and-damage` | 1.125 / 1.167 | 0.692 / 0.779 | 0.658 / 0.667 |
+| `borrower-and-donor-eligibility` | 0.473 / 0.512 | 0.300 / 0.362 | 0.287 / 0.288 |
+| `serial-checkout-race` | 0.826 / 0.626 | 0.543 / 0.484 | 0.467 / 0.442 |
+| `serial-count-identity` | 1.454 / 0.852 | 0.562 / 0.582 | 0.509 / 0.549 |
+| `confirm-count-custody-conflict` | 0.500 / 0.415 | 0.230 / 0.239 | 0.196 / 0.191 |
+| `expiry-and-fefo` | 1.180 / 0.813 | 0.598 / 0.527 | 0.496 / 0.471 |
+| `catalog-lot-and-serial-wire` | 0.486 / 0.465 | 0.330 / 0.312 | 0.262 / 0.279 |
+| `conversion-and-aliases` | 1.147 / 1.261 | 0.721 / 0.738 | 0.754 / 0.608 |
+| `unconfigured-entry-unit` | 0.222 / 0.211 | 0.161 / 0.159 | 0.144 / 0.176 |
+| `retired-item-line-precedence` | — / 0.627 | — / 0.542 | — / 0.397 |
+| `atomic-thousand-line-receipt` | 8.981 / 8.823 | 4.254 / 4.368 | 2.670 / 2.492 |
+| `scope-and-cross-temple-traces` | 1.169 / 1.328 | 0.693 / 0.904 | 0.610 / 0.641 |
+| `scan-catalog-and-custody` | 0.427 / 0.459 | 0.192 / 0.242 | 0.274 / 0.168 |
+| `closest-grant-and-global-fallback` | 0.191 / 0.219 | 0.119 / 0.171 | 0.092 / 0.094 |
+| `count-clock-clamp` | 0.373 / 0.362 | 0.272 / 0.376 | 0.258 / 0.255 |
+| `matched-blank-and-zero-counts` | 1.897 / 1.986 | 1.319 / 1.888 | 1.348 / 1.301 |
+| `effective-and-recorded-history` | 1.300 / 0.901 | 0.564 / 0.733 | 0.568 / 0.508 |
+| `fixed-model-trace` | 1.065 / 0.640 | 0.459 / 0.680 | 0.550 / 0.437 |
+| `seeded-model-histories` | 137.370 / 181.564 | 110.377 / 119.159 | 105.718 / 115.884 |
+| `seeded-custody-and-count-histories` | 12.340 / 20.110 | 9.387 / 10.129 | 9.345 / 11.207 |
+| `commissioning-complete-target` | 1.675 / 1.866 | 1.360 / 1.237 | 1.602 / 1.317 |
+| `commissioning-active-history` | 0.231 / 0.351 | 0.227 / 0.186 | 0.247 / 0.194 |
+| `empty-opening-provenance-scope` | 0.626 / 0.588 | 0.644 / 0.539 | 0.459 / 0.507 |
+| `nonstorable-opening-provenance-scope` | 0.642 / 0.602 | 0.579 / 0.463 | 0.426 / 0.472 |
+| `commissioning-closure-race` | 0.907 / 0.965 | 0.909 / 0.775 | 0.715 / 0.747 |
+| `settlement-remainder-race` | 0.736 / 0.673 | 0.748 / 0.514 | 0.490 / 0.503 |
+| `historical-and-gross-prefixes` | 0.740 / 0.747 | 0.772 / 0.521 | 0.507 / 0.495 |
+| `bulk-and-transfer-overlap` | 10.862 / 12.086 | 5.676 / 5.197 | 4.556 / 4.419 |
+| `database-detected-deadlock` | — / 2.786 | — / 1.981 | — / 2.231 |
+| `open-loan-recovery` | 7.255 / 8.722 | 5.220 / 5.147 | 6.259 / 6.948 |
+| `recovery-unit-visibility` | 1.089 / 1.214 | 0.859 / 0.786 | 0.965 / 0.945 |
+| `concurrent-return-recovery` | 0.526 / 0.598 | 0.368 / 0.475 | 0.432 / 0.431 |
+| `recorded-loss-recovery` | 6.422 / 7.766 | 5.061 / 4.920 | 6.480 / 6.113 |
+| `reversed-physical-loss-rediscovery` | — / 4.370 | — / 3.072 | — / 3.391 |
+| `legacy-running-balance` | 0.000 / 0.000 | 0.000 / 0.000 | 0.000 / 0.000 |
+| `projection-rebuild` | 0.156 / 0.172 | 0.164 / 0.160 | 0.450 / 0.174 |
+| `durable-media-and-WAL-restore` | — / — | — / — | — / — |
+| `draft-report-and-private-file-branches` | — / — | — / — | — / — |
+| `approval-upload-draft-report-http-vectors` | — / — | — / — | — / — |
+
 ## Deferred and unverified
 
 **Verified.** `durable-media-and-WAL-restore` defers required media publication to P3b and physical WAL/media restore to P3c. `draft-report-and-private-file-branches` defers draft authorization, saved reports and private file delivery to P3b, and the timed backup/receipt peak to P3c. `approval-upload-draft-report-http-vectors` defers those HTTP surfaces to P3b. Their frozen request and basis vectors are hashed offline in P3a. [Deferred case registry](shared/src/p3a/__main__.py), [phase gates](../docs/project/CONTRACTS.md#5-p3-phase-gates-and-deliverables).
@@ -155,14 +229,14 @@
 
 ## Reproduction
 
-**Recommendation.** From the repo root, run the three commands sequentially. The launcher selects integration loopback ports 8340/8341, starts each engine with caps, and tears down its disposable resources. Each engine gets a fresh database for the common oracle. The launcher writes command statuses to gate.log beside each report. The committed logs also retain test totals, probe counts and measurements from the run. [Gate launcher](p3a-gate.sh).
+**Recommendation.** From the repo root, run the three commands sequentially. The launcher selects integration loopback ports 8340/8341, starts each engine with caps, and tears down its disposable resources. Each engine gets a fresh database for the common oracle. The launcher writes command invocations and exit statuses to `gate.log` beside each report. It retains the emitted probe totals, stack-test totals, timing and measurement lines, and shared-runner summary JSON. [Gate launcher](p3a-gate.sh).
 
 ```bash
 set -o pipefail
 mkdir -p scratch/p3a-gate
-./prototypes/p3a-gate.sh php 2>&1 | tee scratch/p3a-gate/php.log
-./prototypes/p3a-gate.sh django 2>&1 | tee scratch/p3a-gate/django.log
-./prototypes/p3a-gate.sh rust 2>&1 | tee scratch/p3a-gate/rust.log
+bash prototypes/p3a-gate.sh php 2>&1 | tee scratch/p3a-gate/php.log
+bash prototypes/p3a-gate.sh rust 2>&1 | tee scratch/p3a-gate/rust.log
+bash prototypes/p3a-gate.sh django 2>&1 | tee scratch/p3a-gate/django.log
 ```
 
 **Recommendation.** Compare D-025 directly from the three JSON reports. Each launcher run also checks the D-021 digest via its reader login.
@@ -182,7 +256,7 @@ assert php == commissioning("rust") == commissioning("django")
 PYTHON
 ```
 
-**Verified.** The launcher prints each exact invocation and its status before moving on. The three invocations used integration code `9212c8d`. Digest and reconciliation statuses were recorded separately from the oracle.
+**Verified.** The launcher prints each exact invocation and its status before moving on. Digest and reconciliation statuses were recorded separately from the oracle.
 
 | Invocation | Exit | Evidence |
 | --- | ---: | --- |
@@ -201,7 +275,7 @@ PYTHON
 
 | Frozen input | SHA-256 |
 | --- | --- |
-| [Contract 1.0.12](../docs/project/CONTRACTS.md) | `1d360e4d602babe49c66357b36a6ee02df1a045ec269e835412cca497fe0e4f0` |
+| [Contract 1.0.13](../docs/project/CONTRACTS.md) | `164be61204541cf5c92662cc748fac1bc7d325189e5532d5de7e8c26e673d53d` |
 | [Schema](../docs/project/contract/schema.sql) | `32fbe095c2113f67017bf2ebf3df7561d400700bedbcab589bb5d5d449b5070b` |
 | [Probes](../docs/project/contract/probes.sql) | `2957c284f88fe149a4064189409a0f86bd3a4fe16eb5169ddedbf9c052635621` |
 

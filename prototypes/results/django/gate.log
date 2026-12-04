@@ -1,4 +1,4 @@
-P3a django gate at 9212c8def7336448f41852388154c1fa269176b8
+P3a django gate at b987f32c0a64e72f435980399e5ca66328acad8a
 cwd ./prototypes/django
 + uv sync --locked
 exit 0
@@ -16,18 +16,32 @@ cwd ./prototypes/django
 exit 0
 cwd ./prototypes/django
 + uv run --locked python -m unittest -v tests.test_wire
+Ran 7 tests in 0.008s
+OK
 exit 0
 cwd ./prototypes/django
 + ./scripts/audit.sh
 exit 0
 cwd ./prototypes/django
 + ./scripts/stack.sh measure
+{"command": ["docker", "buildx", "build", "--builder", "kufang2-p3a-s3-builder", "--progress=plain", "--load", "--tag", "kufang2-p3a-s3-django:local", "."], "wallSeconds": 23.091, "exitCode": 0, "rssMethod": "maximum sampled sum of docker top RSS in KiB, including any shared pages counted per process", "samples": {"kufang2-p3a-s3-builder": 101}, "peakRssKiBByContainer": {"kufang2-p3a-s3-builder": 147048}}
+{"command": ["docker", "buildx", "build", "--builder", "kufang2-p3a-s3-builder", "--progress=plain", "--load", "--tag", "kufang2-p3a-s3-django:local", "."], "wallSeconds": 2.288, "exitCode": 0, "rssMethod": "maximum sampled sum of docker top RSS in KiB, including any shared pages counted per process", "samples": {"kufang2-p3a-s3-builder": 10}, "peakRssKiBByContainer": {"kufang2-p3a-s3-builder": 99440}}
+ total | passed | failed | allowed | denied | assertions
+    87 |     87 |      0 |      24 |     56 |          7
+Ran 27 tests in 7.726s
+OK
+{"command": ["./scripts/stack.sh", "test"], "wallSeconds": 9.504, "exitCode": 0, "rssMethod": "maximum sampled sum of docker top RSS in KiB, including any shared pages counted per process", "samples": {"kufang2-p3a-s3-app": 38, "kufang2-p3a-s3-db": 38}, "peakRssKiBByContainer": {"kufang2-p3a-s3-app": 234556, "kufang2-p3a-s3-db": 195312}}
+Ran 27 tests in 7.680s
+OK
+{"command": ["./scripts/stack.sh", "test"], "wallSeconds": 9.451, "exitCode": 0, "rssMethod": "maximum sampled sum of docker top RSS in KiB, including any shared pages counted per process", "samples": {"kufang2-p3a-s3-app": 38, "kufang2-p3a-s3-db": 38}, "peakRssKiBByContainer": {"kufang2-p3a-s3-app": 235144, "kufang2-p3a-s3-db": 223268}}
 exit 0
 cwd ./prototypes/django
 + ./scripts/stack.sh up
 exit 0
 cwd ./prototypes/django
-+ ./scripts/stack.sh contract --engine Django\ 5.2.20 --report-dir \<repo\>/scratch/p3a-gate/django
++ /usr/bin/time -f shared-runner\ wall=%e\ sec ./scripts/stack.sh contract --engine Django\ 5.2.20 --report-dir \<repo\>/scratch/p3a-r2/after/django
+{"passed": 50, "failed": 0, "skipped": 3, "allowed": 3128, "denied": 782, "assertions": 25288, "retries": 5, "reconciliationFailures": 0}
+shared-runner wall=171.49 sec
 exit 0
 cwd ./prototypes/django
 + count_digest kufang2-p3a-s3-db p3a_reader
