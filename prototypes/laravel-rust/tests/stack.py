@@ -974,6 +974,7 @@ def rediscovery_after_reversal(db):
     item = {
         "id": uid(78),
         "code": "REDISCOVERY-ITEM",
+        "aliases": [],
         "name": "Synthetic rediscovery item",
         "description": "",
         "baseUnit": "ea",
