@@ -29,6 +29,7 @@ from stack import (
     COUNTS,
     DSN,
     allow,
+    at,
     call,
     deny,
     eq,
@@ -36,6 +37,7 @@ from stack import (
     gate,
     issue,
     key,
+    line,
     query,
     receipt,
     uid,
@@ -511,6 +513,110 @@ def retry_budget(db):
     )
 
 
+def item_visibility(db):
+    viewer, item = 11, 726
+    grant(db, viewer, "report", 1)
+    allow(
+        call(
+            "/items",
+            {
+                "id": uid(item),
+                "code": "FIXTURE-R2-VISIBILITY",
+                "name": "Synthetic visibility sample",
+                "baseUnit": "ea",
+                "tracking": "none",
+            },
+        )
+    )
+
+    def check_visibility(visible):
+        read_paths = (f"/items/{uid(item)}", f"/holdings?itemId={uid(item)}")
+        for path in read_paths:
+            result = call(path, actor=viewer)
+            if visible:
+                allow(result, 200)
+            else:
+                deny(result, 404, "NOT_FOUND")
+        report = call("/reports", {"filters": {"itemId": uid(item)}}, actor=viewer)
+        if visible:
+            allow(report, 202)
+        else:
+            deny(report, 404, "NOT_FOUND")
+
+    def post(path, body, seconds):
+        return allow(call(path, body, extra={"X-P3A-Clock": clock(seconds)}))
+
+    post("/receipts", receipt(place=2, item=item), 240)
+    check_visibility(False)
+    grant(db, viewer, "catalog_read")
+    check_visibility(True)
+    query(
+        db,
+        "UPDATE capability SET mode='deny' WHERE account_id=%s AND name='catalog_read'",
+        [uid(viewer)],
+    )
+    check_visibility(False)
+
+    post("/receipts", receipt(item=item), 241)
+    check_visibility(True)
+    post("/issues", issue(item=item), 242)
+    eq(
+        query(
+            db,
+            "SELECT qty FROM holding WHERE item_id=%s AND place_id=%s",
+            [uid(item), uid(1)],
+        ),
+        (0,),
+    )
+    check_visibility(False)
+
+    post("/receipts", receipt(item=item), 243)
+    loan = uid(727)
+    post(
+        "/loans",
+        at(
+            memberId=uid(30),
+            lines=[
+                line(
+                    item=item,
+                    **{
+                        "from": uid(1),
+                        "loanAllocationIds": [loan],
+                    },
+                )
+            ],
+        ),
+        244,
+    )
+    eq(query(db, "SELECT remaining FROM loan_allocation WHERE id=%s", [loan]), (1,))
+    eq(
+        query(
+            db,
+            "SELECT qty FROM holding WHERE item_id=%s AND place_id=%s",
+            [uid(item), uid(1)],
+        ),
+        (0,),
+    )
+    check_visibility(True)
+    post(
+        "/settlements",
+        at(
+            lines=[
+                {
+                    "loanAllocationId": loan,
+                    "memberId": uid(30),
+                    "qty": "1",
+                    "outcome": "returned",
+                    "to": uid(2),
+                }
+            ]
+        ),
+        245,
+    )
+    eq(query(db, "SELECT remaining FROM loan_allocation WHERE id=%s", [loan]), (0,))
+    check_visibility(False)
+
+
 def main():
     dsn = urlsplit(DSN)
     with closing(
@@ -534,6 +640,7 @@ def main():
                 deleted_queued_draft,
                 retry_budget,
                 approval_execution_clock,
+                item_visibility,
             )
         for check in checks:
             check(db)
