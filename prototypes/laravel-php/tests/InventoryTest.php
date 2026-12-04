@@ -1080,12 +1080,14 @@ test('current stock, FEFO, loans and loss history use the server effective cutof
     $place = uid(160);
     $lot = uid(162);
     $loan = uid(163);
+    $member = uid(165);
     $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.member VALUES (?,'Synthetic cutoff member',true)")->execute([$member]);
     $db->prepare("INSERT INTO kufang.lot VALUES (?,?,'CUTOFF-LOT')")->execute([$lot, uid(4)]);
     $db->prepare("INSERT INTO kufang.lot_revision (lot_id,revision,precision) VALUES (?,1,'unknown')")->execute([$lot]);
     data(receive(160, '3', 4, lot: 162));
     $checkout = data(send('POST', '/loans', [
-        'memberId' => uid(47), 'lines' => [line(['from' => $place, 'loanAllocationIds' => [$loan]], '1', 4, lot: 162)],
+        'memberId' => $member, 'lines' => [line(['from' => $place, 'loanAllocationIds' => [$loan]], '1', 4, lot: 162)],
     ]));
     $loanPath = '/loans/'.$checkout['eventId'];
     assertError(send('GET', $loanPath, headers: ['X-P3A-Clock' => '2026-10-15T15:59:00.000000Z']), 404, 'NOT_FOUND');
@@ -1093,7 +1095,7 @@ test('current stock, FEFO, loans and loss history use the server effective cutof
     $later = ['X-P3A-Clock' => '2026-10-15T16:02:00.000000Z'];
     data(receive(160, '1', 4, lot: 162, headers: $later));
     $loss = data(send('POST', '/settlements', ['lines' => [[
-        'loanAllocationId' => $loan, 'memberId' => uid(47), 'lotId' => $lot, 'qty' => '1', 'outcome' => 'lost',
+        'loanAllocationId' => $loan, 'memberId' => $member, 'lotId' => $lot, 'qty' => '1', 'outcome' => 'lost',
     ]]], headers: $later));
 
     $query = '?placeId='.$place.'&itemId='.uid(4);
