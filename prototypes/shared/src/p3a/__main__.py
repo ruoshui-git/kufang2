@@ -108,7 +108,7 @@ P3B_CASES = (
     ("upload-validation-expiry-and-bytes", ids(16, 6, 15, 16, 17), p3b_delivery.upload_validation),
     ("shared-digest-private-media-and-worker-fence", ids(19, 15, 16, 20, 24), p3b_delivery.media_and_fencing),
     ("unsupported-worker-payload", tagged(16, 24), p3b_delivery.incompatible_worker),
-    ("worker-bounded-transient-backoff", tagged(16, 24), p3b_delivery.transient_worker),
+    ("worker-bounded-transient-backoff", ids(19, 15, 16, 24), p3b_delivery.transient_worker),
     ("saved-csv-snapshots-and-revocation", ("ADV-20", "ADV-23", *tagged(15, 16, 24, 26)), p3b_delivery.reports),
     ("csv-and-concurrent-bulk-posting", ids(30, 15, 16, 17, 20, 24), p3b_delivery.report_write_overlap),
     ("evidence-post-and-worker-recovery-smoke", ("ADV-02", "ADV-15", "ADV-16", *tagged(6, 16, 17, 18, 24)),
@@ -117,12 +117,6 @@ P3B_CASES = (
 P3B_REQUIREMENTS = (
     *tagged(*range(1, 27)),
     *(f"ADV-{n:02}" for n in range(1, 33) if n != 17),
-)
-P3B_CONTRACT_NOTES = (
-    "CONTRACT ISSUE (CONTRACTS §3, queued drafts). The derivation and command namespace of the internal "
-    "receipt key are unspecified. The verifier checks the captured UUID and its one successful posting receipt.",
-    "CONTRACT ISSUE (CONTRACTS §2 and §3, thumbnails). The thumbnail HTTP outcome after permanent job "
-    "failure is unspecified. The verifier checks the terminal reason, original access and zero derivative effects.",
 )
 P3B_DEFERRED = (
     ("paired-capped-load", ("INV-06", "INV-10", "INV-11", "INV-15", "INV-20", "INV-24"),
@@ -145,8 +139,7 @@ def contract(args):
     catalog = (*CASES, *P3B_CASES) if p3b else CASES
     requirements = P3B_REQUIREMENTS if p3b else (*INV, *ADV)
     report = Report(engine=args.engine, phase=args.phase,
-                    requirements=(*requirements, "ADV-17") if p3b else requirements,
-                    contract_issues=P3B_CONTRACT_NOTES if p3b else ())
+                    requirements=(*requirements, "ADV-17") if p3b else requirements)
     reader = seed = None
     try:
         adapter = Adapter(args.engine_run or "") if p3b else None

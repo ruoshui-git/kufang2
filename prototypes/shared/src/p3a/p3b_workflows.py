@@ -1,10 +1,8 @@
 """Optimistic drafts, approval bases and queued posting against independent fixtures."""
 
-from uuid import UUID
-
 from .commands import confirm, correction, count_preview, effects, expect_balance, issue, observation, receipt, time_at
 from .p3b_auth import sign_in, token_bytes
-from .p3b_support import account, grant, row, set_grants, sha256, verify_receipt, worker_invariants
+from .p3b_support import account, grant, row, rows, set_grants, sha256, verify_receipt, worker_invariants
 from .runner import Gates
 from .setup import principal, prior_receipt
 from .wire import CLOCK, digest, request_digest
@@ -272,6 +270,53 @@ def approvals(case):
     case.reconcile()
 
 
+def post_with_reclaimed_lease(case, job, queued_payload):
+    business_before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
+    with Gates(case.controller_dsn, case) as gates:
+        first_gate = gates.hold("Draft-Worker-First-Lease")
+        first = gates.parallel(case.adapter.worker, job, clock=CLOCK, before=Gates.number(first_gate))
+        pid = gates.arrived(first_gate)
+        first_lease = row(case, "SELECT state,lease_token,payload FROM outbox WHERE id=%s", job)
+        case.check(first_lease["state"] == "leased" and first_lease["lease_token"] is not None,
+                   "queued draft has a durable first lease")
+        case.equal(first_lease["payload"], queued_payload, "first claim preserves the enqueued payload")
+        gates.terminate_waiter(first_gate, pid, require_xid=False)
+        gates.release(first_gate)
+        try:
+            first.result()
+        except RuntimeError:
+            # Some wrappers surface the deliberately terminated gate as a command failure.
+            pass
+        case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
+                   "interrupted draft delivery committed neither stock nor receipts")
+        worker_invariants(case)
+
+        second_gate = gates.hold("Draft-Worker-Reclaimed-Lease")
+        second = gates.parallel(case.adapter.worker, job, clock=time_at(1, microseconds=1),
+                                before=Gates.number(second_gate))
+        gates.arrived(second_gate)
+        second_lease = row(case, "SELECT state,lease_token,payload FROM outbox WHERE id=%s", job)
+        case.check(second_lease["state"] == "leased" and second_lease["lease_token"] is not None
+                   and second_lease["lease_token"] != first_lease["lease_token"], "redelivery owns a new lease")
+        case.equal(second_lease["payload"], queued_payload, "redelivery preserves the enqueued payload")
+        gates.release(second_gate)
+        second.result()
+    case.result.retries += 1
+
+
+def posting_receipt_key(case, event_id):
+    # Find the receipt by the observed event. The command namespace and the
+    # relationship to the opaque outbox key are private to the engine.
+    try:
+        receipts = rows(case, """SELECT request_key::text AS key FROM request_receipt
+            WHERE response #>> '{data,eventId}'=%s""", event_id)
+        case.equal(len(receipts), 1, "queued event has exactly one internal posting receipt")
+    except Exception:
+        case.result.reconciliation_failures += 1
+        raise
+    return receipts[0]["key"]
+
+
 def queued_drafts(case):
     for fault in ("none", "revoked", "stale", "logout"):
         f = case.fixture(fault)
@@ -293,10 +338,11 @@ def queued_drafts(case):
         session_digest = sha256(token_bytes(auth["Cookie"].split("=", 1)[1]))
         case.equal((saved["topic"], saved["effect_key"], str(saved["actor_id"]), saved["state"]),
                    ("draft_post", draft["id"] + ":1", identity, "ready"), "durable queued draft identity")
-        posting_key = saved["payload"]["requestKey"]
-        case.equal(str(UUID(posting_key)), posting_key, "queued posting key is a canonical UUID")
-        case.equal(saved["payload"], {"draftId": draft["id"], "expectedVersion": 1, "requestKey": posting_key,
-                                      "sessionDigest": session_digest}, "captured input and initiating session digest")
+        queued_payload = saved["payload"]
+        case.check("requestKey" in queued_payload, "intent captures its posting key at enqueue")
+        case.equal(queued_payload, {"draftId": draft["id"], "expectedVersion": 1,
+                                    "requestKey": queued_payload["requestKey"], "sessionDigest": session_digest},
+                   "captured draft, version and initiating session digest")
         case.get("/jobs/" + job, status=404, code="NOT_FOUND")
         case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
                    {"id": job, "status": "ready", "eventId": None, "errorCode": None}, "owner can read own queued intent")
@@ -308,9 +354,17 @@ def queued_drafts(case):
                         method="PUT", status=200)
         if fault == "logout":
             case.expect(case.client.send("DELETE", "/session", actor=None, headers=auth), 200)
-        before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
-        case.adapter.worker(job, clock=CLOCK)
-        final = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
+        if fault == "none":
+            client_item = f.item(1)
+            client_body = receipt(client_item, f.a)
+            client_post = case.mutate("/receipts", client_body, actor=None, headers=auth, request_key=key)
+            case.posted(client_post, kind="receipt", effects=effects((f.stock_key(client_item), "1")))
+            post_with_reclaimed_lease(case, job, queued_payload)
+        else:
+            before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
+            case.adapter.worker(job, clock=CLOCK)
+        final = row(case, "SELECT state,error_code,payload FROM outbox WHERE id=%s", job)
+        case.equal(final.pop("payload"), queued_payload, "terminal delivery preserves the enqueued payload")
         if fault != "none":
             case.equal(final, {"state": "failed", "error_code": {
                 "revoked": "FORBIDDEN", "stale": "STALE_VERSION", "logout": "UNAUTHENTICATED",
@@ -325,10 +379,20 @@ def queued_drafts(case):
             event = got["eventId"]
             case.effects(event, effects((f.stock_key(item), "2")))
             case.equal(case.db.event_counts(event)["audit"], 1, "one atomic worker post audit")
-            internal = row(case, """SELECT count(*) AS n FROM request_receipt
-                WHERE actor_id=%s AND request_key=%s AND http_status=201 AND response #>> '{data,eventId}'=%s""",
-                           identity, posting_key, event)
-            case.equal(internal["n"], 1, "queued job committed one internal receipt for the captured posting key")
+            stored_key = posting_receipt_key(case, event)
+            case.equal(case.mutate("/receipts", client_body, actor=None, headers=auth, request_key=key, replay=True),
+                       client_post, "worker preserves the pre-existing client receipt at the queue key")
+            if stored_key != key:
+                second_post = case.mutate("/receipts", client_body, actor=None, headers=auth, request_key=stored_key)
+                case.posted(second_post, kind="receipt", effects=effects((f.stock_key(client_item), "1")))
+                case.equal(case.mutate("/receipts", client_body, actor=None, headers=auth, request_key=stored_key,
+                                       replay=True), second_post, "client receipt at the stored UUID replays its own event")
+            case.equal(rows(case, """SELECT DISTINCT s.event_id::text AS id FROM stock_delta s
+                JOIN holding h ON h.id=s.holding_id WHERE h.item_id=%s""", item), [{"id": event}],
+                       "queued intent committed exactly one posting")
+            expect_balance(case, item, f.a, "2", asOf=time_at(1, microseconds=1))
+            expect_balance(case, client_item, f.a, "1" if stored_key == key else "2")
+            case.equal(posting_receipt_key(case, event), stored_key, "client writes preserve the sole internal receipt")
             case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
                        {"id": job, "status": "done", "eventId": event, "errorCode": None}, "job exposes own event")
             state = case.db.state_hash()
