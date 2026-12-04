@@ -85,9 +85,9 @@ case "$target" in
         "${compose[@]}" exec -T app vendor/bin/pint --test
         ;;
     check)
-        "$0" lint
-        "$0" static
-        "$0" format
+        ./run lint
+        ./run static
+        ./run format
         ;;
     audit)
         "${compose[@]}" exec -T app composer validate --strict
