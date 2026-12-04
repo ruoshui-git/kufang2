@@ -143,7 +143,8 @@ class Exchange:
         try:
             body = json.loads(self.content)
         except (UnicodeError, ValueError) as error:
-            raise AssertionError(f"HTTP {self.status} returned invalid JSON") from error
+            content_type = self.header("Content-Type") or "<missing>"
+            raise AssertionError(f"HTTP {self.status} (Content-Type: {content_type}) returned invalid JSON") from error
         return Response(self.status, body, self.header("Idempotency-Replayed") == "true")
 
 

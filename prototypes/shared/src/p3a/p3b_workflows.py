@@ -42,10 +42,12 @@ def create_draft(case, fixture, item, *, kind="receipt", actor="admin", qty="2",
 
 def draft_visibility(case):
     f = case.fixture()
+    operator = f.actor("operator", "read", "receipt", "issue")
+    viewer = f.actor("viewer", "read")
     item = f.item()
     path, _ = create_draft(case, f, item, place=f.b)
-    own_path, own = create_draft(case, f, item, actor="a-operator", index=1)
-    for hidden_path, intruder in ((path, "a-operator"), (own_path, "admin")):
+    own_path, own = create_draft(case, f, item, actor=operator, index=1)
+    for hidden_path, intruder in ((path, operator), (own_path, "admin")):
         case.get(hidden_path, actor=intruder, status=404, code="NOT_FOUND")
         for method, endpoint, body in (
             ("PUT", hidden_path, {"expectedVersion": 1, "input": receipt(item, f.a)}),
@@ -55,17 +57,17 @@ def draft_visibility(case):
         ):
             case.mutate(endpoint, body, method=method, actor=intruder, status=404, code="NOT_FOUND")
     case.mutate(own_path, {"expectedVersion": 1, "input": receipt(item, f.b)}, method="PUT",
-                actor="a-operator", status=404, code="NOT_FOUND")
+                actor=operator, status=404, code="NOT_FOUND")
     case.mutate("/drafts", {"id": f.id("draft", 2), "kind": "receipt", "input": receipt(item, f.a)},
-                actor="a-viewer", status=403, code="FORBIDDEN")
+                actor=viewer, status=403, code="FORBIDDEN")
     case.mutate(own_path, {"expectedVersion": 1, "input": receipt(item, f.a, "not a quantity")},
-                method="PUT", actor="a-operator", status=422, code="INVALID_FIELD",
+                method="PUT", actor=operator, status=422, code="INVALID_FIELD",
                 field="/input/lines/0/allocations/0/qty")
     # Creating and editing an overdrawn draft does not validate stock; queue and confirm do.
-    impossible, _ = create_draft(case, f, item, kind="issue", qty="99", index=3, actor="a-operator")
-    case.mutate(impossible + "/confirm", {"expectedVersion": 1}, actor="a-operator",
+    impossible, _ = create_draft(case, f, item, kind="issue", qty="99", index=3, actor=operator)
+    case.mutate(impossible + "/confirm", {"expectedVersion": 1}, actor=operator,
                 status=409, code="INSUFFICIENT_STOCK", field="/lines/0")
-    case.mutate(impossible + "/queue", {"expectedVersion": 1}, actor="a-operator",
+    case.mutate(impossible + "/queue", {"expectedVersion": 1}, actor=operator,
                 status=409, code="INSUFFICIENT_STOCK", field="/lines/0")
 
     owner, login = account(case, "p3b-draft-delete-viewer")
@@ -87,7 +89,7 @@ def draft_visibility(case):
     set_grants(case, owner, [grant("catalog_read")])
     case.mutate(removable, remove_input, method="DELETE", actor=None, headers=auth, request_key=key,
                 status=404, code="NOT_FOUND")
-    case.equal(case.get(own_path, actor="a-operator"), own | {"eventId": None}, "denied edits left own draft intact")
+    case.equal(case.get(own_path, actor=operator), own | {"eventId": None}, "denied edits left own draft intact")
     case.reconcile()
 
 
@@ -151,6 +153,7 @@ def draft_races(case):
 
 def prepare_proposal(case, name, actor, auth):
     f = case.fixture(name)
+    viewer = f.actor("viewer", "read")
     item = f.item()
     original = str(prior_receipt(case.seed, f.a, item, 8, time_at(-3)))
     k = f.stock_key(item)
@@ -201,19 +204,21 @@ def prepare_proposal(case, name, actor, auth):
              "status": "pending", "eventId": None}
     case.equal(case.get(target, actor=None, headers=auth), state, "proposer can see pending approval")
     case.equal(case.get(target, actor="approver"), state, "distinct authorized reviewer can see proposal")
-    case.get(target, actor="a-viewer", status=404, code="NOT_FOUND")
-    return f, item, k, target, {"basisDigest": digest(basis)}, grants, capability, kind, original_id, direct_path, direct_body
+    case.get(target, actor=viewer, status=404, code="NOT_FOUND")
+    return (f, item, k, target, {"basisDigest": digest(basis)}, grants, capability, kind, original_id,
+            direct_path, direct_body, viewer)
 
 
 def approvals(case):
     actor, login = account(case, "p3b-approval-proposer")
     auth = sign_in(case, actor, login)
     for name in ("dispose", "loss", "count", "correction"):
-        (f, item, k, target, reviewed, _, _, kind, original, direct, direct_body) = prepare_proposal(case, name, actor, auth)
+        (f, item, k, target, reviewed, _, _, kind, original, direct,
+         direct_body, viewer) = prepare_proposal(case, name, actor, auth)
         case.mutate(target + "/approve", {"basisDigest": "a" * 64}, actor="approver",
                     status=409, code="REVIEW_REQUIRED", field="/basisDigest")
         case.mutate(target + "/approve", reviewed, actor=None, headers=auth, status=403, code="FORBIDDEN")
-        case.mutate(target + "/approve", reviewed, actor="a-viewer", status=404, code="NOT_FOUND")
+        case.mutate(target + "/approve", reviewed, actor=viewer, status=404, code="NOT_FOUND")
         key = case.request_key()
         result = case.mutate(target + "/approve", reviewed, actor="approver", request_key=key,
                              headers={"X-P3A-Clock": time_at(1)})
@@ -250,11 +255,11 @@ def approvals(case):
                    "direct administrator path needs no second approver")
 
     for name in ("dispose", "loss", "count", "correction"):
-        f, item, _, target, basis, _, _, _, _, _, _ = prepare_proposal(case, name + "-stale", actor, auth)
+        f, item, _, target, basis, *_ = prepare_proposal(case, name + "-stale", actor, auth)
         case.mutate("/receipts", receipt(item, f.a))
         case.mutate(target + "/approve", basis, actor="approver", status=409, code="REVIEW_REQUIRED")
         expect_balance(case, item, f.a, "9")
-        f, item, _, target, basis, grants, _, _, _, _, _ = prepare_proposal(case, name + "-revoked", actor, auth)
+        f, item, _, target, basis, grants, *_ = prepare_proposal(case, name + "-revoked", actor, auth)
         set_grants(case, actor, grants)
         case.mutate(target + "/approve", basis, actor="approver", status=403, code="FORBIDDEN")
         expect_balance(case, item, f.a, "8")

@@ -38,9 +38,11 @@ class P3bVerifierTests(unittest.TestCase):
         client.exchange.return_value = Exchange(404, b'{"error":{"code":"NOT_FOUND","field":null}}', ())
         self.assertIsNone(download(case, "synthetic", variant="thumbnail", status=404, code="NOT_FOUND"))
         self.assertEqual(case.result.denied, 1)
-        client.exchange.return_value = Exchange(404, png(16), ())
-        with self.assertRaisesRegex(AssertionError, "invalid JSON"):
-            download(case, "synthetic", variant="thumbnail", status=404, code="NOT_FOUND")
+        for received_status in (200, 404):
+            with self.subTest(received_status=received_status):
+                client.exchange.return_value = Exchange(received_status, png(16), (("Content-Type", "image/png"),))
+                with self.assertRaisesRegex(AssertionError, rf"HTTP {received_status}.*image/png.*invalid JSON"):
+                    download(case, "synthetic", variant="thumbnail", status=404, code="NOT_FOUND")
         self.assertEqual(case.result.denied, 1)
 
     def test_independent_png_validation_rejects_corrupt_and_oversize_thumbnails(self):

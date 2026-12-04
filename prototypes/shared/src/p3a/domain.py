@@ -47,7 +47,7 @@ def loan_only_inverse_authorization(case):
                              kind="settle", places=(f.a,), effects=())
     expect_balance(case, item, f.a, "1", outstanding="0")
 
-    actor = "a-viewer"
+    actor = f.actor("viewer", "read")
     actor_id = principal(actor).id
 
     def grant(name):
@@ -499,14 +499,12 @@ def catalog_resources(case):
 
 
 def closest_grant(case):
-    from .setup import principal
-
     f = case.fixture(shelf=True)
     item = f.item()
     case.mutate("/receipts", receipt(item, f.a, "5"))
     case.mutate("/receipts", receipt(item, f.b, "7"))
     case.mutate("/receipts", receipt(item, f.c, "9"))
-    actor = "a-viewer"
+    actor = f.actor("viewer", "read")
     grants = [
         {"name": "catalog_read", "placeId": None, "mode": "direct"},
         {"name": "read", "placeId": None, "mode": "direct"},
