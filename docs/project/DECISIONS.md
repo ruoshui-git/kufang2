@@ -303,3 +303,47 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **Fixed now:** R3-10 (the runner probe requires the exact diagnostic). Root makes this trivial change after the gate.
 - **Rationale:** the comparison question is answered. Both stacks reach identical contract results, and their P3b defect rates are similar. Further rounds keep finding rare edge cases in disposable prototypes, which costs credits without changing the comparison.
 - **Approved by:** owner.
+
+## D-045: Laravel PHP is the production stack; P3c dropped (2026-12-04)
+- **Owner choice:** "Laravel PHP is probably the way to go. On the real site I think the bottleneck will likely be db anyways, not the web app." Kufang v2 is built on Laravel PHP 13 + Inertia + Vue 3 TS + PostgreSQL (D-013).
+- Laravel Rust stops after P3b, like Django after P3a (D-036). Its prototypes and results stay on main as evidence.
+- **P3c is dropped** (owner, same day: "I thought we did enough tests already"). Its checks move to the production build's release milestone, on the real app: a capped load smoke at 2 vCPU / 3 GiB (and the 1.5 GiB stress variant), the §6 backup/PITR and release-transition drill with measured RPO/RTO, and R4-1 read cost via query plans. The ERPNext comparator is dropped. No separate UI prototype: the P3b shared client already proved Vue 3 + TS + Inertia on Laravel PHP; the build adopts Nuxt UI 4 (F-frontend-research recommendation), validated on the hardest real screens in the first milestone with Element Plus 2 as the fallback.
+- **Evidence:** P3a (≈1 vs ≈5 engine defects per independent review), P3b (`prototypes/P3B-RESULTS.md`: identical contract results, ≈1.9× less application code than Rust, Rust ≈0.69× PHP functional-runner wall time on a quiet host).
+- **Approved by:** owner.
+
+## D-046: The owner delegates the implementation plan and the R1 build to root (2026-12-04)
+- **Owner instruction:** "make both changes, and go on. At this point I think you can finish the entire app and hand me the final results." This is the owner's approval to proceed from the investigation into the production build without a separate approval stop for the architecture and implementation plan.
+- Root writes the P4 deliverables (architecture, risks, phased implementation plan), approves them under this delegation, and runs the implementation milestones to a verified, independently reviewed R1 app on `main`.
+- Root decides open product and contract questions within `REQUIREMENTS.md` and the existing decisions. Each one is recorded as a D-entry marked "root decision under D-046" so the owner can review it at hand-off. This includes the intake/import API and item codes that D-016 reserved for the owner.
+- **Owner gates that stay in force:**
+  1. Any write to the staging/sample server or any other server (D-014, D-015): root presents the concrete plan and waits for confirmation.
+  2. Production ERPNext and production data stay untouched; cutover stays paused (D-014).
+  3. The `kufang-uploads` and `kufang-capture` repositories stay read-only, and their tools are not run. A v2 client for the importer is built in this repo and handed to the owner, or added there only with the owner's go-ahead.
+- Production code goes in this public repository, so the publication rules in `AGENTS.md` apply to every commit.
+- **Approved by:** owner.
+
+## D-047: The D-044 contract questions (contract 1.0.21) — root decision under D-046 (2026-12-04)
+- **R3-04, replay scope.** An idempotent replay of draft create or queue returns the original result only when the actor can currently read the scope recorded with the original receipt. The scope of the replayed request body is not used for this check; the body must still match the canonical input, or the request gets `IDEMPOTENCY_CONFLICT`.
+- **R3-05, JSON `Content-Type`.** Accept `application/json` (type and subtype case-insensitive), with an optional single `charset=utf-8` parameter (value case-insensitive, optionally quoted, optional whitespace around `;`). Anything else, including other parameters, another charset or `+json` suffixes, is `415`.
+- **R3-06, combined failure.** When a count submission has both a stale revision and a wrong digest, `STALE_VERSION` wins and points at the first stale revision in line order. The runner's supersession check must fail if the precedence is reversed (a non-vacuous control).
+- **R3-07, worker outcome precedence.** At every attempt a worker applies, in this order:
+  1. deleted or superseded source → terminal `STALE_VERSION`;
+  2. current authorization lost (including a queued draft whose scope is now hidden, and a report after revocation, even after a transient error) → terminal `FORBIDDEN` with no effect;
+  3. retry budget exhausted → terminal failure;
+  4. a transient error → retry.
+- **R3-08, unit visibility for filters.** A serial (unit) filter is authorized only when the unit's current position, or the origin of its open loan, is at a place the actor can read, or the actor has global `catalog_read`. A retained zero-quantity holding row never authorizes it. Holdings browse applies the same unit check.
+- **R3-09, scope of D-043.** D-043's item-visibility predicate applies only to read and browse surfaces: GET item, and `itemId` in `HoldingsFilter` for holdings and reports. Posting and draft references are checked by each operation's own scope and source rules, so a depleted item can still be received at a readable place.
+- **Approved by:** root under D-046.
+
+## D-048: Production architecture and milestone plan — root decision under D-046 (2026-12-04)
+- Per `docs/investigation/16-implementation-plan.md`:
+  - **Location:** `kufang/`, a Laravel 13 / PHP 8.5 modular monolith.
+  - **Runtime:** PHP-FPM + Nginx; PostgreSQL 18; queue, sessions and cache in PostgreSQL; no Redis.
+  - **Front end:** Vue 3 + TS + Inertia 3 + Nuxt UI 4, with Element Plus 2 as the fallback decided at the M1 gate.
+  - **Engine:** ported from `prototypes/laravel-php`.
+  - **Gates:**
+    - the P3 black-box runner retargeted as a regression gate;
+    - per-milestone contract addenda in `docs/project/contracts/`, frozen by root before parallel slices;
+    - milestones M1–M6.
+- The CONTRACTS.md P3 interface (v1.0.20 + D-047 → 1.0.21) becomes the production app's `/api/v1` baseline.
+- **Approved by:** root under D-046.

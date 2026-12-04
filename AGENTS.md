@@ -3,8 +3,8 @@
 Kufang v2: a planned clean-slate rewrite of Kufang (temple inventory, asset management and equipment
 lending), currently built on ERPNext/Frappe as the `temple_inventory` app. This repository holds the
 **investigation package** (research, audits, disposable prototypes, benchmarks, architecture decisions).
-**No production application code is written here until the owner approves the
-architecture and implementation plan** (see `docs/project/DECISIONS.md`).
+**Production application code is now authorized (D-046) on Laravel PHP (D-045). Prototypes stay disposable; see the
+implementation plan in `docs/investigation/16-implementation-plan.md`** and `docs/project/DECISIONS.md`.
 
 **This repository is PUBLIC on GitHub** (D-004). Everything committed is world-readable.
 

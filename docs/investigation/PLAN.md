@@ -1,8 +1,7 @@
 # Kufang v2 investigation plan
 
 Owner request (2026-12-04): a comprehensive architectural investigation and clean-slate rewrite plan.
-Workstreams A–I and the 16 deliverables below come from that request. **No production implementation
-until the owner approves the architecture and the implementation plan.** Disposable prototypes and
+Workstreams A–I and the 16 deliverables below come from that request. **Production implementation authorized by D-046 (2026-12-04).** Disposable prototypes and
 benchmarks are authorized.
 
 Decision priorities (owner): 1 data integrity/correctness, 2 maintainability, 3 UX, 4 dev productivity,
@@ -16,7 +15,9 @@ Decision priorities (owner): 1 data integrity/correctness, 2 maintainability, 3 
 | P1R Challenge | Independent reviewers challenge A/B (lost functionality) and D (stack verdict) | Fresh delegates, other accounts | Findings dispositioned in `REVIEW_FINDINGS.md` |
 | P2 Domain model | G: alternative domain models, invariants, ledger design; adversarial test catalogue written independently of any implementation | Root synthesizes + 2 delegates (designer, adversarial tester) | Frozen prototype contract `CONTRACTS.md` (schema, operations, invariants, benchmark workload) |
 | P3 Prototypes | E: Laravel PHP vs Laravel Rust (and any credible alternative from D) on PostgreSQL, same contract; adversarial + property + concurrency tests; benchmarks incl. ERPNext baseline. F: 2 UI prototypes (Vue + strongest library; one alternative) tested at desktop/mobile | Codex Sol orchestrator on `integration/p3-prototypes`, worktree workers; ≤3 heavy at once | Root reruns tests and benchmarks, browser check |
-| P4 Synthesis | Deliverables 1–16, ADRs, phased implementation plan, decisions for owner | Root writes; independent reviewer challenges the recommendation | Owner review |
+| P3c (dropped, D-045) | Its checks move to M6 on the real app | — | — |
+| P4 Synthesis | Deliverables 1–16, ADRs, phased implementation plan, decisions for owner | Root writes; independent reviewer challenges the recommendation | Owner delegated approval to root (D-046); plan in `16-implementation-plan.md` |
+| Build M1–M6 | Production app `kufang/` per `16-implementation-plan.md` | Codex Sol orchestrator per milestone; independent reviewers | Root verification + review per milestone; hand-off to owner |
 
 ## Deliverable map (owner's list → file)
 
