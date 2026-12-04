@@ -110,3 +110,12 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 | R3-3 | Major | Django requires `adjust` to reverse a settlement that only affects the loan | Accepted | Engine fix plus oracle case (contract §2 already specifies this) |
 | R3-4 | Major | Rust rejects a count inverse before action authorization; the oracle accepts either code | Accepted | D-035 (contract 1.0.14), plus engine fix and an exact oracle case |
 | R3-5 | Minor | The pre-oracle timing baseline is not committed | Accepted | Commit the baseline or drop the comparison |
+
+## Review P3A-R4: integration/p3a at `eafe510` (narrow: R3 fixes only)
+
+**Reviewer:** codex_ws1 / gpt-6.2-sol high, task `282e7ccc`, 2026-12-04. The review was read-only and ran 25 offline tests. **Verdict:** P3a exit gate MET with caveats. R3-1 through R3-5 are fixed in all relevant engines. The oracle is unchanged since `11aafc7`. The published totals, timings and digests agree with the committed artifacts.
+
+| ID | Sev | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|
+| R4-1 | Minor | Current reads now check whether any later effect exists, and loan detail sums deltas per allocation. Both add read cost that hasn't been measured. | Accepted, deferred | Measure in P3c (benchmarks); revisit the projection strategy in P4 |
+| R4-2 | Minor | The D-035 tests do not submit a valid backdate before a count boundary, so the precedence between `COUNT_BOUNDARY` and `DEPENDENCY` is not pinned by a test | Accepted, deferred | Carry into the production test plan (P4); the engines implement the correct order |
