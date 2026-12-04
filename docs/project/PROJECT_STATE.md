@@ -5,8 +5,8 @@ Updated 2026-12-04. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
 **P1R challenge: done** (rows 1.7, 1.8; 27 findings, all accepted, see REVIEW_FINDINGS). **G-ADV catalogue: done** (row 2.1; 20 INV, 30 ADV). No delegates running.
-**P2: done.** `CONTRACTS.md` v1.0.3 FROZEN (root-verified schema + 87/87 probes). Decisions through D-024 (password-only login D-018, Django in P3a D-019).
-**P3a: running** (row 3.0) — Codex orchestrator on `integration/p3a` building Laravel PHP, Laravel Rust and Django engines plus an independent black-box oracle runner. CONTRACT ISSUE P3A-01 (basis digest preimage) answered by v1.0.1 / D-021; P3A-02/03 (U+0000, same-place transfer) by v1.0.2 / D-022; P3A-04 (site-date floor) by v1.0.3 / D-023; psycopg LGPL allowed for the P3a prototype only (D-024, owner question pending); orchestrator told to merge main and resume.
+**P2: done.** `CONTRACTS.md` v1.0.4 FROZEN (root-verified schema + 87/87 probes). Decisions through D-025 (password-only login D-018, Django in P3a D-019).
+**P3a: running** (row 3.0) — Codex orchestrator on `integration/p3a` building Laravel PHP, Laravel Rust and Django engines plus an independent black-box oracle runner. CONTRACT ISSUE P3A-01 (basis digest preimage) answered by v1.0.1 / D-021; P3A-02/03 (U+0000, same-place transfer) by v1.0.2 / D-022; P3A-04 (site-date floor) by v1.0.3 / D-023; psycopg LGPL allowed for the P3a prototype only (D-024, owner question pending); P3A-05 (commissioning JSONB rows) by v1.0.4 / D-025; orchestrator told to merge main and resume.
 Owner is answering `docs/investigation/OWNER-QUESTIONNAIRE.md` (Q15–17 answered → D-007..D-009).
 
 ## Baseline on `main`

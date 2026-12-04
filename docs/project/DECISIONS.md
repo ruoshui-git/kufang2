@@ -148,3 +148,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Decision: the disposable P3a Django comparator may use psycopg 3 as briefed. It is never distributed, and D-019's permissive-license rule is not otherwise relaxed.
 - **Owner question (bundled with the D-019 Django continuation decision):** for a self-hosted server that is never distributed, LGPL is commonly regarded as low-obligation. Would an LGPL database driver be acceptable if Django went to production? If not, Django is ineligible for production.
 - **Approved by:** root (prototype scope only).
+
+## D-025: Canonical commissioning evidence rows (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-05 (from S0) with contract amendment 1.0.4. `opening_revision.before_rows` and `target_rows` are JSONB arrays of positive `{key:HoldingKey,qty:Decimal-string}` rows. Each key is full, with explicit null lot and unit. Rows are in holding-key order, and an empty side is `[]`.
+- Rationale: the rows are immutable audit evidence and the oracle compares them exactly across three engines, so the encoding must be unambiguous.
+- **Approved by:** root.
