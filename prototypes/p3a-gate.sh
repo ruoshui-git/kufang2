@@ -32,7 +32,7 @@ retain_summaries() {
         /^[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*$/ ||
         /^[[:space:]]*Tests:.*assertions/ || /^Ran [0-9]+ tests? in / ||
         /^(OK|FAILED( \(.*\))?)$/ || /^test result: / || /^stack (groups|wall_seconds)=/ ||
-        /^(image-build|docker-build|test) wall=/ || /max-process-rss=/ ||
+        /^(image-build|docker-build|test|shared-runner) wall=/ || /max-process-rss=/ ||
         /^[[:space:]]*(User time|System time|Elapsed \(wall clock\) time|Maximum resident set size)/ ||
         /^\{"command":.*"wallSeconds":.*"peakRssKiBByContainer":/ ||
         /^\{"passed":.*"reconciliationFailures":/ {
@@ -130,7 +130,7 @@ case "$engine" in
         run docker compose exec -T app composer licenses --format=json
         run ./run down
         run docker compose up --wait --no-build
-        run ./run contract --engine 'Laravel PHP 13.45.0' --report-dir "$reports/php"
+        run /usr/bin/time -f 'shared-runner wall=%e sec' ./run contract --engine 'Laravel PHP 13.45.0' --report-dir "$reports/php"
         run count_digest kufang2-p3a-s1-db oracle_reader
         ;;
     rust)
@@ -150,7 +150,7 @@ case "$engine" in
         run docker compose down --remove-orphans
         run docker volume rm kufang2-p3a-s2-pg
         run docker compose up -d --wait --no-build db app
-        run ./scripts/run.sh contract --engine 'Laravel Rust 0.2.0' --report-dir "$reports/rust"
+        run /usr/bin/time -f 'shared-runner wall=%e sec' ./scripts/run.sh contract --engine 'Laravel Rust 0.2.0' --report-dir "$reports/rust"
         run count_digest kufang2-p3a-s2-db p3a_reader
         run rust_sql tests/reconcile.sql p3a_reader
         run "${rust[@]}" cargo tree --locked --target x86_64-unknown-linux-gnu -e normal,build -i libsqlite3-sys
@@ -167,7 +167,7 @@ case "$engine" in
         run ./scripts/audit.sh
         run ./scripts/stack.sh measure
         run ./scripts/stack.sh up
-        run ./scripts/stack.sh contract --engine 'Django 5.2.20' --report-dir "$reports/django"
+        run /usr/bin/time -f 'shared-runner wall=%e sec' ./scripts/stack.sh contract --engine 'Django 5.2.20' --report-dir "$reports/django"
         run count_digest kufang2-p3a-s3-db p3a_reader
         run ./scripts/stack.sh reconcile
         ;;
