@@ -86,9 +86,28 @@
 
 | WSL2 command | Dev | Production |
 | --- | --- | --- |
-| `./scripts/run.sh test` | 8 Rust tests, 23 HTTP groups, 676 HTTP assertions, 181 allowed, 127 denied, 6 SQL reconciliation assertions | Same counts |
+| `./scripts/run.sh test` | 8 Rust tests, 23 HTTP groups, 676 assertions, 181 allowed HTTP outcomes, 127 denied HTTP outcomes, 6 SQL reconciliation assertions | Same counts |
 | `./scripts/run.sh probes` | 87 passed, 0 failed (24 allowed, 56 denied, 7 assertions) | Same counts |
 | `./scripts/run.sh check` | rustfmt and Clippy passed | rustfmt and Clippy passed |
 | Shared-client HTTP smoke | Initial v2 bootstrap, version, JS and CSS matched the S4 build | Same checks |
 
 **Verified.** The S4 bundle came from `94abadd` and was built over its locked dependencies using pnpm 12.18.0. The engine served the same built files under both profiles. Production enables Laravel's host validation. Compose configures both the framework URL and the session origin from the same loopback address, and the native test client connects through the app's network namespace. The asset smoke checked HTTP responses. [Client build](../client/README.md), [upstream host middleware](https://docs.rs/crate/laravel-rust-http/0.2.0/source/src/http/middleware/hosts.rs), [Compose](compose.yaml), [native page tests](tests/stack.py).
+
+## Independent contract verification
+
+**Verified.** Both profiles ran S0 commit `084c3c3` against canonical PostgreSQL 18.7. The P3a and P3b case sets ran on separate fresh disposable databases.
+
+| Profile and case set | Passed | Failed | Allowed | Denied | Assertions | Retries | Reconciliation failures | Case wall time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dev, retained P3a | 53 | 0 | 4,615 | 795 | 34,162 | 5 | 0 | 177.33 s |
+| Dev, P3b | 17 | 0 | 370 | 184 | 3,887 | 9 | 0 | 79.57 s |
+| Production, retained P3a | 53 | 0 | 4,615 | 795 | 34,162 | 5 | 0 | 142.18 s |
+| Production, P3b | 17 | 0 | 370 | 184 | 3,887 | 9 | 0 | 57.06 s |
+
+**Verified.** The P3b checks cover auth and revocation lock orders, approval and matching-count cases, queued drafts and reclaimed leases, upload validation and expiry, private originals and derivatives, report snapshot scope, concurrent exports, and precommit/after-commit recovery smoke. The final release API also rejected a provenance-only approval with 422 `INVALID_FIELD` at `/input/correction/mode`. [S0 cases at 084c3c3](https://github.com/ruoshui-git/kufang2/blob/084c3c3/prototypes/shared/src/p3a/__main__.py), [wire validation](src/wire.rs).
+
+**Verified.** The combined invocation at S0 commit `084c3c3` still has one fixture dependency. The earlier closest-grant case leaves a global direct read grant on `a-viewer`. The later terminal-thumbnail test reuses that account as its out-of-scope reader. The synthetic database showed the global grant and no grant in the attachment's B ancestry. The API served that authorized reader bytes, and the test expected a 404 JSON envelope. The isolated P3b invocation exercised the out-of-scope denial from a fresh database. This finding was sent to the orchestrator. [Earlier grant fixture](https://github.com/ruoshui-git/kufang2/blob/084c3c3/prototypes/shared/src/p3a/domain.py#L501), [later thumbnail fixture](https://github.com/ruoshui-git/kufang2/blob/084c3c3/prototypes/shared/src/p3a/p3b_delivery.py#L579), [current parent policy](src/media.rs).
+
+**Verified.** Three runner deferrals belong to P3c. The capped-load case measures the paired resource caps and query plans. The timed peak introduces the timed mixed workload and overlapping backup. The decisive release test covers V1/V2 handoff, a physical WAL/media watermark and measured RPO/RTO. S4 owns browser traces, and the orchestrator owns the separate physical recovery smoke in the integration gate. [Runner phase definitions](https://github.com/ruoshui-git/kufang2/blob/084c3c3/prototypes/shared/src/p3a/__main__.py#L121), [P3b brief](../../docs/project/briefs/P3b-orchestrator.md).
+
+**Verified.** A separate release-profile check held an exclusive PostgreSQL lock on the synthetic holding table during report preparation. It observed a later lease deadline with the same token, one try and zero effects while blocked. Releasing the lock produced one done job and one committed effect. The disposable media helper returned exit 2 with hooks disabled. [Lease preparation and fencing](src/worker.rs), [test helper](scripts/run.sh).
