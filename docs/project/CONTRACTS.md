@@ -35,10 +35,10 @@
 **Normative (1.0.6, D-027, CONTRACT ISSUE P3A-07).** Positive serial observations in a count. The preview denies the count, and the same check runs again at confirmation.
 - **When it is denied.** The trace identity (item, lot and unit) is well formed, but the unit is not in this place's physical custody. That means either of the following:
   - The unit is currently on loan, recorded lost, or in any other state outside physical custody.
-  - Once all of the session's observations are applied, with blank rows left unchanged, the unit would hold a positive quantity at more than one place, or at a selected place while its current position lies outside the selected scope.
+  - The observation is at any place other than the unit's current physical position. Positions inside the selected scope count too: a count never relocates a unit, even between two selected places. ADV-11 requires a transfer or correction followed by a fresh count, and the X/Y substitution is denied the same way.
 - **Preview** (`POST /counts`): the denial is stage 8, under the trace-identity check, as 409 `DEPENDENCY` at `/observations/{n}`. Among the offending observations, the first in normalized holding-key order is chosen, and `n` is its index in the submitted array. No session, review or key is stored.
 - **Confirm** (`POST /counts/{id}/confirm`): the transaction re-runs the same check after the stage-5 digest, scope and revision checks. Most custody changes already show up there as stale scope revisions. A conflict that remains is 409 `DEPENDENCY` with `field: null`. The review stays immutable and unconfirmed, and nothing is written.
-- **Fixing it.** A count never moves or resupplies a unit. Staff use custody recovery (ADV-31/32) or an authorized transfer and then count again.
+- **Fixing it.** A count never moves or resupplies a unit. Observing `0` at the unit's current position is still an ordinary count decrease. Staff use custody recovery (ADV-31/32) or an authorized transfer and then count again.
 - **Unchanged.** Intrinsically malformed trace input, such as an item/lot/unit mismatch, is still denied at preview by the existing trace-identity rule.
 
 
