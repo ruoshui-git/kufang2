@@ -153,3 +153,7 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Resolves CONTRACT ISSUE P3A-05 (from S0) with contract amendment 1.0.4. `opening_revision.before_rows` and `target_rows` are JSONB arrays of positive `{key:HoldingKey,qty:Decimal-string}` rows. Each key is full, with explicit null lot and unit. Rows are in holding-key order, and an empty side is `[]`.
 - Rationale: the rows are immutable audit evidence and the oracle compares them exactly across three engines, so the encoding must be unambiguous.
 - **Approved by:** root.
+
+## D-026: Stale revision before room phase (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-06 with contract amendment 1.0.5. The §3 stage order stands: a stale `expectedRevision` gives 409 `STALE_VERSION` (stage 5) before any room-phase check. The fresh-key commissioning example after go-live uses the current revision 2 and yields 409 `ROOM_PHASE` (stage 7). Replaying the original key returns the original 201.
+- **Approved by:** root.
