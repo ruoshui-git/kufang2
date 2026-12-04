@@ -40,5 +40,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.14 | P3B-R1 independent runner/browser/gate fixes (no engine code) | S0 worktree `t3/p3b-s0-blackbox-runner` | codex_ws3 / gpt-6.2-sol high | `464ce597` | `t3/p3b-s0-blackbox-runner` | Done (af796eb; 45/45 shared on PG, 87/87 probes, 79 cases + 8 browser + production smoke; scope root-checked) |
 | 3.15 | P3B-R1 Laravel PHP fixes | S1 worktree | codex_ws4 / gpt-6.2-sol high | `aa0e56b6` | `t3/p3b-s1-security-inertia-routes` | Failed: ws4 out of credits at start (no changes) |
 | 3.15b | P3B-R1 Laravel PHP fixes (retry) | S1 worktree | codex_ws3 / gpt-6.2-sol high | `d389abcb` | `t3/p3b-s1-security-inertia-routes` | Running |
-| 3.16 | P3B-R1 Laravel Rust fixes | S2 worktree | codex_ws2 / gpt-6.2-sol high | `a8a9c050` | `t3/p3b-s2-laravel-rust-impl` | Running |
+| 3.16 | P3B-R1 Laravel Rust fixes | S2 worktree | codex_ws2 / gpt-6.2-sol high | `a8a9c050` | `t3/p3b-s2-laravel-rust-impl` | Done (b315bab; dev + production-test 80/0/3, 39,283 assertions; production refusal and hooks-off smoke OK; ~52 min) |
 | 3.14b | S0 D-041 follow-up: count-ownership fixture + cross-account count case | S0 worktree | codex_ws3 (thread 464ce597) | `88dcb7a6` | `t3/p3b-s0-blackbox-runner` | Done (ab5475b; 45/45 shared on PG, 87/87 probes; new principal-bound-count-session) |
