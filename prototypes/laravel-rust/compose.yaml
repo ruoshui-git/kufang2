@@ -65,7 +65,8 @@ services:
       KUFANG_CLIENT_DIST: /client
       KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}
       KUFANG_BIND: 0.0.0.0:8320
-      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-0}
+      P3B_PROFILE: ${P3B_PROFILE:-dev}
+      KUFANG_P3A_TEST_HOOKS:
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
     depends_on:
       db:
@@ -88,9 +89,19 @@ services:
     working_dir: /tests
     volumes:
       - ./tests:/tests:ro
+      - cache:/cache:ro
+      - media:/media
     environment:
       KUFANG_TEST_URL: http://127.0.0.1:8320
       KUFANG_TEST_DSN: postgres://p3a_owner@db/kufang
+      KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}
+      KUFANG_WORKER_URL: postgres://p3a_worker@db/kufang
+      KUFANG_QUEUE_URL: postgres://p3b_queue@db/kufang
+      KUFANG_OPERATOR_URL: postgres://p3b_operator@db/kufang
+      KUFANG_MEDIA_ROOT: /media
+      P3B_PROFILE: ${P3B_PROFILE:-dev}
+      KUFANG_P3A_TEST_HOOKS:
+      P3B_TARGET: ${P3B_TARGET:-debug}
     command: ["python", "-u", "stack.py"]
 
 volumes:

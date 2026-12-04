@@ -791,7 +791,17 @@ pub fn normalize_nested(
             }
         }
     }
-    nul_values(&parsed.value, "", &mut errors);
+    if command == "PUT /drafts/{id}" && draft.is_none() {
+        // The draft update envelope treats input as opaque until its owner
+        // and current visibility have been checked.
+        if let Some(fields) = parsed.value.as_object() {
+            for (key, value) in fields.iter().filter(|(key, _)| *key != "input") {
+                nul_values(value, &pointer("", key), &mut errors);
+            }
+        }
+    } else {
+        nul_values(&parsed.value, "", &mut errors);
+    }
     normalize_value(&mut parsed.value, Object(command), "", &mut errors)?;
     let nested = match command {
         "POST /drafts" => parsed

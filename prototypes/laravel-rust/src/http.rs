@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     approvals, auth, catalog, corrections,
-    db::{self, Acl, Credentials, Hooks, Scope},
+    db::{self, Acl, Credentials, Hooks, Resource, Scope},
     discovery::Discovery,
     drafts,
     error::{Error, Result},
@@ -73,6 +73,7 @@ const READS: &[&str] = &[
     "/balances",
     "/fefo",
     "/losses",
+    "/counts/{id}",
     "/drafts/{id}",
     "/approvals/{id}",
     "/reports/{id}",
@@ -235,7 +236,7 @@ pub async fn read_data(
                 .response(&mut *tx)
                 .await?
         }
-        "/places/{id}" => acl.visible_place(target.uuid("id"))?.wire(),
+        "/places/{id}" => acl.read_place(target.uuid("id"))?.wire(),
         "/scan" => {
             let code = params
                 .get("code")
@@ -458,18 +459,9 @@ impl Mutation {
         .await?;
         db::lock_session(&mut tx, &self.credentials.session, false).await?;
         db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, true).await?;
-        let draft_kind = if self.command == "PUT /drafts/{id}"
-            && let Ok(target) = &candidate
-        {
-            drafts::kind(&mut tx, target.uuid("id")).await?
-        } else {
-            None
-        };
-        let input =
-            wire::normalize_nested(self.command, self.parsed.clone(), draft_kind.as_deref())?;
+        let mut input = wire::normalize(self.command, self.parsed.clone())?;
         let target = candidate?;
         let key = request_key(&self.headers)?;
-        let digest = wire::request_digest(self.command, &target, &input);
         db::advisory(
             &mut tx,
             "request-receipt",
@@ -480,6 +472,16 @@ impl Mutation {
         self.hooks.gate(&mut tx, 0).await?;
         let mut acl = Acl::load(&mut tx, actor).await?;
         let receipt = Receipt::load(&mut tx, actor, self.command, key).await?;
+        let update = if self.command == "PUT /drafts/{id}" {
+            let update =
+                drafts::prepare_update(&mut tx, &acl, actor, target.uuid("id"), receipt.as_ref())
+                    .await?;
+            input = wire::normalize_nested(self.command, self.parsed.clone(), Some(update.kind()))?;
+            Some(update)
+        } else {
+            None
+        };
+        let digest = wire::request_digest(self.command, &target, &input);
         if self.command.contains("/drafts")
             || self.command.contains("/approvals")
             || self.command == "POST /reports"
@@ -496,11 +498,12 @@ impl Mutation {
                 receipt,
             };
             let outcome = if self.command.contains("/drafts") {
-                drafts::mutate(&mut tx, &acl, &mut workflow).await?
+                drafts::mutate(&mut tx, &acl, &mut workflow, update).await?
             } else if self.command.contains("/approvals") {
                 approvals::mutate(&mut tx, &acl, &mut workflow, approval_proposer).await?
             } else {
-                let mut scope = reports::references(&mut tx, &acl, &input["filters"]).await?;
+                let mut scope =
+                    reports::references(&mut tx, &acl, actor, &input["filters"]).await?;
                 if let Some(replay) = workflow.replay(&mut tx, &acl).await? {
                     replay
                 } else {
@@ -551,6 +554,9 @@ impl Mutation {
                 }
             };
         }
+        if self.command == "POST /counts/{id}/confirm" {
+            workflows::require_count_owner(&mut tx, target.uuid("id"), actor).await?;
+        }
         if matches!(self.command, "POST /counts" | "POST /counts/{id}/confirm") && receipt.is_none()
         {
             let id = input.opt_uuid("id").unwrap_or_else(|| target.uuid("id"));
@@ -572,6 +578,22 @@ impl Mutation {
             };
             if let Some(place) = stable_place {
                 acl.visible_place(place)?;
+            }
+            if self.command == "POST /counts/{id}/confirm"
+                && !receipt.targets.resources.iter().any(|r| r.kind == "count")
+            {
+                // Receipts written before ownership was enforced identify the
+                // original count through its confirmation event.
+                let owned: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM count_session WHERE event_id=$1 AND actor_id=$2)",
+                )
+                .bind(receipt.response["data"].event("eventId"))
+                .bind(actor)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !owned {
+                    return Err(Error::code("NOT_FOUND"));
+                }
             }
             if self.command == "POST /events/{E}/corrections" {
                 let event = receipt.response["data"].event("eventId");
@@ -636,6 +658,18 @@ impl Mutation {
         };
         if self.command == "POST /items" {
             resources.scope.item_ids.insert(input.uuid("id"));
+        }
+        let count = match self.command {
+            "POST /counts" => Some(input.uuid("id")),
+            "POST /counts/{id}/confirm" => Some(target.uuid("id")),
+            _ => None,
+        };
+        if let Some(id) = count {
+            resources.scope.resources.insert(Resource {
+                kind: "count".to_owned(),
+                id,
+                owner_id: actor,
+            });
         }
         resources.scope.attachment_ids.extend(
             value

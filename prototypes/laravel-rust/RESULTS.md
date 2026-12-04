@@ -111,3 +111,49 @@
 **Verified.** Three runner deferrals belong to P3c. The capped-load case measures the paired resource caps and query plans. The timed peak introduces the timed mixed workload and overlapping backup. The decisive release test covers V1/V2 handoff, a physical WAL/media watermark and measured RPO/RTO. S4 owns browser traces, and the orchestrator owns the separate physical recovery smoke in the integration gate. [Runner phase definitions](https://github.com/ruoshui-git/kufang2/blob/084c3c3/prototypes/shared/src/p3a/__main__.py#L121), [P3b brief](../../docs/project/briefs/P3b-orchestrator.md).
 
 **Verified.** A separate release-profile check held an exclusive PostgreSQL lock on the synthetic holding table during report preparation. It observed a later lease deadline with the same token, one try and zero effects while blocked. Releasing the lock produced one done job and one committed effect. The disposable media helper returned exit 2 with hooks disabled. [Lease preparation and fencing](src/worker.rs), [test helper](scripts/run.sh).
+
+# P3b review round R1
+
+**Verified.** This round applies D-040 and its source-address addendum and D-041. Final verification uses frozen contract 1.0.18 and the independent S0 runner at `ab5475b`. The profiles are dev (debug), production-test (release with hooks), and production (the same release executable with hooks off). The verification used synthetic fixtures on x86-64 WSL2 and PostgreSQL 18.7. [Contract 1.0.18](../../docs/project/CONTRACTS.md#L369), [D-040](../../docs/project/DECISIONS.md#L256), [D-041](../../docs/project/DECISIONS.md#L277), [profile selection](scripts/run.sh#L10).
+
+| Finding | Verified change and native regression test |
+| --- | --- |
+| R1-01 | The launcher and binary reject the presence of the hooks variable in production. Native tests cover unset, empty, `0` and `1`, and the hooks-off HTTP smoke covers a working login, ignored clock/fault/checkpoint headers and an expired session. [Profile guard](src/main.rs#L93), [native smoke](tests/p3b_r1.py#L779). |
+| R1-03 | Draft updates validate the envelope, take the draft guard and check the stored draft's ownership and scope before parsing its kind-specific input. The test checks owner update and replay, identical hidden/removed/absent errors, and denial after revocation. [Draft update](src/drafts.rs#L121), [native test](tests/p3b_r1.py#L184). |
+| R1-04 | An upload reserves a request slot and a byte budget before staging. The limits are four readers, 32 MiB reserved staging space, a five-second read deadline and one decoder. Stage 1 enforces 16 MiB and reads image dimensions before full decode with a 50 megapixel cap. An oversized declared body can consume at most the allowed prefix while the client is still sending. The native test covers valid media, malformed and oversize media, rejection before EOF, both admission limits, and timeout cleanup. [Upload admission and decoding](src/media.rs#L96), [native test](tests/p3b_r1.py#L272). |
+| R1-05 | The operator commands advance the revision and audit both changes. Disable locks the account and its sessions before revoking them in the same transaction. The native test exercises the operator and denied DB role, old and new login sessions, and terminal failure of a queued job with the deleted session. [Operator transaction](src/auth.rs#L343), [native test](tests/p3b_r1.py#L377). |
+| R1-06 | Report receipts retain the explicit filter references. Replay rechecks the recorded query and frozen leaves. The native test revokes read on the explicit room while preserving read on both frozen leaves, then checks 404 for an exact retry and for changed input under the same key. [Report scope](src/reports.rs#L72), [native test](tests/p3b_r1.py#L432). |
+| R1-07 | The posting plan identifies the smallest submitted duplicate-digest index before testing file availability or inserting rows. Draft storage retains evidence submission order and draft responses and digests use canonical order. The test covers distinct bytes, multiple duplicates, duplicate precedence over expired bytes, and confirm/queue with duplicate draft evidence. [Evidence validation](src/media.rs#L382), [draft input](src/drafts.rs#L147), [native test](tests/p3b_r1.py#L329). |
+| R1-09 | Report and thumbnail publication errors roll back and pass through fenced, bounded retry accounting. Queued drafts take evidence guards before the job fence. A PostgreSQL trigger fails the effect insert after publication statements to test rollback, recovery and exhaustion. A second test holds the evidence guard and proves the waiting worker has yet to lock the job row. [Publication and failure accounting](src/worker.rs#L264), [queued draft guards](src/drafts.rs#L421), [native tests](tests/p3b_r1.py#L468). |
+| R1-11 and source-IP addendum | Login keys hash the normalized login. The tests advance both buckets with a long unknown login, exercise IPv4 and IPv6 source overrides, check malformed-header fallback and confirm production uses the trusted peer. [Throttle key and source](src/auth.rs#L79), [native test](tests/p3b_r1.py#L153), [production smoke](tests/p3b_r1.py#L779). |
+| CI-2 and R1-08 | An unavailable pinned basis gives 409 `REVIEW_REQUIRED` with a null field. An already confirmed or superseded count gives 409 `STALE_VERSION` with a null field. The tests approve a restored basis and a pending count, exercise the failures, and check the exact 422 provenance pointer `/input/correction/mode`. [Approval stages](src/approvals.rs#L297), [native test](tests/p3b_r1.py#L695). |
+| D-041 | The creator and current scope are checked before count read, confirm and replay. Preview and confirm receipts retain the count resource. The native test exercises owner access, scope revocation, fully privileged non-owner denial while the count guard is held, replay and legacy receipts. The approval test verifies that a distinct reviewer can approve without access to the direct count endpoint. [Count ownership](src/workflows.rs#L283), [direct confirmation](src/http.rs#L558), [native tests](tests/p3b_r1.py#L600). |
+
+## Verification
+
+**Verified.** The shared production refusal check passed with a clean Rust stack. The shared HTTP smoke passed with 5 allowed outcomes, 14 denied outcomes and 126 assertions. The additional native hooks-off smoke passed with 3 allowed outcomes, 2 denied outcomes and 12 assertions. Production and production-test mounted the identical release executable, SHA-256 `d4d5542add33d4fadd36ea8f7891fd4ee2ebcf089792746edb9999f0350da1ee`. [S0 smoke driver](../shared/src/p3a/p3b_production.py), [native hooks-off checks](tests/p3b_r1.py#L779).
+
+**Verified.** Cargo Audit 0.22.1 checked 440 locked dependencies against 1,597 RustSec advisories. The complete lockfile scan reported the existing optional SQLite vulnerability and three warnings. The Linux x86-64 PostgreSQL normal/build graph contained no `libsqlite3-sys`. The graph-specific recheck passed with the same three warnings. [Cargo lockfile](Cargo.lock), [audit command](scripts/run.sh), [optional SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459).
+
+**Verified.** The compile container used 2 CPUs and a 2,800 MiB memory limit. The optimized D-040 build took 598.47 seconds with 933,532 KiB peak RSS from GNU `time`, 975,136 KiB maximum sampled `rustc` RSS, and a cgroup memory peak of 2,264,743,936 bytes. The D-040 debug rebuild took 13.61 seconds with 748,128 KiB peak RSS and a cgroup memory peak of 1,495,212,032 bytes. The final D-041 release rebuild took 61.83 seconds with 928,232 KiB peak RSS and a cgroup memory peak of 1,025,511,424 bytes. Rust builds ran sequentially. [Toolchain and caps](Dockerfile), [container limits](compose.yaml).
+
+**Verified.** Dev and production-test passed the same native and PostgreSQL suites at engine revision `b8cd986`. The native Rust and HTTP tests ran through the engine wrapper. PostgreSQL probes, shared PostgreSQL tests and the full contract runner used separate fixture databases or resets. [Engine commands](scripts/run.sh), [native fixture and tests](tests), [independent case list](../shared/src/p3a/__main__.py).
+
+| Check | Dev | Production-test |
+| --- | --- | --- |
+| `unit` | 10 passed, 0 failed | 10 passed, 0 failed |
+| `check` | rustfmt and Clippy passed | rustfmt and Clippy passed |
+| `stack`, retained HTTP suite | 23 groups, 676 assertions, 181 allowed, 127 denied | 23 groups, 676 assertions, 181 allowed, 127 denied |
+| `stack`, R1 and D-041 HTTP suite | 10 groups, 207 assertions, 52 allowed, 47 denied | 10 groups, 207 assertions, 52 allowed, 47 denied |
+| `stack`, PostgreSQL reconciliation | Two runs of six assertions | Two runs of six assertions |
+| `probes`, canonical SQL | 87 passed, 0 failed | 87 passed, 0 failed |
+| Shared PostgreSQL and offline suite | 45 passed, 0 failed | 45 passed, 0 failed |
+
+**Verified.** The independent `contract --phase p3b` runner produced the following final results on fresh PostgreSQL databases. The three skips are the runner's P3c deferrals. [Runner and phase selection](../shared/src/p3a/__main__.py), [S0 runner revision](https://github.com/ruoshui-git/kufang2/tree/ab5475b/prototypes/shared).
+
+| Profile | Passed | Failed | Deferred | Allowed | Denied | Assertions | Retries | Reconciliation failures | Wall time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dev | 80 | 0 | 3 | 5,100 | 1,050 | 39,283 | 14 | 0 | 431.47 s |
+| Production-test | 80 | 0 | 3 | 5,100 | 1,050 | 39,283 | 14 | 0 | 314.14 s |
+
+**Verified.** App cgroup memory peaked at 207,032,320 bytes in dev and 214,945,792 bytes in production-test during the independent runs. The final `down` returned zero and Docker listed no containers, volumes, or networks for the worker stack. The browser suite and physical PITR smoke were outside this worker run. [Container limits](compose.yaml), [cleanup command](scripts/run.sh).

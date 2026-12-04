@@ -10,7 +10,7 @@ use argon2::{
 };
 use axum::{
     extract::{ConnectInfo, Request},
-    http::{HeaderValue, header},
+    http::{HeaderMap, HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -74,6 +74,18 @@ fn source_bucket(address: IpAddr) -> String {
             format!("source:{a:x}:{b:x}:{c:x}:{d:x}::/64")
         }
     }
+}
+
+fn login_source(headers: &HeaderMap, hooks: bool, peer: Option<IpAddr>) -> Option<IpAddr> {
+    if hooks
+        && let Some(address) = headers
+            .get("X-P3A-Source-IP")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|text| text.parse().ok())
+    {
+        return Some(address);
+    }
+    peer
 }
 
 fn with_cookie(mut response: Response, value: String) -> Response {
@@ -153,10 +165,14 @@ pub async fn login(state: &State, request: Request) -> Result<Response> {
     if let Some(prior) = &prior {
         db::lock_session(&mut tx, &prior.session, true).await?;
     }
-    let name_bucket = format!("login:{login}");
+    let name_bucket = format!("login:{}", wire::digest(login.as_bytes()));
     let mut buckets = vec![name_bucket];
-    if let Some(ConnectInfo(peer)) = parts.extensions.get::<ConnectInfo<SocketAddr>>() {
-        buckets.push(source_bucket(peer.ip()));
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip());
+    if let Some(address) = login_source(&parts.headers, state.hooks, peer) {
+        buckets.push(source_bucket(address));
     }
     buckets.sort();
     for bucket in &buckets {
@@ -254,11 +270,11 @@ pub async fn logout(state: &State, request: Request) -> Result<Response> {
     ))
 }
 
-pub async fn reset(args: &[String]) -> io::Result<()> {
+fn operator_args<'a>(args: &'a [String], command: &str) -> io::Result<(Uuid, &'a str)> {
     let [account_flag, account, reason_flag, reason] = args else {
-        return Err(io::Error::other(
-            "usage: password-reset --account <ID> --reason <text>",
-        ));
+        return Err(io::Error::other(format!(
+            "usage: {command} --account <ID> --reason <text>"
+        )));
     };
     if account_flag != "--account"
         || reason_flag != "--reason"
@@ -270,7 +286,11 @@ pub async fn reset(args: &[String]) -> io::Result<()> {
         ));
     }
     let account = wire::id(account).ok_or_else(|| io::Error::other("invalid account ID"))?;
-    let url = env::var("KUFANG_OPERATOR_URL").map_err(io::Error::other)?;
+    Ok((account, reason))
+}
+
+pub async fn reset(args: &[String], hooks: bool) -> io::Result<()> {
+    let (account, reason) = operator_args(args, "password-reset")?;
     let password = Zeroizing::new(rpassword::prompt_password("New password: ")?);
     let confirm = Zeroizing::new(rpassword::prompt_password("Repeat password: ")?);
     if password.as_str() != confirm.as_str() || !(12..=128).contains(&password.chars().count()) {
@@ -279,43 +299,106 @@ pub async fn reset(args: &[String]) -> io::Result<()> {
         ));
     }
     let hash = hash_password(&password).map_err(|_| io::Error::other("password hash failed"))?;
-    let enabled = env::var("KUFANG_P3A_TEST_HOOKS").as_deref() == Ok("1");
-    let gate = db::env_gate(enabled, "P3B_RESET_GATE_BEFORE_COMMIT")
+    let gate = db::env_gate(hooks, "P3B_RESET_GATE_BEFORE_COMMIT")
         .map_err(|_| io::Error::other("invalid reset checkpoint"))?;
-    let mut conn = PgConnection::connect(&url)
-        .await
-        .map_err(io::Error::other)?;
+    let mut conn = operator_connection().await?;
+    change_account(
+        &mut conn,
+        account,
+        reason,
+        AccountChange::Password(hash),
+        gate,
+    )
+    .await
+}
+
+pub async fn set_enabled(args: &[String], enabled: bool) -> io::Result<()> {
+    let command = if enabled {
+        "account-enable"
+    } else {
+        "account-disable"
+    };
+    let (account, reason) = operator_args(args, command)?;
+    let mut conn = operator_connection().await?;
+    change_account(
+        &mut conn,
+        account,
+        reason,
+        AccountChange::Enabled(enabled),
+        None,
+    )
+    .await
+}
+
+async fn operator_connection() -> io::Result<PgConnection> {
+    let url = env::var("KUFANG_OPERATOR_URL").map_err(io::Error::other)?;
+    PgConnection::connect(&url).await.map_err(io::Error::other)
+}
+
+enum AccountChange {
+    Password(String),
+    Enabled(bool),
+}
+
+async fn change_account(
+    conn: &mut PgConnection,
+    account: Uuid,
+    reason: &str,
+    change: AccountChange,
+    gate: Option<i32>,
+) -> io::Result<()> {
     let mut tx = conn.begin().await.map_err(io::Error::other)?;
     db::lock_accounts(&mut tx, [(account, true)])
         .await
         .map_err(|error| io::Error::other(format!("{error:?}")))?;
-    sqlx::query("SELECT token_digest FROM kufang.auth_session WHERE account_id=$1 ORDER BY token_digest FOR UPDATE")
-        .bind(account).execute(&mut *tx).await.map_err(io::Error::other)?;
-    let result =
-        sqlx::query("UPDATE kufang.account SET password_hash=$1,auth_rev=auth_rev+1 WHERE id=$2")
+    let revoke = !matches!(change, AccountChange::Enabled(true));
+    if revoke {
+        sqlx::query("SELECT token_digest FROM kufang.auth_session WHERE account_id=$1 ORDER BY token_digest FOR UPDATE")
+            .bind(account).execute(&mut *tx).await.map_err(io::Error::other)?;
+    }
+    let (result, action) = match change {
+        AccountChange::Password(hash) => (
+            sqlx::query(
+                "UPDATE kufang.account SET password_hash=$1,auth_rev=auth_rev+1 WHERE id=$2",
+            )
             .bind(hash)
+            .bind(account)
+            .execute(&mut *tx)
+            .await,
+            "password_reset",
+        ),
+        AccountChange::Enabled(enabled) => (
+            sqlx::query("UPDATE kufang.account SET enabled=$1,auth_rev=auth_rev+1 WHERE id=$2")
+                .bind(enabled)
+                .bind(account)
+                .execute(&mut *tx)
+                .await,
+            if enabled {
+                "account_enable"
+            } else {
+                "account_disable"
+            },
+        ),
+    };
+    if result.map_err(io::Error::other)?.rows_affected() != 1 {
+        return Err(io::Error::other("account not found"));
+    }
+    if revoke {
+        sqlx::query("DELETE FROM kufang.auth_session WHERE account_id=$1")
             .bind(account)
             .execute(&mut *tx)
             .await
             .map_err(io::Error::other)?;
-    if result.rows_affected() != 1 {
-        return Err(io::Error::other("account not found"));
     }
-    sqlx::query("DELETE FROM kufang.auth_session WHERE account_id=$1")
-        .bind(account)
-        .execute(&mut *tx)
-        .await
-        .map_err(io::Error::other)?;
     sqlx::query("INSERT INTO kufang.audit(actor_id,at,object_type,object_key,action,evidence)
-        VALUES (NULL,statement_timestamp(),'account',($1::uuid)::text,'password_reset',jsonb_build_object('operator',session_user,'accountId',$1::uuid,'reason',$2::text))")
-        .bind(account).bind(reason).execute(&mut *tx).await.map_err(io::Error::other)?;
+        VALUES (NULL,statement_timestamp(),'account',($1::uuid)::text,$3,jsonb_build_object('operator',session_user,'accountId',$1::uuid,'reason',$2::text))")
+        .bind(account).bind(reason).bind(action).execute(&mut *tx).await.map_err(io::Error::other)?;
     if let Some(key) = gate {
         db::test_gate(&mut tx, key)
             .await
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
     }
-    tx.commit().await.map_err(io::Error::other)?;
-    Ok(())
+    tx.commit().await.map_err(io::Error::other)
 }
 
 #[cfg(test)]

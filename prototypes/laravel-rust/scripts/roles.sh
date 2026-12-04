@@ -11,7 +11,7 @@ GRANT kufang_worker TO p3a_worker;
 GRANT kufang_app, kufang_worker TO p3b_queue;
 GRANT USAGE ON SCHEMA kufang TO p3b_operator;
 GRANT SELECT (id, auth_rev) ON kufang.account TO p3b_operator;
-GRANT UPDATE (password_hash, auth_rev) ON kufang.account TO p3b_operator;
+GRANT UPDATE (password_hash, auth_rev, enabled) ON kufang.account TO p3b_operator;
 GRANT SELECT (token_digest, account_id) ON kufang.auth_session TO p3b_operator;
 GRANT UPDATE (token_digest), DELETE ON kufang.auth_session TO p3b_operator;
 GRANT INSERT ON kufang.audit TO p3b_operator;

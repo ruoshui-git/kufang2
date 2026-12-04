@@ -280,7 +280,22 @@ pub async fn complete_count(
     Ok(posted)
 }
 
+pub async fn require_count_owner(db: &mut PgConnection, id: Uuid, actor: Uuid) -> Result<()> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM count_session WHERE id=$1 AND actor_id=$2)",
+    )
+    .bind(id)
+    .bind(actor)
+    .fetch_one(db)
+    .await?;
+    if !owned {
+        return Err(Error::code("NOT_FOUND"));
+    }
+    Ok(())
+}
+
 pub async fn read_count(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Result<Value> {
+    require_count_owner(db, id, actor).await?;
     let discovery = crate::discovery::Discovery::collect(
         db,
         acl,

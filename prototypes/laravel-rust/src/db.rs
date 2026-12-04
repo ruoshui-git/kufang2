@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use axum::http::{HeaderMap, header::COOKIE};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -393,6 +396,7 @@ pub struct Acl {
     pub places: BTreeMap<Uuid, Place>,
     grants: BTreeMap<(String, Option<Uuid>), Mode>,
     validate_approval: bool,
+    deferred_denial: Option<AtomicBool>,
 }
 
 impl Acl {
@@ -423,6 +427,7 @@ impl Acl {
             places,
             grants,
             validate_approval: false,
+            deferred_denial: None,
         })
     }
 
@@ -458,6 +463,13 @@ impl Acl {
         self.places.contains_key(&id) && self.mode("read", Some(id)) == Mode::Direct
     }
 
+    pub fn read_place(&self, id: Uuid) -> Result<&Place> {
+        self.places
+            .get(&id)
+            .filter(|_| self.can_read(id))
+            .ok_or_else(|| Error::code("NOT_FOUND"))
+    }
+
     pub fn visible_place(&self, id: Uuid) -> Result<&Place> {
         self.places
             .get(&id)
@@ -487,7 +499,35 @@ impl Acl {
         self
     }
 
+    pub fn for_approval_basis(mut self) -> Self {
+        self.validate_approval = true;
+        self.deferred_denial = Some(AtomicBool::new(false));
+        self
+    }
+
+    pub fn approval_capabilities_checked(&self) -> Result<()> {
+        if self
+            .deferred_denial
+            .as_ref()
+            .is_some_and(|denied| denied.load(Ordering::Relaxed))
+        {
+            return Err(Error::code("FORBIDDEN"));
+        }
+        Ok(())
+    }
+
     pub fn require(&self, capability: &str, places: &BTreeSet<Uuid>) -> Result<()> {
+        let result = self.require_mode(capability, places);
+        if let Some(denied) = &self.deferred_denial
+            && result.is_err()
+        {
+            denied.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        result
+    }
+
+    fn require_mode(&self, capability: &str, places: &BTreeSet<Uuid>) -> Result<()> {
         let mut needs_approval = false;
         for place in places
             .iter()
@@ -599,7 +639,7 @@ impl Scope {
         }
         for resource in &self.resources {
             if resource.kind == "report" {
-                crate::reports::visible(db, acl, actor, resource.id).await?;
+                crate::reports::check_receipt(db, acl, actor, resource.id).await?;
             }
         }
         for id in &self.attachment_ids {

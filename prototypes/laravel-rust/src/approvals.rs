@@ -72,6 +72,13 @@ impl<'a> Operation<'a> {
         self.target.opt_uuid("id")
     }
 
+    async fn check_count_owner(&self, db: &mut PgConnection, proposer: Uuid) -> Result<()> {
+        if let Some(count) = self.count() {
+            workflows::require_count_owner(db, count, proposer).await?;
+        }
+        Ok(())
+    }
+
     async fn discover(&self, db: &mut PgConnection, acl: &Acl, actor: Uuid) -> Result<Discovery> {
         let resources = Discovery::collect(db, acl, self.route, self.input, &self.target).await?;
         resources.scope.check(db, acl, actor).await?;
@@ -155,6 +162,9 @@ async fn visible(
     proposal: &Approval,
 ) -> Result<Discovery> {
     let operation = Operation::from_proposal(&proposal.command, &proposal.input);
+    operation
+        .check_count_owner(db, proposal.proposer_id)
+        .await?;
     let resources = operation.discover(db, acl, actor).await?;
     if actor != proposal.proposer_id && acl.require("approve", &resources.business).is_err() {
         return Err(Error::code("NOT_FOUND"));
@@ -226,6 +236,7 @@ pub async fn mutate(
     let command = workflow.input.text("command");
     let input = &workflow.input["input"];
     let operation = Operation::from_proposal(command, input);
+    operation.check_count_owner(db, actor).await?;
     guard(db, id, operation.count()).await?;
     let resources = operation.discover(db, acl, actor).await?;
     if let Some(replay) = workflow.replay(db, acl).await? {
@@ -283,6 +294,32 @@ pub async fn mutate(
     ))
 }
 
+async fn count_superseded(db: &mut PgConnection, id: Uuid) -> Result<bool> {
+    // A confirmed count supersedes overlapping pending reviews at its
+    // effective instant or earlier when it was outside their review snapshot.
+    Ok(sqlx::query_scalar(
+        "SELECT c.event_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM count_scope observed
+            JOIN count_scope overlap USING (place_id)
+            JOIN count_session later ON later.id=overlap.count_id
+            JOIN event e ON e.id=later.event_id
+            WHERE observed.count_id=c.id AND e.effective_at>=c.observed_at
+              AND NOT pg_visible_in_snapshot(e.record_tx,c.review_snapshot)
+        ) FROM count_session c WHERE c.id=$1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+fn basis_error(error: Error) -> Error {
+    match error {
+        Error::Wire("RETRYABLE" | "INTERNAL", _) => error,
+        Error::Wire(_, _) => Error::code("REVIEW_REQUIRED"),
+        other => other,
+    }
+}
+
 async fn approve(
     db: &mut PgConnection,
     acl: &Acl,
@@ -308,15 +345,6 @@ async fn approve(
     if proposal.basis_digest != workflow.input["basisDigest"] {
         return Err(Error::at("REVIEW_REQUIRED", "/basisDigest"));
     }
-    if let Some(count) = count
-        && sqlx::query_scalar::<_, Option<i64>>("SELECT event_id FROM count_session WHERE id=$1")
-            .bind(count)
-            .fetch_one(&mut *db)
-            .await?
-            .is_some()
-    {
-        return Err(Error::code("STALE_VERSION"));
-    }
     let operation = Operation::from_proposal(&proposal.command, &proposal.input);
     resources.lock(db, acl, operation.route).await?;
     let acl = Acl::load(db, actor).await?;
@@ -324,24 +352,20 @@ async fn approve(
         return Err(Error::Rediscover);
     }
     workflow.hooks.gate(db, 1).await?;
-    if !basis_is_current(db, &acl, &proposal.basis).await? {
-        return Err(Error::code("REVIEW_REQUIRED"));
+    if let Some(count) = count
+        && count_superseded(db, count).await?
+    {
+        return Err(Error::code("STALE_VERSION"));
     }
-    if actor == proposal.proposer_id || !reports::active(db, proposal.proposer_id).await? {
-        return Err(Error::code("FORBIDDEN"));
+    if !basis_is_current(db, &acl, &proposal.basis)
+        .await
+        .map_err(basis_error)?
+    {
+        return Err(Error::code("REVIEW_REQUIRED"));
     }
     let proposer_acl = Acl::load(db, proposal.proposer_id)
         .await?
-        .allow_approval_mode();
-    if let Err(error) = operation
-        .discover(db, &proposer_acl, proposal.proposer_id)
-        .await
-    {
-        return Err(match error {
-            Error::Wire("NOT_FOUND", _) => Error::code("FORBIDDEN"),
-            other => other,
-        });
-    }
+        .for_approval_basis();
     let explicit: bool = sqlx::query_scalar(
         "SELECT (evidence->>'explicitBackdate')::boolean FROM audit
         WHERE object_type='approval' AND object_key=$1 AND action='propose' ORDER BY id LIMIT 1",
@@ -362,13 +386,28 @@ async fn approve(
             operation.input,
             Some((effective, explicit)),
         )
-        .await?;
+        .await
+        .map_err(basis_error)?;
     let basis = plan
         .approval_basis(db, &proposer_acl, &proposal.input_digest)
-        .await?;
+        .await
+        .map_err(basis_error)?;
     if proposal.basis != basis {
         return Err(Error::code("REVIEW_REQUIRED"));
     }
+    if actor == proposal.proposer_id || !reports::active(db, proposal.proposer_id).await? {
+        return Err(Error::code("FORBIDDEN"));
+    }
+    if let Err(error) = operation
+        .discover(db, &proposer_acl, proposal.proposer_id)
+        .await
+    {
+        return Err(match error {
+            Error::Wire("NOT_FOUND", _) => Error::code("FORBIDDEN"),
+            other => other,
+        });
+    }
+    proposer_acl.approval_capabilities_checked()?;
     plan.approver = Some(actor);
     plan.workflow = json!({"approvalId":proposal.id,"basisDigest":proposal.basis_digest,"inputDigest":proposal.input_digest});
     let posted = if let Some(count) = count {

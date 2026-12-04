@@ -9,9 +9,12 @@ use crate::{
     db::{self, Acl},
     drafts,
     error::{Error, Result},
-    media, reads, reports,
+    media, reads,
+    reports::{self, Artifact},
     wire::{self, Input, Instant},
 };
+
+const MAX_TRIES: i32 = 5;
 
 #[derive(FromRow)]
 pub struct Job {
@@ -36,19 +39,26 @@ impl Clock {
     }
 }
 
-async fn claim(pool: &PgPool, id: i64, now: Instant) -> Result<Option<Job>> {
+async fn claim(pool: &PgPool, id: i64, now: Instant) -> Result<Option<(Job, bool)>> {
     let mut tx = pool.begin().await?;
-    let job = sqlx::query_as("WITH candidate AS (
-        SELECT id FROM outbox WHERE id=$1 AND schema_version=1 AND topic IN('thumbnail','holdings_csv','draft_post')
+    #[derive(FromRow)]
+    struct Claim {
+        #[sqlx(flatten)]
+        job: Job,
+        exhausted: bool,
+    }
+    let job: Option<Claim> = sqlx::query_as("WITH candidate AS (
+        SELECT id, tries >= $5 AS exhausted FROM outbox WHERE id=$1 AND schema_version=1 AND topic IN('thumbnail','holdings_csv','draft_post')
         AND ((state='ready' AND run_after<=$2) OR (state='leased' AND lease_until<=$2))
         FOR UPDATE SKIP LOCKED)
-        UPDATE outbox o SET state='leased',tries=tries+1,lease_token=$3,lease_until=$4
+        UPDATE outbox o SET state='leased',tries=CASE WHEN candidate.exhausted THEN o.tries ELSE o.tries+1 END,
+            lease_token=$3,lease_until=$4
         FROM candidate WHERE o.id=candidate.id
-        RETURNING o.id,topic,actor_id,report_id,event_id,payload,state,tries,error_code,lease_token AS token")
-        .bind(id).bind(now).bind(Uuid::new_v4()).bind(now+Duration::seconds(60))
+        RETURNING o.id,topic,actor_id,report_id,event_id,payload,state,o.tries,error_code,lease_token AS token,candidate.exhausted")
+        .bind(id).bind(now).bind(Uuid::new_v4()).bind(now+Duration::seconds(60)).bind(MAX_TRIES)
         .fetch_optional(&mut *tx).await?;
     tx.commit().await?;
-    Ok(job)
+    Ok(job.map(|claim| (claim.job, claim.exhausted)))
 }
 
 async fn prepare<T>(
@@ -110,7 +120,7 @@ async fn failed(db: &mut PgConnection, job: &Job, now: Instant, error: Error) ->
         Error::Wire(code, _) => (code, true),
         _ => ("RETRYABLE", false),
     };
-    let terminal = permanent || job.tries >= 5;
+    let terminal = permanent || job.tries >= MAX_TRIES;
     if !terminal {
         let delay = 1_i64 << (job.tries - 1);
         sqlx::query("UPDATE outbox SET state='ready',run_after=$2,lease_token=NULL,lease_until=NULL WHERE id=$1")
@@ -183,13 +193,12 @@ async fn thumbnail(pool: &PgPool, job: &Job) -> Result<Thumbnail> {
     })
 }
 
-pub async fn once(args: &[String]) -> Result<()> {
+pub async fn once(args: &[String], hooks: bool) -> Result<()> {
     let id = args
         .first()
         .filter(|_| args.len() == 1)
         .and_then(|text| wire::event_id(text))
         .ok_or_else(|| Error::invalid("/jobId"))?;
-    let hooks = env::var("KUFANG_P3A_TEST_HOOKS").as_deref() == Ok("1");
     let clock = env::var("P3B_WORKER_CLOCK")
         .ok()
         .filter(|time| !time.is_empty() && hooks)
@@ -202,139 +211,153 @@ pub async fn once(args: &[String]) -> Result<()> {
 
     let url = env::var("KUFANG_WORKER_URL").map_err(|_| Error::code("INTERNAL"))?;
     let pool = db::connect(&url, "SET ROLE kufang_worker;", 2).await?;
-    let Some(job) = claim(&pool, id, clock.now()).await? else {
+    let Some((job, exhausted)) = claim(&pool, id, clock.now()).await? else {
         return Ok(());
     };
-    let committed = match job.topic.as_str() {
-        "holdings_csv" => {
-            let report = job.report_id.ok_or_else(|| Error::code("INTERNAL"))?;
-            let Some(artifact) = prepare(
-                &pool,
-                &job,
-                &clock,
-                reports::generate(&pool, report, job.actor_id, clock.now()),
-            )
-            .await?
-            else {
-                return Ok(());
-            };
-            if artifact.is_ok()
-                && let Some(key) = before
-            {
-                db::pause(&pool, key).await?;
-            }
-            let artifact = if fault {
-                Err(Error::code("RETRYABLE"))
-            } else {
-                artifact
-            };
-            let mut tx = pool.begin().await?;
-            let authorized = reports::guard(&mut tx, job.actor_id, report).await?;
-            if let Ok(artifact) = &artifact {
-                db::advisory(&mut tx, "blob", &artifact.digest, true).await?;
-            }
-            if !fence(&mut tx, &job, clock.now()).await? {
-                return Ok(());
-            }
-            let now = clock.now();
-            let published = match artifact {
-                Ok(artifact) if authorized => {
-                    let outcome = reports::publish(&mut tx, report, now, artifact).await?;
-                    done(&mut tx, &job, now, outcome).await?;
-                    true
-                }
-                Err(error) if authorized => failed(&mut tx, &job, now, error).await?,
-                _ => failed(&mut tx, &job, now, Error::code("FORBIDDEN")).await?,
-            };
-            tx.commit().await?;
-            published
-        }
-        "thumbnail" => {
-            let Some(artifact) = prepare(&pool, &job, &clock, thumbnail(&pool, &job)).await? else {
-                return Ok(());
-            };
-            if artifact.is_ok()
-                && let Some(key) = before
-            {
-                db::pause(&pool, key).await?;
-            }
-            let artifact = if fault {
-                Err(Error::code("RETRYABLE"))
-            } else {
-                artifact
-            };
-            let mut tx = pool.begin().await?;
-            if let Ok(artifact) = &artifact {
-                let mut digests = [artifact.original.as_str(), artifact.digest.as_str()];
-                digests.sort_unstable();
-                for digest in digests {
-                    db::advisory(&mut tx, "blob", digest, true).await?;
-                }
-            }
-            if !fence(&mut tx, &job, clock.now()).await? {
-                return Ok(());
-            }
-            let now = clock.now();
-            let published = match artifact {
-                Ok(artifact) => {
-                    media::record_blob(
-                        &mut tx,
-                        &artifact.digest,
-                        artifact.size,
-                        &artifact.content_type,
-                        now,
-                    )
-                    .await?;
-                    sqlx::query(
-                        "INSERT INTO derivative(original_digest,profile,digest) VALUES ($1,$2,$3)
-                        ON CONFLICT(original_digest,profile) DO NOTHING",
-                    )
-                    .bind(&artifact.original)
-                    .bind(media::PROFILE)
-                    .bind(&artifact.digest)
-                    .execute(&mut *tx)
-                    .await?;
-                    done(
-                        &mut tx,
-                        &job,
-                        now,
-                        json!({"digest":artifact.digest,"profile":media::PROFILE}),
-                    )
-                    .await?;
-                    true
-                }
-                Err(error) => failed(&mut tx, &job, now, error).await?,
-            };
-            tx.commit().await?;
-            published
-        }
-        "draft_post" => {
-            if let Some(key) = before {
-                db::pause(&pool, key).await?;
-            }
-            let result = if fault {
-                Err(Error::code("RETRYABLE"))
-            } else {
-                drafts::queued(&job, &clock).await
-            };
-            match result {
-                Ok(committed) => committed,
-                Err(error) => {
-                    let mut tx = pool.begin().await?;
-                    let now = clock.now();
-                    if !fence(&mut tx, &job, now).await? {
-                        return Ok(());
-                    }
-                    let published = failed(&mut tx, &job, now, error).await?;
-                    tx.commit().await?;
-                    published
-                }
-            }
-        }
-        _ => unreachable!("claim filters worker topics"),
+    let result = if exhausted {
+        Err(Error::code("RETRYABLE"))
+    } else {
+        run(&pool, &job, &clock, before, fault).await
+    };
+    let committed = match result {
+        Ok(committed) => committed,
+        Err(error) => record_failure(&pool, &job, &clock, error).await?,
     };
     if committed && let Some(key) = after {
         db::pause(&pool, key).await?;
     }
     Ok(())
+}
+
+async fn run(
+    pool: &PgPool,
+    job: &Job,
+    clock: &Clock,
+    before: Option<i32>,
+    fault: bool,
+) -> Result<bool> {
+    let artifact = match job.topic.as_str() {
+        "holdings_csv" => {
+            let report = job.report_id.ok_or_else(|| Error::code("INTERNAL"))?;
+            prepare(pool, job, clock, async {
+                Ok(Publication::Report(
+                    report,
+                    reports::generate(pool, report, job.actor_id, clock.now()).await?,
+                ))
+            })
+            .await?
+        }
+        "thumbnail" => {
+            prepare(pool, job, clock, async {
+                Ok(Publication::Thumbnail(thumbnail(pool, job).await?))
+            })
+            .await?
+        }
+        "draft_post" => {
+            before_publish(pool, before, fault).await?;
+            return drafts::queued(job, clock).await;
+        }
+        _ => unreachable!("claim filters worker topics"),
+    };
+    let Some(artifact) = artifact else {
+        return Ok(false);
+    };
+    let artifact = artifact?;
+    before_publish(pool, before, fault).await?;
+    let mut tx = pool.begin().await?;
+    match artifact.publish(&mut tx, job, clock).await {
+        Ok(committed) => {
+            tx.commit().await?;
+            Ok(committed)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
+async fn before_publish(pool: &PgPool, gate: Option<i32>, fault: bool) -> Result<()> {
+    if let Some(key) = gate {
+        db::pause(pool, key).await?;
+    }
+    if fault {
+        return Err(Error::code("RETRYABLE"));
+    }
+    Ok(())
+}
+
+async fn record_failure(pool: &PgPool, job: &Job, clock: &Clock, error: Error) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let error = if let Some(id) = job.report_id {
+        // Keep the account and report guards ahead of the outbox row.
+        if reports::guard(&mut tx, job.actor_id, id).await? {
+            error
+        } else {
+            Error::code("FORBIDDEN")
+        }
+    } else {
+        error
+    };
+    let now = clock.now();
+    if !fence(&mut tx, job, now).await? {
+        return Ok(false);
+    }
+    let terminal = failed(&mut tx, job, now, error).await?;
+    tx.commit().await?;
+    Ok(terminal)
+}
+
+enum Publication {
+    Report(Uuid, Artifact),
+    Thumbnail(Thumbnail),
+}
+
+impl Publication {
+    async fn publish(self, db: &mut PgConnection, job: &Job, clock: &Clock) -> Result<bool> {
+        match &self {
+            Self::Report(id, artifact) => {
+                if !reports::guard(db, job.actor_id, *id).await? {
+                    return Err(Error::code("FORBIDDEN"));
+                }
+                db::advisory(db, "blob", &artifact.digest, true).await?;
+            }
+            Self::Thumbnail(artifact) => {
+                let mut digests = [artifact.original.as_str(), artifact.digest.as_str()];
+                digests.sort_unstable();
+                for digest in digests {
+                    db::advisory(db, "blob", digest, true).await?;
+                }
+            }
+        }
+        let now = clock.now();
+        if !fence(db, job, now).await? {
+            return Ok(false);
+        }
+        let outcome = match self {
+            Self::Report(id, artifact) => reports::publish(db, id, now, artifact).await?,
+            Self::Thumbnail(artifact) => {
+                media::record_blob(
+                    db,
+                    &artifact.digest,
+                    artifact.size,
+                    &artifact.content_type,
+                    now,
+                )
+                .await?;
+                sqlx::query(
+                    "INSERT INTO derivative(original_digest,profile,digest) VALUES ($1,$2,$3)
+                    ON CONFLICT(original_digest,profile) DO NOTHING",
+                )
+                .bind(&artifact.original)
+                .bind(media::PROFILE)
+                .bind(&artifact.digest)
+                .execute(&mut *db)
+                .await?;
+                json!({"digest":artifact.digest,"profile":media::PROFILE})
+            }
+        };
+        done(db, job, now, outcome).await?;
+        Ok(true)
+    }
 }

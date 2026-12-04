@@ -1,7 +1,9 @@
 use std::{
+    collections::BTreeSet,
     env, fs,
     io::{BufReader, Cursor, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    time::Duration as ReadDuration,
 };
 
 use axum::{
@@ -17,7 +19,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection};
 use tempfile::NamedTempFile;
-use tokio::{io::AsyncWriteExt, sync::Semaphore};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{Semaphore, SemaphorePermit},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -31,6 +36,9 @@ use crate::{
 
 pub const PROFILE: &str = "256";
 pub const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
+const READ_DEADLINE: ReadDuration = ReadDuration::from_secs(5);
+static UPLOADS: Semaphore = Semaphore::const_new(4);
+static STAGED_BYTES: Semaphore = Semaphore::const_new(2 * IMAGE_LIMIT);
 static DECODER: Semaphore = Semaphore::const_new(1);
 
 fn root() -> PathBuf {
@@ -139,7 +147,8 @@ pub async fn thumbnail(digest: &str, content_type: &str) -> Result<(String, i64)
     let permit = DECODER.acquire().await.expect("decoder semaphore is open");
     let path = root().join(digest);
     let kind = format(content_type)?;
-    let encoded = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let image = decode(&path, kind)?;
         let (width, height) = image.dimensions();
         let resized = if width > 256 || height > 256 {
@@ -155,9 +164,7 @@ pub async fn thumbnail(digest: &str, content_type: &str) -> Result<(String, i64)
         Ok::<_, Error>((store(&bytes)?, bytes.len() as i64))
     })
     .await
-    .map_err(|_| Error::code("RETRYABLE"))?;
-    drop(permit);
-    encoded
+    .map_err(|_| Error::code("RETRYABLE"))?
 }
 
 pub async fn record_blob(
@@ -180,18 +187,41 @@ pub async fn record_blob(
     Ok(())
 }
 
-async fn oversized(mut body: Body) -> Error {
-    // Keep the connection available for the 413 while a client is still sending
-    // its request. No rejected bytes go to the temporary file or decoder.
-    while let Some(Ok(_)) = body.frame().await {}
-    Error::code("LIMIT")
+struct Admission {
+    _request: SemaphorePermit<'static>,
+    _bytes: SemaphorePermit<'static>,
 }
 
-async fn stream(body: Body) -> Result<(NamedTempFile, String, i64)> {
+impl Admission {
+    fn take(size: usize) -> Result<Self> {
+        let retry = |_| Error::code("RETRYABLE");
+        // An unbounded body can consume its full reservation. A known length
+        // reserves less, and stream enforces that smaller limit as well.
+        Ok(Self {
+            _request: UPLOADS.try_acquire().map_err(retry)?,
+            _bytes: STAGED_BYTES.try_acquire_many(size as u32).map_err(retry)?,
+        })
+    }
+}
+
+async fn discard_oversized_prefix(mut body: Body) {
+    // Some clients finish sending before reading the 413. Stop at the normal
+    // body limit even if the peer declares more bytes or never sends EOF.
+    let mut remaining = IMAGE_LIMIT;
+    while let Some(Ok(frame)) = body.frame().await {
+        if let Some(bytes) = frame.data_ref() {
+            remaining = remaining.saturating_sub(bytes.len());
+            if remaining == 0 {
+                return;
+            }
+        }
+    }
+}
+
+async fn stream(mut body: Body, limit: usize) -> Result<(NamedTempFile, String, i64)> {
     tokio::fs::create_dir_all(root()).await.map_err(media_io)?;
     let tmp = NamedTempFile::new_in(root()).map_err(media_io)?;
     let mut output = tokio::fs::File::from_std(tmp.reopen().map_err(media_io)?);
-    let mut body = body;
     let mut size = 0;
     let mut digest = Sha256::new();
     while let Some(frame) = body.frame().await {
@@ -200,10 +230,8 @@ async fn stream(body: Body) -> Result<(NamedTempFile, String, i64)> {
             .into_data()
         {
             size += bytes.len();
-            if size > IMAGE_LIMIT {
-                drop(output);
-                drop(tmp);
-                return Err(oversized(body).await);
+            if size > limit {
+                return Err(Error::code("LIMIT"));
             }
             digest.update(&bytes);
             output.write_all(&bytes).await.map_err(media_io)?;
@@ -221,21 +249,31 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| Error::code("UNSUPPORTED_MEDIA"))?;
     let kind = format(media)?;
-    if parts
+    let limit = parts
         .headers
         .get(header::CONTENT_LENGTH)
-        .and_then(|x| x.to_str().ok()?.parse::<usize>().ok())
-        .is_some_and(|size| size > IMAGE_LIMIT)
-    {
-        return Err(oversized(body).await);
+        .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
+        .unwrap_or(IMAGE_LIMIT);
+    if limit > IMAGE_LIMIT {
+        if !parts.headers.contains_key(header::EXPECT)
+            && let Ok(_admission) = Admission::take(0)
+        {
+            let _ = tokio::time::timeout(READ_DEADLINE, discard_oversized_prefix(body)).await;
+        }
+        return Err(Error::code("LIMIT"));
     }
-    let (file, actual, size) = stream(body).await?;
-    let path = file.path().to_owned();
-    let permit = DECODER.acquire().await.expect("decoder semaphore is open");
-    tokio::task::spawn_blocking(move || decode(&path, kind).map(drop))
+    let admission = Admission::take(limit)?;
+    let (file, actual, size) = tokio::time::timeout(READ_DEADLINE, stream(body, limit))
         .await
         .map_err(|_| Error::code("RETRYABLE"))??;
-    drop(permit);
+    let permit = DECODER.acquire().await.expect("decoder semaphore is open");
+    let (file, admission) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        decode(file.path(), kind)?;
+        Ok::<_, Error>((file, admission))
+    })
+    .await
+    .map_err(|_| Error::code("RETRYABLE"))??;
 
     let credentials = Credentials::extract(&parts.headers)?;
     let hooks = Hooks::parse(&parts.headers, state.hooks)?;
@@ -277,9 +315,12 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
     db::advisory(&mut tx, "blob", &actual, true).await?;
     hooks.gate(&mut tx, 1).await?;
     let durable_digest = actual.clone();
-    tokio::task::spawn_blocking(move || durable(file, &durable_digest))
-        .await
-        .map_err(|_| Error::code("RETRYABLE"))??;
+    tokio::task::spawn_blocking(move || {
+        let _admission = admission;
+        durable(file, &durable_digest)
+    })
+    .await
+    .map_err(|_| Error::code("RETRYABLE"))??;
     let now = hooks.now();
     record_blob(&mut tx, &actual, size, media, now).await?;
     sqlx::query("INSERT INTO staged_upload (id,actor_id,digest,expires_at) VALUES ($1,$2,$3,$4)")
@@ -305,46 +346,58 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
     Ok(http::response(201, envelope, false))
 }
 
-async fn verified_evidence<'a>(
+pub struct Evidence<'a> {
+    reference: &'a Value,
+    digest: String,
+    length: i64,
+    expires: Instant,
+}
+
+pub async fn guard_evidence<'a>(
     db: &mut PgConnection,
     actor: Uuid,
-    now: Instant,
     evidence: &'a [Value],
-) -> Result<Vec<(&'a Value, String)>> {
+) -> Result<Vec<Evidence<'a>>> {
     let mut pending = Vec::with_capacity(evidence.len());
-    for (index, reference) in evidence.iter().enumerate() {
-        let (digest, length, expires): (String, i64, Instant) =
+    for reference in evidence {
+        let (digest, length, expires) =
             sqlx::query_as("SELECT s.digest::text,b.byte_length,s.expires_at FROM staged_upload s JOIN blob b USING(digest)
                 WHERE s.id=$1 AND s.actor_id=$2")
             .bind(reference.uuid("uploadId")).bind(actor).fetch_optional(&mut *db).await?
             .ok_or_else(|| Error::code("NOT_FOUND"))?;
-        pending.push((index, reference, digest, length, expires));
+        pending.push(Evidence {
+            reference,
+            digest,
+            length,
+            expires,
+        });
     }
-    let digests: std::collections::BTreeSet<_> =
-        pending.iter().map(|(_, _, digest, _, _)| digest).collect();
+    let digests: BTreeSet<_> = pending.iter().map(|entry| &entry.digest).collect();
     for digest in digests {
         db::advisory(db, "blob", digest, true).await?;
     }
-    let mut verified = Vec::with_capacity(evidence.len());
-    for (index, reference, digest, length, expires) in pending {
-        if expires <= now || bytes(&digest, length).await.is_err() {
+    Ok(pending)
+}
+
+pub async fn validate_evidence(now: Instant, evidence: &[Evidence<'_>]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for (index, entry) in evidence.iter().enumerate() {
+        if !seen.insert(&entry.digest) {
+            return Err(Error::at(
+                "IDENTITY_CONFLICT",
+                format!("/evidence/{index}/uploadId"),
+            ));
+        }
+    }
+    for (index, entry) in evidence.iter().enumerate() {
+        if entry.expires <= now || bytes(&entry.digest, entry.length).await.is_err() {
             return Err(Error::at(
                 "FILE_REQUIRED",
                 format!("/evidence/{index}/uploadId"),
             ));
         }
-        verified.push((reference, digest));
     }
-    Ok(verified)
-}
-
-pub async fn validate_evidence(
-    db: &mut PgConnection,
-    actor: Uuid,
-    now: Instant,
-    evidence: &[Value],
-) -> Result<()> {
-    verified_evidence(db, actor, now, evidence).await.map(drop)
+    Ok(())
 }
 
 pub async fn associate(
@@ -352,11 +405,14 @@ pub async fn associate(
     actor: Uuid,
     event: i64,
     now: Instant,
-    evidence: &[Value],
+    evidence: &[Evidence<'_>],
 ) -> Result<()> {
-    for (reference, digest) in verified_evidence(db, actor, now, evidence).await? {
+    for Evidence {
+        reference, digest, ..
+    } in evidence
+    {
         sqlx::query("INSERT INTO attachment(id,digest,event_id,role,required,filename) VALUES ($1,$2,$3,'evidence',$4,$5)")
-            .bind(Uuid::new_v4()).bind(&digest).bind(event).bind(reference["required"].as_bool().unwrap())
+            .bind(Uuid::new_v4()).bind(digest).bind(event).bind(reference["required"].as_bool().unwrap())
             .bind(reference.text("filename")).execute(&mut *db).await?;
         sqlx::query("INSERT INTO outbox(topic,schema_version,effect_key,event_id,actor_id,payload,state,run_after)
             VALUES ('thumbnail',1,$1,$2,$3,$4,'ready',$5) ON CONFLICT(topic,effect_key) DO NOTHING")
