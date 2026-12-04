@@ -176,13 +176,13 @@ Both engines apply the canonical schema unchanged.
 
 | ID | Sev | Engine | Finding (short) | Disposition |
 |---|---|---|---|---|
-| P3B-R3-01 | High | PHP | The operator CLI runs as root PHP inside the web container, and its bootstrap cache is writable by `www-data` | Pending owner decision |
-| P3B-R3-02 | High | Rust | The prototype DB uses `trust` auth and the operator login has no password. The canonical app role keeps `UPDATE(enabled)` | Pending owner decision |
-| P3B-R3-03 | Medium | PHP | Upload admission is per address; behind a single-address proxy, one slow client still takes the only slot (12 s bound) | Reviewer: defer to release |
-| P3B-R3-04 | Medium | Rust | Create/queue replay after edit+delete authorizes the last input, not the retained receipt scope | Pending |
-| P3B-R3-05 | Low | Both | The accepted JSON `Content-Type` parameter grammar differs | Reviewer: defer to P4 (contract grammar) |
-| P3B-R3-06 | Medium | Both + runner | A combined wrong digest plus stale revision gives different fields; the shared supersession check is vacuous | Pending |
-| P3B-R3-07 | Medium | Both | Worker outcome divergences: an edited live queued draft whose scope is now hidden; a report with a transient error after revocation; deleted draft vs fifth lease expiry | Pending |
-| P3B-R3-08 | Medium | Both | Serial filters are authorized by a retained zero holding row (PHP); Rust holdings browse has no unit visibility check | Pending |
-| P3B-R3-09 | Medium | Rust | D-043's predicate also applied to posting/draft references (a depleted item at a readable place gives 404) | Pending |
-| P3B-R3-10 | Medium | Runner | The refusal probe accepts near-miss diagnostics | Pending |
+| P3B-R3-01 | High | PHP | The operator CLI runs as root PHP inside the web container, and its bootstrap cache is writable by `www-data` | Deferred: release requirement (D-044) |
+| P3B-R3-02 | High | Rust | The prototype DB uses `trust` auth and the operator login has no password. The canonical app role keeps `UPDATE(enabled)` | Deferred: release requirement (D-044) |
+| P3B-R3-03 | Medium | PHP | Upload admission is per address; behind a single-address proxy, one slow client still takes the only slot (12 s bound) | Deferred: release (D-044) |
+| P3B-R3-04 | Medium | Rust | Create/queue replay after edit+delete authorizes the last input, not the retained receipt scope | Deferred: P4 contract decision (D-044) |
+| P3B-R3-05 | Low | Both | The accepted JSON `Content-Type` parameter grammar differs | Deferred: P4 contract decision (D-044) |
+| P3B-R3-06 | Medium | Both + runner | A combined wrong digest plus stale revision gives different fields; the shared supersession check is vacuous | Deferred: P4 contract decision (D-044) |
+| P3B-R3-07 | Medium | Both | Worker outcome divergences: an edited live queued draft whose scope is now hidden; a report with a transient error after revocation; deleted draft vs fifth lease expiry | Deferred: P4 contract decision (D-044) |
+| P3B-R3-08 | Medium | Both | Serial filters are authorized by a retained zero holding row (PHP); Rust holdings browse has no unit visibility check | Deferred: P4 contract decision (D-044) |
+| P3B-R3-09 | Medium | Rust | D-043's predicate also applied to posting/draft references (a depleted item at a readable place gives 404) | Deferred: P4 contract decision (D-044) |
+| P3B-R3-10 | Medium | Runner | The refusal probe accepts near-miss diagnostics | Accepted: root fix (D-044) |

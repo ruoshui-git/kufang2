@@ -293,3 +293,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **Ruling:** keep Rust's rule, which matches D-028: the catalog belongs to one organization (D-011) and an item response discloses no placement. The S0 case stays as written; PHP changes.
 - **Clarification (Rust question):** "current holding" means a holding row with positive quantity, and "open loan allocation" means remaining > 0. Holdings browse with an explicit `itemId` applies the same check. Rust fixes both gaps it reported (`reads.rs` skipped the check for holdings; `catalog.rs` counted zero holdings and closed allocations).
 - **Approved by:** root.
+
+## D-044: P3b closes with deferrals (2026-12-04)
+- **Owner choice:** "Accept, defer the rest". P3b merges once root's full gate at `311edd3` passes, with these deferrals:
+  - **Release requirements:**
+    - **R3-01/R3-02, operator isolation.** The operator CLI runs as a separate non-root process with an immutable bootstrap and no web-writable paths. Database logins use password/SCRAM authentication, never `trust`. The app role does not keep `UPDATE(enabled)`: the canonical grant moves to the operator role in the production schema.
+    - **R3-03.** Upload admission keeps the client identity through a trusted proxy.
+  - **P4 contract decisions:** R3-04 (retained-scope replay for draft create/queue), R3-05 (JSON `Content-Type` grammar), R3-06 (combined count stage-5 failure field), R3-07 (worker outcome precedence), R3-08 (unit visibility for filters), R3-09 (whether D-043 extends to business references). Each one picks one behaviour for the production build.
+  - **Fixed now:** R3-10 (the runner probe requires the exact diagnostic). Root makes this trivial change after the gate.
+- **Rationale:** the comparison question is answered. Both stacks reach identical contract results, and their P3b defect rates are similar. Further rounds keep finding rare edge cases in disposable prototypes, which costs credits without changing the comparison.
+- **Approved by:** owner.
