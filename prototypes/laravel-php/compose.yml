@@ -31,6 +31,7 @@ services:
     memswap_limit: 768m
     environment:
       KUFANG_DB_HOST: db
+      COMPOSER_CACHE_DIR: /app/storage/framework/composer
       KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-0}
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
     ports:
