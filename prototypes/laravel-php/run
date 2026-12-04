@@ -38,6 +38,8 @@ case "$target" in
             php -d sys_temp_dir=/app/storage vendor/bin/pest "$@"
         ;;
     probes)
+        # The database container expands the probe database name and owns its cleanup trap.
+        # shellcheck disable=SC2016
         "${compose[@]}" exec -T db sh -eu -c '
             probe_db="kufang_probe_$$"
             createdb -U fixture_owner --template=template0 "$probe_db"

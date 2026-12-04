@@ -78,7 +78,7 @@ docker compose up --wait --no-build
 
 **Verified.** Composer's lock contains 74 runtime packages and 47 dev packages. The runtime graph has 67 MIT-only packages, four BSD-3-Clause-only packages, one Apache-2.0 package and two packages with BSD-3-Clause and GPL license options (nette/schema and nette/utils). The dev graph adds 23 MIT and 24 BSD-3-Clause packages. Laravel, Brick Math, Pest, PHPUnit, Larastan and Pint are pinned by the unchanged P3a lock. `./run audit` validates the manifest and installed platform requirements, scans the locked graph and prints the license summary. [Composer manifest](composer.json), [lockfile](composer.lock), [launcher](run).
 
-**Verified.** Physical application PHP grew from 3,186 lines at `dcca71c` to 4,845 (+1,659). Pest tests grew from 1,149 to 1,370 (+221). These counts include comments and blanks across tracked PHP source under app, bootstrap, config, docker, public and routes, and tracked PHP tests under tests. SQL, shell and dependencies are excluded. [Application](app/), [CLI entry](docker/console.php), [tests](tests/InventoryTest.php).
+**Verified.** Physical application PHP grew from 3,186 lines at `dcca71c` to 4,852 (+1,666). Pest tests grew from 1,149 to 1,371 (+222). These counts include comments and blanks across tracked PHP source under app, bootstrap, config, docker, public and routes, and tracked PHP tests under tests. SQL, shell and dependencies are excluded. [Application](app/), [CLI entry](docker/console.php), [tests](tests/InventoryTest.php).
 
 ## Reproduce
 
