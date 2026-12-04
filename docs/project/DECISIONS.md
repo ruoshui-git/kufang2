@@ -212,3 +212,10 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 ## D-033: Unknown entry unit (2026-12-04)
 - Root found during P3a verification that the engines disagreed: PHP and Rust returned `UNREPRESENTABLE_QTY`, Django `ALLOCATION_MISMATCH`, both at `/lines/{n}/entryUnit`. The contract (1.0.12) fixes 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/entryUnit` for an entry unit that is neither the base unit nor a configured conversion.
 - **Approved by:** root.
+
+## D-034: Retired item in new lines; terminated session (2026-12-04)
+- From review P3A-R2. The engines disagreed on a retired item: PHP returned `PLACE_INELIGIBLE` and Rust and Django returned `REFERENCE_IN_USE`, and the contract was silent.
+- Contract 1.0.13 fixes these outcomes:
+  - A retired item in a new line → 409 `DEPENDENCY` at `/lines/{n}/itemId`. This is stage 8, immediately after the D-033 conversion check. It matches D-029, where a reference in the wrong state is a `DEPENDENCY`.
+  - A database session terminated before commit (57P*/08*) → 503 `RETRYABLE`, with no write and the key unclaimed.
+- **Approved by:** root.
