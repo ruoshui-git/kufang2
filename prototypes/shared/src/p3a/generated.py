@@ -6,11 +6,12 @@ from dataclasses import dataclass
 
 from .commands import (checkout, condition_move, confirm, correction, count_preview, effects, expect_balance,
                        issue, move, observation, receipt, settle, time_at)
-from .oracle import Event, Key, Stock, StockModel, fold, minor
+from .oracle import Event, Key, Loan, Obligation, Stock, StockModel, Use, fold, minor, quantity
 from .wire import CLOCK, instant
 
 SEEDS = (101, 206, 313, 1017)
 WORKFLOW_COHORTS = 2
+STOCK_CUTOFFS = (time_at(-10), time_at(-5), CLOCK)
 
 
 def smoke(case):
@@ -39,11 +40,24 @@ def trace(seed, cohort, subjects, depth=8):
         source, target = subjects[index], subjects[1 - index]
         amount = rng.randint(1, 9)
         # Ties and explicit out-of-record-order events are generated deterministically.
-        when = time_at(-rng.choice((0, 0, 5, 10)))
+        when = rng.choice((CLOCK, CLOCK, STOCK_CUTOFFS[1], STOCK_CUTOFFS[0]))
         raw = {"receipt": ((source, amount),), "issue": ((source, -amount),),
                "transfer": ((source, -amount), (target, amount))}[kind]
         event = Event(serial, instant(when), tuple(Stock(k, minor(qty)) for k, qty in raw), kind=kind)
         yield event, source, target, str(amount), when
+
+
+def affected_cutoffs(seen, when):
+    seen.add(when)
+    return sorted(cutoff for cutoff in seen if cutoff >= when)
+
+
+def check_stock_prefix(case, item, keys, model, when):
+    projection = fold(model.events, as_of=instant(when))
+    expected = {key: projection.stock[key] for key in keys if projection.stock[key]}
+    rows = case.get("/holdings", itemId=item, asOf=when)["rows"]
+    case.equal(Counter((Key.wire(row), minor(row["qty"])) for row in rows), Counter(expected.items()),
+               f"stock prefix at {when}")
 
 
 def run(case):
@@ -53,6 +67,7 @@ def run(case):
             item = f.item(seed * 100 + cohort)
             keys = (Key(f.a, item), Key(f.b, item))
             model = StockModel()
+            cutoffs = {CLOCK}
             for event, source, target, qty, when in trace(seed, cohort, keys):
                 model, expected = model.post(event)
                 if event.kind == "receipt":
@@ -73,14 +88,13 @@ def run(case):
                     for key in keys:
                         actual = sum(minor(row["qty"]) for row in case.db.item_rows(key.place, item))
                         case.equal(actual, projection.stock[key], "state matches reference transition")
+                    checked = affected_cutoffs(cutoffs, when)
+                    for cutoff in checked:
+                        check_stock_prefix(case, item, keys, model, cutoff)
                 except (AssertionError, ValueError) as error:
                     raise AssertionError(f"seed={seed}, history={cohort}, step={event.id}: {error}") from error
-            for when in (time_at(-10), time_at(-5), CLOCK):
-                projection = fold(model.events, as_of=instant(when))
-                rows = case.get("/holdings", itemId=item, asOf=when)["rows"]
-                expected = Counter({k.place: projection.stock[k] for k in keys if projection.stock[k]})
-                case.equal(Counter({row["placeId"]: minor(row["qty"]) for row in rows}), expected,
-                           "effective snapshots match model at each generated cutoff")
+            for cutoff in sorted(set(STOCK_CUTOFFS).difference(checked)):
+                check_stock_prefix(case, item, keys, model, cutoff)
     case.reconcile()
 
 
@@ -102,11 +116,55 @@ def workflow(seed, cohort):
                     randomizer.choice((-1, 0, 1)), randomizer.choice((False, True)))
 
 
-def loan_effect(case, event, loan, qty, outcome):
-    with case.db.snapshot():
-        rows = case.db.rows("SELECT loan_allocation_id,qty,outcome FROM loan_delta WHERE event_id=%s", (event,))
-    case.equal([(str(row["loan_allocation_id"]), minor(row["qty"]), row["outcome"]) for row in rows],
-               [(loan, minor(qty), outcome)], "exact generated loan effect")
+class CustodyHistory:
+    def __init__(self, case, origin, loan_id, lent):
+        self.case = case
+        self.loan = Loan(loan_id, Key.wire(origin), minor(lent), checkout=2)
+        self.events = []
+        self.event_ids = {}
+        self.cutoffs = {CLOCK}
+
+    def posted(self, posted, kind, places, physical=(), *, when=CLOCK, original=None, loan_change=None):
+        event_id = self.case.posted(posted, kind=kind, effects=physical, effective=when, original=original,
+                                    places=places)
+        index = len(self.events) + 1
+        legs = tuple(Stock(key, qty, 10 * index + offset) for offset, (key, qty) in enumerate(physical))
+        # In each plan a damaged debit has exactly one earlier arrival on its holding key.
+        uses = []
+        for leg in legs:
+            if leg.key.condition == "damaged" and leg.qty < 0:
+                source, = (credit for event in self.events for credit in event.stock
+                           if credit.key == leg.key and credit.qty > 0)
+                uses.append(Use(leg.id, source.id, -leg.qty))
+        obligations = ()
+        if loan_change is not None:
+            qty, outcome = loan_change
+            obligations = (Obligation(self.loan.id, minor(qty), outcome),)
+            with self.case.db.snapshot():
+                rows = self.case.db.rows(
+                    "SELECT loan_allocation_id::text AS id,qty,outcome FROM loan_delta WHERE event_id=%s", (event_id,)
+                )
+            self.case.equal(rows, [{"id": self.loan.id, "qty": qty, "outcome": outcome}], "exact generated loan effect")
+        self.events.append(Event(index, instant(when), legs, obligations, tuple(uses), kind=kind,
+                                 original=self.event_ids.get(original), places=frozenset(places)))
+        self.event_ids[event_id] = index
+        self.check_after(when, places)
+        return event_id
+
+    def check_after(self, when, places):
+        for cutoff in affected_cutoffs(self.cutoffs, when):
+            self.check_prefix(cutoff, places)
+
+    def check_prefix(self, cutoff, places):
+        model = fold(self.events, (self.loan,), as_of=instant(cutoff))
+        for place in places:
+            amounts = Counter()
+            for key, qty in model.stock.items():
+                if key.place == place:
+                    amounts[key.condition] += qty
+            outstanding = model.loans[self.loan.id] if place == self.loan.key.place else 0
+            expect_balance(self.case, self.loan.key.item, place, quantity(amounts["fit"]), asOf=cutoff,
+                           damaged=quantity(amounts["damaged"]), outstanding=quantity(outstanding))
 
 
 def fungible_workflow(case, f, plan):
@@ -118,51 +176,41 @@ def fungible_workflow(case, f, plan):
     returned = f.stock_key(item, place=f.b, condition=returned_condition)
     outcome = "damaged" if plan.damaged_return else "returned"
     initial = plan.lent + plan.damage + 1
-    case.posted(case.mutate("/receipts", receipt(item, f.a, str(initial), when=time_at(-20))),
-                kind="receipt", effective=time_at(-20), effects=effects((fit, initial)))
-    checkout_event = case.posted(case.mutate("/loans", checkout(item, f.a, member, loan, str(plan.lent),
-                                                             when=time_at(-19))),
-                                kind="checkout", effective=time_at(-19), effects=effects((fit, -plan.lent)))
-    loan_effect(case, checkout_event, loan, plan.lent, "checkout")
-    expect_balance(case, item, f.a, str(initial - plan.lent), outstanding=str(plan.lent))
-    settled = case.posted(case.mutate("/settlements", settle(loan, member, f.b, str(plan.partial), outcome=outcome,
-                                                           when=time_at(-18))),
-                          kind="settle", effective=time_at(-18), effects=effects((returned, plan.partial)))
-    loan_effect(case, settled, loan, -plan.partial, outcome)
-    expect_balance(case, item, f.a, str(initial - plan.lent), outstanding=str(plan.lent - plan.partial))
+    history = CustodyHistory(case, fit, loan, plan.lent)
+    origin, both = (f.a,), (f.a, f.b)
+    history.posted(case.mutate("/receipts", receipt(item, f.a, str(initial), when=time_at(-20))),
+                   "receipt", origin, effects((fit, initial)), when=time_at(-20))
+    history.posted(case.mutate("/loans", checkout(item, f.a, member, loan, str(plan.lent), when=time_at(-19))),
+                   "checkout", origin, effects((fit, -plan.lent)), when=time_at(-19),
+                   loan_change=(plan.lent, "checkout"))
+    settled = history.posted(
+        case.mutate("/settlements", settle(loan, member, f.b, str(plan.partial), outcome=outcome, when=time_at(-18))),
+        "settle", both, effects((returned, plan.partial)), when=time_at(-18), loan_change=(-plan.partial, outcome),
+    )
     case.mutate("/settlements", settle(loan, member, f.b, str(plan.lent)), status=409,
                 code="LOAN_REMAINDER", field="/lines/0")
-    returned_fit = "0" if plan.damaged_return else str(plan.partial)
-    returned_damaged = str(plan.partial) if plan.damaged_return else "0"
-    expect_balance(case, item, f.b, returned_fit, damaged=returned_damaged)
-    reverse = case.posted(case.mutate(f"/events/{settled}/corrections", correction("reverse", time_at(-17))),
-                          kind="reverse", original=settled, effective=time_at(-17),
-                          effects=effects((returned, -plan.partial)))
-    loan_effect(case, reverse, loan, plan.partial, "reverse")
-    expect_balance(case, item, f.a, str(initial - plan.lent), outstanding=str(plan.lent))
-    expect_balance(case, item, f.b, "0")
-    expect_balance(case, item, f.b, returned_fit, damaged=returned_damaged, asOf=time_at(-18))
+    history.check_after(CLOCK, both)
+    history.posted(case.mutate(f"/events/{settled}/corrections", correction("reverse", time_at(-17))),
+                   "reverse", both, effects((returned, -plan.partial)), when=time_at(-17), original=settled,
+                   loan_change=(plan.partial, "reverse"))
+    history.check_prefix(time_at(-18), (f.b,))
 
-    arrival = case.posted(case.mutate("/damage", condition_move(item, f.a, f.a, str(plan.damage),
-                                                              when=time_at(-16))),
-                          kind="damage", effective=time_at(-16),
-                          effects=effects((fit, -plan.damage), (damaged, plan.damage)))
+    # Record the damage late so it rewrites the already-observed checkout and settlement prefixes.
+    damaged_at = time_at(-20, microseconds=1)
+    arrival = history.posted(case.mutate("/damage", condition_move(item, f.a, f.a, str(plan.damage), when=damaged_at)),
+                             "damage", origin, effects((fit, -plan.damage), (damaged, plan.damage)), when=damaged_at)
     credit, = [row for row in case.db.effect(arrival) if row["qty"] > 0]
     sources = [{"deltaId": str(credit["id"]), "qty": str(plan.repaired)}]
     repair = case.mutate("/repairs", condition_move(item, f.a, f.a, str(plan.repaired), uses=sources,
                                                     when=time_at(-15)))
-    case.posted(repair, kind="repair", effective=time_at(-15),
-                effects=effects((damaged, -plan.repaired), (fit, plan.repaired)))
-    expected_fit = initial - plan.lent - plan.damage + plan.repaired
-    expected_damaged = plan.damage - plan.repaired
-    expect_balance(case, item, f.a, str(expected_fit), damaged=str(expected_damaged), outstanding=str(plan.lent))
-    observed = expected_fit + plan.count_difference
+    history.posted(repair, "repair", origin, effects((damaged, -plan.repaired), (fit, plan.repaired)),
+                   when=time_at(-15))
+    observed = initial - plan.lent - plan.damage + plan.repaired + plan.count_difference
     review = count_preview(case, f.id("count", 0), [f.a], [observation(fit, str(observed))])
+    history.check_after(CLOCK, origin)
     delta = effects((fit, plan.count_difference)) if plan.count_difference else ()
-    case.posted(confirm(case, review), kind="count", effects=delta, places=(f.a,))
-    expect_balance(case, item, f.a, str(observed), damaged=str(expected_damaged), outstanding=str(plan.lent))
-    expect_balance(case, item, f.a, str(expected_fit), damaged=str(expected_damaged),
-                   outstanding=str(plan.lent), asOf=time_at(-15))
+    history.posted(confirm(case, review), "count", origin, delta)
+    history.check_prefix(time_at(-15), origin)
 
 
 def serial_workflow(case, f, plan):
@@ -172,27 +220,28 @@ def serial_workflow(case, f, plan):
     destination = f.stock_key(item, place=f.b, unit=unit)
     returned = destination | {"condition": "damaged" if plan.damaged_return else "fit"}
     outcome = "damaged" if plan.damaged_return else "returned"
-    case.mutate("/receipts", receipt(item, f.a, unit=unit))
-    checked = case.posted(case.mutate("/loans", checkout(item, f.a, member, loan, unit=unit)),
-                          kind="checkout", effects=effects((origin, "-1")))
-    loan_effect(case, checked, loan, 1, "checkout")
+    history = CustodyHistory(case, origin, loan, 1)
+    source, target, both = (f.a,), (f.b,), (f.a, f.b)
+    history.posted(case.mutate("/receipts", receipt(item, f.a, unit=unit)), "receipt", source, effects((origin, "1")))
+    history.posted(case.mutate("/loans", checkout(item, f.a, member, loan, unit=unit)),
+                   "checkout", source, effects((origin, "-1")), loan_change=(1, "checkout"))
     count_id = f.id("count", 1)
     case.mutate("/counts", {"id": count_id, "placeIds": [f.b], "observations": [observation(returned, "1")]},
                 status=409, code="DEPENDENCY", field="/observations/0")
-    settled = case.posted(case.mutate("/settlements", settle(loan, member, f.b, outcome=outcome, unit=unit)),
-                          kind="settle", effects=effects((returned, "1")))
-    loan_effect(case, settled, loan, -1, outcome)
-    reversed_event = case.posted(case.mutate(f"/events/{settled}/corrections", correction("reverse")),
-                                 kind="reverse", original=settled, effects=effects((returned, "-1")))
-    loan_effect(case, reversed_event, loan, 1, "reverse")
+    history.check_after(CLOCK, target)
+    settled = history.posted(case.mutate("/settlements", settle(loan, member, f.b, outcome=outcome, unit=unit)),
+                             "settle", both, effects((returned, "1")), loan_change=(-1, outcome))
+    history.posted(case.mutate(f"/events/{settled}/corrections", correction("reverse")),
+                   "reverse", both, effects((returned, "-1")), original=settled, loan_change=(1, "reverse"))
     case.equal(case.get("/holdings", unitId=unit)["rows"], [], "serial is on loan after reversal")
-    expect_balance(case, item, f.a, "0", outstanding="1")
-    case.mutate("/settlements", settle(loan, member, f.b, unit=unit))
+    history.posted(case.mutate("/settlements", settle(loan, member, f.b, unit=unit)),
+                   "settle", both, effects((destination, "1")), loan_change=(-1, "returned"))
     rows = case.get("/holdings", unitId=unit)["rows"]
     case.equal([(Key.wire(row), row["qty"]) for row in rows], [(Key.wire(destination), "1")],
                "one exact tagged position after settlement")
     review = count_preview(case, count_id, [f.b], [observation(destination, "1")])
-    case.posted(confirm(case, review), kind="count", effects=(), places=(f.b,))
+    history.check_after(CLOCK, target)
+    history.posted(confirm(case, review), "count", target)
 
 
 def custody_workflows(case):

@@ -10,6 +10,7 @@ from p3a.commands import time_at
 from p3a.db import Reader, connect
 from p3a.oracle import Key, Violation, minor
 from p3a.runner import Case, CaseReport, GATE_CLASS, Gates
+from p3a.schedules import database_deadlocks, interlock_places
 from p3a.setup import Fixture, prepare, prior_receipt
 
 SEED = os.environ.get("P3A_TEST_SEED_DSN")
@@ -83,6 +84,32 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(gates.blocked_by(a_pid), b.info.backend_pid)
                 gates.release(held)
                 self.assertNotEqual(one.result(timeout=5), two.result(timeout=5))
+
+    def test_postgres_selects_the_writer_as_the_place_deadlock_victim(self):
+        f = Fixture(self.seed, "sql-deadlock")
+        row_lock = "SELECT id FROM kufang.place WHERE id=%s FOR UPDATE"
+        gate_case = Case(CaseReport("sql-deadlock", ()), None, self.read, self.seed, SEED)
+        with Gates(SEED, gate_case) as gates, connect(SEED) as holder, connect(SEED) as writer:
+            before = database_deadlocks(gates.conn)
+
+            def attempt():
+                with writer.transaction():
+                    writer.execute("SET LOCAL deadlock_timeout TO '1s'")
+                    writer.execute("SET LOCAL ROLE kufang_app")
+                    for place in sorted((f.a, f.b)):
+                        writer.execute(row_lock, (place,)).fetchone()
+
+            with holder.transaction():
+                pending, _ = interlock_places(gates, holder, (f.a, f.b), lambda: gates.executor.submit(attempt))
+                with self.assertRaises(psycopg.errors.DeadlockDetected) as error:
+                    pending.result(timeout=5)
+                self.assertEqual(error.exception.sqlstate, "40P01")
+            attempt()
+            final, = gates.wait_for(
+                lambda: (count,) if (count := database_deadlocks(gates.conn)) > before else None,
+                "PostgreSQL recorded the writer deadlock",
+            )
+            self.assertEqual(final, before + 1)
 
     def test_count_snapshot_replays_only_recorded_effects(self):
         from p3a.setup import principal
