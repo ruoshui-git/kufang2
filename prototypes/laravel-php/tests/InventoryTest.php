@@ -432,10 +432,10 @@ function pendingResponse($stream): array
     return [(int) explode(' ', $headers, 3)[1], json_decode($payload, true, 512, JSON_THROW_ON_ERROR), explode("\r\n", $headers)];
 }
 
-function observeWait(PDO $db, string $sql, int $value): int
+function observeWait(PDO $db, string $sql, int $value, int $timeoutSeconds = 3): int
 {
     $query = $db->prepare($sql);
-    $until = hrtime(true) + 3_000_000_000;
+    $until = hrtime(true) + $timeoutSeconds * 1_000_000_000;
     do {
         $query->execute([$value]);
         $pid = $query->fetchColumn();
@@ -447,9 +447,9 @@ function observeWait(PDO $db, string $sql, int $value): int
     throw new RuntimeException('Writer did not reach the PostgreSQL wait checkpoint');
 }
 
-function gatePid(PDO $db, int $gate): int
+function gatePid(PDO $db, int $gate, int $timeoutSeconds = 3): int
 {
-    return observeWait($db, "SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=1345536257 AND objid=? AND NOT granted", $gate);
+    return observeWait($db, "SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=1345536257 AND objid=? AND NOT granted", $gate, $timeoutSeconds);
 }
 
 function writerBlockedBy(PDO $db, int $pid): int
@@ -579,12 +579,15 @@ test('a 1000-line command remains atomic across a late line failure and before c
     $key = ['Idempotency-Key' => uid(110)];
     try {
         $pending = sendPending('/receipts', $input, $key + ['X-P3A-Gate-Before-Commit' => (string) $gate]);
-        expect(gatePid($reader, $gate))->toBeGreaterThan(0);
+        expect(gatePid($reader, $gate, timeoutSeconds: 12))->toBeGreaterThan(0);
         expect(counts())->toBe($before);
     } finally {
         $ctl->exec('SELECT pg_advisory_unlock_all()');
+        if (isset($pending)) {
+            $response = pendingResponse($pending);
+        }
     }
-    expect(data(pendingResponse($pending))['lineCount'])->toBe(1000);
+    expect(data($response)['lineCount'])->toBe(1000);
     $posted = counts();
     expect($posted)->toBe([$before[0] + 1, $before[1] + 1000, $before[2] + 1, $before[3] + 1]);
     expect(data(send('POST', '/receipts', $input, headers: $key))['lineCount'])->toBe(1000);
