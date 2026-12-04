@@ -1,0 +1,2113 @@
+{
+  "engine": "Django 5.2.20",
+  "postgres": "180007",
+  "clock": "2026-10-15T16:00:00.000000Z",
+  "allowed": 4615,
+  "denied": 795,
+  "assertions": 34162,
+  "retries": 5,
+  "reconciliationFailures": 0,
+  "passed": 53,
+  "failed": 0,
+  "skipped": 3,
+  "coverage": {
+    "INV-01": {
+      "passed": [
+        "split-lot-concurrent-issue",
+        "opposite-transfer",
+        "matched-blank-and-zero-counts",
+        "effective-and-recorded-history",
+        "current-read-server-cutoff",
+        "fixed-model-trace",
+        "seeded-model-histories",
+        "seeded-custody-and-count-histories",
+        "historical-and-gross-prefixes",
+        "database-detected-deadlock",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-02": {
+      "passed": [
+        "split-lot-concurrent-issue",
+        "reversal-dependencies",
+        "fixed-model-trace",
+        "seeded-model-histories",
+        "historical-and-gross-prefixes",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-03": {
+      "passed": [
+        "serial-checkout-race",
+        "serial-count-identity",
+        "confirm-count-custody-conflict",
+        "scan-catalog-and-custody",
+        "seeded-custody-and-count-histories",
+        "commissioning-complete-target",
+        "open-loan-recovery",
+        "recovery-unit-visibility",
+        "concurrent-return-recovery",
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-04": {
+      "passed": [
+        "nul-and-same-place-wire",
+        "receipt-identity",
+        "interrupted-ledger-effect",
+        "retry-exhaustion-and-terminated-writer",
+        "retirement-and-rollback",
+        "opposite-transfer",
+        "multi-borrower-and-damage",
+        "serial-checkout-race",
+        "retired-item-line-precedence",
+        "atomic-thousand-line-receipt",
+        "fixed-model-trace",
+        "seeded-model-histories",
+        "commissioning-complete-target",
+        "commissioning-closure-race",
+        "settlement-remainder-race",
+        "bulk-and-transfer-overlap",
+        "database-detected-deadlock",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-05": {
+      "passed": [
+        "nul-and-same-place-wire",
+        "retirement-and-rollback",
+        "atomic-thousand-line-receipt",
+        "scope-and-cross-temple-traces",
+        "commissioning-active-history",
+        "commissioning-closure-race",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-06": {
+      "passed": [
+        "frozen-digests",
+        "wire-goldens",
+        "transport-and-bindings",
+        "site-instant-floor",
+        "nul-and-same-place-wire",
+        "receipt-identity",
+        "interrupted-ledger-effect",
+        "retry-exhaustion-and-terminated-writer",
+        "opposite-transfer",
+        "reversal-dependencies",
+        "unconfigured-entry-unit",
+        "retired-item-line-precedence",
+        "atomic-thousand-line-receipt",
+        "fixed-model-trace",
+        "commissioning-complete-target",
+        "commissioning-closure-race",
+        "bulk-and-transfer-overlap",
+        "database-detected-deadlock",
+        "open-loan-recovery",
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-07": {
+      "passed": [
+        "count-boundary-and-provenance",
+        "count-correction-immutability",
+        "loan-only-inverse-authorization",
+        "reversal-dependencies",
+        "multi-borrower-and-damage",
+        "conversion-and-aliases",
+        "seeded-custody-and-count-histories",
+        "empty-opening-provenance-scope",
+        "nonstorable-opening-provenance-scope",
+        "reversed-physical-loss-rediscovery",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-08": {
+      "passed": [
+        "frozen-digests",
+        "wire-goldens",
+        "site-instant-floor",
+        "count-with-movement",
+        "count-boundary-and-provenance",
+        "count-correction-immutability",
+        "serial-count-identity",
+        "confirm-count-custody-conflict",
+        "count-clock-clamp",
+        "matched-blank-and-zero-counts",
+        "fixed-model-trace",
+        "seeded-custody-and-count-histories",
+        "reversed-physical-loss-rediscovery",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-09": {
+      "passed": [
+        "wire-goldens",
+        "count-correction-immutability",
+        "serial-count-identity",
+        "confirm-count-custody-conflict",
+        "matched-blank-and-zero-counts",
+        "fixed-model-trace",
+        "seeded-custody-and-count-histories",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-10": {
+      "passed": [
+        "transport-and-bindings",
+        "site-instant-floor",
+        "count-with-movement",
+        "count-boundary-and-provenance",
+        "expiry-and-fefo",
+        "catalog-lot-and-serial-wire",
+        "count-clock-clamp",
+        "effective-and-recorded-history",
+        "current-read-server-cutoff",
+        "seeded-model-histories",
+        "seeded-custody-and-count-histories",
+        "historical-and-gross-prefixes",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-11": {
+      "passed": [
+        "wire-goldens",
+        "site-instant-floor",
+        "count-with-movement",
+        "count-boundary-and-provenance",
+        "count-clock-clamp",
+        "matched-blank-and-zero-counts",
+        "effective-and-recorded-history",
+        "current-read-server-cutoff",
+        "seeded-model-histories",
+        "seeded-custody-and-count-histories",
+        "historical-and-gross-prefixes",
+        "open-loan-recovery",
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-12": {
+      "passed": [
+        "transport-and-bindings",
+        "nul-and-same-place-wire",
+        "conversion-and-aliases",
+        "unconfigured-entry-unit",
+        "retired-item-line-precedence",
+        "seeded-model-histories",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-13": {
+      "passed": [
+        "loan-only-inverse-authorization",
+        "reversal-dependencies",
+        "multi-borrower-and-damage",
+        "borrower-and-donor-eligibility",
+        "serial-checkout-race",
+        "scope-and-cross-temple-traces",
+        "seeded-custody-and-count-histories",
+        "settlement-remainder-race",
+        "open-loan-recovery",
+        "recovery-unit-visibility",
+        "concurrent-return-recovery",
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-14": {
+      "passed": [
+        "split-lot-concurrent-issue",
+        "multi-borrower-and-damage",
+        "expiry-and-fefo",
+        "catalog-lot-and-serial-wire",
+        "effective-and-recorded-history",
+        "historical-and-gross-prefixes",
+        "projection-rebuild"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-15": {
+      "passed": [
+        "frozen-digests",
+        "wire-goldens",
+        "transport-and-bindings",
+        "site-instant-floor",
+        "nul-and-same-place-wire",
+        "receipt-identity",
+        "count-correction-immutability",
+        "loan-only-inverse-authorization",
+        "borrower-and-donor-eligibility",
+        "catalog-lot-and-serial-wire",
+        "conversion-and-aliases",
+        "scope-and-cross-temple-traces",
+        "scan-catalog-and-custody",
+        "closest-grant-and-global-fallback",
+        "empty-opening-provenance-scope",
+        "nonstorable-opening-provenance-scope",
+        "open-loan-recovery",
+        "recovery-unit-visibility",
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-18": {
+      "passed": [
+        "interrupted-ledger-effect"
+      ],
+      "failed": [],
+      "skipped": [
+        "durable-media-and-WAL-restore"
+      ]
+    },
+    "INV-20": {
+      "passed": [
+        "receipt-identity",
+        "interrupted-ledger-effect",
+        "retry-exhaustion-and-terminated-writer",
+        "split-lot-concurrent-issue",
+        "retirement-and-rollback",
+        "opposite-transfer",
+        "count-with-movement",
+        "serial-checkout-race",
+        "atomic-thousand-line-receipt",
+        "commissioning-closure-race",
+        "settlement-remainder-race",
+        "bulk-and-transfer-overlap",
+        "database-detected-deadlock",
+        "concurrent-return-recovery"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-21": {
+      "passed": [
+        "wire-goldens",
+        "commissioning-complete-target",
+        "commissioning-active-history",
+        "empty-opening-provenance-scope",
+        "nonstorable-opening-provenance-scope",
+        "commissioning-closure-race",
+        "legacy-running-balance"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "INV-22": {
+      "passed": [
+        "retirement-and-rollback",
+        "serial-count-identity",
+        "catalog-lot-and-serial-wire",
+        "conversion-and-aliases",
+        "retired-item-line-precedence",
+        "scope-and-cross-temple-traces",
+        "scan-catalog-and-custody"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-01": {
+      "passed": [
+        "receipt-identity"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-02": {
+      "passed": [
+        "interrupted-ledger-effect",
+        "retry-exhaustion-and-terminated-writer"
+      ],
+      "failed": [],
+      "skipped": [
+        "durable-media-and-WAL-restore"
+      ]
+    },
+    "ADV-03": {
+      "passed": [
+        "split-lot-concurrent-issue"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-04": {
+      "passed": [
+        "retirement-and-rollback"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-05": {
+      "passed": [
+        "opposite-transfer"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-06": {
+      "passed": [
+        "count-with-movement"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-07": {
+      "passed": [
+        "count-boundary-and-provenance",
+        "count-correction-immutability"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-08": {
+      "passed": [
+        "loan-only-inverse-authorization",
+        "reversal-dependencies"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-09": {
+      "passed": [
+        "multi-borrower-and-damage",
+        "borrower-and-donor-eligibility"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-10": {
+      "passed": [
+        "serial-checkout-race"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-11": {
+      "passed": [
+        "serial-count-identity",
+        "confirm-count-custody-conflict"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-12": {
+      "passed": [
+        "expiry-and-fefo"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-13": {
+      "passed": [
+        "conversion-and-aliases",
+        "unconfigured-entry-unit",
+        "retired-item-line-precedence"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-14": {
+      "passed": [
+        "atomic-thousand-line-receipt"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-15": {
+      "passed": [
+        "wire-goldens",
+        "commissioning-complete-target"
+      ],
+      "failed": [],
+      "skipped": [
+        "durable-media-and-WAL-restore"
+      ]
+    },
+    "ADV-18": {
+      "passed": [
+        "loan-only-inverse-authorization",
+        "scope-and-cross-temple-traces",
+        "scan-catalog-and-custody"
+      ],
+      "failed": [],
+      "skipped": [
+        "draft-report-and-private-file-branches"
+      ]
+    },
+    "ADV-22": {
+      "passed": [
+        "matched-blank-and-zero-counts"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-23": {
+      "passed": [
+        "effective-and-recorded-history",
+        "current-read-server-cutoff"
+      ],
+      "failed": [],
+      "skipped": [
+        "draft-report-and-private-file-branches"
+      ]
+    },
+    "ADV-24": {
+      "passed": [
+        "fixed-model-trace",
+        "seeded-model-histories",
+        "seeded-custody-and-count-histories"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-25": {
+      "passed": [
+        "commissioning-complete-target",
+        "commissioning-active-history",
+        "empty-opening-provenance-scope",
+        "nonstorable-opening-provenance-scope",
+        "commissioning-closure-race"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-26": {
+      "passed": [
+        "settlement-remainder-race"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-27": {
+      "passed": [
+        "scope-and-cross-temple-traces"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-28": {
+      "passed": [
+        "historical-and-gross-prefixes"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-30": {
+      "passed": [
+        "bulk-and-transfer-overlap",
+        "database-detected-deadlock"
+      ],
+      "failed": [],
+      "skipped": [
+        "draft-report-and-private-file-branches"
+      ]
+    },
+    "ADV-31": {
+      "passed": [
+        "open-loan-recovery",
+        "recovery-unit-visibility",
+        "concurrent-return-recovery"
+      ],
+      "failed": [],
+      "skipped": []
+    },
+    "ADV-32": {
+      "passed": [
+        "recorded-loss-recovery",
+        "reversed-physical-loss-rediscovery"
+      ],
+      "failed": [],
+      "skipped": []
+    }
+  },
+  "cases": [
+    {
+      "name": "frozen-digests",
+      "coverage": [
+        "INV-06",
+        "INV-08",
+        "INV-15"
+      ],
+      "assertions": 88,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.007,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "wire-goldens",
+      "coverage": [
+        "ADV-15",
+        "INV-06",
+        "INV-08",
+        "INV-09",
+        "INV-11",
+        "INV-15",
+        "INV-21"
+      ],
+      "assertions": 87,
+      "allowed": 9,
+      "denied": 5,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.649,
+      "checkpoints": [],
+      "opening_evidence": [
+        {
+          "revision": 0,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      ],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "transport-and-bindings",
+      "coverage": [
+        "INV-06",
+        "INV-10",
+        "INV-12",
+        "INV-15"
+      ],
+      "assertions": 184,
+      "allowed": 5,
+      "denied": 22,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.713,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "site-instant-floor",
+      "coverage": [
+        "INV-06",
+        "INV-08",
+        "INV-10",
+        "INV-11",
+        "INV-15"
+      ],
+      "assertions": 114,
+      "allowed": 5,
+      "denied": 11,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.377,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "nul-and-same-place-wire",
+      "coverage": [
+        "INV-04",
+        "INV-05",
+        "INV-06",
+        "INV-12",
+        "INV-15"
+      ],
+      "assertions": 81,
+      "allowed": 4,
+      "denied": 7,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.257,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "receipt-identity",
+      "coverage": [
+        "ADV-01",
+        "INV-04",
+        "INV-06",
+        "INV-15",
+        "INV-20"
+      ],
+      "assertions": 72,
+      "allowed": 7,
+      "denied": 5,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.377,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 629932265",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            117,
+            "Lock",
+            "advisory"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "interrupted-ledger-effect",
+      "coverage": [
+        "ADV-02",
+        "INV-04",
+        "INV-06",
+        "INV-18",
+        "INV-20"
+      ],
+      "assertions": 24,
+      "allowed": 3,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.169,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 356372510",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "retry-exhaustion-and-terminated-writer",
+      "coverage": [
+        "ADV-02",
+        "INV-04",
+        "INV-06",
+        "INV-20"
+      ],
+      "assertions": 96,
+      "allowed": 10,
+      "denied": 2,
+      "retries": 3,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.463,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 1542439773",
+          "observation": [
+            117,
+            "advisory"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "split-lot-concurrent-issue",
+      "coverage": [
+        "ADV-03",
+        "INV-01",
+        "INV-02",
+        "INV-14",
+        "INV-20"
+      ],
+      "assertions": 59,
+      "allowed": 10,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.415,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 1655328421",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            145,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 650300424",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            145,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 1387105786",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            145,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "retirement-and-rollback",
+      "coverage": [
+        "ADV-04",
+        "INV-04",
+        "INV-05",
+        "INV-20",
+        "INV-22"
+      ],
+      "assertions": 71,
+      "allowed": 10,
+      "denied": 4,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.375,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 671926367",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            145,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 446426823",
+          "observation": [
+            145,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 145",
+          "observation": [
+            157,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "opposite-transfer",
+      "coverage": [
+        "ADV-05",
+        "INV-01",
+        "INV-04",
+        "INV-06",
+        "INV-20"
+      ],
+      "assertions": 75,
+      "allowed": 15,
+      "denied": 0,
+      "retries": 1,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.436,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 136272226",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            160,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 260867597",
+          "observation": [
+            160,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 160",
+          "observation": [
+            161,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "count-with-movement",
+      "coverage": [
+        "ADV-06",
+        "INV-08",
+        "INV-10",
+        "INV-11",
+        "INV-20"
+      ],
+      "assertions": 111,
+      "allowed": 21,
+      "denied": 3,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.695,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 1071835060",
+          "observation": [
+            161,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 161",
+          "observation": [
+            157,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 1690267103",
+          "observation": [
+            161,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 161",
+          "observation": [
+            120,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "count-boundary-and-provenance",
+      "coverage": [
+        "ADV-07",
+        "INV-07",
+        "INV-08",
+        "INV-10",
+        "INV-11"
+      ],
+      "assertions": 64,
+      "allowed": 7,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.232,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "count-correction-immutability",
+      "coverage": [
+        "ADV-07",
+        "INV-07",
+        "INV-08",
+        "INV-09",
+        "INV-15"
+      ],
+      "assertions": 157,
+      "allowed": 10,
+      "denied": 12,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.828,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "loan-only-inverse-authorization",
+      "coverage": [
+        "ADV-08",
+        "INV-07",
+        "INV-13",
+        "INV-15",
+        "ADV-18"
+      ],
+      "assertions": 76,
+      "allowed": 9,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.282,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "reversal-dependencies",
+      "coverage": [
+        "ADV-08",
+        "INV-02",
+        "INV-06",
+        "INV-07",
+        "INV-13"
+      ],
+      "assertions": 87,
+      "allowed": 11,
+      "denied": 3,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.385,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "multi-borrower-and-damage",
+      "coverage": [
+        "ADV-09",
+        "INV-04",
+        "INV-07",
+        "INV-13",
+        "INV-14"
+      ],
+      "assertions": 110,
+      "allowed": 14,
+      "denied": 8,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.716,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "borrower-and-donor-eligibility",
+      "coverage": [
+        "ADV-09",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 48,
+      "allowed": 4,
+      "denied": 5,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.296,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "serial-checkout-race",
+      "coverage": [
+        "ADV-10",
+        "INV-03",
+        "INV-04",
+        "INV-13",
+        "INV-20"
+      ],
+      "assertions": 62,
+      "allowed": 11,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.515,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 592256082",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            145,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 36376906",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            157,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 207949428",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 120",
+          "observation": [
+            160,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "serial-count-identity",
+      "coverage": [
+        "ADV-11",
+        "INV-03",
+        "INV-08",
+        "INV-09",
+        "INV-22"
+      ],
+      "assertions": 101,
+      "allowed": 11,
+      "denied": 5,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.609,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "confirm-count-custody-conflict",
+      "coverage": [
+        "ADV-11",
+        "INV-03",
+        "INV-08",
+        "INV-09"
+      ],
+      "assertions": 49,
+      "allowed": 6,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.23,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "expiry-and-fefo",
+      "coverage": [
+        "ADV-12",
+        "INV-10",
+        "INV-14"
+      ],
+      "assertions": 88,
+      "allowed": 15,
+      "denied": 4,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.56,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "catalog-lot-and-serial-wire",
+      "coverage": [
+        "INV-10",
+        "INV-14",
+        "INV-15",
+        "INV-22"
+      ],
+      "assertions": 56,
+      "allowed": 9,
+      "denied": 3,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.3,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "conversion-and-aliases",
+      "coverage": [
+        "ADV-13",
+        "INV-07",
+        "INV-12",
+        "INV-15",
+        "INV-22"
+      ],
+      "assertions": 155,
+      "allowed": 19,
+      "denied": 8,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.738,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "unconfigured-entry-unit",
+      "coverage": [
+        "ADV-13",
+        "INV-06",
+        "INV-12"
+      ],
+      "assertions": 28,
+      "allowed": 1,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.165,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "retired-item-line-precedence",
+      "coverage": [
+        "ADV-13",
+        "INV-04",
+        "INV-06",
+        "INV-12",
+        "INV-22"
+      ],
+      "assertions": 95,
+      "allowed": 6,
+      "denied": 6,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.458,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "atomic-thousand-line-receipt",
+      "coverage": [
+        "ADV-14",
+        "INV-04",
+        "INV-05",
+        "INV-06",
+        "INV-20"
+      ],
+      "assertions": 63,
+      "allowed": 9,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 3.203,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 271570393",
+          "observation": [
+            120,
+            "advisory"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "scope-and-cross-temple-traces",
+      "coverage": [
+        "ADV-18",
+        "INV-05",
+        "INV-13",
+        "INV-15",
+        "INV-22",
+        "ADV-27"
+      ],
+      "assertions": 120,
+      "allowed": 15,
+      "denied": 11,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.697,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "scan-catalog-and-custody",
+      "coverage": [
+        "ADV-18",
+        "INV-03",
+        "INV-15",
+        "INV-22"
+      ],
+      "assertions": 68,
+      "allowed": 9,
+      "denied": 6,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.184,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "closest-grant-and-global-fallback",
+      "coverage": [
+        "INV-15"
+      ],
+      "assertions": 25,
+      "allowed": 6,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.108,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "count-clock-clamp",
+      "coverage": [
+        "INV-08",
+        "INV-10",
+        "INV-11"
+      ],
+      "assertions": 27,
+      "allowed": 3,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.317,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "matched-blank-and-zero-counts",
+      "coverage": [
+        "ADV-22",
+        "INV-01",
+        "INV-08",
+        "INV-09",
+        "INV-11"
+      ],
+      "assertions": 119,
+      "allowed": 16,
+      "denied": 6,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 1.361,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "effective-and-recorded-history",
+      "coverage": [
+        "ADV-23",
+        "INV-01",
+        "INV-10",
+        "INV-11",
+        "INV-14"
+      ],
+      "assertions": 98,
+      "allowed": 16,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.642,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "current-read-server-cutoff",
+      "coverage": [
+        "ADV-23",
+        "INV-01",
+        "INV-10",
+        "INV-11"
+      ],
+      "assertions": 51,
+      "allowed": 10,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.128,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "fixed-model-trace",
+      "coverage": [
+        "ADV-24",
+        "INV-01",
+        "INV-02",
+        "INV-04",
+        "INV-06",
+        "INV-08",
+        "INV-09"
+      ],
+      "assertions": 44,
+      "allowed": 7,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.509,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "seeded-model-histories",
+      "coverage": [
+        "ADV-24",
+        "INV-01",
+        "INV-02",
+        "INV-04",
+        "INV-10",
+        "INV-11",
+        "INV-12"
+      ],
+      "assertions": 23187,
+      "allowed": 2794,
+      "denied": 571,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 144.439,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "seeded-custody-and-count-histories",
+      "coverage": [
+        "ADV-24",
+        "INV-01",
+        "INV-03",
+        "INV-07",
+        "INV-08",
+        "INV-09",
+        "INV-10",
+        "INV-11",
+        "INV-13"
+      ],
+      "assertions": 6937,
+      "allowed": 1352,
+      "denied": 16,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 17.923,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "commissioning-complete-target",
+      "coverage": [
+        "ADV-25",
+        "INV-03",
+        "INV-04",
+        "INV-06",
+        "INV-21",
+        "ADV-15"
+      ],
+      "assertions": 101,
+      "allowed": 8,
+      "denied": 5,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 1.432,
+      "checkpoints": [],
+      "opening_evidence": [
+        {
+          "revision": 0,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "018dd998b7b8e56448b6f4e333e2a89c8bbac10bc000b5988699528e62ec3c31"
+        },
+        {
+          "revision": 1,
+          "before": "018dd998b7b8e56448b6f4e333e2a89c8bbac10bc000b5988699528e62ec3c31",
+          "target": "3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de"
+        },
+        {
+          "revision": 2,
+          "before": "3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de",
+          "target": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        {
+          "revision": 3,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de"
+        }
+      ],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "commissioning-active-history",
+      "coverage": [
+        "ADV-25",
+        "INV-05",
+        "INV-21"
+      ],
+      "assertions": 8,
+      "allowed": 0,
+      "denied": 1,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.192,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "empty-opening-provenance-scope",
+      "coverage": [
+        "ADV-25",
+        "INV-07",
+        "INV-15",
+        "INV-21"
+      ],
+      "assertions": 64,
+      "allowed": 6,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.467,
+      "checkpoints": [],
+      "opening_evidence": [
+        {
+          "revision": 0,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        {
+          "revision": 0,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      ],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "nonstorable-opening-provenance-scope",
+      "coverage": [
+        "ADV-25",
+        "INV-07",
+        "INV-15",
+        "INV-21"
+      ],
+      "assertions": 55,
+      "allowed": 4,
+      "denied": 3,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.531,
+      "checkpoints": [],
+      "opening_evidence": [
+        {
+          "revision": 0,
+          "before": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "target": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      ],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "commissioning-closure-race",
+      "coverage": [
+        "ADV-25",
+        "INV-04",
+        "INV-05",
+        "INV-06",
+        "INV-20",
+        "INV-21"
+      ],
+      "assertions": 77,
+      "allowed": 14,
+      "denied": 3,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.71,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 15474126",
+          "observation": [
+            1297,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1297",
+          "observation": [
+            1183,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 300430920",
+          "observation": [
+            1003,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1003",
+          "observation": [
+            938,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "settlement-remainder-race",
+      "coverage": [
+        "ADV-26",
+        "INV-04",
+        "INV-13",
+        "INV-20"
+      ],
+      "assertions": 80,
+      "allowed": 16,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.571,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 888040589",
+          "observation": [
+            1335,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1335",
+          "observation": [
+            1337,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 212260219",
+          "observation": [
+            1335,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1335",
+          "observation": [
+            1297,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 1694085429",
+          "observation": [
+            1183,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1183",
+          "observation": [
+            1003,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "historical-and-gross-prefixes",
+      "coverage": [
+        "ADV-28",
+        "INV-01",
+        "INV-02",
+        "INV-10",
+        "INV-11",
+        "INV-14"
+      ],
+      "assertions": 33,
+      "allowed": 6,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.531,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "bulk-and-transfer-overlap",
+      "coverage": [
+        "ADV-30",
+        "INV-04",
+        "INV-06",
+        "INV-20"
+      ],
+      "assertions": 80,
+      "allowed": 12,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 4.249,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 2049876749",
+          "observation": [
+            1347,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 2052007761",
+          "observation": [
+            1335,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 987584423",
+          "observation": [
+            1183,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 225970998",
+          "observation": [
+            1335,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 251720374",
+          "observation": [
+            1297,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 1042976447",
+          "observation": [
+            1003,
+            "advisory"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "database-detected-deadlock",
+      "coverage": [
+        "ADV-30",
+        "INV-01",
+        "INV-04",
+        "INV-06",
+        "INV-20"
+      ],
+      "assertions": 46,
+      "allowed": 5,
+      "denied": 0,
+      "retries": 1,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 2.091,
+      "checkpoints": [
+        {
+          "checkpoint": "writer waiting on the second place row",
+          "observation": [
+            1297,
+            "2736"
+          ]
+        },
+        {
+          "checkpoint": "two-way PostgreSQL place-row deadlock",
+          "observation": [
+            1297,
+            1379,
+            "2736"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 76732007",
+          "observation": [
+            1297,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "PostgreSQL recorded a database-detected deadlock",
+          "observation": [
+            1
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "open-loan-recovery",
+      "coverage": [
+        "ADV-31",
+        "INV-03",
+        "INV-06",
+        "INV-11",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 186,
+      "allowed": 21,
+      "denied": 13,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 5.725,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "recovery-unit-visibility",
+      "coverage": [
+        "ADV-31",
+        "INV-03",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 41,
+      "allowed": 5,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.816,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "concurrent-return-recovery",
+      "coverage": [
+        "ADV-31",
+        "INV-03",
+        "INV-13",
+        "INV-20"
+      ],
+      "assertions": 56,
+      "allowed": 10,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.342,
+      "checkpoints": [
+        {
+          "checkpoint": "actual gate wait 308003709",
+          "observation": [
+            1337,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1337",
+          "observation": [
+            1297,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 1541297031",
+          "observation": [
+            1408,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 1408",
+          "observation": [
+            1337,
+            "Lock",
+            "transactionid"
+          ]
+        }
+      ],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "recorded-loss-recovery",
+      "coverage": [
+        "ADV-32",
+        "INV-03",
+        "INV-06",
+        "INV-11",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 186,
+      "allowed": 22,
+      "denied": 12,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 5.491,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "reversed-physical-loss-rediscovery",
+      "coverage": [
+        "ADV-32",
+        "INV-03",
+        "INV-06",
+        "INV-07",
+        "INV-08",
+        "INV-11",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 166,
+      "allowed": 17,
+      "denied": 6,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 3.121,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "legacy-running-balance",
+      "coverage": [
+        "INV-21"
+      ],
+      "assertions": 5,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.0,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "projection-rebuild",
+      "coverage": [
+        "INV-01",
+        "INV-02",
+        "INV-03",
+        "INV-04",
+        "INV-05",
+        "INV-07",
+        "INV-08",
+        "INV-09",
+        "INV-10",
+        "INV-11",
+        "INV-12",
+        "INV-13",
+        "INV-14"
+      ],
+      "assertions": 1,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.152,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "durable-media-and-WAL-restore",
+      "coverage": [
+        "INV-18",
+        "ADV-02",
+        "ADV-15"
+      ],
+      "assertions": 0,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": null,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": "P3b/P3c publish required evidence and verify physical WAL/media cutoffs. P3a covers the ledger checkpoints."
+    },
+    {
+      "name": "draft-report-and-private-file-branches",
+      "coverage": [
+        "ADV-18",
+        "ADV-23",
+        "ADV-30"
+      ],
+      "assertions": 0,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": null,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": "P3b owns draft authorization, saved reports, and private files. P3c owns the timed backup/receipt peak."
+    },
+    {
+      "name": "approval-upload-draft-report-http-vectors",
+      "coverage": [],
+      "assertions": 0,
+      "allowed": 0,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": null,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": "P3b HTTP scope. P3a hashes the frozen request and basis vectors offline."
+    }
+  ]
+}

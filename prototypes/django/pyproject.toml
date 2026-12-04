@@ -1,0 +1,23 @@
+[project]
+name = "kufang-p3a-django"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "django==5.2.20",
+    "psycopg[binary]>=3.2,<4",
+    "rfc8785>=0.1.4,<1",
+    "gunicorn>=23,<27",
+]
+
+[dependency-groups]
+dev = ["django-stubs>=5.2,<6", "mypy>=1.17,<3", "pip-audit>=2.9,<3", "ruff>=0.11,<1"]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+check_untyped_defs = true
+warn_unused_ignores = true

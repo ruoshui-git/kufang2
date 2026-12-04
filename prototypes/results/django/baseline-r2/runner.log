@@ -1,0 +1,85 @@
+P3a django R2 baseline at oracle 9dcfcd2 (per-case timing added in a disposable copy)
+ Network kufang2-p3a-s3_default Creating
+ Network kufang2-p3a-s3_default Creating
+ Volume kufang2-p3a-s3_postgres Creating
+ Volume kufang2-p3a-s3_postgres Creating
+ Volume kufang2-p3a-s3_postgres Created
+ Volume kufang2-p3a-s3_postgres Created
+ Network kufang2-p3a-s3_default Created
+ Network kufang2-p3a-s3_default Created
+ Container kufang2-p3a-s3-db Creating
+ Container kufang2-p3a-s3-db Created
+ Container kufang2-p3a-s3-app Creating
+ Container kufang2-p3a-s3-app Created
+ Container kufang2-p3a-s3-db Starting
+ Container kufang2-p3a-s3-db Started
+ Container kufang2-p3a-s3-db Waiting
+ Container kufang2-p3a-s3-db Healthy
+ Container kufang2-p3a-s3-app Starting
+ Container kufang2-p3a-s3-app Started
+ Container kufang2-p3a-s3-app Waiting
+ Container kufang2-p3a-s3-db Waiting
+ Container kufang2-p3a-s3-db Healthy
+ Container kufang2-p3a-s3-app Healthy
+PASS frozen-digests
+PASS wire-goldens
+PASS transport-and-bindings
+PASS site-instant-floor
+PASS nul-and-same-place-wire
+PASS receipt-identity
+PASS interrupted-ledger-effect
+PASS retry-exhaustion-and-terminated-writer
+PASS split-lot-concurrent-issue
+PASS retirement-and-rollback
+PASS opposite-transfer
+PASS count-with-movement
+PASS count-boundary-and-provenance
+PASS reversal-dependencies
+PASS multi-borrower-and-damage
+PASS borrower-and-donor-eligibility
+PASS serial-checkout-race
+PASS serial-count-identity
+PASS confirm-count-custody-conflict
+PASS expiry-and-fefo
+PASS catalog-lot-and-serial-wire
+PASS conversion-and-aliases
+PASS unconfigured-entry-unit
+PASS atomic-thousand-line-receipt
+PASS scope-and-cross-temple-traces
+PASS scan-catalog-and-custody
+PASS closest-grant-and-global-fallback
+PASS count-clock-clamp
+PASS matched-blank-and-zero-counts
+PASS effective-and-recorded-history
+PASS fixed-model-trace
+PASS seeded-model-histories
+PASS seeded-custody-and-count-histories
+PASS commissioning-complete-target
+PASS commissioning-active-history
+PASS empty-opening-provenance-scope
+PASS nonstorable-opening-provenance-scope
+PASS commissioning-closure-race
+PASS settlement-remainder-race
+PASS historical-and-gross-prefixes
+PASS bulk-and-transfer-overlap
+PASS open-loan-recovery
+PASS recovery-unit-visibility
+PASS concurrent-return-recovery
+PASS recorded-loss-recovery
+PASS legacy-running-balance
+PASS projection-rebuild
+{"passed": 47, "failed": 0, "skipped": 3, "allowed": 1465, "denied": 769, "assertions": 18196, "retries": 4, "reconciliationFailures": 0}
+ Container kufang2-p3a-s3-app Stopping
+ Container kufang2-p3a-s3-app Stopped
+ Container kufang2-p3a-s3-app Removing
+ Container kufang2-p3a-s3-app Removed
+ Container kufang2-p3a-s3-db Stopping
+ Container kufang2-p3a-s3-db Stopped
+ Container kufang2-p3a-s3-db Removing
+ Container kufang2-p3a-s3-db Removed
+ Volume kufang2-p3a-s3_postgres Removing
+ Network kufang2-p3a-s3_default Removing
+ Volume kufang2-p3a-s3_postgres Removed
+ Network kufang2-p3a-s3_default Removed
+shared-runner wall=155.01 sec
+exit 0

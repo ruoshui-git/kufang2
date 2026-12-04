@@ -1,0 +1,50 @@
+# Shared P3a contract verifier
+
+**Verified.** The shared Python package implements the [P3a harness](../P3A-HARNESS.md) using the public HTTP interface, the frozen PostgreSQL schema and an independent in-memory fold. Python provides exact integers and rational arithmetic, UTC and civil-time handling, and a small locked dependency set for PostgreSQL and RFC 8785. The verifier imports no engine modules.
+
+## Run against a disposable engine
+
+**Recommendation.** Start the engine against a fresh PostgreSQL 18.7 database with the canonical schema. Enable the hooks and use the zero-filled cursor fixture key described in [P3A-HARNESS.md](../P3A-HARNESS.md). Provision a separate read-only login with schema `USAGE` and `SELECT` on the canonical tables. The migration-owner login provisions synthetic fixtures and a separate connection holds advisory barriers. The application uses its own `kufang_app` role. Export the two local DSNs through your shell or the engine's contract entry point.
+
+```sh
+uv run --locked --project prototypes/shared python -m p3a contract \
+  --base-url "$P3A_BASE_URL" \
+  --read-dsn "$P3A_READ_DSN" \
+  --seed-dsn "$P3A_SEED_DSN" \
+  --report-dir prototypes/shared/reports
+```
+
+**Verified.** The command accepts loopback-only origins and PostgreSQL DSNs. The seed step checks for an empty canonical database and matches the reader and seed database identities before provisioning. Reconciliation uses fresh repeatable-read, read-only transactions. Every sequential mutation denial and successful replay checks for zero changes to committed business tables. Concurrent schedules wait for PostgreSQL evidence of gate arrival or blocking, then check receipts, exact signed effects and coherent reader snapshots. JSON and Markdown reports include case failures, traced gates, request outcomes, assertions, retries, coverage and skips. [Runner](src/p3a/runner.py), [database reads](src/p3a/db.py), [case registry](src/p3a/__main__.py).
+
+**Verified.** D-021 has an HTTP fixture with two revision-zero places. The matching count must produce the frozen digest and create zero-delta boundaries in both places. D-022 tests decoded NUL, member-name pointers, first-pointer precedence, a query NUL, other C0 controls, and same-place transfer rejection. Same-place damage and zero-net transfers between distinct places are positive controls. D-023 adds literal site-date range checks for posting, observations and read cutoffs. [HTTP goldens](src/p3a/goldens.py), [wire cases](src/p3a/wire_cases.py), [decision log](../../docs/project/DECISIONS.md).
+
+## Generate deterministic volume fixtures
+
+```sh
+mkdir -p prototypes/shared/reports
+uv run --locked --project prototypes/shared python -m p3a generate --scale 10 \
+  --data prototypes/shared/reports/10x.ndjson \
+  --manifest prototypes/shared/reports/10x.json
+```
+
+**Verified.** The generator emits canonical newline-delimited JSON for the core cohorts, standalone arena and synthetic identities. Each core opening supplies a room, upload clock and complete positive targets for a revision-zero replacement followed by go-live. Retained zeros appear separately in the holding list. The manifests record exact counts, the generator and schema hashes, fixture-stream hash and image digest/byte histogram. Image indices resolve to deterministic PNG bytes via `p3a.seeds.png`. Add `--history` for 20,000 paired movements per cohort. The live contract suite provisions minimal scenario fixtures independently of these volume streams. [Generator](src/p3a/seeds.py), [core 1×](manifests/core-1x.json), [core 10×](manifests/core-10x.json), [core 100×](manifests/core-100x.json).
+
+## Verify the shared verifier
+
+```sh
+uv run --locked --project prototypes/shared python -m unittest discover -s prototypes/shared/tests -v
+```
+
+**Verified.** Set `P3A_TEST_READ_DSN` and `P3A_TEST_SEED_DSN` to run the PostgreSQL checks against a separate freshly migrated disposable database. These checks cover reader restrictions, advisory gates and writer blocking, cross-table privilege denial, projection forgery, recorded count snapshots and exact serial interval bounds. Run the canonical `probes.sql` separately as the migration owner. Engine HTTP runs validate the hooks and application outcomes. [Oracle tests](tests/test_p3a.py), [PostgreSQL tests](tests/test_postgres.py), [canonical probes](../../docs/project/contract/probes.sql).
+
+**Verified.** The D-025 checks compare stored commissioning evidence with independently ordered positive fixture rows, including the empty opening golden, a serial relocation, zero target omission and removal of all stock. Both reports retain RFC 8785 SHA-256 digests by fixture and basis revision for cross-engine comparison. [Commissioning rule](../../docs/project/CONTRACTS.md#2-transaction-and-policy-rules), [runner cases](src/p3a/counts.py).
+
+**Recommendation.** For the live ADV-02 and ADV-30 schedules, enable the test-only hooks on the disposable engine. The controller login must be able to terminate the disposable application backend observed waiting on the held before-commit advisory gate. Use the existing gate class for `X-P3A-Gate-Read-Snapshot` on `GET /api/v1/holdings`. The read waits on the supplied key after acquiring its report snapshot and before collecting response rows. The schedule commits a writer during that wait and compares the held response with a fresh read. The fault values `deadlock-once-before-commit` and `serialization-always-before-commit` raise SQLSTATE `40P01` once and `40001` on every attempt, respectively, after staging and before commit. [Transaction rules](../../docs/project/CONTRACTS.md#2-transaction-and-policy-rules), [schedules](src/p3a/schedules.py), [controller](src/p3a/runner.py).
+
+**Verified.** The database-detected ADV-30 schedule locks the second of two live place rows by UUID from an oracle session, starts an HTTP transfer, and requests the first row once PostgreSQL shows the writer waiting. The controller login needs permission to set its own `deadlock_timeout` to 10 seconds and inspect both backends. The schedule requires both blocking edges, one PostgreSQL deadlock, a new transaction at the before-commit gate, and one committed event with the original request key. The PostgreSQL-only test reproduces the cycle against the canonical place rows and checks that the writer receives `40P01`. [Shared write order](../../docs/investigation/G-invariants.md#shared-write-order), [schedule](src/p3a/schedules.py), [PostgreSQL test](tests/test_postgres.py).
+
+**Verified.** After each generated command, ADV-24 re-reads every cutoff observed so far, including the pinned clock. One item-scoped historical holdings response per cutoff checks exact keys and quantities across all places. The custody/count histories also compare balances for every place seen so far, including the origin's outstanding loan balance. Offline regressions corrupt one response at 15:50Z after seed 101, cohort 0, step 2 and one response for B's settlement cutoff immediately after a backdated damage at A. Each corruption fails the comparison. [ADV-24](../../docs/investigation/G-adversarial-catalogue.md#adv-24--model-equivalence-across-generated-histories--property-based), [generated cases](src/p3a/generated.py), [offline tests](tests/test_p3a.py).
+
+**Verified.** The stock plans make 2,341 historical holdings reads across 1,024 commands, up from 1,811. That includes final probes for any stock cutoff the history did not encounter. The custody/count plans make 1,216 historical reads across 136 commands, up from 288. The updated case makes 424 holdings and 792 balance reads. Both cases record elapsed seconds in the live JSON and Markdown reports. [Generated cases](src/p3a/generated.py), [reporting](src/p3a/runner.py).
+
+**Assumption.** At 5–20 ms per read, the updated historical reads take about 12–47 seconds for stock and 6–24 seconds for custody/counts, excluding mutations and SQL reconciliation. This is a latency estimate derived from the read counts.

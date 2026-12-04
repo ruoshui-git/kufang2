@@ -1,0 +1,61 @@
+# P3a S1 Laravel PHP results
+
+## Reproduction
+
+**Verified.** Run from `prototypes/laravel-php/` in a disposable checkout. The application binds host loopback port 8310 and PostgreSQL binds loopback port 8311. `./run probes` loads the same schema into a temporary database on the capped PostgreSQL service. The stack runs the exact [canonical schema](../../docs/project/contract/schema.sql) at initialization. The stack tests reset the stack's fixture rows. The shared verifier requires the fresh database created by the second Compose start. [Compose](compose.yml), [launcher](run), [fixtures](tests/InventoryTest.php).
+
+```sh
+./run build --no-cache
+./run build
+docker compose up --wait --no-build
+./run test
+./run test
+./run probes
+./run lint
+./run static
+./run format
+./run audit
+./run down
+docker compose up --wait --no-build
+./run contract
+./run down
+```
+
+**Verified.** The launcher also supports `./run up`, which builds the image and starts Compose. GNU Make targets forward to the launcher. `BASE_URL`, `READ_DSN`, and `SEED_DSN` override the local shared-runner connections. Additional arguments pass through `./run contract` or `make contract CONTRACT_ARGS=...`. [Launcher](run), [Makefile](Makefile), [shared harness specification](../P3A-HARNESS.md).
+
+## Stack and implementation
+
+**Verified.** The worktree is based on harness commit `111a7aa` and implements the contract amendments through D-031 (`38a2ab6`, contract 1.0.10). Runtime uses PHP 8.5.13 with PDO PostgreSQL, Composer 2.11.3, Laravel 13.45.0, Brick Math 1.0.0 and PostgreSQL 18.7. The clean dependency solve installed 121 locked packages, including Pest 5.3.7, PHPUnit 13.4.7, Larastan 3.15.0, PHPStan 2.4.0 and Pint 1.32.3. The locked minimum is PHP 8.4.1. [Dockerfile](Dockerfile), [Composer manifest](composer.json), [Composer lock](composer.lock).
+
+**Verified.** PHP runs four CLI server workers for the disposable HTTP tests. Writes use the restricted canonical application role and real PostgreSQL transactions. The fixture owner and reconciliation reader are separate logins. The application and build are capped at 768 MiB and one CPU. PostgreSQL is capped at 384 MiB and 0.75 CPU. [Compose](compose.yml), [roles](docker/roles.sql), [store](app/Store.php), [launcher](run).
+
+**Verified.** Application PHP contains 3,087 physical lines across application, bootstrap, configuration, router and public entry files. The stack tests contain 899 physical lines. Counts include comments and blank lines and exclude SQL, Composer files, tooling and dependencies. Count with `wc -l app/*.php bootstrap/*.php config/*.php public/*.php routes/*.php` and `wc -l tests/*.php`.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| Stack tests, WSL2 Linux x86-64 | **Verified.** 28 passed and 411 assertions on each of the cold and warm runs. The hooks-disabled HTTP smoke also passed 3 assertions. |
+| Canonical PostgreSQL role and constraint probes | **Verified.** 87 passed, zero failed, comprising 24 allowed cases, 56 denials and 7 invariant assertions. |
+| Dependency, formatting and static gates | **Verified.** 20 PHP syntax checks passed, including two Laravel-generated cache files. Pint passed on 18 PHP files. Larastan at PHPStan level 5 reported zero errors. Composer validation and platform checks passed. The audit reported zero known advisories. Gitleaks 8.24.3 found zero leaks in the staged changes. |
+| Shared black-box oracle | **Verified.** Engine `11dfadb`, verifier `0a21780`. 40 passed, 0 failed, 3 planned later-phase skips, 1,201 allowed, 735 denied, 15,965 assertions, 1 injected retry and 0 reconciliation failures. |
+
+**Verified.** Stack controls exercise D-021's actual count preview digest `30ca1e34774c376007778ec590efb48ba49a63b5a0e8774605e8193ecaf642ec`, the zero-delta boundary across two places, D-022's ordered validation and allowed same-place condition movement, D-023’s New York site-date floor and D-025’s exact opening evidence. Tests cover D-026 revision precedence, D-027 serial previews and rechecks, D-028 scan custody, D-029 active parties, D-030 submitted count indices, and D-031 settlement, damage and recovery outcomes. The fixtures also cover scoped reads and receipt replay, lot evidence and conversion, loan settlement and custody recovery, damaged-source inverses, commissioning, forced rollback, a genuine SQLSTATE 40001 retry, a 1,000-line write and deterministic PostgreSQL writer waits. The independent read-only SQL test compares physical and borrower projections, current serial positions and interval bounds. [Tests](tests/InventoryTest.php), [hooks](app/Harness.php), [ledger](app/Ledger.php), [wire parsing](app/Wire.php).
+
+## Dev-loop measurements
+
+| Measurement | Wall time | Max process RSS |
+| --- | ---: | ---: |
+| **Verified.** Cold Docker build, cached base images only | 53.16 s | 74,596 KiB across the two timed build commands |
+| **Verified.** Warm Docker build, cached layers | 1.07 s | No build subprocesses ran |
+| **Verified.** Cold Pest run, fresh volume | 10.78 s | 43,292 KiB |
+| **Verified.** Warm Pest run, same volume | 11.58 s | 43,464 KiB |
+
+**Verified.** The cold PDO extension command took 9.55 s and peaked at 66,704 KiB process RSS. Composer install took 6.92 s and peaked at 74,596 KiB. The build cgroup peaks were 419,000,320 bytes for the toolchain layer and 286,085,120 bytes for the dependency layer. The app and DB cgroup peaks across the stack tests and local validation gates were 413,077,504 bytes and 137,297,920 bytes respectively.
+
+**Verified.** The cold build used `5464362` with `--no-cache` and already-local base images. The cached build and both test measurements used `11dfadb`. Warm build uses Docker's layer cache. GNU `time` times the client for build wall time, compilation and Composer inside the build container for their per-process peak RSS, and Pest in the application container for test wall time and peak RSS. Build cgroup `memory.peak` includes the process group and page cache. The cold test starts on a newly initialized volume. The warm test uses the same running stack and resets fixtures before execution. [Dockerfile](Dockerfile), [launcher](run), [tests](tests/InventoryTest.php).
+
+## Unverified
+
+- **Verified gap.** Benchmarks and query plans at the shared scale/depth fixtures, and runtime compatibility on PHP 8.4.1, have no local measurements here. The locked dependencies require PHP 8.4.1 or later. [P3a brief](../../docs/project/briefs/P3a-orchestrator.md), [Composer lock](composer.lock).
+- **Verified scope.** Seeded sessions and direct grants drive P3a. Approval-mode requests return `APPROVAL_REQUIRED`. Password login, approval publication, private evidence bytes and background effects belong to P3b. WAL/media recovery and timed scale workloads belong to P3c. [P3a brief](../../docs/project/briefs/P3a-orchestrator.md), [posting](app/Posting.php), [access](app/Access.php).

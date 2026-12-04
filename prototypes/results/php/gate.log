@@ -1,0 +1,75 @@
+P3a php gate at 9bbb8bd6180b91c997d9aee8c5fc5f0051efbce4
+cwd ./prototypes/laravel-php
++ docker run -d --name kufang2-p3a-gate-builder --memory=768m --memory-swap=768m --cpus=1 --privileged moby/buildkit:v0.27.1
+exit 0
+cwd ./prototypes/laravel-php
++ docker buildx create --name kufang2-p3a-gate-builder --driver remote docker-container://kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target app --tag kufang2-p3a-s1-app .
+#8 14.57 pdo-pgsql wall=8.78 sec max-process-rss=66576 KiB
+#12 10.99 composer-install wall=10.82 sec max-process-rss=74512 KiB
+image-build wall=68.06 sec
+exit 0
+cwd ./prototypes/laravel-php
++ docker buildx rm kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ docker rm -fv kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose up --wait --no-build
+exit 0
+cwd ./prototypes/laravel-php
++ env P3A_TEST_SEED_DSN=postgresql://fixture_owner@127.0.0.1:8341/kufang P3A_TEST_READ_DSN=postgresql://oracle_reader@127.0.0.1:8341/kufang uv run --locked --project ../shared python -m unittest discover -s ../shared/tests -v
+Ran 32 tests in 2.055s
+OK
+exit 0
+cwd ./prototypes/laravel-php
++ ./run test
+  Tests:    36 passed (537 assertions)
+test wall=15.10 sec max-process-rss=43788 KiB
+exit 0
+cwd ./prototypes/laravel-php
++ ./run test
+  Tests:    36 passed (537 assertions)
+test wall=14.54 sec max-process-rss=43592 KiB
+exit 0
+cwd ./prototypes/laravel-php
++ ./run probes
+ total | passed | failed | allowed | denied | assertions
+    87 |     87 |      0 |      24 |     56 |          7
+exit 0
+cwd ./prototypes/laravel-php
++ ./run lint
+exit 0
+cwd ./prototypes/laravel-php
++ ./run static
+exit 0
+cwd ./prototypes/laravel-php
++ ./run format
+exit 0
+cwd ./prototypes/laravel-php
++ ./run audit
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose exec -T app composer licenses --format=json
+exit 0
+cwd ./prototypes/laravel-php
++ ./run down
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose up --wait --no-build
+exit 0
+cwd ./prototypes/laravel-php
++ /usr/bin/time -f shared-runner\ wall=%e\ sec ./run contract --engine Laravel\ PHP\ 13.45.0 --report-dir \<repo\>/scratch/p3a-r3/after/php
+{"passed": 53, "failed": 0, "skipped": 3, "allowed": 4615, "denied": 795, "assertions": 34162, "retries": 5, "reconciliationFailures": 0}
+shared-runner wall=269.83 sec
+exit 0
+cwd ./prototypes/laravel-php
++ count_digest kufang2-p3a-s1-db oracle_reader
+exit 0
+cwd ./prototypes/laravel-php
++ ./run down
+exit 0
+gate exit 0
