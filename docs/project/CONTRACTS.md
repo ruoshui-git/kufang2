@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.15 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038)
+# Kufang v2 · P3 prototype contract · Version 1.0.16 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -341,6 +341,14 @@ b441d140a796dafeb97b799d93b635512fa7519305d2696d47e1cdf2860945e1|{"effectiveAt":
   - **New postings.** A new posting whose evidence entry `n` names an owned upload that has expired is rejected with 409 `FILE_REQUIRED` at `/evidence/{n}/uploadId` (stage 8, required bytes). The same applies when the upload's staged bytes are missing or don't match its digest. `n` is the submitted index.
   - **Replays.** An exact replay of a completed posting still replays after expiry (§3).
 
+**Normative (1.0.16, D-039, CONTRACT ISSUEs P3B-05/06).**
+- **`draft_post` request key (P3B-05).** The engine owns the namespace and derivation of the `draft_post` payload `requestKey` and of its internal posting receipt. It need not equal the `/queue` HTTP `Idempotency-Key`. Required properties, observable or checkable by reconciliation:
+  - The payload key is fixed when the job is enqueued and stays stable across deliveries and leases.
+  - At most one internal receipt and one posting commit per successful intent (effect key `draftId:expectedVersion`).
+  - An internal key can never collide with, replay or conflict with any client `Idempotency-Key` receipt.
+  - The runner asserts these through observable effects and reconciliation only, never through a particular key format.
+- **Failed thumbnail (P3B-06).** After the `thumbnail` derivative for a visible original has reached terminal `failed`, `GET /attachments/{id}/thumbnail` returns 404 `NOT_FOUND`, field null, with no bytes. Access to the original stays governed by parent scope and is unchanged. Visibility is checked first, so a caller who cannot see the parent gets the same 404.
+
 **Recommendation.** The shared Vue/Inertia client covers password login, holdings browse, receipt/transfer review, loan settlement, count review, an authorized printable record and a report read. Use the same scoped services for pages and JSON. Test initial visit, partial reload, validation return, version mismatch, revocation during a write and during browser-back navigation. Send private no-store responses for sensitive props and clear privileged stale props on revocation. Test desktop and narrow mobile. Retain the two UI library evaluations in the investigation plan and physical iPhone photo-picker acceptance for release (P2R-14). [D-012/D-018](DECISIONS.md), [P1R2-05](REVIEW_FINDINGS.md), [P3 plan](../investigation/PLAN.md).
 
 ### Wire examples
@@ -476,6 +484,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.16 (root amendment, D-039):** P3B-05: the `draft_post` request-key namespace is engine-owned, with stability, one-receipt and no-collision properties. P3B-06: a terminally failed thumbnail returns 404 `NOT_FOUND`. No vectors change.
 - **1.0.15 (root amendment, D-038):** P3B-01..04: draft visibility, capability and version codes; approval visibility, digest and self-approval codes; grant replacement keeps sessions; report frozen leaf set and requester-only access; upload transport codes, 24-hour staging expiry and `FILE_REQUIRED` pointer. No vectors change.
 - **1.0.14 (root amendment, D-035):** Any correction of a count confirmation returns stage 8, 409 `DEPENDENCY` with field null, after 404/403. No vectors change.
 - **1.0.13 (root amendment, D-034):** A retired item in a new line returns 409 `DEPENDENCY` at `/lines/{n}/itemId`, checked after conversion. A terminated database session returns 503 `RETRYABLE` with the key unclaimed. No vectors change.
