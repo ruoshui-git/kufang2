@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from . import catalog, db, inventory, ledger, workflows
-from .access import Access, Scope
+from .access import Access, Scope, event_places
 from .wire import Error
 
 type Clock = Callable[[], datetime]
@@ -160,6 +160,9 @@ def movement(
     checkpoint("After-Guards")
     post = inventory.prepare(access, scope, kind, target, body, clock(), submitted_indices, damage_fields)
     identity = ledger.post_event(access, post)
+    if kind == "custody_recovery":
+        # Retain the full source read scope even when only one unit changed custody.
+        scope.places.update(event_places(body["sourceEventId"]))
     if body.get("evidence"):
         # Staged byte publication is a P3b surface. Roll back the whole ledger command
         # when a requested association cannot be published by this prototype.
@@ -168,7 +171,12 @@ def movement(
 
 
 def replay(ar: db.Row, access: Access, expected_digest: str) -> tuple[int, dict]:
-    access.check_scope(Scope.from_wire(json.loads(ar["targets_text"])))
+    scope = Scope.from_wire(json.loads(ar["targets_text"]))
+    response = json.loads(ar["response_text"])
+    if response["data"].get("kind") == "custody_recovery":
+        # Earlier receipts recorded only the recovered unit's endpoints.
+        scope.places.update(event_places(response["data"]["originalId"]))
+    access.check_scope(scope)
     if ar["digest"] != expected_digest:
         raise Error("KEY_CONFLICT")
-    return ar["http_status"], json.loads(ar["response_text"])
+    return ar["http_status"], response

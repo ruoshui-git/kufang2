@@ -8,6 +8,7 @@ from django.core.exceptions import RequestDataTooBig
 from django.db import DatabaseError, transaction
 from django.http import HttpRequest, JsonResponse
 from django.urls import re_path
+from psycopg import OperationalError as DriverOperationalError
 
 from . import commands, db, reads, wire
 from .access import Access, authenticate
@@ -17,6 +18,7 @@ DEFAULT_CLOCK = "2026-10-15T16:00:00.000000Z"
 GATE_NAMESPACE = 1345536257
 RETRY_SQLSTATES = {"40001", "40P01"}
 DATABASE_LIMITS = {"55P03", "57014"}
+CONNECTION_LOSS = {"08003", "08006", "08007", "57P01", "57P02", "57P03"}
 
 LOOKUP = wire.obj(itemId=wire.ID, placeId=wire.ID, asOf=wire.nullable(wire.INSTANT))
 
@@ -120,7 +122,13 @@ class Harness:
         match self.request.headers.get("X-P3A-Fault"):
             case "rollback-before-commit":
                 raise Error("RETRYABLE")
-            case "serialization-once-before-commit" if attempt == 0:
+            case "deadlock-once-before-commit" if attempt == 0:
+                db.run(
+                    "DO $$ BEGIN RAISE EXCEPTION 'synthetic deadlock abort' USING ERRCODE = '40P01'; END $$"
+                )
+            case "serialization-always-before-commit" | "serialization-once-before-commit" as fault if (
+                attempt == 0 or fault == "serialization-always-before-commit"
+            ):
                 db.run(
                     "DO $$ BEGIN RAISE EXCEPTION 'synthetic serialization abort' USING ERRCODE = '40001'; END $$"
                 )
@@ -145,7 +153,10 @@ def _read(request: HttpRequest, harness: Harness, route: str, raw_target: dict) 
         (name,) for name, values in request.GET.lists() if len(values) != 1
     ]
     filters = wire.normalized(READS[route], request.GET.dict(), duplicates)
-    return reads.get(Access(actor), route, target, filters, harness.clock())
+    now = harness.clock()
+    # Authentication has established the snapshot without taking writer guards.
+    harness.checkpoint("Read-Snapshot")
+    return reads.get(Access(actor), route, target, filters, now)
 
 
 def _write(
@@ -215,6 +226,15 @@ def _write(
     return status, response, False
 
 
+def _database_unavailable(exc: DatabaseError, sqlstate: str | None) -> bool:
+    # psycopg may report a closed socket without a server SQLSTATE.
+    return (
+        sqlstate in DATABASE_LIMITS
+        or sqlstate in CONNECTION_LOSS
+        or (sqlstate is None and isinstance(exc.__cause__, DriverOperationalError))
+    )
+
+
 def api(request: HttpRequest, path: str) -> JsonResponse:
     write = request.method != "GET"
     harness = Harness(request)
@@ -241,7 +261,8 @@ def api(request: HttpRequest, path: str) -> JsonResponse:
                 sqlstate = getattr(exc.__cause__, "sqlstate", None)
                 if sqlstate in RETRY_SQLSTATES and attempt < 2:
                     continue
-                if sqlstate in RETRY_SQLSTATES or sqlstate in DATABASE_LIMITS:
+                if sqlstate in RETRY_SQLSTATES or _database_unavailable(exc, sqlstate):
+                    # On connection loss the client replays the key to resolve any uncertain commit.
                     raise Error("RETRYABLE") from None
                 constraint = getattr(getattr(exc.__cause__, "diag", None), "constraint_name", None)
                 if constraint == "one_current_physical_serial":
@@ -251,7 +272,7 @@ def api(request: HttpRequest, path: str) -> JsonResponse:
                 try:
                     harness.after_commit()
                 except DatabaseError as exc:
-                    if getattr(exc.__cause__, "sqlstate", None) in DATABASE_LIMITS:
+                    if _database_unavailable(exc, getattr(exc.__cause__, "sqlstate", None)):
                         raise Error("RETRYABLE") from None
                     raise
             reply = JsonResponse(response, status=status)

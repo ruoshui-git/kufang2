@@ -216,10 +216,11 @@ class Access:
     def active(self, place: str) -> bool:
         return not any(self.places[p]["retired"] for p in self.ancestors(place))
 
-    def require_live(self, places: set[str]) -> None:
+    def require_live(self, places: set[str], *, allow_group_room: bool = False) -> None:
         for place in sorted(places):
             row = self.places[place]
-            if not row["storable"] or not self.active(place) or row["room_id"] is None:
+            usable = row["storable"] or (allow_group_room and row["kind"] == "room")
+            if not usable or not self.active(place) or row["room_id"] is None:
                 raise Error("PLACE_INELIGIBLE")
             room = self.places[row["room_id"]]
             if room["phase"] != "live":

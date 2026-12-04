@@ -8,11 +8,17 @@ import os
 import time
 import unittest
 import uuid
+from contextlib import nullcontext
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 import psycopg
+import rfc8785
+from django.db import OperationalError
+from django.test import RequestFactory
 
+from p3a_django import http as api_module
 from p3a_django.access import b64
 from p3a_django.wire import GLOBAL, SCOPED
 from tests.test_wire import COUNT_GOLDEN, FIXED, golden_id
@@ -24,6 +30,34 @@ MIDPOINT = "2026-10-09T16:00:00.000000Z"
 
 def uid() -> str:
     return str(uuid.uuid4())
+
+
+class HttpRetryTests(unittest.TestCase):
+    @patch.dict(os.environ, {"DJANGO_SETTINGS_MODULE": "p3a_django.settings"})
+    def test_sqlstate_retry_classification(self):
+        request = RequestFactory().post("/api/v1/receipts", {}, content_type="application/json")
+        for driver_error, failures, attempts, status in (
+            (psycopg.errors.DeadlockDetected(), 1, 2, 201),
+            (psycopg.errors.SerializationFailure(), 3, 3, 503),
+            (psycopg.errors.LockNotAvailable(), 1, 1, 503),
+            (psycopg.errors.AdminShutdown(), 1, 1, 503),
+            (psycopg.OperationalError("connection socket closed"), 1, 1, 503),
+        ):
+            with (
+                self.subTest(sqlstate=driver_error.sqlstate),
+                patch.object(api_module.transaction, "atomic", side_effect=nullcontext) as atomic,
+                patch.object(api_module, "_write") as write,
+            ):
+                error = OperationalError()
+                error.__cause__ = driver_error
+                success = (201, {"data": {"eventId": "1"}}, False)
+                write.side_effect = [error] * failures + [success]
+                reply = api_module.api(request, "/receipts")
+                self.assertEqual(reply.status_code, status)
+                self.assertEqual(atomic.call_count, attempts)
+                self.assertEqual([call.args[-1] for call in write.call_args_list], list(range(attempts)))
+                expected = success[1] if status == 201 else {"error": {"code": "RETRYABLE", "field": None}}
+                self.assertEqual(json.loads(reply.content), expected)
 
 
 class InventoryHTTPTests(unittest.TestCase):
@@ -57,6 +91,21 @@ class InventoryHTTPTests(unittest.TestCase):
             self.fail("Scalar query produced no row")
         return result[0]
 
+    def wait_for(self, sql: str, args: tuple):
+        limit = time.monotonic() + 5
+        while time.monotonic() < limit:
+            result = self.scalar(sql, args)
+            if result:
+                return result
+            time.sleep(0.025)
+        self.fail("Expected PostgreSQL lock wait did not arrive")
+
+    def gate_waiter(self, namespace: int, gate: int):
+        return self.wait_for(
+            "SELECT max(pid) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = %s AND NOT granted",
+            (namespace, gate),
+        )
+
     def principal(self, grants: tuple | None = None) -> tuple[str, dict[str, str]]:
         actor = uid()
         session, csrf = uuid.UUID(actor).bytes * 2, uuid.uuid4().bytes * 2
@@ -72,16 +121,17 @@ class InventoryHTTPTests(unittest.TestCase):
             cursor.executemany("INSERT INTO capability VALUES (%s,%s,%s,%s)", ((actor, *g) for g in allowed))
         return actor, {"Cookie": f"kufang_session={b64(session)}", "X-CSRF-Token": b64(csrf)}
 
-    def room(self, identity: str | None = None, phase: str = "live") -> str:
+    def room(self, identity: str | None = None, phase: str = "live", *, storable: bool = True) -> str:
         identity = identity or uid()
         self.db.execute(
             "INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) "
-            "VALUES (%s,%s,%s,%s,'Synthetic room','room',true,%s,%s)",
+            "VALUES (%s,%s,%s,%s,'Synthetic room','room',%s,%s,%s)",
             (
                 identity,
                 self.temple,
                 identity,
                 identity,
+                storable,
                 phase,
                 "2026-09-01T00:00Z" if phase == "live" else None,
             ),
@@ -322,6 +372,27 @@ class InventoryHTTPTests(unittest.TestCase):
         self.denied("NOT_FOUND", 404, f"/events/{first['eventId']}")
         self.assertEqual(self.balance(self.b)["onHand"], "0")
 
+    def test_deadlock_retry_and_serialization_exhaustion(self):
+        key = uid()
+        body = self.receipt(self.a, "2")
+        self.denied(
+            "RETRYABLE",
+            503,
+            "/receipts",
+            body,
+            key=key,
+            hook={"X-P3A-Fault": "serialization-always-before-commit"},
+        )
+        self.assertEqual(self.balance(self.a)["onHand"], "0")
+        events, audits, receipts, counts, revisions = self.effects()
+        posted = self.allowed(
+            201, "/receipts", body, key=key, hook={"X-P3A-Fault": "deadlock-once-before-commit"}
+        )
+        self.assertEqual(self.effects(), (events + 1, audits + 1, receipts + 1, counts, revisions + 1))
+        self.assertEqual(self.balance(self.a)["onHand"], "2")
+        status, replay, headers = self.request("/receipts", body, key=key)
+        self.assertEqual((status, replay, headers["Idempotency-Replayed"]), (201, {"data": posted}, "true"))
+
     def test_history_gross_withdrawal_and_net_zero_transfer(self):
         self.allowed(201, "/receipts", self.receipt(self.a, "5") | {"effectiveAt": EARLIEST})
         self.allowed(201, "/issues", self.issue(self.a, "4") | {"effectiveAt": EARLIER})
@@ -409,6 +480,15 @@ class InventoryHTTPTests(unittest.TestCase):
                 field="/observations/1/key/placeId",
                 key=key,
             )
+        outside = {"key": self.holding(self.b), "qty": "0"}
+        self.denied(
+            "INVALID_FIELD",
+            422,
+            "/counts",
+            count | {"placeIds": [self.a, {"bad": "member"}], "observations": [current, outside]},
+            field="/observations/1/key/placeId",
+            key=key,
+        )
         self.allowed(201, "/counts", count, key=key)
 
     def test_opening_replay_and_eligibility(self):
@@ -429,6 +509,57 @@ class InventoryHTTPTests(unittest.TestCase):
             "REFERENCE_IN_USE", 409, f"/places/{room}/retire", {"expectedRevision": opened["revision"] + 1}
         )
 
+    def test_opening_target_and_prior_row_digests(self):
+        room = self.room(phase="commissioning")
+        items = sorted([self.item, self.seed_item(), self.seed_item()])
+        targets: list[dict] = [
+            {"key": self.holding(room, itemId=item), "qty": qty}
+            for item, qty in zip(items, ("2.00", "-0.0", "1.0"), strict=True)
+        ]
+        expected = [
+            {"key": target["key"] | {"lotId": None, "unitId": None}, "qty": qty}
+            for target, qty in ((targets[0], "2"), (targets[2], "1"))
+        ]
+        opening = {"roomId": room, "expectedRevision": 0, "targets": targets[::-1]}
+        nonempty = self.allowed(201, "/openings/replace", opening)
+        cleared = self.allowed(
+            201, "/openings/replace", opening | {"expectedRevision": nonempty["revision"], "targets": []}
+        )
+        for event, column in ((nonempty, "target_rows"), (cleared, "before_rows")):
+            stored = self.scalar(
+                f"SELECT {column} FROM opening_revision WHERE event_id = %s", (event["eventId"],)
+            )
+            self.assertEqual(stored, expected)
+            self.assertEqual(
+                hashlib.sha256(rfc8785.dumps(stored)).digest(),
+                hashlib.sha256(rfc8785.dumps(expected)).digest(),
+            )
+
+    def test_empty_group_room_correction_retains_room_scope(self):
+        room = self.room(phase="commissioning", storable=False)
+        opened = self.allowed(
+            201, "/openings/replace", {"roomId": room, "expectedRevision": 0, "targets": []}
+        )
+        self.allowed(200, f"/rooms/{room}/go-live", {"expectedRevision": opened["revision"]})
+        event = f"/events/{opened['eventId']}"
+        correction = event + "/corrections"
+        body = {"reason": "Synthetic provenance", "mode": "provenance"}
+        _, hidden = self.principal(
+            (("read", None, "direct"), ("read", room, "deny"), ("correct", None, "direct"))
+        )
+        _, denied = self.principal(
+            (("read", room, "direct"), ("correct", None, "direct"), ("correct", room, "deny"))
+        )
+        _, scoped = self.principal((("read", room, "direct"), ("correct", room, "direct")))
+        self.denied("NOT_FOUND", 404, event, auth=hidden)
+        self.denied("NOT_FOUND", 404, correction, body, auth=hidden)
+        self.denied("FORBIDDEN", 403, correction, body, auth=denied)
+        posted = self.allowed(201, correction, body, auth=scoped)
+        self.assertEqual((posted["placeIds"], posted["originalId"]), ([room], opened["eventId"]))
+        self.assertEqual(
+            self.scalar("SELECT count(*) FROM stock_delta WHERE event_id = %s", (posted["eventId"],)), 0
+        )
+
     def test_d027_count_preview_denies_serial_relocation(self):
         self.item = self.seed_item(tracking="serial")
         unit = uid()
@@ -442,9 +573,30 @@ class InventoryHTTPTests(unittest.TestCase):
         self.denied(
             "DEPENDENCY", 409, "/counts", count, field=f"/observations/{rows.index(other)}", key=request_key
         )
+        damaged = {"key": self.holding(self.b, unitId=unit, condition="damaged"), "qty": "1"}
+        self.denied("DEPENDENCY", 409, "/counts", count | {"observations": [damaged]}, "/observations/0")
         review = self.allowed(201, "/counts", count | {"observations": [current]}, key=request_key)
         self.allowed(201, f"/counts/{review['id']}/confirm", {"reviewDigest": review["reviewDigest"]})
         self.assertEqual(self.balance(self.b)["fit"], "0")
+
+    def test_d027_count_confirm_checks_custody_after_unchanged_scope_revision(self):
+        self.item = self.seed_item(tracking="serial")
+        unit = uid()
+        self.allowed(201, "/units/tracked", {"id": unit, "itemId": self.item, "assetTag": unit})
+        review = self.allowed(
+            201,
+            "/counts",
+            {
+                "id": uid(),
+                "placeIds": [self.a],
+                "observations": [{"key": self.holding(self.a, unitId=unit), "qty": "1"}],
+            },
+        )
+        self.allowed(201, "/receipts", self.receipt(self.b, unitId=unit))
+        path = f"/counts/{review['id']}/confirm"
+        self.denied("DEPENDENCY", 409, path, {"reviewDigest": review["reviewDigest"]})
+        self.assertIsNone(self.scalar("SELECT event_id FROM count_session WHERE id = %s", (review["id"],)))
+        self.assertEqual((self.balance(self.a)["onHand"], self.balance(self.b)["onHand"]), ("0", "1"))
 
     def test_d028_scan_catalog_and_custody(self):
         _, local = self.principal((("read", self.a, "direct"),))
@@ -577,6 +729,81 @@ class InventoryHTTPTests(unittest.TestCase):
             self.allowed(200, f"/loans/{checkout['eventId']}")["allocations"][0]["remaining"], "0"
         )
 
+    def test_physical_loss_recovery_and_terminal_scan(self):
+        self.item = self.seed_item(tracking="serial")
+        unit, other_item, other_place = uid(), self.seed_item(), self.room()
+        self.allowed(201, "/units/tracked", {"id": unit, "itemId": self.item, "assetTag": unit})
+        self.allowed(201, "/receipts", self.receipt(self.a, unitId=unit))
+        self.allowed(201, "/receipts", self.receipt(other_place, itemId=other_item))
+        lost = self.allowed(
+            201,
+            "/issues",
+            {
+                "purpose": "loss",
+                "lines": [
+                    self.line(unitId=unit, **{"from": self.a}, condition="fit"),
+                    self.line(itemId=other_item, **{"from": other_place}, condition="fit"),
+                ],
+            },
+        )
+        _, origin = self.principal((("read", self.a, "direct"),))
+        _, hidden = self.principal(
+            (
+                ("read", self.b, "direct"),
+                ("recover_custody", None, "direct"),
+                ("catalog_read", None, "direct"),
+            )
+        )
+        scan_path = "/scan?" + urlencode({"code": unit})
+        self.assertEqual(
+            self.allowed(200, scan_path, auth=origin), {"type": "unit", "id": unit, "itemId": self.item}
+        )
+        self.denied("NOT_FOUND", 404, scan_path, auth=hidden)
+        body = {
+            "unitId": unit,
+            "sourceEventId": lost["eventId"],
+            "fromState": "lost",
+            "to": self.b,
+            "condition": "fit",
+            "reason": "Synthetic finding",
+        }
+        key = uid()
+        self.denied("NOT_FOUND", 404, "/custody-recoveries", body, auth=hidden)
+        recovered = self.allowed(201, "/custody-recoveries", body, key=key)
+        event = recovered["eventId"]
+        self.assertEqual(
+            (recovered["originalId"], recovered["placeIds"], recovered["loanAllocationIds"]),
+            (lost["eventId"], sorted([self.a, self.b]), []),
+        )
+        self.assertEqual(
+            self.scalar(
+                "SELECT origin_id::text FROM custody_recovery WHERE event_id = %s AND loan_allocation_id IS NULL",
+                (event,),
+            ),
+            self.a,
+        )
+        self.assertEqual(self.scalar("SELECT count(*) FROM loan_delta WHERE event_id = %s", (event,)), 0)
+        self.assertEqual(self.balance(self.b)["fit"], "1")
+        self.assertEqual(
+            self.allowed(200, "/losses?" + urlencode({"placeId": self.a}))["rows"][0]["kind"], "physical"
+        )
+        self.assertEqual(
+            self.scalar(
+                "SELECT targets->'placeIds' FROM request_receipt WHERE actor_id = %s AND request_key = %s",
+                (self.actor, key),
+            ),
+            sorted([self.a, self.b, other_place]),
+        )
+        self.db.execute("INSERT INTO capability VALUES (%s,'read',%s,'deny')", (self.actor, other_place))
+        changed = body | {"sourceEventId": event}
+        self.denied("NOT_FOUND", 404, "/custody-recoveries", changed, key=key)
+        self.db.execute(
+            "UPDATE request_receipt SET targets = jsonb_set(targets, '{placeIds}', (targets->'placeIds') - %s::text) "
+            "WHERE actor_id = %s AND request_key = %s",
+            (other_place, self.actor, key),
+        )
+        self.denied("NOT_FOUND", 404, "/custody-recoveries", changed, key=key)
+
     def test_aliases_retirement_and_nearest_denials(self):
         identity = uid()
         code = "FIXTURE-" + identity.upper()
@@ -669,6 +896,12 @@ class InventoryHTTPTests(unittest.TestCase):
             ],
         }
         self.denied("EXPIRED_CONFIRMATION_REQUIRED", 409, "/issues", issue, "/lines/0/confirmExpired")
+        expired_arrival = self.scalar(
+            "SELECT d.id FROM stock_delta d JOIN holding h ON h.id = d.holding_id WHERE h.lot_id = %s",
+            (lots[0],),
+        )
+        issue["lines"][0]["allocations"][0]["damageFrom"] = [{"deltaId": str(expired_arrival), "qty": "2"}]
+        self.denied("ALLOCATION_MISMATCH", 422, "/issues", issue, "/lines/0/allocations/0/damageFrom")
         fefo = self.allowed(200, "/fefo?" + urlencode({"placeId": self.a, "itemId": self.item}))
         self.assertEqual([row["lotId"] for row in fefo["rows"]], lots[1:])
         page_args = {"placeId": self.a, "itemId": self.item, "limit": "1"}
@@ -685,6 +918,20 @@ class InventoryHTTPTests(unittest.TestCase):
         exact["entryUnit"], exact["allocations"][0]["qty"] = "s3-box", "5"
         self.allowed(201, "/receipts", {"lines": [exact]})
         self.assertEqual(self.balance(self.a)["fit"], "8")
+
+    def test_entry_unit_scale_applies_even_when_base_quantity_is_exact(self):
+        self.db.execute("INSERT INTO unit VALUES ('s3-box','Synthetic box',0) ON CONFLICT DO NOTHING")
+        self.db.execute("INSERT INTO conversion VALUES (%s,'s3-box',2)", (self.item,))
+        line = self.line("3", to=self.a) | {"entryUnit": "s3-box", "qty": "1.5"}
+        key = uid()
+        self.denied("UNREPRESENTABLE_QTY", 422, "/receipts", {"lines": [line]}, "/lines/0/qty", key=key)
+        self.assertEqual(self.balance(self.a)["onHand"], "0")
+        line["qty"], line["allocations"][0]["qty"] = "2.000", "4"
+        posted = self.allowed(201, "/receipts", {"lines": [line]}, key=key)
+        self.assertEqual(
+            self.scalar("SELECT entered_qty FROM event_line WHERE event_id = %s", (posted["eventId"],)), 2
+        )
+        self.assertEqual(self.balance(self.a)["fit"], "4")
 
     def test_multi_borrower_settlement_is_atomic(self):
         self.allowed(201, "/receipts", self.receipt(self.a, "2"))
@@ -716,6 +963,7 @@ class InventoryHTTPTests(unittest.TestCase):
         self.denied(
             "LOAN_CHRONOLOGY", 409, "/settlements", {"lines": entries, "effectiveAt": EARLIER}, "/lines/0"
         )
+        self.denied("LOAN_REMAINDER", 409, "/settlements", {"lines": [entries[0], entries[0]]}, "/lines/1")
         self.assertEqual(self.balance(self.a)["outstanding"], "2")
         result = self.allowed(201, "/settlements", {"lines": entries})
         self.assertEqual(result["loanAllocationIds"], [allocation for _, allocation in order])
@@ -728,26 +976,14 @@ class InventoryHTTPTests(unittest.TestCase):
         namespace = 1345536257
         self.db.execute("SELECT pg_advisory_lock(%s,%s)", (namespace, gate))
 
-        def wait_for(sql: str, args: tuple):
-            limit = time.monotonic() + 5
-            while time.monotonic() < limit:
-                result = self.scalar(sql, args)
-                if result:
-                    return result
-                time.sleep(0.025)
-            self.fail("Expected PostgreSQL lock wait did not arrive")
-
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(
                 self.request, "/issues", self.issue(self.a), hook={"X-P3A-Gate-Before-Commit": str(gate)}
             )
             try:
-                writer = wait_for(
-                    "SELECT max(pid) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = %s AND NOT granted",
-                    (namespace, gate),
-                )
+                writer = self.gate_waiter(namespace, gate)
                 second = pool.submit(self.request, "/issues", self.issue(self.a))
-                blocker = wait_for(
+                blocker = self.wait_for(
                     "SELECT max(pid) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))",
                     (writer,),
                 )
@@ -759,6 +995,29 @@ class InventoryHTTPTests(unittest.TestCase):
             status, wire, _ = second.result()
             self.assertEqual((status, wire["error"]["code"]), (409, "INSUFFICIENT_STOCK"))
         self.assertEqual(self.balance(self.a)["onHand"], "0")
+
+    def test_holdings_read_gate_preserves_the_authenticated_snapshot(self):
+        self.allowed(201, "/receipts", self.receipt(self.a, "5"))
+        path = "/holdings?" + urlencode({"itemId": self.item, "placeId": self.temple})
+        prior = self.allowed(200, path)
+        gate = 611213 + (uuid.UUID(self.actor).int % 5000000)
+        namespace = 1345536257
+        self.db.execute("SELECT pg_advisory_lock(%s,%s)", (namespace, gate))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            reader = pool.submit(self.request, path, hook={"X-P3A-Gate-Read-Snapshot": str(gate)})
+            try:
+                self.gate_waiter(namespace, gate)
+                self.allowed(
+                    201,
+                    "/transfers",
+                    {"lines": [self.line("2", **{"from": self.a}, to=self.b, condition="fit")]},
+                )
+                self.assertFalse(reader.done())
+            finally:
+                self.db.execute("SELECT pg_advisory_unlock(%s,%s)", (namespace, gate))
+            self.assertEqual(reader.result()[:2], (200, {"data": prior}))
+        after = self.allowed(200, path)
+        self.assertEqual({row["placeId"]: row["qty"] for row in after["rows"]}, {self.a: "3", self.b: "2"})
 
 
 if __name__ == "__main__":

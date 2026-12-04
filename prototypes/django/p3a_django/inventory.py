@@ -204,7 +204,6 @@ def _iso_order(row: db.Row) -> tuple:
 
 def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str, dict[int, str]]) -> None:
     expiry_errors = []
-    pending_damage = []
     ids: set[str] = set()
     for index, raw in enumerate(body["lines"]):
         path = f"/lines/{index}"
@@ -214,14 +213,18 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
         entered = Decimal(raw["qty"])
         if entered <= 0:
             raise Error("UNREPRESENTABLE_QTY", path + "/qty")
-        factor = db.value(
-            "SELECT factor FROM conversion WHERE item_id = %s AND entry_unit = %s",
-            (item["id"], raw["entryUnit"]),
-        )
         if raw["entryUnit"] == item["base_unit"]:
-            factor = Decimal(1)
-        if factor is None:
-            raise Error("ALLOCATION_MISMATCH", path + "/entryUnit")
+            factor, entry_scale = Decimal(1), item["quantity_scale"]
+        else:
+            conversion = db.one(
+                "SELECT c.factor, u.quantity_scale FROM conversion c JOIN unit u ON u.code = c.entry_unit "
+                "WHERE c.item_id = %s AND c.entry_unit = %s",
+                (item["id"], raw["entryUnit"]),
+            )
+            if conversion is None:
+                raise Error("ALLOCATION_MISMATCH", path + "/entryUnit")
+            factor, entry_scale = conversion["factor"], conversion["quantity_scale"]
+        ledger.qty_valid(entered, entry_scale, path + "/qty")
         base = entered * factor
         ledger.qty_valid(base, item["quantity_scale"], path + "/qty", positive=True)
         purpose = body["purpose"] if kind == "issue" else kind
@@ -255,10 +258,10 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
             condition = raw.get("condition", "damaged" if kind == "repair" else "fit")
             received = {"repair": "fit", "damage": "damaged"}.get(kind, condition)
             damage = ledger.portions(source["damageFrom"], damage_fields.get(field))
+            damaged_withdrawal = qty if "from" in raw and condition == "damaged" else ledger.ZERO
+            ledger.validate_damage_allocation(damage, damaged_withdrawal, field)
             if "from" in raw:
                 allocation.legs.append(Leg(Key(raw["from"], item["id"], condition, lot, unit), -qty, damage))
-            elif damage:
-                pending_damage.append(field + "/damageFrom")
             if "to" in raw:
                 allocation.legs.append(Leg(Key(raw["to"], item["id"], received, lot, unit), qty))
             if kind == "checkout":
@@ -278,8 +281,6 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
         post.lines.append(line)
     if expiry_errors:
         raise Error("EXPIRED_CONFIRMATION_REQUIRED", expiry_errors[0])
-    if pending_damage:
-        raise Error("ALLOCATION_MISMATCH", pending_damage[0])
 
 
 def _settlement_lines(body: dict, post: Posting) -> None:
@@ -508,7 +509,7 @@ def prepare(
     else:
         action = ISSUE_ACTIONS[body["purpose"]] if kind == "issue" else ACTIONS[kind]
         access.require(action, places)
-    access.require_live(places)
+    access.require_live(places, allow_group_room=body.get("mode") == "provenance")
     when, historical = applied_time(body["effectiveAt"], now)
     if historical:
         access.require("backdate", places)
