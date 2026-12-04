@@ -10,12 +10,12 @@ case "${1:-all}" in
     *) engines=() ;;
 esac
 case "${2:-all}" in
-    all) profiles=(dev production) ;;
-    dev|production) profiles=("$2") ;;
+    all) profiles=(dev production-test production) ;;
+    dev|production-test|production) profiles=("$2") ;;
     *) profiles=() ;;
 esac
 if (( $# > 2 || ${#engines[@]} == 0 || ${#profiles[@]} == 0 )); then
-    printf 'Usage: %s [all|php|rust] [all|dev|production]\n' "$0" >&2
+    printf 'Usage: %s [all|php|rust] [all|dev|production-test|production]\n' "$0" >&2
     exit 2
 fi
 
@@ -25,13 +25,16 @@ if ! flock -n "$gate_lock"; then
     printf 'A P3b integration gate is already running.\n' >&2
     exit 1
 fi
+stack_prefix() {
+    case "$1" in
+        php) printf '%s' kufang2-p3b-s1 ;;
+        rust) printf '%s' '(kufang2-p3b-s2|buildx_buildkit_kufang2-p3b-s2[0-9]+)' ;;
+    esac
+}
 containers=$(docker ps -a --format '{{.Names}}')
 volumes=$(docker volume ls --format '{{.Name}}')
 for engine in "${engines[@]}"; do
-    case "$engine" in
-        php) prefix=kufang2-p3b-s1 ;;
-        rust) prefix='(kufang2-p3b-s2|buildx_buildkit_kufang2-p3b-s2[0-9]+)' ;;
-    esac
+    prefix=$(stack_prefix "$engine")
     if [[ "$containers $volumes" =~ (^|[[:space:]])$prefix([-_[:space:]]|$) ]]; then
         printf 'Docker resources for the selected %s stack already exist.\n' "$engine" >&2
         exit 1
@@ -73,7 +76,7 @@ run pnpm --dir "$client" exec playwright install chromium
 run sha256sum "$client/pnpm-lock.yaml" "$client/dist/version.txt" \
     docs/project/CONTRACTS.md docs/project/contract/schema.sql docs/project/contract/probes.sql
 
-export P3B_CLIENT_DIST=$client/dist KUFANG_P3A_TEST_HOOKS=1
+export P3B_CLIENT_DIST=$client/dist
 export P3A_HTTP_PORT=8340 P3A_DB_PORT=8341
 
 run_engine() (
@@ -115,6 +118,17 @@ run_engine() (
     trap 'exit 143' TERM
 
     run sha256sum "$dependency_lock" || status=1
+    if [[ "$profile" == production ]]; then
+        unset KUFANG_P3A_TEST_HOOKS
+        run uv run --locked --project prototypes/shared python -m p3a production-smoke refusal \
+            --stack-prefix "$(stack_prefix "$engine")" || return
+        timed stack-up "$P3B_ENGINE_RUN" up || return
+        timed production-http-smoke uv run --locked --project prototypes/shared python -m p3a production-smoke http \
+            --base-url "$BASE_URL" --read-dsn "$READ_DSN" --seed-dsn "$SEED_DSN" || status=1
+        return "$status"
+    fi
+
+    export KUFANG_P3A_TEST_HOOKS=1
     timed stack-up "$P3B_ENGINE_RUN" up || return
     timed engine-tests "$P3B_ENGINE_RUN" test || status=1
     run "$P3B_ENGINE_RUN" check || status=1

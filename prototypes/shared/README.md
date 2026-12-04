@@ -54,7 +54,7 @@ uv run --locked --project prototypes/shared python -m unittest discover -s proto
 **Verified.** `contract --phase p3b` runs the full retained registry followed by the
 [P3b cases](src/p3a/__main__.py). The reports include functional wall time per case,
 allowed and denied HTTP outcomes, observed retry counts, reconciliation failures, and
-the remaining P3c deferrals. The runtime compares against frozen contract v1.0.16 and
+the remaining P3c deferrals. The runtime compares against frozen contract v1.0.17 and
 the canonical PostgreSQL 18.7 schema. [P3b gate](../../docs/project/CONTRACTS.md#p3b--security-and-operational-seam).
 
 **Verified.** The queued-draft case compares the enqueued payload across two
@@ -79,7 +79,8 @@ the fixture backend blocked at its gate. Use the same `kufang_session` cookie,
 `X-CSRF-Token`, and `X-P3A-Clock` conventions for login, expiry and staged uploads.
 Support `X-P3A-Gate-Before-Commit` on logout and grant replacement, and the
 `X-P3A-Gate-After-Commit` barrier outside the transaction and before the HTTP response.
-These seams are available only for the disposable test profile.
+For throttle fixtures, use `X-P3A-Source-IP` with a synthetic literal IPv4 or IPv6
+address. These seams are available only with test hooks enabled.
 [Transport](src/p3a/runner.py), [authentication schedules](src/p3a/p3b_auth.py).
 
 **Recommendation.** Set `P3B_ENGINE_RUN` to the absolute path of an executable shared
@@ -90,6 +91,7 @@ hooks-enabled profile. [Adapter](src/p3a/p3b_support.py).
 | --- | --- |
 | `worker-once JOB_ID` | Run one normal claim/publish attempt for this numeric job ID, including eligibility, version, current authorization, and fencing. Accept `P3B_WORKER_CLOCK` (UTC instant), `P3B_WORKER_GATE_BEFORE_PUBLISH` (durable bytes, before guarded publication), `P3B_WORKER_GATE_AFTER_COMMIT` (after commit, before reply), and `P3B_WORKER_FAULT=transient-before-publish`. |
 | `password-reset --account ID --reason TEXT` | Read the synthetic password twice from a hidden terminal, using the real admin reset path. Accept `P3B_RESET_GATE_BEFORE_COMMIT` after staging the reset and locking the account and sessions. |
+| `account-disable --account ID --reason TEXT` and `account-enable --account ID --reason TEXT` | Run the real operator commands on a synthetic account. |
 | `test-media read\|remove\|restore DIGEST` | On the disposable private volume only, address one known synthetic file by lowercase digest. Read emits raw bytes to stdout and restore reads raw bytes from stdin. |
 
 **Verified.** The HTTP recovery case checks a database interruption before a required
@@ -103,6 +105,9 @@ evidence. [Recovery case](src/p3a/p3b_delivery.py), [PITR smoke script](p3b-pitr
 prototypes/shared/p3b-pitr-smoke.sh
 ```
 
-**Recommendation.** Run the live gate for both profiles of each Laravel prototype.
-S4 supplies browser evidence. The timed workload and full release transition and
-recovery experiment are tracked in P3c. [P3b brief](../../docs/project/briefs/P3b-orchestrator.md#exit-gate).
+**Recommendation.** Run the [gate](../p3b-gate.sh) for both engines. It runs the
+oracle and browser suite on `dev` and `production-test` with hooks enabled, then
+uses `python -m p3a production-smoke refusal` and `production-smoke http` to
+check the real `production` profile. The HTTP smoke requires a fresh canonical
+database and the hook variable unset. The timed workload and release recovery
+experiment are tracked in P3c. [D-040](../../docs/project/DECISIONS.md#d-040-p3b-r1-rulings-contract-1017-and-production-profile-rules-2026-12-04).

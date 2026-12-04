@@ -11,6 +11,7 @@ from uuid import UUID
 from .commands import at, effects, expect_balance, issue, line, move, receipt, time_at
 from .p3b_auth import sign_in
 from .p3b_support import account, grant, row, rows, set_grants, sha256, verify_receipt, worker_invariants
+from .p3b_workflows import create_draft, expect_failed_draft_job
 from .runner import Gates
 from .seeds import png
 from .setup import principal
@@ -117,9 +118,11 @@ def download(case, aid, *, variant="original", actor="admin", headers=None, stat
         return None
     case.equal(response.status, 200, "authorized private byte delivery status")
     case.check(bool(response.content), "authorized delivery includes complete bytes")
-    cache = {part.strip().lower() for part in (response.header("Cache-Control") or "").split(",")}
-    case.check("no-store" in cache or ("public" not in cache and all(not p.startswith("s-maxage=") for p in cache)),
-               "private delivery does not expressly authorize shared caching")
+    cache = {part.strip().lower() for name, value in response.headers if name.lower() == "cache-control"
+             for part in value.split(",")}
+    case.check({"private", "no-store"} <= cache and
+               not any(part.partition("=")[0].strip() in {"max-age", "s-maxage"} for part in cache),
+               "private delivery requires private and no-store without a cache lifetime")
     case.result.allowed += 1
     return response.content
 
@@ -152,6 +155,93 @@ def upload_validation(case):
     case.equal(download(case, aid), data, "repaired missing staging bytes can post exactly once using original key")
     case.equal(case.mutate("/receipts", bearing(item, f.a, uid), request_key=request_key, replay=True,
                            headers={"X-P3A-Clock": time_at(1441)}), posted, "completed evidence replays after expiry")
+    case.reconcile()
+
+
+def evidence_attach_grant(case):
+    f = case.fixture()
+    operator = f.actor("operator", "read", "receipt", "attach")
+    identity = principal(operator).id
+    denied = [grant("read", f.a), grant("receipt", f.a), grant("catalog_read")]
+    allowed = [*denied, grant("attach", f.a)]
+    item = f.item()
+    data = png(704)
+    uid = staged(case, data, actor=operator)
+    direct = bearing(item, f.a, uid)
+    direct_key, confirm_key = case.request_key(), case.request_key()
+    path, _ = create_draft(case, f, item, actor=operator, evidence=direct["evidence"])
+    confirmed_path = path + "/confirm"
+    reviewed = {"expectedVersion": 1}
+    set_grants(case, identity, denied)
+    case.mutate("/receipts", direct, actor=operator, request_key=direct_key, status=403, code="FORBIDDEN")
+    case.mutate(confirmed_path, reviewed, actor=operator, request_key=confirm_key, status=403, code="FORBIDDEN")
+    case.mutate(path + "/queue", reviewed, actor=operator, status=403, code="FORBIDDEN")
+    expect_balance(case, item, f.a, "0")
+
+    set_grants(case, identity, allowed)
+    job = case.mutate(path + "/queue", reviewed, actor=operator, status=202)["jobId"]
+    set_grants(case, identity, denied)
+    expect_failed_draft_job(case, job, "FORBIDDEN", actor=operator)
+    expect_balance(case, item, f.a, "0")
+
+    set_grants(case, identity, allowed)
+    posted = case.mutate("/receipts", direct, actor=operator, request_key=direct_key)
+    case.posted(posted, kind="receipt", effects=effects((f.stock_key(item), "3")))
+    attachment(case, posted, sha256(data))
+    posted = case.mutate(confirmed_path, reviewed, actor=operator, request_key=confirm_key)
+    case.posted(posted, kind="receipt", effects=effects((f.stock_key(item), "2")))
+    attachment(case, posted, sha256(data))
+    queued_path, _ = create_draft(case, f, item, actor=operator, index=1, evidence=direct["evidence"])
+    job = case.mutate(queued_path + "/queue", reviewed, actor=operator, status=202)["jobId"]
+    case.adapter.worker(job, clock=CLOCK)
+    final = case.get(f"/jobs/{job}", actor=operator)
+    case.equal(final, {"id": job, "status": "done", "eventId": final["eventId"], "errorCode": None},
+               "a queued receipt with current attach finishes")
+    posted = case.get(f"/events/{final['eventId']}", actor=operator)
+    case.posted(posted, kind="receipt", effects=effects((f.stock_key(item), "2")))
+    attachment(case, posted, sha256(data))
+    expect_balance(case, item, f.a, "7")
+    worker_invariants(case)
+    case.reconcile()
+
+
+def duplicate_evidence_digests(case):
+    for index, first_required in enumerate((False, True)):
+        f = case.fixture(f"-{index}")
+        item = f.item()
+        data = png(705 + index * 2)
+        ids = sorted((staged(case, data), staged(case, data)), reverse=True)
+        case.check(ids[0] != ids[1], "two separately staged uploads have distinct identities")
+        other = staged(case, png(706 + index * 2))
+        evidence = [{"uploadId": uid, "filename": f"synthetic-{n}.png", "required": required}
+                    for n, (uid, required) in enumerate(zip(ids, (first_required, not first_required)))]
+        clean = [evidence[0], evidence[1] | {"uploadId": other}]
+        direct_key, queue_key = case.request_key(), case.request_key()
+        body = receipt(item, f.a) | {"evidence": evidence}
+        duplicate = {"status": 409, "code": "IDENTITY_CONFLICT", "field": "/evidence/1/uploadId"}
+        case.mutate("/receipts", body, request_key=direct_key, **duplicate)
+        path, draft = create_draft(case, f, item, evidence=evidence)
+        reviewed = {"expectedVersion": 1}
+        case.mutate(path + "/confirm", reviewed, **duplicate)
+        case.mutate(path + "/queue", reviewed, request_key=queue_key, **duplicate)
+        expect_balance(case, item, f.a, "0")
+
+        posted = case.mutate("/receipts", body | {"evidence": clean}, request_key=direct_key)
+        case.posted(posted, kind="receipt", effects=effects((f.stock_key(item), "1")))
+        case.equal(len(posted["attachmentIds"]), 2, "distinct bytes attach with either required/optional order")
+        edited = case.mutate(path, reviewed | {"input": draft["input"] | {"evidence": clean}},
+                             method="PUT", status=200)
+        job = case.mutate(path + "/queue", {"expectedVersion": edited["version"]},
+                          request_key=queue_key, status=202)["jobId"]
+        case.adapter.worker(job, clock=CLOCK)
+        result = case.get(f"/jobs/{job}")
+        case.equal(result, {"id": job, "status": "done", "eventId": result["eventId"], "errorCode": None},
+                   "distinct bytes allow the queued workflow to post")
+        case.effects(result["eventId"], effects((f.stock_key(item), "2")))
+        case.equal(len(rows(case, "SELECT digest FROM attachment WHERE event_id=%s", result["eventId"])),
+                   2, "the queued control publishes both distinct associations")
+        expect_balance(case, item, f.a, "3")
+    worker_invariants(case)
     case.reconcile()
 
 
@@ -251,9 +341,9 @@ def csv_bytes(records):
     return ("\n".join(",".join(map(csv_cell, row_)) for row_ in lines) + "\n").encode()
 
 
-def enqueue_report(case, actor_id, auth, filter_, scope):
+def enqueue_report(case, actor_id, auth, filter_, scope, *, request_key=None):
     body = {"filters": filter_}
-    request_key = case.request_key()
+    request_key = request_key or case.request_key()
     response = case.mutate("/reports", body, actor=None, headers=auth, request_key=request_key, status=202)
     rid = response["id"]
     case.check(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", rid), "server report UUID")
@@ -393,6 +483,33 @@ def reports(case):
     ready_report(case, revised, auth_a, lot_query, lot_query["asOf"], [lot_record | {"expiry": "expired"}])
     ready_report(case, prior, auth_a, lot_query, lot_query["asOf"], [lot_record])
     worker_invariants(case)
+    case.reconcile()
+
+
+def report_filter_replay_visibility(case):
+    f = case.fixture(same_room=True)
+    identity, login = account(case, "p3b-filter-replay")
+    leaf_grants = [grant("read", f.a), grant("read", f.b), grant("report", f.room_a), grant("catalog_read")]
+    set_grants(case, identity, [*leaf_grants, grant("read", f.room_a)])
+    auth = sign_in(case, identity, login)
+    query = {"placeId": f.room_a}
+    key = case.request_key()
+    rid, _ = enqueue_report(case, identity, auth, query, (f.a, f.b), request_key=key)
+    leaf_filter = {"filters": {"placeId": f.a}}
+    case.mutate("/reports", leaf_filter, actor=None, headers=auth, request_key=key,
+                status=409, code="KEY_CONFLICT")
+    set_grants(case, identity, leaf_grants)
+    case.get(f"/places/{f.room_a}", actor=None, headers=auth, status=404, code="NOT_FOUND")
+    for place in (f.a, f.b):
+        case.get(f"/places/{place}", actor=None, headers=auth)
+    case.get(f"/reports/{rid}", actor=None, headers=auth)
+    for body in ({"filters": query}, leaf_filter):
+        case.mutate("/reports", body, actor=None, headers=auth, request_key=key, status=404, code="NOT_FOUND")
+
+    set_grants(case, identity, [*leaf_grants, grant("read", f.room_a)])
+    case.equal(case.mutate("/reports", {"filters": query}, actor=None, headers=auth, request_key=key,
+                           status=202, replay=True), {"id": rid, "status": "queued"},
+               "restored filter visibility replays the original report")
     case.reconcile()
 
 

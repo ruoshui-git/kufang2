@@ -1,6 +1,7 @@
 """Password, throttling, session and grant behavior through the public interface."""
 
 import base64
+import json
 import re
 import unicodedata
 from datetime import timedelta
@@ -23,8 +24,9 @@ def token_bytes(token):
 
 
 def request_login(case, login, password, *, clock=CLOCK, headers=None):
+    clock_header = {"X-P3A-Clock": clock} if clock is not None else {}
     return case.client.exchange("POST", "/session", {"login": login, "password": password},
-                                actor=None, headers={"X-P3A-Clock": clock} | (headers or {}))
+                                actor=None, headers=clock_header | (headers or {}))
 
 
 def cookies(exchange):
@@ -175,6 +177,62 @@ def throttle(case):
     saved = rows(case, """SELECT attempts FROM auth_limit WHERE window_started=%s ORDER BY attempts""", next_minute)
     case.equal(saved, [{"attempts": 1}, {"attempts": 1}], "next UTC minute restarts the fixed windows")
     case.equal(case.db.state_hash(exclude=("auth_session",)), before, "login creates no business writes")
+
+
+def long_unknown_login(case):
+    _, known = account(case, "p3b-long-login-control")
+    start = time_at(39)
+    empty = json.dumps({"login": "", "password": FIXTURE_PASSWORD}).encode()
+    login = "x" * (16 * 1024 * 1024 - 128 - len(empty))
+    before = case.db.state_hash(exclude=("auth_session",))
+    response = request_login(case, login, FIXTURE_PASSWORD, clock=start)
+    case.expect(response.json(), 401, code="UNAUTHENTICATED")
+    attempts = rows(case, "SELECT attempts FROM auth_limit WHERE window_started=%s", start)
+    case.equal(attempts, [{"attempts": 1}, {"attempts": 1}],
+               "a near-limit unknown login advances both fixed-window buckets")
+    case.expect(request_login(case, known, FIXTURE_PASSWORD, clock=start).json(), 200)
+    case.equal(rows(case, "SELECT attempts FROM auth_limit WHERE window_started=%s", start),
+               attempts, "successful control leaves both bucket counts unchanged")
+    case.equal(case.db.state_hash(exclude=("auth_session",)), before, "login makes no business writes")
+
+
+def independent_throttle_buckets(case):
+    _, login = account(case, "p3b-independent-throttle")
+    _, peer = account(case, "p3b-independent-throttle-peer")
+    first, second = "192.0.2.11", "198.51.100.11"
+    shared = ("203.0.113.10", "203.0.113.20")
+    wrong = "synthetic invalid password"
+
+    def attempt(name, password, source, clock):
+        return request_login(case, name, password, clock=clock, headers={"X-P3A-Source-IP": source})
+
+    def counters(clock):
+        return rows(case, "SELECT attempts FROM auth_limit WHERE window_started=%s ORDER BY attempts", clock)
+
+    name_window = time_at(40)
+    for index in range(10):
+        source = first if index % 2 else second
+        spelling = login.upper() if index % 2 else login
+        case.expect(attempt(spelling, wrong, source, name_window).json(), 401, code="UNAUTHENTICATED")
+    case.equal(counters(name_window), [{"attempts": 5}, {"attempts": 5}, {"attempts": 10}],
+               "only the login-name bucket reached its limit")
+    result = attempt(login, FIXTURE_PASSWORD, first, name_window)
+    case.expect(result.json(), 429, code="THROTTLED")
+    case.equal(result.header("Retry-After"), "60", "name throttle specifies its UTC window")
+    for source in (first, second):
+        case.expect(attempt(peer, FIXTURE_PASSWORD, source, name_window).json(), 200)
+
+    network_window = time_at(41)
+    for index in range(10):
+        case.expect(attempt(f"synthetic-p3b-network-{index}", wrong, shared[index % 2], network_window).json(),
+                    401, code="UNAUTHENTICATED")
+    case.equal(counters(network_window), [{"attempts": 1}] * 10 + [{"attempts": 10}],
+               "ten distinct names fill only their common /24 bucket")
+    result = attempt(peer, FIXTURE_PASSWORD, shared[0], network_window)
+    case.expect(result.json(), 429, code="THROTTLED")
+    case.equal(result.header("Retry-After"), "60", "network throttle specifies its UTC window")
+    case.expect(attempt(peer, FIXTURE_PASSWORD, first, network_window).json(), 200)
+    case.expect(attempt(peer, FIXTURE_PASSWORD, shared[1], time_at(42)).json(), 200)
 
 
 def authorize_fixture(case, suffix):
