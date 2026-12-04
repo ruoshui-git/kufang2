@@ -4,25 +4,25 @@
 
 | Passed | Failed | Skipped | Allowed | Denied | Assertions | Retries | Reconciliation failures |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 45 | 0 | 3 | 1458 | 765 | 18108 | 4 | 0 |
+| 47 | 0 | 3 | 1465 | 769 | 18196 | 4 | 0 |
 
 | Requirement | Passed cases | Failed cases | Skipped cases |
 | --- | --- | --- | --- |
 | INV-01 | split-lot-concurrent-issue, opposite-transfer, matched-blank-and-zero-counts, effective-and-recorded-history, fixed-model-trace, seeded-model-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
 | INV-02 | split-lot-concurrent-issue, reversal-dependencies, fixed-model-trace, seeded-model-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
-| INV-03 | serial-checkout-race, serial-count-identity, confirm-count-custody-conflict, scan-catalog-and-custody, seeded-custody-and-count-histories, commissioning-complete-target, open-loan-recovery, concurrent-return-recovery, recorded-loss-recovery, projection-rebuild |  |  |
+| INV-03 | serial-checkout-race, serial-count-identity, confirm-count-custody-conflict, scan-catalog-and-custody, seeded-custody-and-count-histories, commissioning-complete-target, open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery, recorded-loss-recovery, projection-rebuild |  |  |
 | INV-04 | nul-and-same-place-wire, receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, retirement-and-rollback, opposite-transfer, multi-borrower-and-damage, serial-checkout-race, atomic-thousand-line-receipt, fixed-model-trace, seeded-model-histories, commissioning-complete-target, commissioning-closure-race, settlement-remainder-race, bulk-and-transfer-overlap, projection-rebuild |  |  |
 | INV-05 | nul-and-same-place-wire, retirement-and-rollback, atomic-thousand-line-receipt, scope-and-cross-temple-traces, commissioning-active-history, commissioning-closure-race, projection-rebuild |  |  |
-| INV-06 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, opposite-transfer, reversal-dependencies, atomic-thousand-line-receipt, fixed-model-trace, commissioning-complete-target, commissioning-closure-race, bulk-and-transfer-overlap, open-loan-recovery, recorded-loss-recovery |  |  |
+| INV-06 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, opposite-transfer, reversal-dependencies, unconfigured-entry-unit, atomic-thousand-line-receipt, fixed-model-trace, commissioning-complete-target, commissioning-closure-race, bulk-and-transfer-overlap, open-loan-recovery, recorded-loss-recovery |  |  |
 | INV-07 | count-boundary-and-provenance, reversal-dependencies, multi-borrower-and-damage, conversion-and-aliases, seeded-custody-and-count-histories, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, projection-rebuild |  |  |
 | INV-08 | frozen-digests, wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, serial-count-identity, confirm-count-custody-conflict, count-clock-clamp, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, projection-rebuild |  |  |
 | INV-09 | wire-goldens, serial-count-identity, confirm-count-custody-conflict, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, projection-rebuild |  |  |
 | INV-10 | transport-and-bindings, site-instant-floor, count-with-movement, count-boundary-and-provenance, expiry-and-fefo, catalog-lot-and-serial-wire, count-clock-clamp, effective-and-recorded-history, seeded-model-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
 | INV-11 | wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, count-clock-clamp, matched-blank-and-zero-counts, effective-and-recorded-history, seeded-custody-and-count-histories, historical-and-gross-prefixes, open-loan-recovery, recorded-loss-recovery, projection-rebuild |  |  |
-| INV-12 | transport-and-bindings, nul-and-same-place-wire, conversion-and-aliases, seeded-model-histories, projection-rebuild |  |  |
-| INV-13 | reversal-dependencies, multi-borrower-and-damage, borrower-and-donor-eligibility, serial-checkout-race, scope-and-cross-temple-traces, seeded-custody-and-count-histories, settlement-remainder-race, open-loan-recovery, concurrent-return-recovery, recorded-loss-recovery, projection-rebuild |  |  |
+| INV-12 | transport-and-bindings, nul-and-same-place-wire, conversion-and-aliases, unconfigured-entry-unit, seeded-model-histories, projection-rebuild |  |  |
+| INV-13 | reversal-dependencies, multi-borrower-and-damage, borrower-and-donor-eligibility, serial-checkout-race, scope-and-cross-temple-traces, seeded-custody-and-count-histories, settlement-remainder-race, open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery, recorded-loss-recovery, projection-rebuild |  |  |
 | INV-14 | split-lot-concurrent-issue, multi-borrower-and-damage, expiry-and-fefo, catalog-lot-and-serial-wire, effective-and-recorded-history, historical-and-gross-prefixes, projection-rebuild |  |  |
-| INV-15 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, borrower-and-donor-eligibility, catalog-lot-and-serial-wire, conversion-and-aliases, scope-and-cross-temple-traces, scan-catalog-and-custody, closest-grant-and-global-fallback, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, open-loan-recovery, recorded-loss-recovery |  |  |
+| INV-15 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, borrower-and-donor-eligibility, catalog-lot-and-serial-wire, conversion-and-aliases, scope-and-cross-temple-traces, scan-catalog-and-custody, closest-grant-and-global-fallback, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, open-loan-recovery, recovery-unit-visibility, recorded-loss-recovery |  |  |
 | INV-18 | interrupted-ledger-effect |  | durable-media-and-WAL-restore |
 | INV-20 | receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, split-lot-concurrent-issue, retirement-and-rollback, opposite-transfer, count-with-movement, serial-checkout-race, atomic-thousand-line-receipt, commissioning-closure-race, settlement-remainder-race, bulk-and-transfer-overlap, concurrent-return-recovery |  |  |
 | INV-21 | wire-goldens, commissioning-complete-target, commissioning-active-history, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, commissioning-closure-race, legacy-running-balance |  |  |
@@ -39,7 +39,7 @@
 | ADV-10 | serial-checkout-race |  |  |
 | ADV-11 | serial-count-identity, confirm-count-custody-conflict |  |  |
 | ADV-12 | expiry-and-fefo |  |  |
-| ADV-13 | conversion-and-aliases |  |  |
+| ADV-13 | conversion-and-aliases, unconfigured-entry-unit |  |  |
 | ADV-14 | atomic-thousand-line-receipt |  |  |
 | ADV-15 | wire-goldens, commissioning-complete-target |  | durable-media-and-WAL-restore |
 | ADV-18 | scope-and-cross-temple-traces, scan-catalog-and-custody |  | draft-report-and-private-file-branches |
@@ -51,7 +51,7 @@
 | ADV-27 | scope-and-cross-temple-traces |  |  |
 | ADV-28 | historical-and-gross-prefixes |  |  |
 | ADV-30 | bulk-and-transfer-overlap |  | draft-report-and-private-file-branches |
-| ADV-31 | open-loan-recovery, concurrent-return-recovery |  |  |
+| ADV-31 | open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery |  |  |
 | ADV-32 | recorded-loss-recovery |  |  |
 
 ## Case details
@@ -78,6 +78,7 @@
 - **Passed** expiry-and-fefo — 88 assertions, 15 allowed, 4 denied
 - **Passed** catalog-lot-and-serial-wire — 56 assertions, 9 allowed, 3 denied
 - **Passed** conversion-and-aliases — 155 assertions, 19 allowed, 8 denied
+- **Passed** unconfigured-entry-unit — 28 assertions, 1 allowed, 2 denied
 - **Passed** atomic-thousand-line-receipt — 63 assertions, 9 allowed, 2 denied
 - **Passed** scope-and-cross-temple-traces — 120 assertions, 15 allowed, 11 denied
 - **Passed** scan-catalog-and-custody — 68 assertions, 9 allowed, 6 denied
@@ -88,15 +89,16 @@
 - **Passed** fixed-model-trace — 44 assertions, 7 allowed, 1 denied
 - **Passed** seeded-model-histories — 13018 assertions, 837 allowed, 571 denied
 - **Passed** seeded-custody-and-count-histories — 1729 assertions, 216 allowed, 16 denied
-- **Passed** commissioning-complete-target — 84 assertions, 7 allowed, 5 denied
+- **Passed** commissioning-complete-target — 101 assertions, 8 allowed, 5 denied
 - **Passed** commissioning-active-history — 8 assertions, 0 allowed, 1 denied
 - **Passed** empty-opening-provenance-scope — 64 assertions, 6 allowed, 2 denied
-- **Passed** nonstorable-opening-provenance-scope — 53 assertions, 4 allowed, 3 denied
+- **Passed** nonstorable-opening-provenance-scope — 55 assertions, 4 allowed, 3 denied
 - **Passed** commissioning-closure-race — 77 assertions, 14 allowed, 3 denied
 - **Passed** settlement-remainder-race — 80 assertions, 16 allowed, 2 denied
 - **Passed** historical-and-gross-prefixes — 33 assertions, 6 allowed, 2 denied
 - **Passed** bulk-and-transfer-overlap — 80 assertions, 12 allowed, 0 denied
 - **Passed** open-loan-recovery — 186 assertions, 21 allowed, 13 denied
+- **Passed** recovery-unit-visibility — 41 assertions, 5 allowed, 2 denied
 - **Passed** concurrent-return-recovery — 56 assertions, 10 allowed, 2 denied
 - **Passed** recorded-loss-recovery — 186 assertions, 22 allowed, 12 denied
 - **Passed** legacy-running-balance — 5 assertions, 0 allowed, 0 denied

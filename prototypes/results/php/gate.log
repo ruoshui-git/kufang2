@@ -1,4 +1,4 @@
-P3a php gate at 4b8a52c948b0a8832580ce89e8752ff4015d9933
+P3a php gate at 9212c8def7336448f41852388154c1fa269176b8
 cwd ./prototypes/laravel-php
 + docker run -d --name kufang2-p3a-gate-builder --memory=768m --memory-swap=768m --cpus=1 --privileged moby/buildkit:v0.27.1
 exit 0
@@ -51,7 +51,7 @@ cwd ./prototypes/laravel-php
 + docker compose up --wait --no-build
 exit 0
 cwd ./prototypes/laravel-php
-+ ./run contract --engine Laravel\ PHP\ 13.45.0 --report-dir \<repo\>/scratch/p3a-r1/gate/php
++ ./run contract --engine Laravel\ PHP\ 13.45.0 --report-dir \<repo\>/scratch/p3a-gate/php
 exit 0
 cwd ./prototypes/laravel-php
 + count_digest kufang2-p3a-s1-db oracle_reader
@@ -59,14 +59,4 @@ exit 0
 cwd ./prototypes/laravel-php
 + ./run down
 exit 0
-
-Measured checks
-image-build wall=86.82 sec
-Ran 28 tests in 1.048s
-Tests:    32 passed (444 assertions)
-test wall=12.89 sec max-process-rss=43508 KiB
-Tests:    32 passed (444 assertions)
-test wall=12.05 sec max-process-rss=43744 KiB
-87 |     87 |      0 |      24 |     56 |          7
-No security vulnerability advisories found.
 gate exit 0

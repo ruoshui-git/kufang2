@@ -1,15 +1,15 @@
 # P3a inventory engine comparison
 
-**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the shared independent oracle. The final gate ran on integration code and fixtures at `4b8a52c` on WSL2 Linux x86-64. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `61ebedd`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
+**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the shared independent oracle. The final gate ran on integration code and fixtures at `9212c8d` on WSL2 Linux x86-64. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `ee3e4ba`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
 
 ## Integrated gate
 
 | Slice and engine | Stack and lint evidence | Probes pass / fail (allowed / denied / assertions) | Shared pass / fail / defer | Shared allowed / denied / assertions | Shared retry / reconciliation failures |
 | --- | --- | --- | --- | --- | --- |
 | **Verified.** S0 · Independent oracle | 28 tests including the live PostgreSQL 18.7 checks. | — | — | — | — |
-| **Verified.** S1 · Laravel PHP 13.45.0 | 32 Pest tests and 444 assertions on each of two runs. PHP syntax, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
-| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 18 HTTP groups and 531 stack assertions (147 allowed, 104 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
-| **Verified.** S3 · Django 5.2.20 | 25 stack tests on each of two runs (24 HTTP and one retry classifier), plus 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
+| **Verified.** S1 · Laravel PHP 13.45.0 | 32 Pest tests and 444 assertions on each of two runs. PHP syntax, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
+| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 18 HTTP groups and 537 stack assertions (148 allowed, 105 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
+| **Verified.** S3 · Django 5.2.20 | 25 stack tests on each of two runs (24 HTTP and one retry classifier), plus 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 47 / 0 / 3 | 1,465 / 769 / 18,196 | 4 / 0 |
 
 **Verified.** The probe suite loads the canonical schema in each engine's PostgreSQL 18.7 stack. PHP and Rust use a separate probe database in the same service. The common runner rebuilt projections from the ledger on each stack using its independent fold. Rust's SQL check passed six assertions after the stack suite and after the oracle. Django's SQL check returned six zero mismatch counters after stack tests and after the oracle. PHPUnit/Pest and the Rust client report their own assertion counts. Django's unit runner reports test methods. [Canonical probes](../docs/project/contract/probes.sql), [shared fold](shared/src/p3a/oracle.py), [Rust checks](laravel-rust/tests/reconcile.sql), [Django checks](django/scripts/reconcile.sql).
 
@@ -19,11 +19,11 @@
 
 | Gate IDs | Cases per ID |
 | --- | --- |
-| **Verified.** INV-01–15 | INV-01 8/0/0, INV-02 6/0/0, INV-03 10/0/0, INV-04 16/0/0, INV-05 7/0/0, INV-06 17/0/0, INV-07 8/0/0, INV-08 12/0/0, INV-09 7/0/0, INV-10 11/0/0, INV-11 12/0/0, INV-12 5/0/0, INV-13 11/0/0, INV-14 7/0/0, INV-15 16/0/0 |
+| **Verified.** INV-01–15 | INV-01 8/0/0, INV-02 6/0/0, INV-03 11/0/0, INV-04 16/0/0, INV-05 7/0/0, INV-06 18/0/0, INV-07 8/0/0, INV-08 12/0/0, INV-09 7/0/0, INV-10 11/0/0, INV-11 12/0/0, INV-12 6/0/0, INV-13 12/0/0, INV-14 7/0/0, INV-15 17/0/0 |
 | **Verified.** INV-18–22 | INV-18 1/0/1, INV-20 13/0/0, INV-21 7/0/0, INV-22 6/0/0 |
-| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 2/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 2/0/0, ADV-12 1/0/0, ADV-13 1/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
+| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 2/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 2/0/0, ADV-12 1/0/0, ADV-13 2/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
 | **Verified.** ADV-18–25 | ADV-18 2/0/1, ADV-22 1/0/0, ADV-23 1/0/1, ADV-24 3/0/0, ADV-25 5/0/0 |
-| **Verified.** ADV-26–32 | ADV-26 1/0/0, ADV-27 1/0/0, ADV-28 1/0/0, ADV-30 1/0/1, ADV-31 2/0/0, ADV-32 1/0/0 |
+| **Verified.** ADV-26–32 | ADV-26 1/0/0, ADV-27 1/0/0, ADV-28 1/0/0, ADV-30 1/0/1, ADV-31 3/0/0, ADV-32 1/0/0 |
 
 ## Exact evidence across the engines
 
@@ -46,16 +46,16 @@
 
 | Slice | Application / test physical LOC | Build cold / warm, seconds | Test cold / warm, seconds | Peak RSS, cold / warm, KiB |
 | --- | ---: | ---: | ---: | --- |
-| **Verified.** S0 | 3,766 / 563 | — | — | — |
-| **Verified.** S1 Laravel PHP | 3,103 / 975 | 53.16 / 1.07 | 10.78 / 11.58 (Pest) | Build command 74,596 / cached layers. Pest 43,292 / 43,464. |
-| **Verified.** S2 Laravel Rust | 5,360 / 1,902 | 144.00 / 0.74 | 3.62 / 0.29 (units) | Build 887,588 / 86,988. Units 601,800 / 87,376. HTTP client 32,112 for 3.969 s. |
-| **Verified.** S3 Django | 3,619 / 1,175 | 25.260 / 2.851 | 10.953 / 10.620 | Builder 148,236 / 101,028. App 231,856 / 233,596. DB 225,660 / 289,300. |
+| **Verified.** S0 | 3,832 / 563 | — | — | — |
+| **Verified.** S1 Laravel PHP | 3,134 / 978 | 53.16 / 1.07 | 10.78 / 11.58 (Pest) | Build command 74,596 / cached layers. Pest 43,292 / 43,464. |
+| **Verified.** S2 Laravel Rust | 5,392 / 1,919 | 144.00 / 0.74 | 3.62 / 0.29 (units) | Build 887,588 / 86,988. Units 601,800 / 87,376. HTTP client 32,112 for 3.969 s. |
+| **Verified.** S3 Django | 3,642 / 1,175 | 25.260 / 2.851 | 10.953 / 10.620 | Builder 148,236 / 101,028. App 231,856 / 233,596. DB 225,660 / 289,300. |
 
-**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the review-round measurement run. LOC counts describe the integrated review-round sources. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,626 Python test lines and 104 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
+**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the review-round measurement run. LOC counts describe the contract 1.0.12 integration sources. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,643 Python test lines and 104 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
 
 **Verified.** The review-round PHP image build took 86.82 s including base-layer pulls. Its largest measured build command used 74,588 KiB. The two integrated Pest runs took 12.89 and 12.05 s and peaked at 43,508 and 43,744 KiB. [Timed build](p3a-gate.sh), [timed tests](laravel-php/run).
 
-**Verified.** The review-round Rust build from an empty Cargo cache took 156.73 s including downloads and peaked at 675,200 KiB. Its first unit run after the build took 3.51 s and peaked at 596,624 KiB. The HTTP driver took 5.277 s and peaked at 33,596 KiB. [Timed Rust commands](p3a-gate.sh).
+**Verified.** The review-round Rust build from an empty Cargo cache took 156.73 s including downloads and peaked at 675,200 KiB. Its first unit run after the build took 3.51 s and peaked at 596,624 KiB. The HTTP driver took 5.277 s and peaked at 33,596 KiB. Measurements from the contract 1.0.12 gate are in the three current command logs. [Timed Rust commands](p3a-gate.sh).
 
 **Verified.** PHP and Rust use maximum command process RSS. Django samples the sum of container process RSS, which can count shared pages more than once and miss peaks between samples. The RSS values describe distinct measurement scopes. [PHP build](laravel-php/Dockerfile), [Rust timing script](laravel-rust/scripts/timings.sh), [Django sampler](django/scripts/measure.py).
 
@@ -111,7 +111,7 @@
 
 ## Review round 1
 
-**Verified.** The independent review found two blockers, seven major findings and two minor findings in the original gate at `6b0fb18`. The current gate uses the independent oracle changes at `84ab91f` and the engine fixes below. The frozen contract and both SQL files match `origin/main`. [Review findings](../docs/project/REVIEW_FINDINGS.md#review-p3a-r1-integrationp3a-at-6b0fb18).
+**Verified.** The independent review found two blockers, seven major findings and two minor findings in the original gate at `6b0fb18`. The review-round gate used the independent oracle changes at `84ab91f` and the engine fixes below. The frozen contract and both SQL files match `origin/main`. [Review findings](../docs/project/REVIEW_FINDINGS.md#review-p3a-r1-integrationp3a-at-6b0fb18).
 
 | Finding | Fix and evidence |
 | --- | --- |
@@ -129,11 +129,23 @@
 
 **Verified.** The first Rust build in this round exited 101 on a missing module import. The fix is `4b8a52c`. [Rust read scope](laravel-rust/src/reads.rs).
 
-**CONTRACT ISSUE.** D-031 requires hidden recovery references to return 404. D-028 defines custody visibility for scans. Whether that same visibility rule applies to an unrelated unit submitted with a visible recovery source needs root disposition. [D-028 and D-031](../docs/project/DECISIONS.md), [custody recovery rules](../docs/project/CONTRACTS.md#2-transaction-and-policy-rules).
+## Contract 1.0.12 follow-up
 
-**CONTRACT ISSUE.** For a zero-effect provenance event referencing an opening with no physical coverage, the contract defines scope checks and the `Posted.placeIds` field. Its exact returned contents and storage representation are unspecified for this case. The common control checks visibility, scoped capability and zero effects. [Authorization and wire rules](../docs/project/CONTRACTS.md#3-http-interface).
+**Verified.** D-032 resolves the recovery unit visibility issue. Stage 4 applies D-028 custody visibility. The new case submits the same unrelated unit twice and verifies `404 NOT_FOUND` when hidden and `409 DEPENDENCY` with a null field when visible. The authorized recovery control checks the stock credit and loan debit. [D-032](../docs/project/CONTRACTS.md#2-transaction-and-policy-rules), [recovery case](shared/src/p3a/counts.py).
+
+**Verified.** D-032 resolves the empty-room provenance scope issue. The opening and its correction both persist `[roomId]` in `event_place`, and the correction returns it as `Posted.placeIds`. The controls verify the hidden-room and scoped-capability denials, and scope inheritance when one covered shelf has no opening effects. [Opening cases](shared/src/p3a/counts.py).
+
+**Verified.** D-033 standardizes the unknown entry-unit error. The oracle verifies stage 7 time precedence, stage 8 `422 UNREPRESENTABLE_QTY` at `/lines/1/entryUnit`, and the exact base quantity for a configured conversion. [Conversion cases](shared/src/p3a/domain.py).
+
+**Verified.** The independent controls are in `f8586db`. The engine fix is `bbe4c00`. The three command logs record all gate exit codes, measurement outputs and teardown. [Decision log](../docs/project/DECISIONS.md).
 
 **Verified.** The per-case reports and gate logs contain synthetic fixtures and run evidence only. [PHP cases](results/php/contract.md), [PHP exits](results/php/gate.log), [Rust cases](results/rust/contract.md), [Rust exits](results/rust/gate.log), [Django cases](results/django/contract.md), [Django exits](results/django/gate.log).
+
+**Verified.** The first follow-up PHP gate exited 2. The 1,000-line test reached the database barrier after its three-second deadline, and its pending write finished during the subsequent test. Commit `23989f0` extends the barrier wait for this fixture and drains the response before the next test. [Bulk test](laravel-php/tests/InventoryTest.php).
+
+**Verified.** The second PHP gate exited 1. Its independent runner passed all D-032 and D-033 controls. In ADV-30, the first staged writer returned `503 RETRYABLE` during the transfer-first schedule. Commit `c473e24` extends the test-only database barrier deadline to 20 seconds and preserves the normal ten-second write lock timeout. [PHP test hooks](laravel-php/app/Harness.php), [ADV-30 schedule](shared/src/p3a/schedules.py).
+
+**Verified.** The first follow-up Rust gate exited 1 in the nonstorable opening fixture, where the newly scoped provenance request was expected to succeed while the fixture room was still commissioning. Commit `9212c8d` verifies `ROOM_PHASE`, takes the room live, and verifies the same correction succeeds. [Rust stack fixture](laravel-rust/tests/stack.py).
 
 ## Deferred and unverified
 
@@ -170,7 +182,7 @@ assert php == commissioning("rust") == commissioning("django")
 PYTHON
 ```
 
-**Verified.** The launcher prints each exact invocation and its status before moving on. The successful PHP and Django invocations and the corrected Rust invocation used the same gate code. Digest and reconciliation statuses were recorded separately from the oracle.
+**Verified.** The launcher prints each exact invocation and its status before moving on. The three invocations used integration code `9212c8d`. Digest and reconciliation statuses were recorded separately from the oracle.
 
 | Invocation | Exit | Evidence |
 | --- | ---: | --- |
@@ -189,7 +201,7 @@ PYTHON
 
 | Frozen input | SHA-256 |
 | --- | --- |
-| [Contract 1.0.10](../docs/project/CONTRACTS.md) | `19cc28782812132dc951d756b6cd63300aed6c8ec37733aae81113784cae817a` |
+| [Contract 1.0.12](../docs/project/CONTRACTS.md) | `1d360e4d602babe49c66357b36a6ee02df1a045ec269e835412cca497fe0e4f0` |
 | [Schema](../docs/project/contract/schema.sql) | `32fbe095c2113f67017bf2ebf3df7561d400700bedbcab589bb5d5d449b5070b` |
 | [Probes](../docs/project/contract/probes.sql) | `2957c284f88fe149a4064189409a0f86bd3a4fe16eb5169ddedbf9c052635621` |
 

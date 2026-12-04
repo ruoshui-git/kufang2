@@ -2,12 +2,12 @@
   "engine": "Laravel PHP 13.45.0",
   "postgres": "180007",
   "clock": "2026-10-15T16:00:00.000000Z",
-  "allowed": 1458,
-  "denied": 765,
-  "assertions": 18108,
+  "allowed": 1465,
+  "denied": 769,
+  "assertions": 18196,
   "retries": 4,
   "reconciliationFailures": 0,
-  "passed": 45,
+  "passed": 47,
   "failed": 0,
   "skipped": 3,
   "coverage": {
@@ -46,6 +46,7 @@
         "seeded-custody-and-count-histories",
         "commissioning-complete-target",
         "open-loan-recovery",
+        "recovery-unit-visibility",
         "concurrent-return-recovery",
         "recorded-loss-recovery",
         "projection-rebuild"
@@ -100,6 +101,7 @@
         "retry-exhaustion-and-terminated-writer",
         "opposite-transfer",
         "reversal-dependencies",
+        "unconfigured-entry-unit",
         "atomic-thousand-line-receipt",
         "fixed-model-trace",
         "commissioning-complete-target",
@@ -196,6 +198,7 @@
         "transport-and-bindings",
         "nul-and-same-place-wire",
         "conversion-and-aliases",
+        "unconfigured-entry-unit",
         "seeded-model-histories",
         "projection-rebuild"
       ],
@@ -212,6 +215,7 @@
         "seeded-custody-and-count-histories",
         "settlement-remainder-race",
         "open-loan-recovery",
+        "recovery-unit-visibility",
         "concurrent-return-recovery",
         "recorded-loss-recovery",
         "projection-rebuild"
@@ -249,6 +253,7 @@
         "empty-opening-provenance-scope",
         "nonstorable-opening-provenance-scope",
         "open-loan-recovery",
+        "recovery-unit-visibility",
         "recorded-loss-recovery"
       ],
       "failed": [],
@@ -398,7 +403,8 @@
     },
     "ADV-13": {
       "passed": [
-        "conversion-and-aliases"
+        "conversion-and-aliases",
+        "unconfigured-entry-unit"
       ],
       "failed": [],
       "skipped": []
@@ -499,6 +505,7 @@
     "ADV-31": {
       "passed": [
         "open-loan-recovery",
+        "recovery-unit-visibility",
         "concurrent-return-recovery"
       ],
       "failed": [],
@@ -631,14 +638,14 @@
         {
           "checkpoint": "actual gate wait 629932265",
           "observation": [
-            174,
+            175,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 174",
+          "checkpoint": "peer blocked by writer 175",
           "observation": [
-            181,
+            176,
             "Lock",
             "advisory"
           ]
@@ -666,7 +673,7 @@
         {
           "checkpoint": "actual gate wait 356372510",
           "observation": [
-            197,
+            198,
             "advisory"
           ]
         }
@@ -692,7 +699,7 @@
         {
           "checkpoint": "actual gate wait 1542439773",
           "observation": [
-            209,
+            210,
             "advisory"
           ]
         }
@@ -719,14 +726,14 @@
         {
           "checkpoint": "actual gate wait 1655328421",
           "observation": [
-            215,
+            216,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 215",
+          "checkpoint": "peer blocked by writer 216",
           "observation": [
-            216,
+            217,
             "Lock",
             "transactionid"
           ]
@@ -734,14 +741,14 @@
         {
           "checkpoint": "actual gate wait 650300424",
           "observation": [
-            220,
+            221,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 220",
+          "checkpoint": "peer blocked by writer 221",
           "observation": [
-            221,
+            222,
             "Lock",
             "transactionid"
           ]
@@ -749,14 +756,14 @@
         {
           "checkpoint": "actual gate wait 1387105786",
           "observation": [
-            225,
+            226,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 225",
+          "checkpoint": "peer blocked by writer 226",
           "observation": [
-            226,
+            227,
             "Lock",
             "transactionid"
           ]
@@ -784,14 +791,14 @@
         {
           "checkpoint": "actual gate wait 671926367",
           "observation": [
-            230,
+            231,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 230",
+          "checkpoint": "peer blocked by writer 231",
           "observation": [
-            231,
+            232,
             "Lock",
             "transactionid"
           ]
@@ -799,14 +806,14 @@
         {
           "checkpoint": "actual gate wait 446426823",
           "observation": [
-            235,
+            236,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 235",
+          "checkpoint": "peer blocked by writer 236",
           "observation": [
-            236,
+            237,
             "Lock",
             "transactionid"
           ]
@@ -834,6 +841,21 @@
         {
           "checkpoint": "actual gate wait 136272226",
           "observation": [
+            247,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 247",
+          "observation": [
+            248,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 260867597",
+          "observation": [
             254,
             "advisory"
           ]
@@ -842,21 +864,6 @@
           "checkpoint": "peer blocked by writer 254",
           "observation": [
             255,
-            "Lock",
-            "transactionid"
-          ]
-        },
-        {
-          "checkpoint": "actual gate wait 260867597",
-          "observation": [
-            261,
-            "advisory"
-          ]
-        },
-        {
-          "checkpoint": "peer blocked by writer 261",
-          "observation": [
-            262,
             "Lock",
             "transactionid"
           ]
@@ -884,14 +891,14 @@
         {
           "checkpoint": "actual gate wait 1071835060",
           "observation": [
-            272,
+            273,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 272",
+          "checkpoint": "peer blocked by writer 273",
           "observation": [
-            273,
+            274,
             "Lock",
             "transactionid"
           ]
@@ -899,14 +906,14 @@
         {
           "checkpoint": "actual gate wait 1690267103",
           "observation": [
-            280,
+            281,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 280",
+          "checkpoint": "peer blocked by writer 281",
           "observation": [
-            281,
+            282,
             "Lock",
             "transactionid"
           ]
@@ -1008,20 +1015,35 @@
         {
           "checkpoint": "actual gate wait 592256082",
           "observation": [
-            359,
+            360,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 359",
+          "checkpoint": "peer blocked by writer 360",
           "observation": [
-            360,
+            361,
             "Lock",
             "transactionid"
           ]
         },
         {
           "checkpoint": "actual gate wait 36376906",
+          "observation": [
+            365,
+            "advisory"
+          ]
+        },
+        {
+          "checkpoint": "peer blocked by writer 365",
+          "observation": [
+            366,
+            "Lock",
+            "transactionid"
+          ]
+        },
+        {
+          "checkpoint": "actual gate wait 207949428",
           "observation": [
             371,
             "advisory"
@@ -1030,22 +1052,7 @@
         {
           "checkpoint": "peer blocked by writer 371",
           "observation": [
-            373,
-            "Lock",
-            "transactionid"
-          ]
-        },
-        {
-          "checkpoint": "actual gate wait 207949428",
-          "observation": [
-            378,
-            "advisory"
-          ]
-        },
-        {
-          "checkpoint": "peer blocked by writer 378",
-          "observation": [
-            379,
+            372,
             "Lock",
             "transactionid"
           ]
@@ -1147,6 +1154,23 @@
       "skip": null
     },
     {
+      "name": "unconfigured-entry-unit",
+      "coverage": [
+        "ADV-13",
+        "INV-06",
+        "INV-12"
+      ],
+      "assertions": 28,
+      "allowed": 1,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
       "name": "atomic-thousand-line-receipt",
       "coverage": [
         "ADV-14",
@@ -1164,7 +1188,7 @@
         {
           "checkpoint": "actual gate wait 271570393",
           "observation": [
-            483,
+            486,
             "advisory"
           ]
         }
@@ -1353,8 +1377,8 @@
         "INV-21",
         "ADV-15"
       ],
-      "assertions": 84,
-      "allowed": 7,
+      "assertions": 101,
+      "allowed": 8,
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
@@ -1438,7 +1462,7 @@
         "INV-15",
         "INV-21"
       ],
-      "assertions": 53,
+      "assertions": 55,
       "allowed": 4,
       "denied": 3,
       "retries": 0,
@@ -1473,14 +1497,14 @@
         {
           "checkpoint": "actual gate wait 15474126",
           "observation": [
-            2833,
+            2868,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 2833",
+          "checkpoint": "peer blocked by writer 2868",
           "observation": [
-            2834,
+            2869,
             "Lock",
             "transactionid"
           ]
@@ -1488,14 +1512,14 @@
         {
           "checkpoint": "actual gate wait 300430920",
           "observation": [
-            2842,
+            2877,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 2842",
+          "checkpoint": "peer blocked by writer 2877",
           "observation": [
-            2843,
+            2878,
             "Lock",
             "transactionid"
           ]
@@ -1522,14 +1546,14 @@
         {
           "checkpoint": "actual gate wait 888040589",
           "observation": [
-            2852,
+            2894,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 2852",
+          "checkpoint": "peer blocked by writer 2894",
           "observation": [
-            2853,
+            2896,
             "Lock",
             "transactionid"
           ]
@@ -1537,14 +1561,14 @@
         {
           "checkpoint": "actual gate wait 212260219",
           "observation": [
-            2859,
+            2903,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 2859",
+          "checkpoint": "peer blocked by writer 2903",
           "observation": [
-            2860,
+            2904,
             "Lock",
             "transactionid"
           ]
@@ -1552,14 +1576,14 @@
         {
           "checkpoint": "actual gate wait 1694085429",
           "observation": [
-            2866,
+            2910,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 2866",
+          "checkpoint": "peer blocked by writer 2910",
           "observation": [
-            2867,
+            2911,
             "Lock",
             "transactionid"
           ]
@@ -1606,42 +1630,42 @@
         {
           "checkpoint": "actual gate wait 2049876749",
           "observation": [
-            2888,
+            2924,
             "advisory"
           ]
         },
         {
           "checkpoint": "actual gate wait 2052007761",
           "observation": [
-            2905,
+            2949,
             "advisory"
           ]
         },
         {
           "checkpoint": "actual gate wait 987584423",
           "observation": [
-            2906,
+            2950,
             "advisory"
           ]
         },
         {
           "checkpoint": "actual gate wait 225970998",
           "observation": [
-            2911,
+            2955,
             "advisory"
           ]
         },
         {
           "checkpoint": "actual gate wait 251720374",
           "observation": [
-            2912,
+            2956,
             "advisory"
           ]
         },
         {
           "checkpoint": "actual gate wait 1042976447",
           "observation": [
-            2930,
+            2974,
             "advisory"
           ]
         }
@@ -1671,6 +1695,24 @@
       "skip": null
     },
     {
+      "name": "recovery-unit-visibility",
+      "coverage": [
+        "ADV-31",
+        "INV-03",
+        "INV-13",
+        "INV-15"
+      ],
+      "assertions": 41,
+      "allowed": 5,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
       "name": "concurrent-return-recovery",
       "coverage": [
         "ADV-31",
@@ -1687,14 +1729,14 @@
         {
           "checkpoint": "actual gate wait 308003709",
           "observation": [
-            3003,
+            3053,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 3003",
+          "checkpoint": "peer blocked by writer 3053",
           "observation": [
-            3004,
+            3054,
             "Lock",
             "transactionid"
           ]
@@ -1702,14 +1744,14 @@
         {
           "checkpoint": "actual gate wait 1541297031",
           "observation": [
-            3010,
+            3061,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 3010",
+          "checkpoint": "peer blocked by writer 3061",
           "observation": [
-            3011,
+            3062,
             "Lock",
             "transactionid"
           ]
