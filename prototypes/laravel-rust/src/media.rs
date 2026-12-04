@@ -247,13 +247,12 @@ async fn stream(mut body: Body, limit: usize) -> Result<(NamedTempFile, String, 
 pub async fn upload(state: &State, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
     let mut types = parts.headers.get_all(header::CONTENT_TYPE).iter();
-    let media = types
+    let kind = types
         .next()
         .and_then(|value| value.to_str().ok())
         .filter(|_| types.next().is_none())
-        .ok_or_else(|| Error::code("UNSUPPORTED_MEDIA"))?;
-    let kind = format(media)?;
-    let media = kind.to_mime_type();
+        .ok_or_else(|| Error::code("UNSUPPORTED_MEDIA"))
+        .and_then(format);
     let limit = parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -265,8 +264,10 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
         {
             let _ = tokio::time::timeout(READ_DEADLINE, discard_oversized_prefix(body)).await;
         }
-        return Err(Error::code("LIMIT"));
+        return Err(kind.err().unwrap_or_else(|| Error::code("LIMIT")));
     }
+    let kind = kind?;
+    let media = kind.to_mime_type();
     let admission = Admission::take(limit)?;
     let (file, actual, size) = tokio::time::timeout(READ_DEADLINE, stream(body, limit))
         .await

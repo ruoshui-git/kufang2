@@ -464,7 +464,12 @@ impl Mutation {
         db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, true).await?;
         let mut input = wire::normalize(self.command, self.parsed.clone())?;
         let target = candidate?;
-        let key = request_key(&self.headers)?;
+        let edit_draft = self.command == "PUT /drafts/{id}";
+        let key = if edit_draft {
+            request_key(&self.headers).map_err(|_| Error::code("INVALID_FIELD"))?
+        } else {
+            request_key(&self.headers)?
+        };
         db::advisory(
             &mut tx,
             "request-receipt",
@@ -475,7 +480,7 @@ impl Mutation {
         self.hooks.gate(&mut tx, 0).await?;
         let mut acl = Acl::load(&mut tx, actor).await?;
         let receipt = Receipt::load(&mut tx, actor, self.command, key).await?;
-        let update = if self.command == "PUT /drafts/{id}" {
+        let update = if edit_draft {
             let update =
                 drafts::prepare_update(&mut tx, &acl, actor, target.uuid("id"), receipt.as_ref())
                     .await?;

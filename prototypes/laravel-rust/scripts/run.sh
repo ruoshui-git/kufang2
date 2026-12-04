@@ -83,7 +83,7 @@ if [[ -n "$task" ]]; then shift; fi
 if [[ "$P3B_PROFILE" == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
     case "$task" in
         up|reset|worker-once|password-reset|account-disable|account-enable)
-            printf '%s\n' 'Production refuses KUFANG_P3A_TEST_HOOKS' >&2
+            printf '%s\n' 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
             exit 2
             ;;
     esac

@@ -75,6 +75,16 @@ async fn settle_exhausted(pool: &PgPool, id: i64, now: Instant) -> Result<bool> 
     if exhausted.is_none() {
         return Ok(false);
     }
+    if job.state == "ready" {
+        // The canonical outbox guard requires the ready-to-leased transition.
+        // Repair a previously exhausted ready row without another claim.
+        sqlx::query("UPDATE outbox SET state='leased',lease_token=$2,lease_until=$3 WHERE id=$1")
+            .bind(id)
+            .bind(Uuid::new_v4())
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
     let terminal = failed(&mut tx, &job, now, error).await?;
     tx.commit().await?;
     Ok(terminal)

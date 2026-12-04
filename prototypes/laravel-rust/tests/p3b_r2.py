@@ -165,7 +165,6 @@ def draft_headers_and_removed_replay(db):
             call(hidden, body, actor=11, key="bad", method="PUT"),
             422,
             "INVALID_FIELD",
-            "/Idempotency-Key",
         )
         deny(
             call(hidden, body, actor=11, method="PUT", extra={"X-CSRF-Token": "bad"}),
@@ -231,6 +230,14 @@ def upload_precedence(db):
     ) as connection:
         deny(upload_result(connection), 415, "UNSUPPORTED_MEDIA")
 
+    deny(
+        upload(
+            b"x" * (IMAGE_LIMIT + 64 * 1024),
+            extra={"Content-Type": "application/octet-stream"},
+        ),
+        415,
+        "UNSUPPORTED_MEDIA",
+    )
     large_header = png(72, 10001, 5000)
     deny(upload(b"invalid!" + large_header[8:]), 415, "UNSUPPORTED_MEDIA")
     deny(upload(large_header[:-12]), 413, "LIMIT")

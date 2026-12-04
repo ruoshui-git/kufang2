@@ -111,7 +111,7 @@ fn test_hooks(profile: &str, setting: Option<&std::ffi::OsStr>) -> io::Result<bo
         "dev" => Ok(setting == Some(std::ffi::OsStr::new("1"))),
         "production-test" => Ok(true),
         "production" if setting.is_none() => Ok(false),
-        "production" => Err(io::Error::other("Production refuses KUFANG_P3A_TEST_HOOKS")),
+        "production" => Err(io::Error::other("production refuses KUFANG_P3A_TEST_HOOKS")),
         _ => Err(io::Error::other(
             "P3B_PROFILE must be dev, production-test or production",
         )),

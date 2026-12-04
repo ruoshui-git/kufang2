@@ -820,7 +820,7 @@ def production_smoke(db):
     )
     eq(
         startup.returncode != 0
-        and "Production refuses KUFANG_P3A_TEST_HOOKS" in startup.stderr,
+        and "production refuses KUFANG_P3A_TEST_HOOKS" in startup.stderr,
         True,
     )
 
