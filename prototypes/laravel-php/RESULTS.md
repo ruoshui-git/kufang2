@@ -62,7 +62,7 @@ docker compose up --wait --no-build
 
 # P3b S1 Laravel PHP results
 
-**Verified.** S1 implements password login and operator reset, current-grant authorization, drafts and approvals, queued posting and CSV exports, private media and thumbnail delivery, and the shared Inertia pages. The prototype runs on PHP 8.5.13, Laravel 13.45.0 and PostgreSQL 18.7. Dev uses four PHP CLI server workers. The production-mode profile uses nginx and PHP-FPM with OPcache enabled and timestamp validation disabled. This keeps the PHP interpreter, locked packages and HTTP routes consistent while giving the production-mode run a FastCGI process pool and persistent opcode cache. Both profiles mount the same optional shared client build. [Contract v1.0.16](../../docs/project/CONTRACTS.md), [Compose](compose.yml), [Dockerfile](Dockerfile), [nginx](docker/nginx.conf), [FPM configuration](docker/fpm.ini).
+**Verified.** S1 implements password login and operator reset, current-grant authorization, drafts and approvals, queued posting and CSV exports, private media and thumbnail delivery, and the shared Inertia pages. The prototype runs on PHP 8.5.13, Laravel 13.45.0 and PostgreSQL 18.7. All three profiles use nginx and PHP-FPM so upload admission applies to every run. Dev disables OPcache. Both production profiles use the same artifact with OPcache enabled and timestamp validation disabled. The optional shared client build is mounted the same way in each profile. [Contract v1.0.18](../../docs/project/CONTRACTS.md#L369), [D-040](../../docs/project/DECISIONS.md#L256), [Compose](compose.yml), [Dockerfile](Dockerfile), [nginx](docker/nginx.conf), [OPcache configuration](docker/fpm-opcache.ini).
 
 ## Framework and application work
 
@@ -82,7 +82,7 @@ docker compose up --wait --no-build
 
 ## Reproduce
 
-**Verified.** On WSL2 x86-64, the engine wrapper uses capped disposable containers and loopback bindings. Run one profile at a time, setting `P3B_PROFILE` to `dev` or `production`. Reset recreates the database and media before the independent runner. The S1 qualification uses test hooks for the deterministic gates. The integrated launcher also mounts the shared build, runs Chromium and records separate browser artifacts. [Engine wrapper](run), [integrated gate](../p3b-gate.sh).
+**Verified.** On WSL2 x86-64, the engine wrapper uses capped disposable containers and loopback bindings. Run one profile at a time. Use `dev` with `KUFANG_P3A_TEST_HOOKS=1` and `production-test` for deterministic tests. Reset recreates the database and media before the independent runner. Unset `KUFANG_P3A_TEST_HOOKS` before running the `production` profile. The integrated launcher also mounts the shared build, runs Chromium and records separate browser artifacts. [Engine wrapper](run), [integrated gate](../p3b-gate.sh).
 
 ```sh
 export P3B_PROFILE=dev KUFANG_P3A_TEST_HOOKS=1
@@ -98,3 +98,33 @@ export P3B_PROFILE=dev KUFANG_P3A_TEST_HOOKS=1
 ./run contract --phase p3b --engine 'Laravel PHP 13.45.0' --report-dir ../../scratch/php-contract
 ./run down
 ```
+
+## P3B-R1 changes
+
+**Verified.** The R1 changes add 155 physical PHP application lines (4,852 → 5,007) and 465 physical PHP test lines (1,371 → 1,836), measured against `57952e6` with the same file selection as above. The original engine dependencies are locked at the same versions. The independent runner is from S0 at `af796eb`. [Application](app/), [Pest cases](tests/InventoryTest.php#L1410), [production cases](tests/ProductionProfileTest.php).
+
+| Finding | Verified behavior |
+| --- | --- |
+| R1-01 and D-040 addendum | The shared optimized image starts as `production-test` with hooks. Production requires the flag to be absent and uses the real clock and ingress address. The test profile accepts valid IPv4 and IPv6 overrides and falls back on malformed values. [Launcher](run), [image entry point](docker/start), [login throttling](app/Session.php#L43). |
+| R1-02 and R1-03 | Evidence requires direct `attach` on every affected place at direct posting, draft confirmation and queue execution. Draft updates check the existing draft's visibility before validating the new input against its kind. [Posting](app/Posting.php#L99), [update](app/Api.php#L88). |
+| R1-04 | nginx admits one upload at a time with a 16 MiB limit and a five-second body-read inactivity timeout. PHP rejects oversized image dimensions from the header and permits one full GD decode across the web and worker processes. [Ingress](docker/nginx.conf#L21), [decoder](app/Media.php#L32). |
+| R1-05 and R1-07 | Operator disable locks the account and sessions, advances the revision, removes sessions and audits the decision in one transaction. Enable advances the revision and audits. Duplicate evidence digests are rejected before required-byte validation using the submitted index. [Operator commands](docker/console.php#L27), [evidence](app/Media.php#L176). |
+| R1-08 and CI-2 | Approval proposal shape checks run before scope lookup. Normal posting validation determines the applied time after place phase validation. Stage 5 recomputes the basis inside a rolled-back savepoint and rejects confirmed or superseded counts as stale. [Wire checks](app/Api.php#L139), [approval flow](app/Approvals.php#L58). |
+| R1-10 | A child process uses a separate PostgreSQL connection to renew report and thumbnail leases during preparation. Renewal checks the lease token and publication keeps its own fence. Tests use a three-second lease, hold preparation beyond it and verify that a replacement token prevents publication. [Worker](app/Worker.php#L138), [lease tests](tests/InventoryTest.php#L1697). |
+| D-041 | Count review uses the same principal-bound read on the API and Inertia routes. Preview and confirm receipts retain the creator identity, and approval reviewers continue using the approval route. [Routes](app/Api.php#L15), [scope](app/WriteScope.php#L128), [count tests](tests/InventoryTest.php#L1753). |
+
+## R1 verification on WSL2 x86-64
+
+**Verified.** The final runs used the independent S0 runner at `ab5475b`, contract 1.0.18, synthetic fixtures, and separate fresh PostgreSQL volumes. Both deterministic profiles passed Larastan, Pint, Composer validation and audit, and 87 of 87 canonical probes. Composer reported zero security advisories. [Launcher](run), [probe source](../../docs/project/contract/probes.sql).
+
+| Profile | Stack up | Pest tests and wall time | Shared result and wall time |
+| --- | ---: | --- | --- |
+| `dev` | 18.14 s | 57 passed, 874 assertions, 78.01 s | 80 passed, 0 failed, 3 deferred, 39,283 assertions, 896.86 s |
+| `production-test` | 40.97 s | 57 passed, 874 assertions, 54.61 s | 80 passed, 0 failed, 3 deferred, 39,283 assertions, 548.57 s |
+| `production` | 9.94 s cached for shared smoke, 32.71 s rebuilt for final Pest | 2 passed, 17 assertions, 0.40 s | Startup refusal and HTTP smoke passed. HTTP recorded 126 assertions in 1.08 s. |
+
+**Verified.** Each deterministic oracle run recorded 5,100 allowed and 1,050 denied checks, 14 retries, and zero reconciliation failures. Production rejected hook flags set to an empty string, `0` and `1`, with status 2 and no remaining containers. The production HTTP smoke checked login and posting on the real clock, ignored fault and source-address headers, and confirmed that expired sessions stayed expired. The browser and P3c recovery suites are separate from this worker run. [Shared production smoke](../shared/src/p3a/p3b_production.py), [gate commands](../p3b-gate.sh).
+
+**Verified.** The initial dev oracle at `af796eb` found one fixture failure when an administrator tried to confirm a count created by another principal. D-041 clarified count ownership and S0 corrected the fixture. Both final oracle runs include the corrected test and the cross-account denial. The complete worker turn took about 60 minutes. Gitleaks 8.24.3 reported zero findings on the PHP diff, and the disposable application and database containers and their volumes were removed. [D-041](../../docs/project/DECISIONS.md#L277), [count binding tests](tests/InventoryTest.php#L1753).
+
+**Verified limit.** nginx 1.22.1 applies the five-second timeout between body reads. A client that continuously supplies bytes can occupy the single upload slot past five seconds. The ingress test verifies expiration on a stalled read. [nginx body timeout](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_timeout), [ingress test](tests/InventoryTest.php#L1529).
