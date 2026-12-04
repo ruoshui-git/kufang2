@@ -85,7 +85,12 @@ final class Api
                             ApiError::require(hash_equals($digest, hash('sha256', $upload['bytes'])), 'INVALID_FIELD', '/digest');
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
-                        $input = $this->normalize($store, $command, $target, $body);
+                        $input = $this->normalize($command, $body);
+                        if ($command === 'PUT /drafts/{id}') {
+                            $store->guard('draft', $target['id']);
+                            $draft = (new Drafts($store, $access))->visible($target['id']);
+                            $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($draft->kind)), '/input');
+                        }
                         $key = Wire::normalize($request->header('Idempotency-Key'), 'uuid', '/Idempotency-Key');
                         $this->limits($input['input']['correction'] ?? $input['input'] ?? $input);
 
@@ -93,7 +98,8 @@ final class Api
                         $damageIndices = $this->damageIndices($body);
 
                         $evidenceIndices = [];
-                        foreach ($body->evidence ?? [] as $index => $entry) {
+                        $evidenceBody = in_array($command, ['POST /drafts', 'PUT /drafts/{id}'], true) ? $body->input : $body;
+                        foreach ($evidenceBody->evidence ?? [] as $index => $entry) {
                             $evidenceIndices[$entry->uploadId] = $index;
                         }
 
@@ -130,7 +136,7 @@ final class Api
         throw new \LogicException('Transaction attempts exhausted');
     }
 
-    private function normalize(Store $store, string $command, array $target, mixed $body): array
+    private function normalize(string $command, mixed $body): array
     {
         $schema = match ($command) {
             'POST /drafts' => ['id' => 'uuid', 'kind' => 'receipt|issue|transfer', 'input' => 'body'],
@@ -143,19 +149,17 @@ final class Api
             default => Wire::schema($command),
         };
         $input = Wire::normalize($body, $schema);
-        if ($command === 'POST /drafts' || $command === 'PUT /drafts/{id}') {
-            $kind = $input['kind'] ?? $store->table('draft')->where('id', $target['id'])->value('kind');
-            // A nonexistent draft cannot supply a kind. The generic input object was already checked.
-            if ($kind !== null) {
-                $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($kind)), '/input');
-            }
+        if ($command === 'POST /drafts') {
+            $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($input['kind'])), '/input');
         } elseif ($command === 'POST /approvals') {
             $schema = match ($input['command']) {
                 'dispose', 'stock_loss' => array_replace(Wire::schema('POST /issues'), [
                     'purpose' => $input['command'] === 'dispose' ? 'literal:dispose' : 'literal:loss',
                 ]),
                 'count_confirm' => ['countId' => 'uuid', 'reviewDigest' => 'digest'],
-                'correction' => ['originalId' => 'event', 'correction' => Wire::schema('POST /events/{E}/corrections')],
+                'correction' => ['originalId' => 'event', 'correction' => array_replace(
+                    Wire::schema('POST /events/{E}/corrections'), ['mode' => 'reverse|adjust'],
+                )],
                 default => throw new ApiError('INVALID_FIELD', '/command'),
             };
             $input['input'] = Wire::normalize($input['input'], $schema, '/input');
@@ -395,7 +399,7 @@ final class Api
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);
         $inventory = new InventoryRead($store, $access, $now);
         $result = match ($command) {
-            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $session),
+            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $session, $evidenceIndices),
             'POST /approvals' => $approvals->propose($input, $places, $locks, $now),
             'POST /approvals/{id}/approve' => $approvals->approve($approval, $input['basisDigest'], $places, $locks, $now),
             'POST /uploads' => (new Media($store))->stage($input['digest'], $input['mediaType'], $upload, $access, $now),

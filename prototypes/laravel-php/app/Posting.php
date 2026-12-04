@@ -100,6 +100,9 @@ final class Posting
         $purpose = $input['purpose'] ?? $kind;
         $operation = self::operation($kind, $purpose);
         $this->access->action($operation, $places, $this->pin !== null && in_array($operation, ['adjust', 'dispose'], true));
+        foreach (($input['evidence'] ?? []) === [] ? [] : $places as $place) {
+            ApiError::require($this->access->mode('attach', $place) === 'direct', 'FORBIDDEN');
+        }
         $this->live($places);
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective);

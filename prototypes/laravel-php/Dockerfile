@@ -21,13 +21,16 @@ RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufan
 
 ENTRYPOINT ["docker/start"]
 
-FROM dependencies AS production
+FROM dependencies AS web
 RUN cp docker/nginx.conf /etc/nginx/nginx.conf \
+    && cp docker/fastcgi.conf /etc/nginx/kufang-fastcgi.conf \n    && touch /var/lib/kufang/private/.decode-lock \n    && chown www-data:www-data /var/lib/kufang/private/.decode-lock \
     && cp docker/fpm.ini "$PHP_INI_DIR/conf.d/zz-kufang.ini" \
     && mkdir -p /run/nginx
 CMD ["docker/production"]
 
-FROM dependencies AS dev
-USER www-data
-ENV PHP_CLI_SERVER_WORKERS=4
-CMD ["php", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "post_max_size=17M", "-d", "memory_limit=320M", "-S", "0.0.0.0:8310", "-t", "public", "public/index.php"]
+FROM web AS production
+ENV P3B_PROFILE=production
+RUN cp docker/fpm-opcache.ini "$PHP_INI_DIR/conf.d/zzz-kufang-opcache.ini"
+
+FROM web AS dev
+ENV P3B_PROFILE=dev

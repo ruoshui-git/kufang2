@@ -24,7 +24,7 @@ final class Drafts
         $draft = $this->store->table('draft')->where('id', $id)->where('owner_id', $this->access->actor)->first();
         ApiError::require($draft !== null && (! $draft->removed || $replay), 'NOT_FOUND');
         $scope = new WriteScope($this->store, $this->access);
-        $scope->discover(self::command($draft->kind), self::input($draft), []);
+        $scope->discover('', self::input($draft), []);
         if ($draft->event_id !== null) {
             $this->access->visibleEvent((string) $draft->event_id);
         }
@@ -34,7 +34,12 @@ final class Drafts
 
     public static function input(stdClass $draft): array
     {
-        return json_decode($draft->input, true, 512, JSON_THROW_ON_ERROR);
+        $body = json_decode($draft->input, true, 512, JSON_THROW_ON_ERROR);
+        if (isset($body['evidence'])) {
+            usort($body['evidence'], static fn ($a, $b) => strcmp($a['uploadId'], $b['uploadId']));
+        }
+
+        return $body;
     }
 
     public function read(string $id): array
@@ -48,7 +53,7 @@ final class Drafts
         ];
     }
 
-    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, ?string $session = null): array
+    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, ?string $session = null, array $evidenceIndices = []): array
     {
         $new = $command === 'POST /drafts';
         if ($new) {
@@ -73,7 +78,13 @@ final class Drafts
             $operation = Posting::operation($kind, $body['purpose'] ?? $kind);
             $this->access->action($operation, array_keys($scope->places), allowProposal: true);
             $version = $new ? 1 : $draft->version + 1;
-            $values = ['input' => Wire::canonical($body), 'version' => $version];
+            $stored = $body;
+            if (isset($stored['evidence'])) {
+                // The receipt and response use canonical set order. Save the submitted
+                // order so a later confirmation can point to the original array index.
+                usort($stored['evidence'], static fn ($a, $b) => $evidenceIndices[$a['uploadId']] <=> $evidenceIndices[$b['uploadId']]);
+            }
+            $values = ['input' => Wire::canonical($stored), 'version' => $version];
             if ($new) {
                 $this->store->table('draft')->insert($values + ['id' => $id, 'owner_id' => $this->access->actor, 'kind' => $kind]);
             } else {
@@ -82,10 +93,13 @@ final class Drafts
 
             return ['id' => $id, 'kind' => $kind, 'input' => $body, 'version' => $version, 'status' => 'draft'];
         }
-        $posting = new Posting($this->store, $this->access, $locks, $now);
+        $stored = json_decode($draft->input, true, 512, JSON_THROW_ON_ERROR);
+        $indices = array_flip(array_column($stored['evidence'] ?? [], 'uploadId'));
+        $body = self::input($draft);
+        $posting = new Posting($this->store, $this->access, $locks, $now, evidenceIndices: $indices);
         if ($command === 'POST /drafts/{id}/queue') {
             ApiError::require($session !== null, 'UNAUTHENTICATED');
-            $this->store->preview(fn () => $posting->basic($kind, self::input($draft), $places));
+            $this->store->preview(fn () => $posting->basic($kind, $body, $places));
             $version = $draft->version;
             $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [
                 'draftId' => $id, 'expectedVersion' => $version, 'requestKey' => (string) Str::uuid(), 'sessionDigest' => $session,
@@ -93,7 +107,7 @@ final class Drafts
 
             return ['jobId' => $job, 'status' => 'queued'];
         }
-        $event = $posting->basic($kind, self::input($draft), $places);
+        $event = $posting->basic($kind, $body, $places);
         $this->store->table('draft')->where('id', $id)->update(['event_id' => $event]);
 
         return (new InventoryRead($this->store, $this->access, $now))->posted($event);

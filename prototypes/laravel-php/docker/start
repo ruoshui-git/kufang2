@@ -1,5 +1,19 @@
 #!/bin/sh
 set -eu
+case "${P3B_PROFILE:-production}" in
+    production)
+        if [ "${KUFANG_P3A_TEST_HOOKS+x}" = x ]; then
+            echo 'Production requires KUFANG_P3A_TEST_HOOKS to be unset' >&2
+            exit 2
+        fi
+        ;;
+    production-test)
+        KUFANG_P3A_TEST_HOOKS=1
+        export KUFANG_P3A_TEST_HOOKS
+        ;;
+    dev) ;;
+    *) echo 'Invalid P3B_PROFILE' >&2; exit 2 ;;
+esac
 if [ -z "${KUFANG_CURSOR_KEY_HEX:-}" ] && [ "${KUFANG_P3A_TEST_HOOKS:-0}" != 1 ]; then
     KUFANG_CURSOR_KEY_HEX="$(php -r 'echo bin2hex(random_bytes(32));')"
     export KUFANG_CURSOR_KEY_HEX

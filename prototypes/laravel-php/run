@@ -5,7 +5,8 @@ cd -- "$(dirname -- "$0")"
 export P3B_PROFILE=${P3B_PROFILE:-dev}
 case "$P3B_PROFILE" in
     dev|production) ;;
-    *) echo 'P3B_PROFILE must be dev or production' >&2; exit 2 ;;
+    production-test) export KUFANG_P3A_TEST_HOOKS=1 ;;
+    *) echo 'P3B_PROFILE must be dev, production-test or production' >&2; exit 2 ;;
 esac
 
 compose=(docker compose -f compose.yml)
@@ -15,10 +16,23 @@ if [[ -n ${P3B_CLIENT_DIST:-} ]]; then
     compose+=(-f compose.client.yml)
 fi
 
+artifact=$P3B_PROFILE
+if [[ $artifact == production-test ]]; then
+    artifact=production
+fi
+export P3B_ARTIFACT=$artifact
+
+require_safe_start() {
+    if [[ $P3B_PROFILE == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
+        echo 'Production requires KUFANG_P3A_TEST_HOOKS to be unset' >&2
+        exit 2
+    fi
+}
+
 build() {
     DOCKER_BUILDKIT=0 /usr/bin/time -f 'docker-build wall=%e sec' \
         docker build --force-rm --memory=768m --memory-swap=768m --cpu-quota=100000 \
-        --target "$P3B_PROFILE" "$@" -t "kufang2-p3b-s1-app:$P3B_PROFILE" .
+        --target "$artifact" "$@" -t "kufang2-p3b-s1-app:$artifact" .
 }
 
 target=${1:-}
@@ -30,6 +44,7 @@ case "$target" in
         build "$@"
         ;;
     up)
+        require_safe_start
         build
         "${compose[@]}" up --wait --no-build
         ;;
@@ -57,11 +72,15 @@ case "$target" in
             --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" "$@"
         ;;
     reset)
+        require_safe_start
         "${compose[@]}" down --volumes --remove-orphans
         "${compose[@]}" up --wait --no-build
         ;;
     password-reset)
         "${compose[@]}" exec -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console.php password-reset "$@"
+        ;;
+    account-disable|account-enable)
+        "${compose[@]}" exec -T app php docker/console.php "$target" "$@"
         ;;
     test-media)
         "${compose[@]}" exec -T -u www-data app php docker/console.php test-media "$@"
@@ -98,7 +117,7 @@ case "$target" in
         "${compose[@]}" exec -T app composer licenses --locked --format=summary
         ;;
     *)
-        echo "Usage: $0 {build|up|test|probes|contract|reset|down|check|lint|static|format|audit|password-reset|worker-once|test-media}" >&2
+        echo "Usage: $0 {build|up|test|probes|contract|reset|down|check|lint|static|format|audit|password-reset|account-disable|account-enable|worker-once|test-media}" >&2
         exit 2
         ;;
 esac

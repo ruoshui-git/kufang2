@@ -43,7 +43,14 @@ final class Session
     private function limitBuckets(string $login, Request $request): array
     {
         $buckets = ['login:'.hash('sha256', $login)];
-        $packed = inet_pton((string) $request->server('REMOTE_ADDR'));
+        $source = (string) $request->server('REMOTE_ADDR');
+        if (config('kufang.test_hooks')) {
+            $override = $request->header('X-P3A-Source-IP');
+            if (filter_var($override, FILTER_VALIDATE_IP) !== false) {
+                $source = $override;
+            }
+        }
+        $packed = inet_pton($source);
         if ($packed !== false) {
             if (strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\0", 10)."\xff\xff") {
                 $packed = substr($packed, 12);

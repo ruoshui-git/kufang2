@@ -33,9 +33,27 @@ final class Media
     {
         $info = @getimagesizefromstring($bytes);
         ApiError::require($info !== false && $info['mime'] === $type, 'UNSUPPORTED_MEDIA');
-        ApiError::require($info[0] * $info[1] <= 50_000_000, 'LIMIT');
+        ApiError::require($info[0] > 0 && $info[1] > 0, 'UNSUPPORTED_MEDIA');
+        ApiError::require($info[0] <= intdiv(50_000_000, $info[1]), 'LIMIT');
         $end = $type === 'image/jpeg' ? "\xff\xd9" : "\0\0\0\0IEND\xae\x42\x60\x82";
         ApiError::require(str_ends_with($bytes, $end), 'UNSUPPORTED_MEDIA');
+        // One GD decoder across HTTP requests and thumbnail workers. The OS
+        // releases the permit even if the process exits during decoding.
+        $permit = fopen(self::ROOT.'/.decode-lock', 'r');
+        if ($permit === false) {
+            throw new RuntimeException('Unable to open image decoder permit');
+        }
+        try {
+            ApiError::require(flock($permit, LOCK_EX | LOCK_NB), 'RETRYABLE');
+
+            return self::decode($bytes);
+        } finally {
+            fclose($permit);
+        }
+    }
+
+    private static function decode(string $bytes): GdImage
+    {
         $valid = true;
         set_error_handler(static function () use (&$valid): bool {
             $valid = false;
@@ -170,17 +188,18 @@ final class Media
         foreach ($digests as $digest) {
             $this->store->guard('blob', $digest);
         }
-        usort($evidence, static fn ($a, $b) => ($indices[$a['uploadId']] ?? 0) <=> ($indices[$b['uploadId']] ?? 0));
-        foreach ($evidence as $index => $entry) {
+        usort($evidence, static fn ($a, $b) => $indices[$a['uploadId']] <=> $indices[$b['uploadId']]);
+        $seen = [];
+        foreach ($evidence as $entry) {
             $upload = $uploads[$entry['uploadId']];
-            $associated = $this->store->table('attachment')->where('digest', $upload->digest)
-                ->where('event_id', $event)->where('role', 'evidence')->exists();
-            $pointer = '/evidence/'.($indices[$upload->id] ?? $index).'/uploadId';
+            ApiError::require(! isset($seen[$upload->digest]), 'IDENTITY_CONFLICT', '/evidence/'.$indices[$upload->id].'/uploadId');
+            $seen[$upload->digest] = true;
+        }
+        foreach ($evidence as $entry) {
+            $upload = $uploads[$entry['uploadId']];
+            $pointer = '/evidence/'.$indices[$upload->id].'/uploadId';
             ApiError::require($upload->actor_id === $access->actor && Wire::instant($upload->expires_at) > $now
                 && self::read($upload->digest) !== null, 'FILE_REQUIRED', $pointer);
-            if ($associated) {
-                continue;
-            }
             $this->store->table('attachment')->insert([
                 'id' => (string) Str::uuid(), 'digest' => $upload->digest, 'event_id' => $event,
                 'role' => 'evidence', 'filename' => $entry['filename'], 'required' => $entry['required'],
