@@ -58,6 +58,7 @@ CASES = (
     ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
     ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
     ("empty-opening-provenance-scope", ids(25, 7, 15, 21), counts.empty_opening_provenance),
+    ("nonstorable-opening-provenance-scope", ids(25, 7, 15, 21), counts.nonstorable_opening_provenance),
     ("commissioning-closure-race", ids(25, 4, 5, 6, 20, 21), schedules.opening_race),
     ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
     ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),

@@ -299,6 +299,48 @@ def empty_opening_provenance(case):
         case.equal(case.db.event_counts(provenance)["loan"], 0, "empty opening provenance has no loan effect")
 
 
+def nonstorable_opening_provenance(case):
+    f = case.fixture()
+    room = f.id("room", 1)
+    # This room has no children, so the opening covers no physical places.
+    f.room(room, f.temple_b, False, storable=False)
+    hidden_actor, writer = "a-operator", "ab-operator"
+    case.seed.execute(
+        "INSERT INTO kufang.capability VALUES (%s,'correct',%s,'direct'), (%s,'correct',%s,'deny')",
+        (principal(hidden_actor).id, room, principal(writer).id, room),
+    )
+
+    opening = case.mutate("/openings/replace", {"roomId": room, "expectedRevision": 0, "targets": []})
+    source = opening["eventId"]
+    opening_evidence(case, source, 0, [], [])
+    case.effects(source, ())
+    live = case.mutate(f"/rooms/{room}/go-live", {"expectedRevision": opening["revision"]}, status=200)
+    case.equal(live["phase"], "live", "nonstorable room is live before provenance")
+
+    path = f"/events/{source}/corrections"
+    body = correction("provenance")
+    case.mutate(path, body, actor=hidden_actor, status=404, code="NOT_FOUND")
+    # The room-level deny wins over the writer's seeded global direct correct grant.
+    case.mutate(path, body, actor=writer, status=403, code="FORBIDDEN")
+    case.seed.execute(
+        "UPDATE kufang.capability SET mode='direct' WHERE account_id=%s AND name='correct' AND place_id=%s",
+        (principal(writer).id, room),
+    )
+
+    posted = case.mutate(path, body, actor=writer)
+    provenance = case.posted(posted, kind="provenance", original=source, effects=(), loans=[])
+    case.check(isinstance(posted["placeIds"], list), "provenance placeIds is an array")
+    case.equal(case.db.event_counts(provenance)["loan"], 0, "empty opening provenance has no loan effect")
+    with case.db.snapshot():
+        event = case.db.one("SELECT kind,original_id FROM event WHERE id=%s", (provenance,))
+    case.equal(event, {"kind": "provenance", "original_id": int(source)}, "durable provenance links to the opening")
+
+    path = f"/events/{provenance}"
+    # Check room visibility through the wire without assuming how its scope is stored.
+    case.equal(case.get(path, actor="approver"), posted, "reader can retrieve the provenance")
+    case.get(path, actor=hidden_actor, status=404, code="NOT_FOUND")
+
+
 def active_opening_history(case):
     f = case.fixture(live=False)
     item = f.item()
