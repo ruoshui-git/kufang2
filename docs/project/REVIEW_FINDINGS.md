@@ -162,3 +162,27 @@ The runner (S0) is unchanged from `ab5475b`, and the reviewer found no sign that
 | P3B-R2-07 | Low | Rust | The hooks-off production profile defaults to the public cursor fixture key | Accepted | Require an injected key or generate one when hooks are off |
 | P3B-R2-08 | Medium | Runner | The production-refusal probe passes on any nonzero exit with no containers | Accepted | Require the hook-refusal diagnostic; add a negative control |
 | P3B-R2-CI-A..D | — | Contract | Draft header precedence; upload stage-1 form and order; direct count stale codes; deleted queued draft and retry budget | Resolved | D-042, contract 1.0.19 |
+
+## Review P3B-R3: integration/p3b at `311edd3` (narrow: the R2 fixes)
+
+**Reviewer:** codex (personal) / gpt-6.2-sol high, task `76791350`, 2026-12-04. Read-only and static; 35 offline shared tests. **Verdict:** gate NOT met.
+
+**R2 dispositions:**
+- **Fixed:** R2-01 (direct ingress), 02 (`PUT`), 05, 06, 07; R2-08 in both launchers.
+- **Partial:** R2-03 (see R3-01/02), R2-04 in PHP (see R3-08), and the R2-08 runner probe (see R3-10).
+- **Contract rules:** 1.0.19 CI-A and CI-B fixed; CI-C and CI-D partial; D-043 fixed for explicit `itemId`.
+
+Both engines apply the canonical schema unchanged.
+
+| ID | Sev | Engine | Finding (short) | Disposition |
+|---|---|---|---|---|
+| P3B-R3-01 | High | PHP | The operator CLI runs as root PHP inside the web container, and its bootstrap cache is writable by `www-data` | Pending owner decision |
+| P3B-R3-02 | High | Rust | The prototype DB uses `trust` auth and the operator login has no password. The canonical app role keeps `UPDATE(enabled)` | Pending owner decision |
+| P3B-R3-03 | Medium | PHP | Upload admission is per address; behind a single-address proxy, one slow client still takes the only slot (12 s bound) | Reviewer: defer to release |
+| P3B-R3-04 | Medium | Rust | Create/queue replay after edit+delete authorizes the last input, not the retained receipt scope | Pending |
+| P3B-R3-05 | Low | Both | The accepted JSON `Content-Type` parameter grammar differs | Reviewer: defer to P4 (contract grammar) |
+| P3B-R3-06 | Medium | Both + runner | A combined wrong digest plus stale revision gives different fields; the shared supersession check is vacuous | Pending |
+| P3B-R3-07 | Medium | Both | Worker outcome divergences: an edited live queued draft whose scope is now hidden; a report with a transient error after revocation; deleted draft vs fifth lease expiry | Pending |
+| P3B-R3-08 | Medium | Both | Serial filters are authorized by a retained zero holding row (PHP); Rust holdings browse has no unit visibility check | Pending |
+| P3B-R3-09 | Medium | Rust | D-043's predicate also applied to posting/draft references (a depleted item at a readable place gives 404) | Pending |
+| P3B-R3-10 | Medium | Runner | The refusal probe accepts near-miss diagnostics | Pending |
