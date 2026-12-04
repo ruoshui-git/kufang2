@@ -61,8 +61,14 @@ final class Harness
         }
         $value = $this->request->header('X-P3A-Fault');
         ApiError::require($value !== 'rollback-before-commit', 'RETRYABLE');
-        if ($value === 'serialization-once-before-commit' && $attempt === 0) {
-            $this->store->db->unprepared("DO \$\$ BEGIN RAISE EXCEPTION 'test serialization' USING ERRCODE = '40001'; END \$\$");
+        $state = match ($value) {
+            'serialization-once-before-commit' => $attempt === 0 ? '40001' : null,
+            'deadlock-once-before-commit' => $attempt === 0 ? '40P01' : null,
+            'serialization-always-before-commit' => '40001',
+            default => null,
+        };
+        if ($state !== null) {
+            $this->store->db->unprepared("DO \$\$ BEGIN RAISE EXCEPTION 'test posting fault' USING ERRCODE = '$state'; END \$\$");
         }
     }
 }

@@ -20,11 +20,12 @@ final class Posting
         $this->ledger = new Ledger($store, $access, $damageIndices);
     }
 
-    public function live(array $places): void
+    public function live(array $places, bool $provenance = false): void
     {
         foreach ($places as $id) {
             $place = $this->locks[$id];
-            ApiError::require($place->storable && $this->active($id), 'PLACE_INELIGIBLE');
+            $eligible = $place->storable || ($provenance && $place->kind === 'room');
+            ApiError::require($eligible && $this->active($id), 'PLACE_INELIGIBLE');
             $room = $this->locks[$place->room_id] ?? null;
             ApiError::require($room !== null && $room->phase === 'live', 'ROOM_PHASE');
         }
@@ -346,7 +347,7 @@ final class Posting
                 $this->access->action(self::operation($original->kind, $purpose), $places);
             }
         }
-        $this->live($places);
+        $this->live($places, provenance: $kind === 'provenance');
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective, $kind === 'reverse' ? $original : null);
         ApiError::require($input['replacesCorrectionId'] === null, 'INVALID_FIELD', '/replacesCorrectionId');

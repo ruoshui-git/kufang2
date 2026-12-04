@@ -102,7 +102,7 @@ beforeAll(function (): void {
     $db->exec('SET search_path = kufang, public');
     $db->exec(<<<'SQL'
     TRUNCATE account, place, unit, item, member, donor, auth_limit, blob, event, holding, audit, outbox RESTART IDENTITY CASCADE;
-    INSERT INTO unit VALUES ('ea','Each',0), ('lb','Pound',6), ('bag','Bag',3);
+    INSERT INTO unit VALUES ('ea','Each',0), ('lb','Pound',6), ('bag','Bag',3), ('pack','Pack',0);
     SQL);
     $insert = $db->prepare("INSERT INTO account (id,login,password_hash) VALUES (?,?,'unused fixture')");
     $session = $db->prepare("INSERT INTO auth_session VALUES (?,?,1,?,'2027-01-01Z')");
@@ -134,7 +134,7 @@ beforeAll(function (): void {
         $item->execute([uid($id), 'Fixture '.$id.' %_', $unit, $tracking]);
         $code->execute(['FIXTURE-'.$id, uid($id)]);
     }
-    $db->prepare("INSERT INTO conversion VALUES (?,'bag',1.005)")->execute([uid(6)]);
+    $db->prepare("INSERT INTO conversion VALUES (?,'bag',1.005), (?,'pack',2)")->execute([uid(6), uid(3)]);
     $db->prepare("INSERT INTO lot VALUES (?,?,'LOT-A')")->execute([uid(44), uid(4)]);
     $db->prepare("INSERT INTO lot_revision (lot_id,revision,expiry_first,expiry_last,precision) VALUES (?,1,'2026-09-30','2026-09-30','day')")->execute([uid(44)]);
     foreach ([45 => 5, 46 => 9] as $id => $itemid) {
@@ -411,13 +411,13 @@ test('runtime role has no schema ownership and cannot modify posted ledger', fun
     expect((int) $fold)->toBe(0);
 });
 
-function sendPending(string $path, array $body, array $headers)
+function sendPending(string $path, ?array $body, array $headers, string $method = 'POST')
 {
     $stream = stream_socket_client('tcp://127.0.0.1:8310');
     stream_set_timeout($stream, 15);
-    $bytes = Wire::canonical($body);
-    $options = httpOptions('POST', $bytes, 80, $headers)['http'];
-    fwrite($stream, "POST /api/v1$path HTTP/1.1\r\nHost: 127.0.0.1:8310\r\n".$options['header']
+    $bytes = $body === null ? '' : Wire::canonical($body);
+    $options = httpOptions($method, $bytes, 80, $headers)['http'];
+    fwrite($stream, "$method /api/v1$path HTTP/1.1\r\nHost: 127.0.0.1:8310\r\n".$options['header']
         ."\r\nContent-Length: ".strlen($bytes)."\r\n\r\n".$bytes);
 
     return $stream;
@@ -896,4 +896,81 @@ test('D-030 checks selected places in submitted order before place visibility', 
     assertError(send('POST', '/counts', $request, actor: 86, headers: $key), 404, 'NOT_FOUND');
     expect(counts())->toBe($before);
     expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(126)."'")->fetchColumn())->toBe(0);
+});
+
+
+test('whole entry units reject a fractional package even if the base quantity is exact', function (): void {
+    $key = ['Idempotency-Key' => uid(150)];
+    $before = counts();
+    assertError(send('POST', '/receipts', [
+        'lines' => [line(['to' => uid(25)], '1.5', entry: 'pack', base: '3')],
+    ], headers: $key), 422, 'UNREPRESENTABLE_QTY', '/lines/0/qty');
+    expect(counts())->toBe($before);
+    $event = data(send('POST', '/receipts', [
+        'lines' => [line(['to' => uid(25)], '2', entry: 'pack', base: '4')],
+    ], headers: $key));
+    $posted = fixtureDb()->query('SELECT qty FROM kufang.stock_delta WHERE event_id='.(int) $event['eventId'])->fetchColumn();
+    expect(Wire::decimal($posted))->toBe('4');
+});
+
+test('empty opening corrections use the room for visibility and capability', function (): void {
+    $room = uid(58);
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase)
+        VALUES (?,?,?,'R58','Empty fixture room','room',false,'commissioning')")->execute([$room, uid(90), $room]);
+    $opening = data(send('POST', '/openings/replace', ['roomId' => $room, 'expectedRevision' => 0, 'targets' => []]));
+    data(send('POST', '/rooms/'.$room.'/go-live', ['expectedRevision' => 1]), 200);
+    $path = '/events/'.$opening['eventId'].'/corrections';
+    $input = ['mode' => 'provenance', 'reason' => 'Fixture provenance'];
+    $key = ['Idempotency-Key' => uid(151)];
+    $grant = $db->prepare('INSERT INTO kufang.capability VALUES (?,?,?,?)');
+    $grant->execute([uid(82), 'correct', null, 'direct']);
+    $before = counts();
+    assertError(send('POST', $path, $input, actor: 82, headers: $key), 404, 'NOT_FOUND');
+    $grant->execute([uid(82), 'read', $room, 'direct']);
+    $grant->execute([uid(82), 'correct', $room, 'deny']);
+    assertError(send('POST', $path, $input, actor: 82, headers: $key), 403, 'FORBIDDEN');
+    expect(counts())->toBe($before);
+    $db->prepare("UPDATE kufang.capability SET mode='direct' WHERE account_id=? AND name='correct' AND place_id=?")
+        ->execute([uid(82), $room]);
+    $posted = data(send('POST', $path, $input, actor: 82, headers: $key));
+    expect($posted['placeIds'])->toBe([$room])->and($posted['lineCount'])->toBe(0);
+    assertError(send('GET', '/events/'.$posted['eventId'], actor: 86), 404, 'NOT_FOUND');
+});
+
+test('deadlock retry and serialization exhaustion preserve a single business effect', function (): void {
+    $key = ['Idempotency-Key' => uid(152)];
+    $before = counts();
+    assertError(receive(31, '2', headers: $key + ['X-P3A-Fault' => 'serialization-always-before-commit']), 503, 'RETRYABLE');
+    expect(counts())->toBe($before);
+    data(receive(31, '2', headers: $key + ['X-P3A-Fault' => 'deadlock-once-before-commit']));
+    $after = array_map(static fn ($count) => $count + 1, $before);
+    expect(counts())->toBe($after);
+    data(receive(31, '2', headers: $key));
+    expect(counts())->toBe($after);
+});
+
+test('holdings keeps its read snapshot across a concurrent receipt commit', function (): void {
+    $path = '/holdings?placeId='.uid(39).'&itemId='.uid(8);
+    $before = data(send('GET', $path), 200)['rows'];
+    expect($before)->toBe([]);
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $writeGate = 4651;
+    $readGate = 4652;
+    $ctl->exec("SELECT pg_advisory_lock(1345536257, $writeGate), pg_advisory_lock(1345536257, $readGate)");
+    try {
+        $write = sendPending('/receipts', ['lines' => [line(['to' => uid(39)], '2', 8)]], [
+            'X-P3A-Gate-Before-Commit' => (string) $writeGate,
+        ]);
+        expect(gatePid($reader, $writeGate))->toBeGreaterThan(0);
+        $read = sendPending($path, null, ['X-P3A-Gate-Read-Snapshot' => (string) $readGate], method: 'GET');
+        expect(gatePid($reader, $readGate))->toBeGreaterThan(0);
+        $ctl->exec("SELECT pg_advisory_unlock(1345536257, $writeGate)");
+        data(pendingResponse($write));
+    } finally {
+        $ctl->exec('SELECT pg_advisory_unlock_all()');
+    }
+    expect(data(pendingResponse($read), 200)['rows'])->toBe($before)
+        ->and(array_column(data(send('GET', $path), 200)['rows'], 'qty'))->toBe(['2']);
 });

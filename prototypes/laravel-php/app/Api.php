@@ -46,6 +46,8 @@ final class Api
                             $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
                         }
                         if (! $write) {
+                            $hooks->gate('Read-Snapshot');
+
                             return $this->json($this->read($store, $access, $command, $target, $request, $hooks->now()));
                         }
                         $input = Wire::normalize($body, Wire::schema($command));
@@ -68,7 +70,7 @@ final class Api
                         continue;
                     }
                     throw match ($state) {
-                        '40001', '40P01', '55P03' => new ApiError('RETRYABLE'),
+                        '08003', '08006', '40001', '40P01', '55P03', '57P01' => new ApiError('RETRYABLE'),
                         '23505' => new ApiError('IDENTITY_CONFLICT'),
                         default => $exception,
                     };

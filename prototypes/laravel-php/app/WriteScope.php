@@ -202,7 +202,14 @@ final class WriteScope
     {
         $this->access->visibleEvent($id);
         $this->events[$id] = true;
-        foreach ($this->store->table('event_place')->where('event_id', $id)->pluck('place_id') as $place) {
+        $places = $this->store->table('event_place')->where('event_id', $id)->pluck('place_id')->all();
+        if ($places === []) {
+            $room = $this->store->table('opening_revision')->where('event_id', $id)->value('room_id');
+            if ($room !== null) {
+                $places[] = $room;
+            }
+        }
+        foreach ($places as $place) {
             $this->place($place, $affected);
         }
     }
