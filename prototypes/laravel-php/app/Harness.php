@@ -49,7 +49,8 @@ final class Harness
 
     private function wait(int $key): void
     {
-        $this->store->db->statement("SET LOCAL lock_timeout = '8s'");
+        // ADV-30 can stage a thousand-line peer while this test transaction waits.
+        $this->store->db->statement("SET LOCAL lock_timeout = '20s'");
         $this->store->db->select('SELECT pg_advisory_xact_lock(1345536257, ?::integer)', [$key]);
         $this->store->db->statement("SET LOCAL lock_timeout = '10s'");
     }
