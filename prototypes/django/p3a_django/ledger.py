@@ -184,20 +184,18 @@ def portions(values: list[dict]) -> list[Portion]:
     return [Portion(int(value["deltaId"]), Decimal(value["qty"])) for value in values]
 
 
-def stock_at(places: set[str], at: datetime, *, existing: bool = False) -> dict[Key, Decimal]:
-    if existing:
+def stock_at(places: set[str], at: datetime | None = None) -> dict[Key, Decimal]:
+    if at is None:
         statement = "SELECT place_id, item_id, lot_id, tracked_unit_id, condition, qty FROM holding WHERE place_id = ANY(%s::uuid[]) AND qty > 0"
         args: tuple = (sorted(places),)
     else:
         statement = """
-            SELECT h.place_id,h.item_id,h.lot_id,h.tracked_unit_id,h.condition,h.qty - later.qty AS qty
-            FROM holding h CROSS JOIN LATERAL (
-              SELECT coalesce(sum(d.qty),0) AS qty FROM stock_delta d
-              WHERE d.holding_id = h.id AND d.effective_at > %s
-            ) later
-            WHERE h.place_id = ANY(%s::uuid[]) AND h.qty - later.qty > 0
+            SELECT h.place_id,h.item_id,h.lot_id,h.tracked_unit_id,h.condition,sum(d.qty) AS qty
+            FROM holding h JOIN stock_delta d ON d.holding_id = h.id
+            WHERE h.place_id = ANY(%s::uuid[]) AND d.effective_at <= %s
+            GROUP BY h.id
         """
-        args = (at, sorted(places))
+        args = (sorted(places), at)
     return {Key.row(row): row["qty"] for row in db.rows(statement, args)}
 
 

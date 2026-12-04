@@ -28,6 +28,7 @@ def token_digest(kind, name):
 
 
 def prepare(conn):
+    fixture_accounts = (*ACCOUNTS, "a-no-catalog")
     with conn.transaction():
         conn.execute("LOCK TABLE kufang.account IN SHARE ROW EXCLUSIVE MODE")
         # A run owns a fresh migrated database. Any populated domain table aborts setup.
@@ -41,10 +42,10 @@ def prepare(conn):
              [("ea", "Each", 0), ("lb", "Pound", 2), ("pk", "Package", 0), ("mg", "Milligram", 6)])
         many(conn, "INSERT INTO account (id,login,password_hash,enabled) VALUES (%s,%s,%s,%s)",
              [(principal(name).id, f"synthetic-{name}", "synthetic-session-fixture", name != "disabled")
-              for name in ACCOUNTS])
+              for name in fixture_accounts])
         many(conn, "INSERT INTO auth_session VALUES (%s,%s,1,%s,%s)",
              [(token_digest("session", name), principal(name).id, token_digest("csrf", name),
-               instant(CLOCK) + timedelta(days=100)) for name in ACCOUNTS])
+               instant(CLOCK) + timedelta(days=100)) for name in fixture_accounts])
         grants = []
         for name in ACCOUNTS:
             if name in ("admin", "ab-operator", "no-recovery", "approver"):
@@ -95,7 +96,7 @@ class Fixture:
             many(conn, "INSERT INTO member VALUES (%s,%s,%s)",
                  [(id_, f"Synthetic borrower {i}", i != 2) for i, id_ in enumerate(self.members)])
             conn.execute("INSERT INTO donor VALUES (%s,'Synthetic donor',true)", (self.donor,))
-            for name in ("a-operator", "a-viewer"):
+            for name in ("a-operator", "a-viewer", "a-no-catalog"):
                 grants = tuple(g for g in SCOPED if g != "backdate") if name == "a-operator" else ("read",)
                 many(conn, "INSERT INTO capability VALUES (%s,%s,%s,'direct')",
                      [(principal(name).id, grant, self.temple_a) for grant in grants])
@@ -152,10 +153,10 @@ class Fixture:
             )
         return lot
 
-    def unit(self, item, index):
+    def unit(self, item, index, *, manufacturer=None):
         unit = self.id("unit", index)
-        self.conn.execute("INSERT INTO kufang.tracked_unit (id,item_id,asset_tag) VALUES (%s,%s,%s)",
-                          (unit, item, f"SYN-{self.name.upper()}-SET-{index}"))
+        self.conn.execute("INSERT INTO kufang.tracked_unit (id,item_id,asset_tag,manufacturer_serial) VALUES (%s,%s,%s,%s)",
+                          (unit, item, f"SYN-{self.name.upper()}-SET-{index}", manufacturer))
         return unit
 
     def stock_key(self, item, *, place=None, lot=None, unit=None, condition="fit"):

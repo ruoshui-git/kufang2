@@ -163,7 +163,8 @@ def _write(
             target_account = candidate
     actor = authenticate(request, harness.auth_clock(), write=True, account_to_change=target_account)
     target = _normal_target(raw_target)
-    body = wire.normalized(wire.WRITES[route], raw)
+    scope_violations = wire.count_scope_violations(raw) if route == "POST /counts" else None
+    body = wire.normalized(wire.WRITES[route], raw, scope_violations)
     count = sum(len(line.get("allocations", [])) for line in body.get("lines", []))
     if count > 5000:
         raise Error("LIMIT")
@@ -184,7 +185,16 @@ def _write(
         status, response = commands.replay(prior, access, request_hash)
         authenticate(request, harness.auth_clock(), write=False)
         return status, response, True
-    result = commands.execute(access, route, target, body, scope, harness.clock, harness.checkpoint)
+    result = commands.execute(
+        access,
+        route,
+        target,
+        body,
+        scope,
+        harness.clock,
+        harness.checkpoint,
+        submitted_indices=wire.submitted_row_indices(route, raw),
+    )
     status = 201 if route in CREATED else 200
     response = {"data": result}
     db.insert(

@@ -20,7 +20,8 @@ class WireTests(unittest.TestCase):
     def test_frozen_request_hashes(self):
         contract = Path(__file__).resolve().parents[3] / "docs/project/CONTRACTS.md"
         tested = 0
-        for match in re.finditer(r"(?m)^([a-f0-9]{64})\|([0-9]+)\|({.+})$", contract.read_text()):
+        pattern = r"(?m)(?:^|`)([a-f0-9]{64})\|([0-9]{3})\|(\{[^`\n]+\})(?=$|`)"
+        for match in re.finditer(pattern, contract.read_text()):
             expected, _, raw = match.groups()
             envelope = json.loads(raw)
             if envelope["command"] not in wire.WRITES:
@@ -31,7 +32,7 @@ class WireTests(unittest.TestCase):
                 self.assertEqual(wire.canonical(envelope), raw.encode())
                 self.assertEqual(wire.digest(envelope), expected)
             tested += 1
-        self.assertEqual(tested, 25)
+        self.assertEqual(tested, 26)
 
     def test_alternate_wire_count_spelling(self):
         places = [golden_id(1), golden_id(2)]

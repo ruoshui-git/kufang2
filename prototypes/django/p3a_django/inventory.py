@@ -447,7 +447,15 @@ def _recovery(body: dict, post: Posting) -> None:
     }
 
 
-def prepare(access: Access, scope: Scope, kind: str, target: dict, body: dict, now: datetime) -> Posting:
+def prepare(
+    access: Access,
+    scope: Scope,
+    kind: str,
+    target: dict,
+    body: dict,
+    now: datetime,
+    submitted_indices: tuple[int, ...],
+) -> Posting:
     original = ledger.event_row(target["E"]) if kind == "correction" else None
     actual_places = Scope()
     references(body, actual_places)
@@ -485,6 +493,14 @@ def prepare(access: Access, scope: Scope, kind: str, target: dict, body: dict, n
     cutoff = ledger.boundary(places)
     if cutoff is not None and when < cutoff[0]:
         raise Error("COUNT_BOUNDARY")
+    if kind == "checkout" and not db.value("SELECT active FROM member WHERE id = %s", (body["memberId"],)):
+        raise Error("DEPENDENCY", "/memberId")
+    if (
+        kind == "receipt"
+        and body["donorId"]
+        and not db.value("SELECT active FROM donor WHERE id = %s", (body["donorId"],))
+    ):
+        raise Error("DEPENDENCY", "/donorId")
     post = Posting(kind, when, now, places, reason=body.get("reason"), note=body.get("note"))
     if correction_id := body["replacesCorrectionId"]:
         replacement = ledger.event_row(correction_id)
@@ -515,7 +531,7 @@ def prepare(access: Access, scope: Scope, kind: str, target: dict, body: dict, n
         else:
             if not body["adjustments"]:
                 raise Error("INVALID_FIELD", "/adjustments")
-            for i, row in enumerate(body["adjustments"]):
+            for i, row in zip(submitted_indices, body["adjustments"], strict=True):
                 key = Key.wire(row["key"])
                 if key.place not in original_places:
                     raise Error("DEPENDENCY", f"/adjustments/{i}")
@@ -538,11 +554,7 @@ def prepare(access: Access, scope: Scope, kind: str, target: dict, body: dict, n
             post.declared = body["declared"]
             if post.declared and Decimal(post.declared["amount"]) < 0:
                 raise Error("INVALID_FIELD", "/declared/amount")
-            if post.donor and not db.value("SELECT active FROM donor WHERE id = %s", (post.donor,)):
-                raise Error("NOT_FOUND")
         if kind == "checkout":
-            if not db.value("SELECT active FROM member WHERE id = %s", (body["memberId"],)):
-                raise Error("NOT_FOUND")
             post.checkout = body
         _normal_lines(kind, body, post)
     return post

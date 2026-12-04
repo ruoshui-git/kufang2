@@ -136,10 +136,10 @@ def normalize_count(body):
 
 
 def frozen_vectors():
-    for line in CONTRACT.read_text(encoding="utf-8").splitlines():
-        if re.match(r"^[a-f0-9]{64}\|[0-9]{3}\|", line):
-            expected, status, canonical = line.split("|", 2)
-            yield expected, int(status), canonical.encode(), json.loads(canonical)
+    pattern = r"(?m)(?:^|`)([a-f0-9]{64})\|([0-9]{3})\|(\{[^`\n]+\})(?=$|`)"
+    for match in re.finditer(pattern, CONTRACT.read_text(encoding="utf-8")):
+        expected, status, canonical = match.groups()
+        yield expected, int(status), canonical.encode(), json.loads(canonical)
 
 
 def frozen_cursor():

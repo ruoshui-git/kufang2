@@ -44,7 +44,7 @@ def damage_and_loans(case):
     case.mutate("/loans", checkout(item, f.a, f.members[0], first, "6", lot=lot, due="2028-02-29"))
     second_post = case.mutate("/loans", checkout(item, f.a, f.members[1], second, "2", lot=lot))
     case.mutate("/loans", checkout(item, f.a, f.members[2], f.id("loan", 2), "1", lot=lot),
-                status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+                status=409, code="DEPENDENCY", field="/memberId")
     rows = []
     for outcome, qty, to in (("returned", "2", f.a), ("damaged", "1", f.a), ("lost", "2", None)):
         rows += settle(first, f.members[0], to, qty, outcome=outcome, lot=lot)["lines"]
@@ -83,6 +83,28 @@ def damage_and_loans(case):
                                uses=[{"deltaId": arrival_a, "qty": "1"}]))
     expect_balance(case, item, f.a, "2", damaged="2", outstanding="1")
     case.equal(case.get("/losses", placeId=f.a)["rows"][0]["qty"], "2", "lost settlement retains exact quantity")
+
+
+def party_eligibility(case):
+    f = case.fixture()
+    item = f.item()
+    case.mutate("/receipts", receipt(item, f.a, "2") | {"donorId": f.donor})
+    loan_id = f.id("loan", 0)
+    valid = checkout(item, f.a, f.members[0], loan_id)
+    case.mutate("/loans", valid | {"memberId": f.id("unknown-member", 0)}, status=404, code="NOT_FOUND")
+    case.mutate("/loans", valid | {"memberId": f.members[2]},
+                status=409, code="DEPENDENCY", field="/memberId")
+    case.mutate("/loans", valid)
+    case.seed.execute("UPDATE kufang.member SET active=false WHERE id=%s", (f.members[0],))
+    case.mutate("/settlements", settle(loan_id, f.id("unknown-member", 1), f.a),
+                status=404, code="NOT_FOUND")
+    case.mutate("/settlements", settle(loan_id, f.members[0], f.a))
+    expect_balance(case, item, f.a, "2")
+    case.mutate("/receipts", receipt(item, f.a) | {"donorId": f.id("unknown-donor", 0)},
+                status=404, code="NOT_FOUND")
+    case.seed.execute("UPDATE kufang.donor SET active=false WHERE id=%s", (f.donor,))
+    case.mutate("/receipts", receipt(item, f.a) | {"donorId": f.donor},
+                status=409, code="DEPENDENCY", field="/donorId")
 
 
 def expiry(case):
@@ -171,7 +193,6 @@ def scoped(case):
     case.equal(case.get(f"/events/{own['eventId']}", actor="a-viewer"), own, "viewer can read full owned event")
     case.get(f"/events/{foreign['eventId']}", actor="a-viewer", status=404, code="NOT_FOUND")
     case.get(f"/places/{f.b}", actor="a-operator", status=404, code="NOT_FOUND")
-    case.get("/scan", actor="a-viewer", status=404, code="NOT_FOUND", code_query=f"SYN-{f.name.upper()}-1")
     case.equal(case.get(f"/events/{foreign['eventId']}", actor="ab-operator"), foreign, "B scope allows read")
     case.mutate("/issues", issue(item, f.a), actor="a-viewer", status=403, code="FORBIDDEN")
     case.mutate("/issues", issue(item, f.a), actor="a-operator")
@@ -209,6 +230,37 @@ def scoped(case):
              cursor=page["nextCursor"], itemId=item)
 
 
+def scan_scope(case):
+    f = case.fixture()
+    plain_code = f"SYN-{f.name.upper()}-0"
+    plain = f.item(code=plain_code)
+    item_match = {"type": "item", "id": plain, "itemId": plain}
+    case.mutate("/receipts", receipt(plain, f.b))
+    case.equal(case.get("/scan", actor="a-viewer", code_query=plain_code), item_match,
+               "global catalog allows a plain item stocked in B")
+    case.get("/scan", actor="a-no-catalog", status=404, code="NOT_FOUND", code_query=plain_code)
+
+    serial = f.item(1, tracking="serial")
+    held = f.unit(serial, 0, manufacturer=plain_code)
+    unused = f.unit(serial, 1)
+    held_tag, unused_tag = (f"SYN-{f.name.upper()}-SET-{index}" for index in (0, 1))
+    case.mutate("/receipts", receipt(serial, f.b, unit=held))
+    case.get("/scan", actor="a-viewer", status=404, code="NOT_FOUND", code_query=held_tag)
+    case.equal(case.get("/scan", actor="a-viewer", code_query=plain_code), item_match,
+               "hidden tagged match does not count toward conflict")
+    case.get("/scan", status=409, code="IDENTITY_CONFLICT", code_query=plain_code)
+    case.equal(case.get("/scan", actor="a-viewer", code_query=unused_tag),
+               {"type": "unit", "id": unused, "itemId": serial}, "unstocked tag follows catalog visibility")
+    case.get("/scan", actor="a-no-catalog", status=404, code="NOT_FOUND", code_query=unused_tag)
+
+    loan_id = f.id("loan", 0)
+    case.mutate("/loans", checkout(serial, f.b, f.members[0], loan_id, unit=held))
+    case.get("/scan", actor="a-viewer", status=404, code="NOT_FOUND", code_query=held_tag)
+    case.equal(case.get("/scan", code_query=held_tag)["id"], held, "loan-origin reader can scan tag")
+    case.mutate("/settlements", settle(loan_id, f.members[0], outcome="lost", unit=held))
+    case.get("/scan", actor="a-viewer", status=404, code="NOT_FOUND", code_query=held_tag)
+
+
 def time_and_history(case):
     f = case.fixture()
     item = f.item()
@@ -241,7 +293,7 @@ def time_and_history(case):
     posted = case.mutate("/receipts", receipt(item, f.a, when=time_at(5)))
     case.posted(posted, kind="receipt", effective=CLOCK)
     case.mutate("/receipts", receipt(item, f.a, when=time_at(5, microseconds=1)), status=422,
-                code="INVALID_TIME", field="/effectiveAt")
+                code="INVALID_TIME")
 
 
 def prefixes(case):

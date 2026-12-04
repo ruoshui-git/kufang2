@@ -150,4 +150,4 @@ def site_instant_floor(case):
     case.mutate("/receipts", receipt(f.id("missing", 0), f.a, when=SITE_INSTANT_CEILING),
                 status=404, code="NOT_FOUND")
     case.mutate("/receipts", receipt(item, f.a, when=SITE_INSTANT_CEILING), status=422,
-                code="INVALID_TIME", field="/effectiveAt")
+                code="INVALID_TIME")

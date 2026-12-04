@@ -32,7 +32,7 @@ def count_golden_basis():
 
 def offline(case):
     vectors = list(frozen_vectors())
-    case.equal(len(vectors), 37, "frozen request vector count")
+    case.equal(len(vectors), 38, "frozen request vector count")
     for expected, status, canonical, value in vectors:
         case.equal(rfc8785.dumps(value), canonical, value["command"] + " canonical bytes")
         case.equal(request_digest(value["command"], value["input"], value["target"]), expected,
@@ -67,6 +67,7 @@ def runtime(case):
                response, "authorized replay after go-live")
     case.mutate("/openings/replace", body | {"expectedRevision": 2}, request_key=opening_key,
                 status=409, code="KEY_CONFLICT")
+    case.mutate("/openings/replace", body, status=409, code="STALE_VERSION")
     case.mutate("/openings/replace", body | {"expectedRevision": 2}, status=409, code="ROOM_PHASE")
 
     conn = case.seed

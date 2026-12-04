@@ -224,10 +224,32 @@ class InventoryHTTPTests(unittest.TestCase):
                 self.db.execute("DELETE FROM place WHERE id IN (%s,%s)", (a, b))
 
         self.addCleanup(clean_golden)
-        # The frozen golden specifies a seeded projection and room revisions of zero.
-        self.db.execute(
-            "INSERT INTO holding (item_id,place_id,condition,qty) VALUES (%s,%s,'fit',2)", (item, b)
-        )
+        # Migration fixtures include the prior ledger evidence and keep room revisions at zero.
+        recorded = "2026-10-15T15:30:00.000000Z"
+        with self.db.transaction():
+            event = self.scalar(
+                "INSERT INTO event (kind,effective_at,recorded_at,actor_id) VALUES ('receipt',%s,%s,%s) RETURNING id",
+                (recorded, recorded, self.actor),
+            )
+            holding = self.scalar(
+                "INSERT INTO holding (item_id,place_id,condition,qty) VALUES (%s,%s,'fit',2) RETURNING id",
+                (item, b),
+            )
+            self.db.execute("INSERT INTO event_place VALUES (%s,%s,'[]')", (event, b))
+            self.db.execute(
+                "INSERT INTO event_line VALUES (%s,1,%s,'s3-ea',2,1,2,'receipt',false)", (event, item)
+            )
+            self.db.execute("INSERT INTO allocation VALUES (%s,1,1,%s,NULL,NULL,NULL,2)", (event, item))
+            self.db.execute(
+                "INSERT INTO stock_delta (event_id,line_no,allocation_no,effective_at,holding_id,qty) "
+                "VALUES (%s,1,1,%s,%s,2)",
+                (event, recorded, holding),
+            )
+            self.db.execute(
+                "INSERT INTO audit (actor_id,at,object_type,object_key,action,event_id,evidence) "
+                "VALUES (%s,%s,'event',%s,'post',%s,'{}')",
+                (self.actor, recorded, str(event), event),
+            )
         result = self.allowed(
             201,
             "/counts",
@@ -362,6 +384,22 @@ class InventoryHTTPTests(unittest.TestCase):
             "STALE_VERSION", 409, f"/counts/{identity}/confirm", {"reviewDigest": preview["reviewDigest"]}
         )
 
+    def test_d030_preview_scope_membership_is_checked_before_visibility(self):
+        current = {"key": self.holding(self.a), "qty": "0"}
+        key = uid()
+        count = {"id": uid(), "placeIds": [self.a], "observations": [current]}
+        for elsewhere in (self.b, uid()):
+            other = {"key": self.holding(elsewhere), "qty": "0"}
+            self.denied(
+                "INVALID_FIELD",
+                422,
+                "/counts",
+                count | {"observations": [current, other]},
+                field="/observations/1/key/placeId",
+                key=key,
+            )
+        self.allowed(201, "/counts", count, key=key)
+
     def test_opening_replay_and_eligibility(self):
         room = self.room(phase="commissioning")
         self.denied("ROOM_PHASE", 409, "/receipts", self.receipt(room))
@@ -369,15 +407,103 @@ class InventoryHTTPTests(unittest.TestCase):
         key = uid()
         body = {"roomId": room, "expectedRevision": 0, "targets": [{"key": self.holding(room), "qty": "2"}]}
         opened = self.allowed(201, "/openings/replace", body, key=key)
-        self.allowed(200, f"/rooms/{room}/go-live", {"expectedRevision": opened["revision"]})
+        closed = self.allowed(200, f"/rooms/{room}/go-live", {"expectedRevision": opened["revision"]})
         result = self.request("/openings/replace", body, key=key)
         self.assertEqual(
             (result[0], result[1], result[2]["Idempotency-Replayed"]), (201, {"data": opened}, "true")
         )
-        self.denied("ROOM_PHASE", 409, "/openings/replace", body)
+        self.denied("STALE_VERSION", 409, "/openings/replace", body)
+        self.denied("ROOM_PHASE", 409, "/openings/replace", body | {"expectedRevision": closed["revision"]})
         self.denied(
             "REFERENCE_IN_USE", 409, f"/places/{room}/retire", {"expectedRevision": opened["revision"] + 1}
         )
+
+    def test_d027_count_preview_denies_serial_relocation(self):
+        self.item = self.seed_item(tracking="serial")
+        unit = uid()
+        self.allowed(201, "/units/tracked", {"id": unit, "itemId": self.item, "assetTag": unit})
+        self.allowed(201, "/receipts", self.receipt(self.b, unitId=unit))
+        current: dict[str, Any] = {"key": self.holding(self.b, unitId=unit), "qty": "0"}
+        other: dict[str, Any] = {"key": self.holding(self.a, unitId=unit), "qty": "1"}
+        rows = sorted([current, other], key=lambda row: row["key"]["placeId"], reverse=True)
+        count = {"id": uid(), "placeIds": [self.a, self.b], "observations": rows}
+        request_key = uid()
+        self.denied(
+            "DEPENDENCY", 409, "/counts", count, field=f"/observations/{rows.index(other)}", key=request_key
+        )
+        review = self.allowed(201, "/counts", count | {"observations": [current]}, key=request_key)
+        self.allowed(201, f"/counts/{review['id']}/confirm", {"reviewDigest": review["reviewDigest"]})
+        self.assertEqual(self.balance(self.b)["fit"], "0")
+
+    def test_d028_scan_catalog_and_custody(self):
+        _, local = self.principal((("read", self.a, "direct"),))
+        _, catalog = self.principal((("read", self.a, "direct"), ("catalog_read", None, "direct")))
+        self.allowed(201, "/receipts", self.receipt(self.b))
+        code = "S3-" + self.item.upper()
+        item_match = {"type": "item", "id": self.item, "itemId": self.item}
+
+        def scan_path(value):
+            return "/scan?" + urlencode({"code": value})
+
+        self.assertEqual(self.allowed(200, scan_path(code), auth=catalog), item_match)
+        self.denied("NOT_FOUND", 404, scan_path(code), auth=local)
+        serial, foreign, unused = self.seed_item(tracking="serial"), uid(), uid()
+        for unit, manufacturer in ((foreign, code), (unused, None)):
+            self.allowed(
+                201,
+                "/units/tracked",
+                {"id": unit, "itemId": serial, "assetTag": unit, "manufacturerSerial": manufacturer},
+            )
+        self.allowed(201, "/receipts", self.receipt(self.b, itemId=serial, unitId=foreign))
+        self.denied("NOT_FOUND", 404, scan_path(foreign), auth=catalog)
+        self.assertEqual(self.allowed(200, scan_path(code), auth=catalog), item_match)
+        self.denied("IDENTITY_CONFLICT", 409, scan_path(code))
+        self.denied("NOT_FOUND", 404, scan_path(unused), auth=local)
+        self.assertEqual(self.allowed(200, scan_path(unused), auth=catalog)["id"], unused)
+        member, loan = uid(), uid()
+        self.db.execute("INSERT INTO member (id,display_name) VALUES (%s,'Synthetic member')", (member,))
+        self.allowed(
+            201,
+            "/loans",
+            {
+                "memberId": member,
+                "lines": [
+                    self.line(itemId=serial, unitId=foreign, loanAllocationIds=[loan], **{"from": self.b})
+                ],
+            },
+        )
+        self.denied("NOT_FOUND", 404, scan_path(foreign), auth=catalog)
+
+    def test_d029_inactive_borrower_and_donor(self):
+        member, donor, loan = uid(), uid(), uid()
+        self.db.execute("INSERT INTO member (id,display_name) VALUES (%s,'Synthetic member')", (member,))
+        self.db.execute("INSERT INTO donor (id,display_name) VALUES (%s,'Synthetic donor')", (donor,))
+        receipt = self.receipt(self.a) | {"donorId": donor}
+        self.allowed(201, "/receipts", receipt)
+        checkout = {"memberId": member, "lines": [self.line(loanAllocationIds=[loan], **{"from": self.a})]}
+        self.denied("NOT_FOUND", 404, "/loans", checkout | {"memberId": uid()})
+        self.allowed(201, "/loans", checkout)
+        self.db.execute("UPDATE member SET active=false WHERE id=%s", (member,))
+        self.denied(
+            "DEPENDENCY",
+            409,
+            "/loans",
+            checkout | {"lines": [self.line(loanAllocationIds=[uid()], **{"from": self.a})]},
+            field="/memberId",
+        )
+        settlement = {
+            "loanAllocationId": loan,
+            "memberId": member,
+            "qty": "1",
+            "outcome": "returned",
+            "to": self.a,
+        }
+        self.denied("NOT_FOUND", 404, "/settlements", {"lines": [settlement | {"memberId": uid()}]})
+        self.allowed(201, "/settlements", {"lines": [settlement]})
+        self.assertEqual(self.balance(self.a)["fit"], "1")
+        self.denied("NOT_FOUND", 404, "/receipts", receipt | {"donorId": uid()})
+        self.db.execute("UPDATE donor SET active=false WHERE id=%s", (donor,))
+        self.denied("DEPENDENCY", 409, "/receipts", receipt, field="/donorId")
 
     def test_tagged_loss_recovery_and_loss_history(self):
         self.item = self.seed_item(tracking="serial")
@@ -396,6 +522,12 @@ class InventoryHTTPTests(unittest.TestCase):
             },
         )
         self.assertEqual(self.allowed(200, f"/loans/{checkout['eventId']}")["dueOn"], "2026-11-01")
+        count = {
+            "id": uid(),
+            "placeIds": [self.b],
+            "observations": [{"key": self.holding(self.b, unitId=unit), "qty": "1"}],
+        }
+        self.denied("DEPENDENCY", 409, "/counts", count, field="/observations/0")
         lost = self.allowed(
             201,
             "/settlements",
@@ -411,6 +543,7 @@ class InventoryHTTPTests(unittest.TestCase):
                 ]
             },
         )
+        self.denied("DEPENDENCY", 409, "/counts", count, field="/observations/0")
         body = {
             "unitId": unit,
             "sourceEventId": lost["eventId"],

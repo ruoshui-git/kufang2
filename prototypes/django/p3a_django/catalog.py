@@ -53,7 +53,7 @@ def item_guards(identity: str, body: dict) -> None:
     for code in sorted(
         {
             body["code"],
-            *body["aliases"],
+            *body.get("aliases", []),
             *(
                 r["code"]
                 for r in db.rows(
@@ -66,7 +66,15 @@ def item_guards(identity: str, body: dict) -> None:
         db.advisory("item_code", code)
 
 
-def save_item(access: Access, identity: str, body: dict, now: datetime, create: bool) -> dict:
+def save_item(
+    access: Access,
+    identity: str,
+    body: dict,
+    now: datetime,
+    submitted_indices: tuple[int, ...],
+    *,
+    create: bool,
+) -> dict:
     current = db.one("SELECT * FROM item WHERE id = %s", (identity,))
     if create and current is not None:
         raise Error("IDENTITY_CONFLICT")
@@ -89,12 +97,13 @@ def save_item(access: Access, identity: str, body: dict, now: datetime, create: 
     units = {body["baseUnit"], *(r["entryUnit"] for r in body["conversions"])}
     if db.value("SELECT count(*) FROM unit WHERE code = ANY(%s::text[])", (sorted(units),)) != len(units):
         raise Error("NOT_FOUND")
-    for index, conversion in enumerate(body["conversions"]):
+    for index, conversion in zip(submitted_indices, body["conversions"], strict=True):
         if conversion["entryUnit"] == body["baseUnit"] and conversion["factor"] != "1":
             raise Error("INVALID_FIELD", f"/conversions/{index}/factor")
-    if body["code"] in body["aliases"]:
+    aliases = body.get("aliases", [])
+    if body["code"] in aliases:
         raise Error("INVALID_FIELD", "/aliases")
-    codes = sorted({body["code"], *body["aliases"]})
+    codes = sorted({body["code"], *aliases})
     if db.value(
         "SELECT EXISTS (SELECT 1 FROM item_code WHERE code = ANY(%s::text[]) AND item_id <> %s)",
         (codes, identity),
@@ -261,12 +270,12 @@ def retire(access: Access, identity: str, scope: Scope, expected: int, now: date
     return {"id": identity, "revision": expected + 1, "retired": True}
 
 
-def edit_grants(access: Access, body: dict, now: datetime) -> dict:
+def edit_grants(access: Access, body: dict, now: datetime, submitted_indices: tuple[int, ...]) -> dict:
     access.require("manage_grants")
     target = body["accountId"]
     if not db.value("SELECT id FROM account WHERE id = %s", (target,)):
         raise Error("NOT_FOUND")
-    for index, grant in enumerate(body["grants"]):
+    for index, grant in zip(submitted_indices, body["grants"], strict=True):
         if grant["name"] in GLOBAL and grant["placeId"] is not None:
             raise Error("INVALID_FIELD", f"/grants/{index}/placeId")
         if grant["mode"] == "approval" and grant["name"] not in {"adjust", "dispose"}:

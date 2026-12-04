@@ -21,7 +21,7 @@ def room_scope(access: Access, room: str) -> Scope:
 
 def opening_guards(access: Access, scope: Scope, room: str, body: dict) -> dict[Key, Decimal]:
     access.lock_places(access.touched(scope.places) | {room})
-    before = ledger.stock_at(scope.places, datetime.min, existing=True)
+    before = ledger.stock_at(scope.places)
     # Target references outside the room are visibility-checked but never touched.
     scope.items.update(key.item for key in before)
     inventory.master_guards(body, scope, set(before))
@@ -29,17 +29,22 @@ def opening_guards(access: Access, scope: Scope, room: str, body: dict) -> dict[
 
 
 def opening_replace(
-    access: Access, scope: Scope, body: dict, before: dict[Key, Decimal], now: datetime
+    access: Access,
+    scope: Scope,
+    body: dict,
+    before: dict[Key, Decimal],
+    now: datetime,
+    submitted_indices: tuple[int, ...],
 ) -> dict:
     room = body["roomId"]
     row = access.places[room]
     endpoints = scope.places | {room}
+    version(body["expectedRevision"], row["revision"], revision=True)
     access.require("commission", endpoints)
     if row["kind"] != "room" or not access.active(room):
         raise Error("PLACE_INELIGIBLE")
     if row["phase"] != "commissioning":
         raise Error("ROOM_PHASE")
-    version(body["expectedRevision"], row["revision"], revision=True)
     places = sorted(endpoints)
     if db.value(
         """
@@ -57,7 +62,7 @@ def opening_replace(
         raise Error("ROOM_PHASE")
     targets = {}
     units = set()
-    for index, item in enumerate(body["targets"]):
+    for index, item in zip(submitted_indices, body["targets"], strict=True):
         path = f"/targets/{index}"
         key = Key.wire(item["key"])
         if key.place not in scope.places:
@@ -125,13 +130,13 @@ def opening_replace(
 
 
 def go_live(access: Access, scope: Scope, room: str, expected: int, now: datetime) -> dict:
-    access.require("commission", scope.places | {room})
     row = access.places[room]
+    version(expected, row["revision"], revision=True)
+    access.require("commission", scope.places | {room})
     if row["kind"] != "room" or not access.active(room):
         raise Error("PLACE_INELIGIBLE")
     if row["phase"] != "commissioning":
         raise Error("ROOM_PHASE")
-    version(expected, row["revision"], revision=True)
     if not db.value("SELECT EXISTS (SELECT 1 FROM opening_revision WHERE room_id = %s)", (room,)):
         raise Error("ROOM_PHASE")
     db.run(
@@ -165,7 +170,7 @@ def count_scope(access: Access, count_id: str) -> tuple[Scope, db.Row, list[db.R
     return scope, count, records
 
 
-def _count_observation(key: Key, qty: Decimal, path: str) -> None:
+def _count_observation(key: Key, qty: Decimal, path: str, *, custody_field: str | None) -> None:
     item = ledger.master_item(key.item)
     ledger.qty_valid(qty, item["quantity_scale"], path + "/qty")
     if qty < 0 or item["retired"]:
@@ -180,15 +185,17 @@ def _count_observation(key: Key, qty: Decimal, path: str) -> None:
             (key.unit,),
         )
         if physical is None and previously_active:
-            raise Error("DEPENDENCY", path)
+            raise Error("DEPENDENCY", custody_field)
         if physical is not None and (physical["place_id"], physical["condition"]) != (
             key.place,
             key.condition,
         ):
-            raise Error("DEPENDENCY", path)
+            raise Error("DEPENDENCY", custody_field)
 
 
-def count_preview(access: Access, scope: Scope, body: dict, now: datetime) -> dict:
+def count_preview(
+    access: Access, scope: Scope, body: dict, now: datetime, observation_indices: tuple[int, ...]
+) -> dict:
     if db.value("SELECT id FROM count_session WHERE id = %s", (body["id"],)):
         raise Error("IDENTITY_CONFLICT")
     places = set(body["placeIds"])
@@ -205,12 +212,10 @@ def count_preview(access: Access, scope: Scope, body: dict, now: datetime) -> di
     baseline = ledger.stock_at(places, effective)
     scope.items.update(key.item for key in baseline)
     observations = {}
-    for index, row in enumerate(body["observations"]):
+    for index, row in zip(observation_indices, body["observations"], strict=True):
         key = Key.wire(row["key"])
         path = f"/observations/{index}"
-        if key.place not in places:
-            raise Error("PLACE_INELIGIBLE", path + "/key/placeId")
-        _count_observation(key, Decimal(row["qty"]), path)
+        _count_observation(key, Decimal(row["qty"]), path, custody_field=path)
         observations[key] = row
     scopes = [{"placeId": p, "revision": access.places[p]["revision"]} for p in sorted(places)]
     if any(entry["revision"] > MAX_VERSION for entry in scopes):
@@ -295,7 +300,7 @@ def count_confirm(
             continue
         key = Key.row(row)
         path = f"/observations/{row['row_no'] - 1}"
-        _count_observation(key, row["observed"], path)
+        _count_observation(key, row["observed"], path, custody_field=None)
         change = row["observed"] - row["baseline"]
         uses = ledger.portions(json.loads(row["uses"]))
         if change:

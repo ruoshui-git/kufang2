@@ -55,14 +55,18 @@ def execute(
     scope: Scope,
     clock: Clock,
     checkpoint: Callable[[str], None],
+    *,
+    submitted_indices: tuple[int, ...],
 ) -> dict:
     if route in inventory.MOVEMENTS:
-        return movement(access, route, target, body, scope, clock, checkpoint)
+        return movement(access, route, target, body, scope, clock, checkpoint, submitted_indices)
     identity = target.get("id", body.get("id", ""))
     if route in {"POST /items", "PUT /items/{id}"}:
         catalog.item_guards(identity, body)
         checkpoint("After-Guards")
-        result = catalog.save_item(access, identity, body, clock(), create=route.startswith("POST "))
+        result = catalog.save_item(
+            access, identity, body, clock(), submitted_indices, create=route.startswith("POST ")
+        )
         scope.items.add(identity)
         return result
     if route in {"POST /lots", "PUT /lots/{id}"}:
@@ -76,7 +80,7 @@ def execute(
     if route == "PUT /admin/grants":
         access.lock_places(set(), scope.places)
         checkpoint("After-Guards")
-        return catalog.edit_grants(access, body, clock())
+        return catalog.edit_grants(access, body, clock(), submitted_indices)
     if route == "POST /places/{id}/retire":
         access.lock_places(access.touched(scope.places | {identity}))
         checkpoint("After-Guards")
@@ -92,7 +96,7 @@ def execute(
         now = clock()
         if route == "POST /rooms/{id}/go-live":
             return workflows.go_live(access, operational, room, body["expectedRevision"], now)
-        return workflows.opening_replace(access, operational, body, before, now)
+        return workflows.opening_replace(access, operational, body, before, now, submitted_indices)
     if route in {"POST /counts", "POST /counts/{id}/confirm"}:
         db.advisory("count", identity)
         if route == "POST /counts":
@@ -108,13 +112,18 @@ def execute(
             guard_scope = Scope(items=scope.items | {key.item for key in keys})
             inventory.master_guards(body, guard_scope, keys)
             checkpoint("After-Guards")
-            return workflows.count_preview(access, scope, body, clock())
+            return workflows.count_preview(access, scope, body, clock(), submitted_indices)
         db.run("SELECT id FROM count_session WHERE id = %s FOR UPDATE", (identity,))
         submitted, review, records = workflows.count_scope(access, identity)
         access.lock_places(access.touched(submitted.places))
         inventory.master_guards(body, submitted, {ledger.Key.row(r) for r in records})
         checkpoint("After-Guards")
-        return workflows.count_confirm(access, submitted, review, records, body["reviewDigest"], clock())
+        try:
+            return workflows.count_confirm(access, submitted, review, records, body["reviewDigest"], clock())
+        except Error as error:
+            if error.field is None:
+                raise
+            raise Error(error.code) from None
     raise Error("NOT_FOUND")
 
 
@@ -126,6 +135,7 @@ def movement(
     scope: Scope,
     clock: Clock,
     checkpoint: Callable[[str], None],
+    submitted_indices: tuple[int, ...],
 ) -> dict:
     kind = inventory.MOVEMENTS[route]
     affected = Scope()
@@ -143,7 +153,7 @@ def movement(
     for upload in sorted(scope.uploads):
         db.advisory("upload", upload)
     checkpoint("After-Guards")
-    post = inventory.prepare(access, scope, kind, target, body, clock())
+    post = inventory.prepare(access, scope, kind, target, body, clock(), submitted_indices)
     identity = ledger.post_event(access, post)
     if body.get("evidence"):
         # Staged byte publication is a P3b surface. Roll back the whole ledger command

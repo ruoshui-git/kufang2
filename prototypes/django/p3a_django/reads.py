@@ -314,27 +314,26 @@ def loan(access: Access, event: str) -> dict:
 
 def scan(access: Access, code: str) -> dict:
     matches = []
+    catalog_read = access.mode("catalog_read") == "direct"
     item = db.value("SELECT item_id FROM item_code WHERE code = %s", (code,))
-    if item and access.catalog_visible(item):
+    if item and catalog_read:
         matches.append({"type": "item", "id": item, "itemId": item})
     for unit in db.rows(
         "SELECT id,item_id FROM tracked_unit WHERE asset_tag = %s OR manufacturer_serial = %s ORDER BY id",
         (code, code),
     ):
-        # A tagged unit can be looked up within its active custody scope. For inactive units,
-        # retained intervals provide the last known scope without exposing other histories.
+        # Prefer open custody. A terminal unit falls back to its last physical position.
         place = db.value(
             """
             SELECT coalesce(h.place_id, x.source_place_id) FROM serial_presence s
             JOIN event e ON e.id = s.from_event_id LEFT JOIN holding h ON h.id = s.holding_id
             LEFT JOIN loan_allocation x ON x.id = s.loan_allocation_id
-            WHERE s.tracked_unit_id = %s ORDER BY e.effective_at DESC, e.id DESC LIMIT 1
+            WHERE s.tracked_unit_id = %s AND (s.to_event_id IS NULL OR s.holding_id IS NOT NULL)
+            ORDER BY (s.to_event_id IS NULL) DESC, e.effective_at DESC, e.id DESC LIMIT 1
             """,
             (unit["id"],),
         )
-        if (place is not None and access.mode("read", place) == "direct") or (
-            place is None and access.catalog_visible(unit["item_id"])
-        ):
+        if (place is not None and access.mode("read", place) == "direct") or (place is None and catalog_read):
             matches.append({"type": "unit", "id": unit["id"], "itemId": unit["item_id"]})
     if len(matches) > 1:
         raise Error("IDENTITY_CONFLICT")

@@ -19,6 +19,7 @@ INSTANT_PATTERN = re.compile(
 )
 MIN_SITE_INSTANT = datetime(1, 1, 1, 4, 56, 2, tzinfo=UTC)
 MAX_SITE_INSTANT = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+OMITTED = object()
 STATUS = {
     "BAD_JSON": 400,
     "LIMIT": 413,
@@ -115,6 +116,22 @@ def normalized(schema: Validator, raw: Any, extra: list[tuple[str | int, ...]] |
         path, code = min(errors, key=lambda issue: (path_order(issue[0]), issue[1]))
         raise Error(code, pointer(path))
     return result
+
+
+def count_scope_violations(raw: Any) -> list[FieldPath]:
+    if not isinstance(raw, dict):
+        return []
+    places, observations = raw.get("placeIds"), raw.get("observations")
+    if not isinstance(places, list) or not isinstance(observations, list):
+        return []
+    selected = {place for place in places if isinstance(place, str)}
+    violations: list[FieldPath] = []
+    for index, observation in enumerate(observations):
+        key = observation.get("key") if isinstance(observation, dict) else None
+        place = key.get("placeId") if isinstance(key, dict) else None
+        if isinstance(place, str) and UUID_PATTERN.fullmatch(place) and place not in selected:
+            violations.append(("observations", index, "key", "placeId"))
+    return violations
 
 
 def canonical(value: Any) -> bytes:
@@ -231,7 +248,8 @@ def obj(**fields: Validator | Optional) -> Validator:
         for name, field in fields.items():
             if name not in value:
                 if isinstance(field, Optional):
-                    result[name] = field.default
+                    if field.default is not OMITTED:
+                        result[name] = field.default
                 else:
                     errors.append(invalid_field((*path, name)))
                 continue
@@ -281,11 +299,38 @@ def array(
 
 
 def key_order(key: dict) -> tuple:
-    return (key["placeId"], key["itemId"], key["condition"], key["lotId"] or "", key["unitId"] or "")
+    return (key["placeId"], key["itemId"], key["condition"], key.get("lotId") or "", key.get("unitId") or "")
 
 
 def key_of(row: dict) -> tuple:
     return key_order(row["key"])
+
+
+def grant_order(grant: dict) -> tuple:
+    return (grant["name"], grant.get("placeId") or "")
+
+
+def conversion_order(conversion: dict) -> str:
+    return conversion["entryUnit"]
+
+
+def submitted_row_indices(route: str, raw: dict) -> tuple[int, ...]:
+    order: Callable[[dict], Any]
+    if route in {"POST /counts", "POST /openings/replace", "POST /events/{E}/corrections"}:
+        field = {
+            "POST /counts": "observations",
+            "POST /openings/replace": "targets",
+            "POST /events/{E}/corrections": "adjustments",
+        }[route]
+        order = key_of
+    elif route in {"POST /items", "PUT /items/{id}"}:
+        field, order = "conversions", conversion_order
+    elif route == "PUT /admin/grants":
+        field, order = "grants", grant_order
+    else:
+        return ()
+    rows = raw.get(field, [])
+    return tuple(sorted(range(len(rows)), key=lambda index: order(rows[index])))
 
 
 ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
@@ -294,6 +339,7 @@ E = scalar(event_id)
 TEXT = scalar(text)
 NONEMPTY = scalar(nonempty)
 CODE = scalar(lambda v: match(v, r"[A-Z0-9][A-Z0-9._:/-]{0,95}"))
+ALIASES = array(CODE, order=lambda v: v)
 DATE = scalar(date_string)
 INSTANT = scalar(lambda v: instant(parse_instant(v)))
 HASH = scalar(lambda v: match(v, r"[a-f0-9]{64}"))
@@ -315,7 +361,7 @@ AT: dict[str, Validator | Optional] = dict(
 EVIDENCE = obj(uploadId=ID, filename=TEXT, required=BOOL)
 ITEM: dict[str, Validator | Optional] = dict(
     code=CODE,
-    aliases=array(CODE, order=lambda v: v),
+    aliases=ALIASES,
     name=TEXT,
     description=TEXT,
     category=nullable(TEXT),
@@ -324,7 +370,7 @@ ITEM: dict[str, Validator | Optional] = dict(
     tracking=enum("none", "lot", "serial"),
     isSet=BOOL,
     compositionNote=nullable(TEXT),
-    conversions=array(obj(entryUnit=TEXT, factor=FACTOR), order=lambda v: v["entryUnit"]),
+    conversions=array(obj(entryUnit=TEXT, factor=FACTOR), order=conversion_order),
 )
 LOT: dict[str, Validator | Optional] = dict(
     manufacturedOn=nullable(DATE),
@@ -388,11 +434,13 @@ WRITES = {
         accountId=ID,
         grants=array(
             obj(name=enum(*SCOPED, *GLOBAL), placeId=nullable(ID), mode=enum("deny", "direct", "approval")),
-            order=lambda v: (v["name"], v["placeId"] or ""),
+            order=grant_order,
         ),
     ),
     "POST /items": obj(id=ID, **ITEM),
-    "PUT /items/{id}": obj(**ITEM, expectedVersion=VERSION, retired=BOOL),
+    "PUT /items/{id}": obj(
+        **(ITEM | {"aliases": Optional(ALIASES, OMITTED)}), expectedVersion=VERSION, retired=BOOL
+    ),
     "POST /lots": obj(id=ID, itemId=ID, code=TEXT, **LOT),
     "PUT /lots/{id}": obj(expectedVersion=VERSION, **LOT),
     "POST /units/tracked": obj(id=ID, itemId=ID, assetTag=TEXT, manufacturerSerial=nullable(TEXT)),

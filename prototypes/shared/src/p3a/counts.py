@@ -30,6 +30,9 @@ def tally(case):
     denied = {"id": f.id("count", 2), "placeIds": [f.a], "observations": [observation(f.stock_key(
         outside, place=f.b), "1")]}
     case.mutate("/counts", denied, status=422, code="INVALID_FIELD", field="/observations/0/key/placeId")
+    unknown = observation(f.stock_key(outside, place=f.id("unknown-place", 0)), "1")
+    case.mutate("/counts", denied | {"observations": [observation(w, "3"), unknown]},
+                status=422, code="INVALID_FIELD", field="/observations/1/key/placeId")
     second = count_preview(case, f.id("count", 3), [f.a], [observation(w, "3")])
     case.posted(confirm(case, second), kind="count", places=(f.a,), effects=())
     case.mutate(f"/events/{id_}/corrections", correction("reverse"), status=409,
@@ -62,18 +65,28 @@ def serial_count(case):
     case.mutate("/receipts", receipt(item, f.c, unit=y))
     case.mutate("/receipts", receipt(item, f.b, unit=x), status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
     b = f.stock_key(item, place=f.b, unit=x)
-    review = count_preview(case, f.id("count", 0), [f.b], [observation(b, "1")])
-    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    case.mutate("/counts", {"id": f.id("count", 0), "placeIds": [f.b], "observations": [observation(b, "1")]},
+                status=409, code="DEPENDENCY", field="/observations/0")
     case.mutate("/transfers", move(item, f.a, f.b, unit=x))
     review = count_preview(case, f.id("count", 1), [f.b], [observation(b, "1")])
     case.posted(confirm(case, review), kind="count", effects=(), places=(f.b,))
     bad = f.stock_key(item, place=f.b, unit=y)
-    review = count_preview(case, f.id("count", 2), [f.b], [observation(b, "0"), observation(bad, "1")])
-    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    case.mutate("/counts", {"id": f.id("count", 2), "placeIds": [f.b],
+                            "observations": [observation(b, "0"), observation(bad, "1")]},
+                status=409, code="DEPENDENCY", field="/observations/1")
+    a = f.stock_key(item, place=f.a, unit=x)
+    relocation = sorted([observation(b, "0"), observation(a, "1")],
+                        key=lambda row: holding_order(row["key"]), reverse=True)
+    offender = next(index for index, row in enumerate(relocation) if row["key"] == a)
+    case.mutate("/counts", {"id": f.id("count", 4), "placeIds": [f.a, f.b], "observations": relocation},
+                status=409, code="DEPENDENCY", field=f"/observations/{offender}")
     new_key = f.stock_key(item, place=f.b, unit=new)
     review = count_preview(case, f.id("count", 3), [f.b], [observation(new_key, "1")])
     case.posted(confirm(case, review), kind="count", effects=effects((new_key, "1")))
     expect_balance(case, item, f.b, "2")
+    zero = count_preview(case, f.id("count", 5), [f.b], [observation(b, "0")])
+    case.posted(confirm(case, zero), kind="count", effects=effects((b, "-1")))
+    expect_balance(case, item, f.b, "1")
 
 
 def recovery_body(unit, source, to, *, state="on_loan", loan=None, condition="fit", when=None):
@@ -99,8 +112,9 @@ def recovery(case, *, lost):
                                [observation(f.stock_key(other, place=place), "0")], when=time_at(-10 + index))
         confirm(case, review)
     tracked = f.stock_key(item, unit=x, place=f.b)
-    review = count_preview(case, f.id("count", 2), [f.b], [observation(tracked, "1")])
-    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    case.mutate("/counts", {"id": f.id("count", 2), "placeIds": [f.b],
+                            "observations": [observation(tracked, "1")]},
+                status=409, code="DEPENDENCY", field="/observations/0")
     body = recovery_body(x, source, f.b, state="lost" if lost else "on_loan", loan=loan,
                          condition="damaged" if lost else "fit")
     route = "/custody-recoveries"

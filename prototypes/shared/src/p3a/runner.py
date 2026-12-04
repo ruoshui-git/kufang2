@@ -173,7 +173,8 @@ class Case:
         return ident(f"case/{self.result.name}/request/{self.counter}")
 
     def expect(self, response, status, *, code=None, field=None, replay=False):
-        self.equal(response.status, status, "HTTP status")
+        error = response.body.get("error")
+        self.equal(response.status, status, f"HTTP status (response error {error!r})")
         self.equal(response.replay, replay, "idempotency replay header")
         if status >= 400:
             error = response.body.get("error", {})
@@ -195,7 +196,10 @@ class Case:
             query["code"] = query.pop("code_query")
         if query:
             path += "?" + urlencode(query)
-        return self.expect(self.client.send("GET", path, actor=actor), status, code=code, field=field)
+        try:
+            return self.expect(self.client.send("GET", path, actor=actor), status, code=code, field=field)
+        except AssertionError as error:
+            raise AssertionError(f"GET {path.partition('?')[0]}: {error}") from error
 
     def mutate(self, path, body, *, method="POST", status=201, code=None, field=None, actor="admin",
                request_key=None, headers=None, replay=False, stable=True):
@@ -203,7 +207,10 @@ class Case:
         immutability = stable and (status >= 400 or replay)
         before = self.db.state_hash() if immutability else None
         response = self.client.send(method, path, body, actor=actor, request_key=request_key, headers=headers)
-        result = self.expect(response, status, code=code, field=field, replay=replay)
+        try:
+            result = self.expect(response, status, code=code, field=field, replay=replay)
+        except AssertionError as error:
+            raise AssertionError(f"{method} {path}: {error}") from error
         if immutability:
             self.equal(self.db.state_hash(), before, "denial or replay leaves committed business state unchanged")
         return result
