@@ -80,7 +80,7 @@ case "${1:-}" in
         run ./scripts/run.sh lint
         run docker compose up -d --wait --no-build db app
         run docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U p3a_owner -d kufang <tests/seed.sql
-        run docker compose run --rm --no-deps --no-build --name kufang2-p3a-s2-tests tests
+        run docker compose run --rm --no-deps --pull never --name kufang2-p3a-s2-tests tests
         run docker compose exec -T db psql -X -v ON_ERROR_STOP=1 -U p3a_owner -d kufang <tests/reconcile.sql
         run ./scripts/run.sh probes
         run docker compose down --remove-orphans
