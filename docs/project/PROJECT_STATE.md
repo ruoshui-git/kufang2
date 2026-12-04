@@ -5,11 +5,12 @@ Updated 2026-12-04. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
 **P1R challenge: done** (rows 1.7, 1.8; 27 findings, all accepted, see REVIEW_FINDINGS). **G-ADV catalogue: done** (row 2.1; 20 INV, 30 ADV). No delegates running.
-**P2: contract revision running** (row 2.5) after P2R review (D-017); R7 stack alternatives running (row 1.9). Then: root delta check → freeze `CONTRACTS.md` v1.0 → P3a orchestrator.
+**P2: done.** `CONTRACTS.md` v1.0 FROZEN (root-verified schema + 87/87 probes). Decisions through D-020 (password-only login D-018, Django in P3a D-019).
+**P3a: running** (row 3.0) — Codex orchestrator on `integration/p3a` building Laravel PHP, Laravel Rust and Django engines plus an independent black-box oracle runner.
 Owner is answering `docs/investigation/OWNER-QUESTIONNAIRE.md` (Q15–17 answered → D-007..D-009).
 
 ## Baseline on `main`
-Docs only. No code, no tests yet.
+Docs + frozen contract (`docs/project/CONTRACTS.md`, `docs/project/contract/schema.sql`, `probes.sql` 87/87). No prototype code on main yet.
 
 ## Data
 - `kufang2-proddata-mariadb` container (no published port; root password in ENVIRONMENT.local.md is not needed — local only): db `prod_20261111` (pre-furniture production) and `prod_20261204` (current production). Raw backups in `/home/ruoshui/code/kufang2-data/` (outside repo). Aggregates only may be published (RN-03).
