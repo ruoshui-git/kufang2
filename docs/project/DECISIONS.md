@@ -137,3 +137,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - U+0000 anywhere in JSON text is a stage-3 error: 422 `INVALID_FIELD` at that field's pointer. PostgreSQL `text` cannot store it, so rejecting it at the wire keeps the three engines consistent.
 - A `Transfer` line with `from == to` is a stage-3 error: 422 `INVALID_FIELD` at `/lines/{n}/to`. Such a line has no physical meaning, and the schema keeps one leg per holding for each allocation. Same-place moves that change condition (damage, repair) are unaffected.
 - **Approved by:** root.
+
+## D-023: Site-date floor for input instants (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-04 with contract amendment 1.0.3. Every input instant must project to an America/New_York date in 0001–9999. Because of the tzdb LMT offset of -04:56:02, the floor is `0001-01-01T04:56:02.000000Z`. An out-of-range instant is rejected at stage 3 with 422 `INVALID_TIME` at its field.
+- Rationale: libraries otherwise overflow (Python `OverflowError`) or emit year 0 BC (PostgreSQL). Literal bounds make the three engines agree. No real business date is anywhere near the floor.
+- **Approved by:** root.
+
+## D-024: LGPL PostgreSQL driver allowed for the Django P3a prototype only (2026-12-04)
+- **Verified:** psycopg 3.3.9 and psycopg-binary 3.3.9 declare `LGPL-3.0-only` (PyPI JSON metadata). psycopg2 2.9.13 is "LGPL with exceptions". Django 5.2 supports only these two PostgreSQL drivers, so no permissive-licensed option exists.
+- Decision: the disposable P3a Django comparator may use psycopg 3 as briefed. It is never distributed, and D-019's permissive-license rule is not otherwise relaxed.
+- **Owner question (bundled with the D-019 Django continuation decision):** for a self-hosted server that is never distributed, LGPL is commonly regarded as low-obligation. Would an LGPL database driver be acceptable if Django went to production? If not, Django is ineligible for production.
+- **Approved by:** root (prototype scope only).
