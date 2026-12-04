@@ -737,14 +737,10 @@ pub async fn ordinary(
     if command == "POST /settlements" {
         plan.lines = settlement(db, &plan, input).await?;
     } else {
-        let mut expired_issue = None;
-        let mut loan_ids = BTreeSet::new();
+        let mut converted = Vec::new();
         for (index, line) in input.array("lines").iter().enumerate() {
             let pointer = format!("/lines/{index}");
             let item = Item::load(db, line.uuid("itemId")).await?;
-            if item.retired {
-                return Err(Error::at("REFERENCE_IN_USE", &pointer));
-            }
             let entered = line.number("qty");
             let entry_unit = line.text("entryUnit");
             let (factor, entry_scale) =
@@ -763,6 +759,17 @@ pub async fn ordinary(
             {
                 return Err(Error::at("UNREPRESENTABLE_QTY", format!("{pointer}/qty")));
             }
+            converted.push((line, pointer, item, entered, entry_unit, factor, base));
+        }
+        for (_, pointer, item, ..) in &converted {
+            if item.retired {
+                return Err(Error::at("DEPENDENCY", format!("{pointer}/itemId")));
+            }
+        }
+
+        let mut expired_issue = None;
+        let mut loan_ids = BTreeSet::new();
+        for (line, pointer, item, entered, entry_unit, factor, base) in converted {
             let from = line.opt_uuid("from");
             let to = line.opt_uuid("to");
 

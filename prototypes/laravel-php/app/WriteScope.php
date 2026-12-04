@@ -119,8 +119,11 @@ final class WriteScope
                 }
                 break;
             case 'POST /custody-recoveries':
-                $this->event($input['sourceEventId']);
-                $this->eventTrace($input['sourceEventId']);
+                $source = $input['sourceEventId'];
+                $unit = $input['unitId'];
+                $this->event($source, false);
+                $prior = $this->store->reversedRecovery($source, $unit);
+                $this->place($prior->origin_id ?? $this->store->physicalLossOrigin($source, $unit));
                 $this->loan($input['loanAllocationId']);
                 break;
             case 'POST /counts/{id}/confirm':

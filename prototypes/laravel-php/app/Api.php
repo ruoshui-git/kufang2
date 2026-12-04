@@ -2,6 +2,8 @@
 
 namespace App;
 
+use Illuminate\Database\LostConnectionDetector;
+use Illuminate\Database\LostConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use PDOException;
@@ -40,6 +42,7 @@ final class Api
                         } else {
                             $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
                         }
+                        $store->db->statement('SET LOCAL ROLE kufang_app');
                         $access = Access::authenticate($store, $request, $hooks, $write, $grantTarget);
                         $target = [];
                         foreach ($request->route()->parameters() as $key => $value) {
@@ -64,13 +67,19 @@ final class Api
                     }
 
                     return $response;
+                } catch (LostConnectionException) {
+                    throw new ApiError('RETRYABLE');
                 } catch (PDOException $exception) {
-                    $state = (string) $exception->getCode();
+                    $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
                     if (in_array($state, ['40001', '40P01'], true) && $attempt < 2) {
                         continue;
                     }
+                    if (str_starts_with($state, '57P') || str_starts_with($state, '08')
+                        || (new LostConnectionDetector)->causedByLostConnection($exception->getPrevious() ?? $exception)) {
+                        throw new ApiError('RETRYABLE');
+                    }
                     throw match ($state) {
-                        '08003', '08006', '40001', '40P01', '55P03', '57P01' => new ApiError('RETRYABLE'),
+                        '40001', '40P01', '55P03' => new ApiError('RETRYABLE'),
                         '23505' => new ApiError('IDENTITY_CONFLICT'),
                         default => $exception,
                     };

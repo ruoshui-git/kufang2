@@ -92,6 +92,22 @@ def inherit_event(scope: Scope, event: str | int) -> None:
     )
 
 
+def physical_recovery_origin(source: db.Row, unit: str) -> str | None:
+    if source["kind"] == "reverse":
+        return db.value(
+            "SELECT origin_id FROM custody_recovery WHERE event_id = %s AND tracked_unit_id = %s",
+            (source["original_id"], unit),
+        )
+    if source["kind"] == "issue":
+        return db.value(
+            "SELECT h.place_id FROM stock_delta d JOIN event_line l USING(event_id,line_no) "
+            "JOIN holding h ON h.id = d.holding_id WHERE d.event_id = %s AND l.purpose = 'loss' "
+            "AND h.tracked_unit_id = %s AND d.qty = -1",
+            (source["id"], unit),
+        )
+    return None
+
+
 def scope_for(access: Access, kind: str, target: dict, body: dict) -> Scope:
     scope = Scope()
     lots, units = references(body, scope)
@@ -117,19 +133,9 @@ def scope_for(access: Access, kind: str, target: dict, body: dict) -> Scope:
         units.discard(body["unitId"])
         source = ledger.event_row(body["sourceEventId"])
         access.visible_places(event_places(source["id"]))
-        leg = db.one(
-            "SELECT h.place_id FROM stock_delta d JOIN holding h ON h.id = d.holding_id "
-            "WHERE d.event_id = %s AND h.tracked_unit_id = %s AND d.qty < 0 ORDER BY d.id LIMIT 1",
-            (source["id"], body["unitId"]),
-        )
-        if leg is not None:
-            scope.places.add(leg["place_id"])
-        elif source["kind"] == "reverse":
-            recovery = db.one(
-                "SELECT origin_id FROM custody_recovery WHERE event_id = %s", (source["original_id"],)
-            )
-            if recovery:
-                scope.places.add(recovery["origin_id"])
+        origin = physical_recovery_origin(source, body["unitId"])
+        if origin is not None:
+            scope.places.add(origin)
     if body.get("replacesCorrectionId"):
         correction = ledger.event_row(body["replacesCorrectionId"])
         inherit_event(scope, correction["id"])
@@ -210,13 +216,10 @@ def _iso_order(row: db.Row) -> tuple:
 
 
 def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str, dict[int, str]]) -> None:
-    expiry_errors = []
-    ids: set[str] = set()
+    converted = []
     for index, raw in enumerate(body["lines"]):
         path = f"/lines/{index}"
         item = ledger.master_item(raw["itemId"])
-        if item["retired"]:
-            raise Error("REFERENCE_IN_USE", path)
         entered = Decimal(raw["qty"])
         if raw["entryUnit"] == item["base_unit"]:
             factor, entry_scale = Decimal(1), item["quantity_scale"]
@@ -232,6 +235,15 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
         ledger.qty_valid(entered, entry_scale, path + "/qty", positive=True)
         base = entered * factor
         ledger.qty_valid(base, item["quantity_scale"], path + "/qty", positive=True)
+        converted.append((raw, path, item, entered, factor, base))
+
+    for _, path, item, *_ in converted:
+        if item["retired"]:
+            raise Error("DEPENDENCY", path + "/itemId")
+
+    expiry_errors = []
+    ids: set[str] = set()
+    for raw, path, item, entered, factor, base in converted:
         purpose = body["purpose"] if kind == "issue" else kind
         line = Line(
             item["id"],
@@ -449,13 +461,8 @@ def _recovery(body: dict, post: Posting) -> None:
         if not matches:
             raise Error("DEPENDENCY")
     elif not on_loan and original["kind"] == "issue":
-        origin = db.value(
-            "SELECT h.place_id FROM stock_delta d JOIN event_line l USING(event_id,line_no) "
-            "JOIN holding h ON h.id = d.holding_id WHERE d.event_id = %s AND l.purpose = 'loss' "
-            "AND h.tracked_unit_id = %s AND d.qty = -1",
-            (original["id"], unit),
-        )
-    if not origin:
+        origin = physical_recovery_origin(original, unit)
+    if origin is None or post.places != {origin, body["to"]}:
         raise Error("DEPENDENCY")
     item = db.value("SELECT item_id FROM tracked_unit WHERE id = %s", (unit,))
     key = Key(body["to"], item, body["condition"], unit=unit)

@@ -41,6 +41,9 @@ class HttpRetryTests(unittest.TestCase):
             (psycopg.errors.SerializationFailure(), 3, 3, 503),
             (psycopg.errors.LockNotAvailable(), 1, 1, 503),
             (psycopg.errors.AdminShutdown(), 1, 1, 503),
+            (psycopg.errors.IdleSessionTimeout(), 1, 1, 503),
+            (psycopg.errors.ProtocolViolation(), 1, 1, 503),
+            (psycopg.InterfaceError("connection closed"), 1, 1, 503),
             (psycopg.OperationalError("connection socket closed"), 1, 1, 503),
         ):
             with (
@@ -804,6 +807,73 @@ class InventoryHTTPTests(unittest.TestCase):
         )
         self.denied("NOT_FOUND", 404, "/custody-recoveries", changed, key=key)
 
+    def test_rediscovery_uses_physical_loss_origin_after_reversal(self):
+        self.item = self.seed_item(tracking="serial")
+        unit, c = uid(), self.room()
+        self.allowed(201, "/units/tracked", {"id": unit, "itemId": self.item, "assetTag": unit})
+        self.allowed(201, "/receipts", self.receipt(self.a, unitId=unit))
+        lost = self.allowed(
+            201,
+            "/issues",
+            {"purpose": "loss", "lines": [self.line(unitId=unit, condition="fit", **{"from": self.a})]},
+        )
+        recovery = {
+            "unitId": unit,
+            "sourceEventId": lost["eventId"],
+            "fromState": "lost",
+            "to": self.b,
+            "condition": "fit",
+            "reason": "Synthetic finding",
+        }
+        found = self.allowed(201, "/custody-recoveries", recovery)
+        reverse = self.allowed(
+            201,
+            f"/events/{found['eventId']}/corrections",
+            {"mode": "reverse", "reason": "Synthetic reversal"},
+        )
+        _, origin_reader = self.principal((("read", self.a, "direct"),))
+        self.assertEqual(
+            self.allowed(200, "/scan?" + urlencode({"code": unit}), auth=origin_reader)["id"], unit
+        )
+
+        # Use real count closures on both prior places and hold the old destination's row lock.
+        for place, clock in ((self.a, "16:01"), (self.b, "16:03")):
+            count_id = uid()
+            hook = {"X-P3A-Clock": f"2026-10-15T{clock}:00.000000Z"}
+            count = self.allowed(
+                201, "/counts", {"id": count_id, "placeIds": [place], "observations": []}, hook=hook
+            )
+            self.allowed(
+                201, f"/counts/{count_id}/confirm", {"reviewDigest": count["reviewDigest"]}, hook=hook
+            )
+        recovery |= {"sourceEventId": reverse["eventId"], "to": c}
+        request_key = uid()
+        self.denied("COUNT_BOUNDARY", 409, "/custody-recoveries", recovery, key=request_key)
+        self.db.execute(
+            "INSERT INTO capability VALUES (%s,'recover_custody',%s,'deny')", (self.actor, self.b)
+        )
+        self.db.execute("UPDATE item SET retired = true WHERE id = %s", (self.item,))
+        with self.db.transaction():
+            self.db.execute("SELECT id FROM place WHERE id = %s FOR UPDATE", (self.b,))
+            result = self.allowed(
+                201,
+                "/custody-recoveries",
+                recovery,
+                key=request_key,
+                hook={"X-P3A-Clock": "2026-10-15T16:02:00.000000Z"},
+            )
+        self.assertEqual(result["placeIds"], sorted([self.a, c]))
+        self.assertEqual(
+            self.scalar(
+                "SELECT array_agg(place_id::text ORDER BY place_id) FROM event_place WHERE event_id = %s",
+                (result["eventId"],),
+            ),
+            sorted([self.a, c]),
+        )
+        bad_entry = self.receipt(c, unitId=unit, entryUnit="UNKNOWN")
+        self.denied("UNREPRESENTABLE_QTY", 422, "/receipts", bad_entry, "/lines/0/entryUnit")
+        self.denied("DEPENDENCY", 409, "/receipts", self.receipt(c, unitId=unit), "/lines/0/itemId")
+
     def test_aliases_retirement_and_nearest_denials(self):
         identity = uid()
         code = "FIXTURE-" + identity.upper()
@@ -995,6 +1065,40 @@ class InventoryHTTPTests(unittest.TestCase):
             status, wire, _ = second.result()
             self.assertEqual((status, wire["error"]["code"]), (409, "INSUFFICIENT_STOCK"))
         self.assertEqual(self.balance(self.a)["onHand"], "0")
+
+    def test_terminated_backend_and_database_deadlock_exhaustion(self):
+        gate, namespace = 341038, 1345536257
+        receipt, key = self.receipt(self.a), uid()
+        headers = {"X-P3A-Gate-Before-Commit": str(gate)}
+        before = self.effects()
+        self.db.execute("SET deadlock_timeout = '4s'; SET statement_timeout = '6s'")
+        self.db.execute("SELECT pg_advisory_lock(%s, %s)", (namespace, gate))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as writers:
+            try:
+                killed = writers.submit(self.request, "/receipts", receipt, key=key, hook=headers)
+                pid = self.gate_waiter(namespace, gate)
+                self.assertTrue(self.scalar("SELECT pg_terminate_backend(%s, 3000)", (pid,)))
+                retryable = (503, {"error": {"code": "RETRYABLE", "field": None}})
+                self.assertEqual(killed.result()[:2], retryable)
+                self.assertEqual(self.effects(), before)
+                sequence = self.scalar("SELECT last_value FROM event_id_seq")
+                writer = writers.submit(self.request, "/receipts", receipt, key=key, hook=headers)
+                for attempt in range(1, 4):
+                    self.wait_for(
+                        "SELECT max(pid) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s "
+                        "AND objid = %s AND NOT granted AND (SELECT last_value FROM event_id_seq) >= %s",
+                        (namespace, gate, sequence + attempt),
+                    )
+                    # The writer holds this row while waiting for our advisory lock.
+                    self.db.execute("SELECT id FROM place WHERE id = %s FOR UPDATE", (self.a,))
+                self.assertEqual(writer.result()[:2], retryable)
+                self.assertEqual(self.scalar("SELECT last_value FROM event_id_seq"), sequence + 3)
+                self.assertEqual(self.effects(), before)
+            finally:
+                self.db.execute("SELECT pg_advisory_unlock(%s, %s)", (namespace, gate))
+        posted = self.allowed(201, "/receipts", receipt, key=key)
+        self.assertEqual(self.allowed(201, "/receipts", receipt, key=key), posted)
+        self.assertEqual(self.balance(self.a)["fit"], "1")
 
     def test_holdings_read_gate_preserves_the_authenticated_snapshot(self):
         self.allowed(201, "/receipts", self.receipt(self.a, "5"))

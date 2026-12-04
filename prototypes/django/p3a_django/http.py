@@ -5,9 +5,11 @@ from decimal import localcontext
 from typing import Any
 
 from django.core.exceptions import RequestDataTooBig
-from django.db import DatabaseError, transaction
+from django.db import Error as DatabaseError
+from django.db import transaction
 from django.http import HttpRequest, JsonResponse
 from django.urls import re_path
+from psycopg import InterfaceError as DriverInterfaceError
 from psycopg import OperationalError as DriverOperationalError
 
 from . import commands, db, reads, wire
@@ -18,7 +20,6 @@ DEFAULT_CLOCK = "2026-10-15T16:00:00.000000Z"
 GATE_NAMESPACE = 1345536257
 RETRY_SQLSTATES = {"40001", "40P01"}
 DATABASE_LIMITS = {"55P03", "57014"}
-CONNECTION_LOSS = {"08003", "08006", "08007", "57P01", "57P02", "57P03"}
 
 LOOKUP = wire.obj(itemId=wire.ID, placeId=wire.ID, asOf=wire.nullable(wire.INSTANT))
 
@@ -228,11 +229,9 @@ def _write(
 
 def _database_unavailable(exc: DatabaseError, sqlstate: str | None) -> bool:
     # psycopg may report a closed socket without a server SQLSTATE.
-    return (
-        sqlstate in DATABASE_LIMITS
-        or sqlstate in CONNECTION_LOSS
-        or (sqlstate is None and isinstance(exc.__cause__, DriverOperationalError))
-    )
+    if sqlstate is None:
+        return isinstance(exc.__cause__, (DriverOperationalError, DriverInterfaceError))
+    return sqlstate in DATABASE_LIMITS or sqlstate.startswith(("57P", "08"))
 
 
 def api(request: HttpRequest, path: str) -> JsonResponse:

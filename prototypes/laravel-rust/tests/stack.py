@@ -969,6 +969,106 @@ def prefixes_and_more_custody(db):
     )
 
 
+def rediscovery_after_reversal(db):
+    a, b, c = 1, 2, 16
+    item = {
+        "id": uid(78),
+        "code": "REDISCOVERY-ITEM",
+        "name": "Synthetic rediscovery item",
+        "description": "",
+        "baseUnit": "ea",
+        "tracking": "serial",
+        "isSet": False,
+        "conversions": [],
+    }
+    allow(call("/items", item))
+    allow(
+        call(
+            "/units/tracked",
+            {"id": uid(79), "itemId": uid(78), "assetTag": "REDISCOVERY"},
+        )
+    )
+    allow(call("/receipts", receipt(place=a, item=78, unit=79)))
+    loss = allow(call("/issues", issue(place=a, item=78, unit=79, purpose="loss")))
+    recovery = at(
+        unitId=uid(79),
+        sourceEventId=loss["eventId"],
+        fromState="lost",
+        to=uid(b),
+        condition="fit",
+        reason="Synthetic rediscovery",
+    )
+    found = allow(call("/custody-recoveries", recovery))
+    reversal = allow(
+        call(
+            "/events/" + found["eventId"] + "/corrections",
+            at(mode="reverse", reason="Synthetic reversal"),
+        )
+    )
+    eq(allow(call("/scan?code=REDISCOVERY", actor=11), 200)["id"], uid(79))
+
+    for place, clock in ((a, "16:01"), (b, "16:03")):
+        identity = str(uuid4())
+        hook = {"X-P3A-Clock": f"2026-10-15T{clock}:00.000000Z"}
+        count = allow(
+            call(
+                "/counts",
+                {"id": identity, "placeIds": [uid(place)], "observations": []},
+                extra=hook,
+            )
+        )
+        allow(
+            call(
+                "/counts/" + identity + "/confirm",
+                {"reviewDigest": count["reviewDigest"]},
+                extra=hook,
+            )
+        )
+    recovery.update(sourceEventId=reversal["eventId"], to=uid(c))
+    request_key = str(uuid4())
+    deny(call("/custody-recoveries", recovery, key=request_key), 409, "COUNT_BOUNDARY")
+    query(
+        db,
+        "INSERT INTO capability VALUES (%s,'recover_custody',%s,'deny')",
+        [uid(10), uid(b)],
+    )
+    query(db, "UPDATE item SET retired=true WHERE id=%s", [uid(78)])
+    query(db, "BEGIN")
+    try:
+        query(db, "SELECT id FROM place WHERE id=%s FOR UPDATE", [uid(b)])
+        posted = allow(
+            call(
+                "/custody-recoveries",
+                recovery,
+                key=request_key,
+                extra={"X-P3A-Clock": "2026-10-15T16:02:00.000000Z"},
+            )
+        )
+    finally:
+        query(db, "ROLLBACK")
+    eq(posted["placeIds"], [uid(a), uid(c)])
+    eq(
+        query(
+            db,
+            "SELECT array_agg(place_id::text ORDER BY place_id) FROM event_place WHERE event_id=%s",
+            [posted["eventId"]],
+        ),
+        ([uid(a), uid(c)],),
+    )
+    deny(
+        call("/receipts", receipt(place=c, item=78, unit=79, entry="unknown")),
+        422,
+        "UNREPRESENTABLE_QTY",
+        "/lines/0/entryUnit",
+    )
+    deny(
+        call("/receipts", receipt(place=c, item=78, unit=79)),
+        409,
+        "DEPENDENCY",
+        "/lines/0/itemId",
+    )
+
+
 def serial_count_custody(db):
     for serial in (27, 28, 29, 32):
         allow(
@@ -1597,6 +1697,43 @@ def retry_and_read_snapshot(db):
         eq(allow(frozen.result(), 200), original)
 
 
+def terminated_backend_and_database_deadlock_exhaustion(db):
+    number = 832004
+    request = receipt(place=16)
+    request_key = str(uuid4())
+    headers = {"X-P3A-Gate-Before-Commit": str(number)}
+    before = state(db)
+    query(db, "SET deadlock_timeout = '4s'; SET statement_timeout = '6s'")
+    with ThreadPoolExecutor(max_workers=1) as writers:
+        with gate(db, number):
+            killed = writers.submit(
+                call, "/receipts", request, key=request_key, extra=headers
+            )
+            pid = eventually(lambda: waiting_pid(db, number))
+            eq(query(db, "SELECT pg_terminate_backend(%s, 3000)", [pid]), (True,))
+            deny(killed.result(), 503, "RETRYABLE")
+            eq(state(db), before)
+            sequence = query(db, "SELECT last_value FROM event_id_seq")[0]
+            writer = writers.submit(
+                call, "/receipts", request, key=request_key, extra=headers
+            )
+            for attempt in range(1, 4):
+                target = sequence + attempt
+                eventually(
+                    lambda: query(db, "SELECT last_value FROM event_id_seq")[0]
+                    >= target
+                    and waiting_pid(db, number)
+                )
+                # This row is held by the writer waiting for our advisory lock.
+                query(db, "SELECT id FROM place WHERE id = %s FOR UPDATE", [uid(16)])
+            deny(writer.result(), 503, "RETRYABLE")
+            eq(query(db, "SELECT last_value FROM event_id_seq"), (sequence + 3,))
+            eq(state(db), before)
+    posted = allow(call("/receipts", request, key=request_key))
+    eq(state(db)[0], before[0] + 1)
+    eq(allow(call("/receipts", request, key=request_key)), posted)
+
+
 def main():
     dsn = urlsplit(DSN)
     with closing(
@@ -1610,7 +1747,7 @@ def main():
         db.autocommit = True
         query(db, "SET search_path=kufang,public")
         start = time.monotonic()
-        for check in (
+        checks = (
             counts_and_wire,
             body_limit,
             count_wire_scope,
@@ -1629,9 +1766,13 @@ def main():
             line_limits,
             failures_and_concurrency,
             retry_and_read_snapshot,
-        ):
+            rediscovery_after_reversal,
+            terminated_backend_and_database_deadlock_exhaustion,
+        )
+        for check in checks:
             check(db)
             print(check.__name__, "passed", COUNTS, flush=True)
+        print(f"stack groups={len(checks)} {json.dumps(COUNTS)}", flush=True)
         print(
             f"stack wall_seconds={time.monotonic() - start:.3f} "
             f"client_peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",

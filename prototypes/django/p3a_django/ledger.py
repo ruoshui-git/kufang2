@@ -649,7 +649,7 @@ def adjustment_line(
     item = master_item(key.item)
     qty_valid(delta, item["quantity_scale"], path)
     lot = trace(item, key.lot, key.unit, delta, path, zero_allowed=True)
-    if not delta or item["retired"]:
+    if not delta or (item["retired"] and purpose in {"count", "opening"}):
         raise Error("INVALID_FIELD", path)
     if not automatic:
         damaged_withdrawal = -delta if key.condition == "damaged" and delta < 0 else ZERO

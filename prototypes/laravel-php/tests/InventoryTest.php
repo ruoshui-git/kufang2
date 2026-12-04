@@ -671,6 +671,58 @@ test('on-loan recovery posts the staff outcome and physical-loss recovery preser
     expect(data(send('GET', '/losses?placeId='.uid(31)), 200))->toBe($prior);
 });
 
+test('rediscovery after reversal guards the physical loss origin and new destination', function (): void {
+    $a = uid(35);
+    $b = uid(36);
+    $c = uid(37);
+    $unit = uid(150);
+    $item = uid(151);
+    $db = fixtureDb();
+    $db->exec('SET search_path = kufang, public');
+    $db->prepare("INSERT INTO item (id,name,base_unit,tracking) VALUES (?,'Synthetic serial','ea','serial')")->execute([$item]);
+    data(send('POST', '/units/tracked', ['id' => $unit, 'itemId' => $item, 'assetTag' => 'RECOVERY-REVERSED']));
+    data(receive(35, '1', 151, unit: 150));
+    $lost = data(send('POST', '/issues', [
+        'purpose' => 'loss', 'lines' => [line(['from' => $a, 'condition' => 'fit'], '1', 151, unit: 150)],
+    ]));
+    $recovery = ['unitId' => $unit, 'sourceEventId' => $lost['eventId'], 'fromState' => 'lost',
+        'to' => $b, 'condition' => 'fit', 'reason' => 'Synthetic finding'];
+    $found = data(send('POST', '/custody-recoveries', $recovery));
+    $reverse = data(send('POST', '/events/'.$found['eventId'].'/corrections', [
+        'mode' => 'reverse', 'reason' => 'Synthetic reversal',
+    ]));
+    $db->prepare("INSERT INTO capability VALUES (?,'read',?,'direct')")->execute([uid(86), $a]);
+    expect(data(send('GET', '/scan?code=RECOVERY-REVERSED', actor: 86), 200)['id'])->toBe($unit);
+
+    foreach ([[$a, uid(152), '16:01'], [$b, uid(153), '16:03']] as [$place, $count, $clock]) {
+        $headers = ['X-P3A-Clock' => '2026-10-15T'.$clock.':00.000000Z'];
+        $review = data(send('POST', '/counts', ['id' => $count, 'placeIds' => [$place], 'observations' => []], headers: $headers));
+        data(send('POST', '/counts/'.$count.'/confirm', ['reviewDigest' => $review['reviewDigest']], headers: $headers));
+    }
+    $recovery = array_replace($recovery, ['sourceEventId' => $reverse['eventId'], 'to' => $c]);
+    $headers = ['Idempotency-Key' => uid(154)];
+    assertError(send('POST', '/custody-recoveries', $recovery, headers: $headers), 409, 'COUNT_BOUNDARY');
+    $db->prepare("INSERT INTO capability VALUES (?,'recover_custody',?,'deny')")->execute([uid(80), $b]);
+    $db->prepare('UPDATE item SET retired = true WHERE id = ?')->execute([$item]);
+    $db->beginTransaction();
+    try {
+        $db->prepare('SELECT id FROM place WHERE id = ? FOR UPDATE')->execute([$b]);
+        $result = data(send('POST', '/custody-recoveries', $recovery, headers: $headers + [
+            'X-P3A-Clock' => '2026-10-15T16:02:00.000000Z',
+        ]));
+    } finally {
+        $db->rollBack();
+    }
+    expect($result['placeIds'])->toBe([$a, $c]);
+    $places = $db->prepare('SELECT place_id FROM event_place WHERE event_id = ? ORDER BY place_id');
+    $places->execute([$result['eventId']]);
+    expect($places->fetchAll(PDO::FETCH_COLUMN))->toBe([$a, $c]);
+
+    assertError(send('POST', '/receipts', ['lines' => [line(['to' => $c], '1', 151, unit: 150, entry: 'unknown')]]),
+        422, 'UNREPRESENTABLE_QTY', '/lines/0/entryUnit');
+    assertError(receive(37, '1', 151, unit: 150), 409, 'DEPENDENCY', '/lines/0/itemId');
+});
+
 test('D-023 site-date floor applies to effective time, observations and historical cutoffs', function (): void {
     $floor = '0001-01-01T04:56:02.000000Z';
     $early = '0001-01-01T04:56:01.999999Z';
@@ -950,6 +1002,49 @@ test('deadlock retry and serialization exhaustion preserve a single business eff
     expect(counts())->toBe($after);
     data(receive(31, '2', headers: $key));
     expect(counts())->toBe($after);
+});
+
+test('a terminated writer and three PostgreSQL deadlocks leave the same key unclaimed', function (): void {
+    $db = fixtureDb();
+    $db->exec("SET search_path = kufang, public; SET deadlock_timeout = '4s'; SET statement_timeout = '6s'");
+    $place = uid(38);
+    $gate = 341038;
+    $headers = ['Idempotency-Key' => uid(155)];
+    $body = ['lines' => [line(['to' => $place])]];
+    $before = counts();
+    $db->query("SELECT pg_advisory_lock(1345536257, $gate)");
+    try {
+        $hook = $headers + ['X-P3A-Gate-Before-Commit' => (string) $gate];
+        $pending = sendPending('/receipts', $body, $hook);
+        $pid = gatePid($db, $gate);
+        expect($db->query("SELECT pg_terminate_backend($pid, 3000)")->fetchColumn())->toBeTrue();
+        assertError(pendingResponse($pending), 503, 'RETRYABLE');
+        expect(counts())->toBe($before);
+
+        $sequence = $db->prepare('SELECT last_value FROM event_id_seq');
+        $sequence->execute();
+        $start = (int) $sequence->fetchColumn();
+        $pending = sendPending('/receipts', $body, $hook);
+        $lock = $db->prepare('SELECT id FROM place WHERE id = ? FOR UPDATE');
+        for ($attempt = 1; $attempt <= 3; $attempt++) {
+            observeWait($db, "
+                SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 1345536257
+                    AND objid = ? AND NOT granted AND (SELECT last_value FROM event_id_seq) >= ".($start + $attempt),
+                $gate,
+            );
+            // The writer owns this row and waits on our advisory lock, creating a database deadlock.
+            $lock->execute([$place]);
+        }
+        assertError(pendingResponse($pending), 503, 'RETRYABLE');
+        $sequence->execute();
+        expect((int) $sequence->fetchColumn())->toBe($start + 3);
+        expect(counts())->toBe($before);
+    } finally {
+        $db->query("SELECT pg_advisory_unlock(1345536257, $gate)");
+    }
+    $posted = data(send('POST', '/receipts', $body, headers: $headers));
+    expect(counts())->toBe(array_map(static fn ($count) => $count + 1, $before));
+    expect(data(send('POST', '/receipts', $body, headers: $headers)))->toBe($posted);
 });
 
 test('holdings keeps its read snapshot across a concurrent receipt commit', function (): void {

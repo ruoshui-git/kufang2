@@ -137,17 +137,25 @@ final class Posting
 
     private function operations(string $kind, string $purpose, array $input): array
     {
-        $lines = [];
-        $loanIds = [];
+        $converted = [];
         foreach ($input as $index => $line) {
             $path = '/lines/'.$index;
-            $item = $this->item($line['itemId']);
+            $item = $this->item($line['itemId'], true);
             $entryScale = $this->store->table('unit')->where('code', $line['entryUnit'])->value('quantity_scale');
             $factor = $item->base_unit === $line['entryUnit'] ? '1' : $this->store->table('conversion')
                 ->where('item_id', $item->id)->where('entry_unit', $line['entryUnit'])->value('factor');
             ApiError::require($factor !== null && $entryScale !== null, 'UNREPRESENTABLE_QTY', $path.'/entryUnit');
             $entered = self::quantity($line['qty'], $entryScale, $path.'/qty');
             $base = self::quantity($entered->multipliedBy($factor), $item->quantity_scale, $path.'/qty');
+            $converted[] = [$line, $path, $item, $entered, $factor, $base];
+        }
+        foreach ($converted as [, $path, $item]) {
+            ApiError::require(! $item->retired, 'DEPENDENCY', $path.'/itemId');
+        }
+
+        $lines = [];
+        $loanIds = [];
+        foreach ($converted as [$line, $path, $item, $entered, $factor, $base]) {
             $result = $this->line($item, $purpose, $path, $line['entryUnit'], Wire::decimal($entered), Wire::decimal($factor), Wire::decimal($base), $line['confirmExpired'] ?? false);
             $distinct = [];
             $total = BigDecimal::zero();
@@ -300,7 +308,7 @@ final class Posting
 
     public function adjustment(array $key, BigDecimal $delta, array $damage, string $kind, string $path): array
     {
-        $item = $this->item($key['itemId'], $delta->isNegative());
+        $item = $this->item($key['itemId'], $delta->isNegative() || in_array($kind, ['correction', 'custody_recovery'], true));
         $qty = Wire::decimal($delta->abs());
         $allocation = $this->allocation($item, $key + ['qty' => $qty], $path);
         $allocation['legs'][] = Ledger::leg($key, $delta, $damage, $kind === 'correction' ? $path.'/damageFrom' : null);
@@ -421,16 +429,11 @@ final class Posting
         $unit = $input['unitId'];
         $source = $input['sourceEventId'];
         $sourceEvent = $this->store->table('event')->where('id', $source)->first();
-        $priorRecovery = $sourceEvent->kind === 'reverse'
-            ? $this->store->table('custody_recovery')->where('event_id', $sourceEvent->original_id)->where('tracked_unit_id', $unit)->first()
-            : null;
+        $priorRecovery = $this->store->reversedRecovery($source, $unit);
         $loan = $input['loanAllocationId'] === null ? null : $this->store->loan()->where('la.id', $input['loanAllocationId'])->first();
         $physicalOrigin = null;
         if ($sourceEvent->kind === 'issue') {
-            $physicalOrigin = $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
-                ->join('event_line as l', static fn ($j) => $j->on('l.event_id', 'd.event_id')->on('l.line_no', 'd.line_no'))
-                ->where('d.event_id', $source)->where('h.tracked_unit_id', $unit)->where('l.purpose', 'loss')
-                ->where('d.qty', '<', 0)->value('h.place_id');
+            $physicalOrigin = $this->store->physicalLossOrigin($source, $unit);
         }
         $origin = $priorRecovery->origin_id ?? $loan->source_place_id ?? $physicalOrigin;
         $places = $origin === null || $origin === $input['to'] ? [$input['to']] : [$origin, $input['to']];
@@ -459,7 +462,7 @@ final class Posting
             : ($loan === null || BigDecimal::of($loan->remaining)->isZero()), 'DEPENDENCY');
         ApiError::require($effective >= Wire::instant($last->effective_at) && $input['replacesCorrectionId'] === null
             && ! $this->store->table('holding')->where('tracked_unit_id', $unit)->where('qty', '>', 0)->exists(), 'DEPENDENCY');
-        $item = $this->item($last->item_id);
+        $item = $this->item($last->item_id, true);
         $key = Ledger::key($input['to'], $item->id, null, $unit, $input['condition']);
         $line = $this->adjustment($key, BigDecimal::one(), [], 'custody_recovery', '/unitId');
         if ($input['fromState'] === 'on_loan') {

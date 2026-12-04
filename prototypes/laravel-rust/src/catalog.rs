@@ -327,9 +327,12 @@ pub async fn write_unit(db: &mut PgConnection, acl: &Acl, input: &Value) -> Resu
 
 pub async fn unit_visible(db: &mut PgConnection, acl: &Acl, id: Uuid) -> Result<bool> {
     let custody: Option<Uuid> = sqlx::query_scalar(
-        "SELECT coalesce(h.place_id, la.source_place_id) FROM serial_presence s
+        "SELECT coalesce(cr.origin_id, h.place_id, la.source_place_id) FROM serial_presence s
          LEFT JOIN holding h ON h.id = s.holding_id
          LEFT JOIN loan_allocation la ON la.id = s.loan_allocation_id
+         LEFT JOIN event inverse ON inverse.id = s.to_event_id AND inverse.kind = 'reverse'
+         LEFT JOIN custody_recovery cr ON cr.event_id = inverse.original_id
+             AND cr.event_id = s.from_event_id AND cr.tracked_unit_id = s.tracked_unit_id
          WHERE s.tracked_unit_id = $1 AND (s.to_event_id IS NULL OR s.holding_id IS NOT NULL)
          ORDER BY (s.to_event_id IS NULL) DESC, lower(s.ord_span) DESC LIMIT 1",
     )
