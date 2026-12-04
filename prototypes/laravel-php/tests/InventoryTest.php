@@ -2055,7 +2055,9 @@ test('D-043 catalog read, current holdings and open loan origins grant item meta
     data(send('GET', $path, actor: $actor), 200);
 
     $loan = uid(591);
-    data(send('POST', '/loans', ['memberId' => uid(47), 'lines' => [
+    $member = uid(592);
+    $db->prepare("INSERT INTO kufang.member VALUES (?,'D-043 synthetic borrower',true)")->execute([$member]);
+    data(send('POST', '/loans', ['memberId' => $member, 'lines' => [
         line(['from' => $b, 'loanAllocationIds' => [$loan]], item: 590),
     ]]));
     $stock = $db->prepare('SELECT qty FROM kufang.holding WHERE place_id=? AND item_id=?');
@@ -2066,7 +2068,7 @@ test('D-043 catalog read, current holdings and open loan origins grant item meta
     data(send('POST', '/reports', $report, $actor), 202);
 
     data(send('POST', '/settlements', ['lines' => [[
-        'loanAllocationId' => $loan, 'memberId' => uid(47), 'qty' => '1', 'outcome' => 'lost',
+        'loanAllocationId' => $loan, 'memberId' => $member, 'qty' => '1', 'outcome' => 'lost',
     ]]]));
     assertError(send('GET', $path, actor: $actor), 404, 'NOT_FOUND');
     assertError(send('GET', $holdings, actor: $actor), 404, 'NOT_FOUND');
