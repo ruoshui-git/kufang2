@@ -291,4 +291,5 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - PHP requires `read` where the item is held, even when the actor has `catalog_read`.
   - The contract settled this only for `/scan` (D-028).
 - **Ruling:** keep Rust's rule, which matches D-028: the catalog belongs to one organization (D-011) and an item response discloses no placement. The S0 case stays as written; PHP changes.
+- **Clarification (Rust question):** "current holding" means a holding row with positive quantity, and "open loan allocation" means remaining > 0. Holdings browse with an explicit `itemId` applies the same check. Rust fixes both gaps it reported (`reads.rs` skipped the check for holdings; `catalog.rs` counted zero holdings and closed allocations).
 - **Approved by:** root.
