@@ -17,6 +17,15 @@ from .setup import many, prepare
 from .wire import instant, instant_text
 
 
+HOOK_VARIABLE = "KUFANG_P3A_TEST_HOOKS"
+HOOK_REFUSAL = re.compile(
+    rf"\b(?:refus\w*|reject\w*|forbid\w*)\s+(?:(?:to start|startup) (?:with|when) )?{HOOK_VARIABLE}\b"
+    rf"|\b{HOOK_VARIABLE}\s+(?:(?:is )?(?:forbidden|not allowed|not permitted)|must (?:be )?unset|"
+    r"must not be set|cannot be (?:set|enabled))\b",
+    re.IGNORECASE,
+)
+
+
 def refusal(args):
     require(os.environ.get("P3B_PROFILE") == "production", "refusal check requires the production profile")
     adapter = Adapter(args.engine_run or "")
@@ -29,9 +38,12 @@ def refusal(args):
 
     require(not stack_containers(), "refusal check requires a clean stack")
     attempt = subprocess.run([adapter.executable, "up"],
-                             env=os.environ | {"KUFANG_P3A_TEST_HOOKS": "1"}, timeout=30, check=False)
+                             env=os.environ | {HOOK_VARIABLE: "1"}, timeout=30, check=False,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     require(attempt.returncode > 0, "production up must reject enabled hooks with a nonzero exit")
     require(not stack_containers(), "the refused production up left containers behind")
+    require(any(HOOK_VARIABLE in line and HOOK_REFUSAL.search(line) for line in attempt.stdout.splitlines()),
+            f"production up lacked a hook-refusal diagnostic naming {HOOK_VARIABLE}")
     print("PASS production-start-refuses-hooks")
 
 
