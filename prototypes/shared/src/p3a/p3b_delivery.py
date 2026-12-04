@@ -582,8 +582,13 @@ def transient_worker(case):
         item = f.item()
         original = png(609 if terminal else 608)
         uid = staged(case, original)
-        posted = case.mutate("/receipts", bearing(item, f.a, uid))
+        posted = case.mutate("/receipts", bearing(item, f.b, uid))
         aid, job = attachment(case, posted, sha256(original))
+        if terminal:
+            case.equal(download(case, aid), original, "visible original before thumbnail failure")
+            download(case, aid, variant="thumbnail", status=409, code="FILE_PENDING")
+            download(case, aid, actor="a-viewer", status=404, code="NOT_FOUND")
+            download(case, aid, variant="thumbnail", actor="a-viewer", status=404, code="NOT_FOUND")
         business_before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
         seconds = 0
         for delay in (1, 2, 4, 8) if terminal else (1, 2):
@@ -605,7 +610,10 @@ def transient_worker(case):
             case.adapter.worker(job, clock=deadline, fault="transient-before-publish")
             state = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
             case.check(state["state"] == "failed" and state["error_code"], "exhausted retries publish terminal reason")
+            download(case, aid, variant="thumbnail", status=404, code="NOT_FOUND")
+            download(case, aid, variant="thumbnail", actor="a-viewer", status=404, code="NOT_FOUND")
             case.equal(download(case, aid), original, "exhausted thumbnail work preserves the original")
+            download(case, aid, actor="a-viewer", status=404, code="NOT_FOUND")
             case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
                        "exhausted retries publish no derivative or other business state")
         else:

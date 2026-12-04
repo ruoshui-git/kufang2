@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from p3a.__main__ import CASES, P3B_CASES, P3B_DEFERRED, P3B_REQUIREMENTS
-from p3a.p3b_delivery import csv_bytes, csv_record, image, png_size
+from p3a.p3b_delivery import csv_bytes, csv_record, download, image, png_size
 from p3a.p3b_support import Adapter, sha256, worker_invariants
 from p3a.runner import Case, CaseReport, Exchange
 from p3a.seeds import png
@@ -31,6 +31,17 @@ class P3bVerifierTests(unittest.TestCase):
         self.assertEqual(exchange.header("SET-COOKIE"), "first")
         with self.assertRaisesRegex(AssertionError, "invalid JSON"):
             exchange.json()
+
+    def test_terminal_thumbnail_denial_requires_exact_error_and_no_artifact(self):
+        client = MagicMock()
+        case = Case(CaseReport("failed-thumbnail", ()), client, None, None, None)
+        client.exchange.return_value = Exchange(404, b'{"error":{"code":"NOT_FOUND","field":null}}', ())
+        self.assertIsNone(download(case, "synthetic", variant="thumbnail", status=404, code="NOT_FOUND"))
+        self.assertEqual(case.result.denied, 1)
+        client.exchange.return_value = Exchange(404, png(16), ())
+        with self.assertRaisesRegex(AssertionError, "invalid JSON"):
+            download(case, "synthetic", variant="thumbnail", status=404, code="NOT_FOUND")
+        self.assertEqual(case.result.denied, 1)
 
     def test_independent_png_validation_rejects_corrupt_and_oversize_thumbnails(self):
         self.assertEqual(png_size(png(16)), (1, 1))
