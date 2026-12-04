@@ -225,3 +225,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Contract 1.0.14: a correction of any mode aimed at a count-confirmation event fails at stage 8 with 409 `DEPENDENCY` and field null. The normal 404 (stage 4) and 403 (stage 6) checks come first.
 - Rationale: confirmed counts are immutable (D-016/D-020), and a real difference is recorded by a fresh count.
 - **Approved by:** root.
+
+## D-036: Django stops after P3a; LGPL driver acceptable (2026-12-04)
+- The D-019 follow-up. Django does not continue into P3b or P3c, and its P3a results stay on main as comparison evidence. P3b and P3c compare Laravel PHP 13 (the production candidate, D-013) with Laravel Rust 0.2.0.
+- The D-024 owner question is answered: an LGPL PostgreSQL driver is acceptable for a self-hosted, never-distributed server. On licensing alone, Django would remain eligible.
+- Rationale: in P3a the independent reviews found more defects in Django than in PHP (about 5 vs 1), and three Codex accounts are out of credits.
+- **Approved by:** owner.
