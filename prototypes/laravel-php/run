@@ -49,8 +49,13 @@ case "$target" in
         "${compose[@]}" up --wait --no-build
         ;;
     test)
+        if [[ $P3B_PROFILE == production ]]; then
+            test_profile=(--group=production)
+        else
+            test_profile=(--exclude-group=production)
+        fi
         "${compose[@]}" exec -T -u www-data app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
-            php -d sys_temp_dir=/app/storage vendor/bin/pest "$@"
+            php -d sys_temp_dir=/app/storage vendor/bin/pest "${test_profile[@]}" "$@"
         ;;
     probes)
         # The database container expands the probe database name and owns its cleanup trap.

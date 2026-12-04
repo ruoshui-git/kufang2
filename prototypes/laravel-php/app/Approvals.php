@@ -113,7 +113,7 @@ final class Approvals
             // Current proposer authority is checked when executing at stage 6.
             $rebuilt = $this->store->preview(function () use ($proposer, $row, $body, $places, $locks, $now, $pin): array {
                 $event = $this->post($proposer->forBasisPreview(), $row->command, $body, $places, $locks,
-                    max($now, $pin['effectiveAt']), $pin, $this->access->actor);
+                    max($now, $pin['effectiveAt']), $pin, null);
 
                 return $this->capture($event, $row->input_digest, $places, $locks, $pin['effectiveAt']);
             });

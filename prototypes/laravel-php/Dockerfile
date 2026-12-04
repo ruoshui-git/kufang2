@@ -23,7 +23,9 @@ ENTRYPOINT ["docker/start"]
 
 FROM dependencies AS web
 RUN cp docker/nginx.conf /etc/nginx/nginx.conf \
-    && cp docker/fastcgi.conf /etc/nginx/kufang-fastcgi.conf \n    && touch /var/lib/kufang/private/.decode-lock \n    && chown www-data:www-data /var/lib/kufang/private/.decode-lock \
+    && cp docker/fastcgi.conf /etc/nginx/kufang-fastcgi.conf \
+    && touch /var/lib/kufang/private/.decode-lock \
+    && chown www-data:www-data /var/lib/kufang/private/.decode-lock \
     && cp docker/fpm.ini "$PHP_INI_DIR/conf.d/zz-kufang.ini" \
     && mkdir -p /run/nginx
 CMD ["docker/production"]
