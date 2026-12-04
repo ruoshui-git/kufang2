@@ -98,3 +98,15 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 | R2-3 | Major | ADV-24 lacks per-step effective-prefix comparison (rest of R1-7) | Accepted | Oracle (3.5) |
 | R2-4 | Major | No real DB-detected deadlock; the termination case accepts any 5xx (rest of R1-8) | Accepted | D-034 requires typed 503 `RETRYABLE`; oracle and engines |
 | R2-5 | Minor | Gate logs do not retain the probe, test and timing totals that the results summary claims | Accepted | Gate log retention plus a wording fix (3.6) |
+
+## Review P3A-R3: integration/p3a at `2cabcc3`
+
+**Reviewer:** codex_ws1 / gpt-6.2-sol high, task `0d65d3d1`, 2026-12-04. Read-only, plus a broad rescan. **Verdict:** gate NOT met, with no blockers. R2-1, R2-2, R2-4 and R1-8 are fixed. R2-5 is fixed for R2 but its archived baseline is untraceable. R2-3 and R1-7 are partly fixed. The oracle is unchanged since `dc0b518`.
+
+| ID | Sev | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|
+| R3-1 | Major | ADV-24 never re-reads earlier cutoffs or places that the current command didn't touch | Accepted | Oracle |
+| R3-2 | Major | PHP and Django current reads ignore the server effective cutoff and use projections directly | Accepted | Engine fix plus oracle case (contract §3 already specifies this) |
+| R3-3 | Major | Django requires `adjust` to reverse a settlement that only affects the loan | Accepted | Engine fix plus oracle case (contract §2 already specifies this) |
+| R3-4 | Major | Rust rejects a count inverse before action authorization; the oracle accepts either code | Accepted | D-035 (contract 1.0.14), plus engine fix and an exact oracle case |
+| R3-5 | Minor | The pre-oracle timing baseline is not committed | Accepted | Commit the baseline or drop the comparison |
