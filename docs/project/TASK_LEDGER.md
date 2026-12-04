@@ -42,5 +42,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.15b | P3B-R1 Laravel PHP fixes (retry) | S1 worktree | codex_ws3 / gpt-6.2-sol high | `d389abcb` | `t3/p3b-s1-security-inertia-routes` | Done (9cdea0a; dev + production-test 80/0/3, 39,283 assertions; Pest 57; production refusal + HTTP smoke OK; ~60 min) |
 | 3.16 | P3B-R1 Laravel Rust fixes | S2 worktree | codex_ws2 / gpt-6.2-sol high | `a8a9c050` | `t3/p3b-s2-laravel-rust-impl` | Done (b315bab; dev + production-test 80/0/3, 39,283 assertions; production refusal and hooks-off smoke OK; ~52 min) |
 | 3.14b | S0 D-041 follow-up: count-ownership fixture + cross-account count case | S0 worktree | codex_ws3 (thread 464ce597) | `88dcb7a6` | `t3/p3b-s0-blackbox-runner` | Done (ab5475b; 45/45 shared on PG, 87/87 probes; new principal-bound-count-session) |
-| 3.17 | P3b root gate after R1 fixes: both engines × dev/production-test/production | integration worktree | root | — | `integration/p3b` @ df34394 | Running |
-| 3.18 | P3b independent re-review R2 (read-only) | own detached worktree | codex / gpt-6.2-sol high | `a212fe52` | — | Running |
+| 3.17 | P3b root gate after R1 fixes: both engines × dev/production-test/production | integration worktree | root | — | `integration/p3b` @ df34394 | Stopped (PHP dev shared tests 45/45 OK; stopped for the R2 fix round) |
+| 3.18 | P3b independent re-review R2 (read-only) | own detached worktree | codex / gpt-6.2-sol high | `a212fe52` | — | Done: gate NOT met; 2 High, 5 Medium, 1 Low, 4 contract issues → P3B-R2, D-042 |

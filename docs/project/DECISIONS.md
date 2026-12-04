@@ -279,3 +279,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Ruling: count sessions belong to their creating account, like drafts. Every retained P3a case already confirms counts as their creator. A distinct reviewer acts only through a `count_confirm` approval.
 - S0 fixes the fixture in `approval-basis-unavailable-or-count-completed` (the original proposer, given direct `adjust`, confirms its own count) and adds a cross-account count denial case. Rust implements the binding.
 - **Approved by:** root.
+
+## D-042: P3B-R2 rulings (contract 1.0.19) and the remaining fix round (2026-12-04)
+- Contract 1.0.19 resolves the four contract issues the R2 reviewer raised (draft header precedence, upload stage-1 form and order, direct count stale codes, deleted queued draft and retry budget). Each picks one behaviour where PHP and Rust differed.
+- **Bounded closing rule for P3b.** One more fix round covers R2-01..08 and the 1.0.19 rules. A narrow re-review (R3) then checks only those fixes. After R3, Medium and Low findings that don't affect correctness of the comparison may be deferred to P4 or release, with a disposition. Repeated full re-reviews give diminishing returns for a disposable prototype, and finding counts per round are recorded as P4 comparison evidence.
+- **Approved by:** root.
