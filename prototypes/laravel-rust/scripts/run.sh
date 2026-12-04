@@ -75,7 +75,7 @@ case "$task" in
         compose up -d --wait --no-build --no-deps --force-recreate app
         ;;
     reset)
-        compose down --remove-orphans
+        compose rm --stop --force app db
         docker volume rm kufang2-p3b-s2-pg kufang2-p3b-s2-media
         compose up -d --wait --no-build db app
         ;;

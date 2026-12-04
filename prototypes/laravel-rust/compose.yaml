@@ -59,10 +59,11 @@ services:
     entrypoint: ["/cache/target/${P3B_TARGET:-debug}/kufang-p3a-laravel-rust"]
     environment:
       APP_ENV: ${P3B_APP_ENV:-local}
+      APP_URL: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}
       KUFANG_DB_URL: ${KUFANG_DB_URL:-postgres://p3a_app@db/kufang}
       KUFANG_MEDIA_ROOT: /media
       KUFANG_CLIENT_DIST: /client
-      KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-}
+      KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}
       KUFANG_BIND: 0.0.0.0:8320
       KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-0}
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
@@ -83,11 +84,12 @@ services:
     cpus: 1
     mem_limit: 160m
     memswap_limit: 160m
+    network_mode: service:app
     working_dir: /tests
     volumes:
       - ./tests:/tests:ro
     environment:
-      KUFANG_TEST_URL: http://app:8320
+      KUFANG_TEST_URL: http://127.0.0.1:8320
       KUFANG_TEST_DSN: postgres://p3a_owner@db/kufang
     command: ["python", "-u", "stack.py"]
 
