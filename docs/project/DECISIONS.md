@@ -187,3 +187,16 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Resolves CONTRACT ISSUE P3A-10 with contract amendment 1.0.9. An observation whose `key.placeId` is not among the input's `placeIds` is a stage-3 error: 422 `INVALID_FIELD` at `/observations/{n}/key/placeId`. Root accepted the orchestrator's recommendation.
 - General rule: error pointers index the submitted document.
 - **Approved by:** root.
+
+## D-031: Settlement, damaged-use and custody-recovery failure outcomes (2026-12-04)
+- Resolves CONTRACT ISSUEs P3A-11, P3A-12 and P3A-13 with contract amendment 1.0.10. Root accepted the orchestrator's recommendations.
+- Unknown or hidden references are 404 at stage 4.
+- Settlement:
+  - an identity mismatch is 409 `DEPENDENCY` at `/lines/{n}`;
+  - chronology and remainder errors are `LOAN_CHRONOLOGY` / `LOAN_REMAINDER` at the first offending submitted line, including when a race is lost.
+- Damaged use:
+  - a sum mismatch is 422 `ALLOCATION_MISMATCH` at the allocation's `damageFrom`;
+  - invalid source lineage is 409 `DEPENDENCY` at the source entry;
+  - a historical dependency with no single source is body-level.
+- Custody recovery: a known but incorrect identity is 409 `DEPENDENCY` with field null.
+- **Approved by:** root.
