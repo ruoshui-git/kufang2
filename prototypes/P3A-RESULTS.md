@@ -162,7 +162,7 @@
 
 ### Shared runner durations
 
-**Verified.** Each entry is one run in seconds against a fresh database with the same engine build and stack caps. The pre-merge runner is the oracle from `9dcfcd2` with the same per-case monotonic timer added in a disposable copy. The R2 runner uses `dc0b518`. Wall time includes fixture setup and report generation. The pre-merge command invokes the archived runner directly. The R2 command includes the engine’s contract launcher. An em dash marks a case that the runner did not execute. [Timing code](shared/src/p3a/__main__.py), [PHP gate](results/php/gate.log), [Rust gate](results/rust/gate.log), [Django gate](results/django/gate.log).
+**Verified.** Each entry is one run in seconds against a fresh database with the same engine build and stack caps. The pre-merge runner is the oracle from `9dcfcd2` with the same per-case monotonic timer added in a disposable copy. The R2 runner uses `dc0b518`. Wall time includes fixture setup and report generation. The pre-merge command invokes the archived runner directly. The R2 command includes the engine’s contract launcher. An em dash marks a case that the runner did not execute. The R2 case JSON and gate logs are retained at commit `2cabcc3` under `prototypes/results`. [Timing code](shared/src/p3a/__main__.py), [PHP baseline](results/php/baseline-r2/contract.json), [Rust baseline](results/rust/baseline-r2/contract.json), [Django baseline](results/django/baseline-r2/contract.json).
 
 | Case | PHP before / R2 | Rust before / R2 | Django before / R2 |
 | --- | ---: | ---: | ---: |
