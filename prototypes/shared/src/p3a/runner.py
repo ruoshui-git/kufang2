@@ -39,6 +39,14 @@ class CaseReport:
     failure: str | None = None
     skip: str | None = None
 
+    @property
+    def error(self):
+        if self.failure:
+            return self.failure
+        if not self.skip and self.assertions == 0:
+            return "Active case completed without assertions"
+        return None
+
 
 @dataclass
 class Report:
@@ -52,8 +60,8 @@ class Report:
             coverage[id_] = {
                 category: [case.name for case in self.cases if id_ in case.coverage and rule(case)]
                 for category, rule in (
-                    ("passed", lambda case: not (case.failure or case.skip)),
-                    ("failed", lambda case: case.failure),
+                    ("passed", lambda case: not (case.error or case.skip)),
+                    ("failed", lambda case: case.error),
                     ("skipped", lambda case: case.skip),
                 )
             }
@@ -64,10 +72,10 @@ class Report:
             "assertions": sum(case.assertions for case in self.cases),
             "retries": sum(case.retries for case in self.cases),
             "reconciliationFailures": sum(case.reconciliation_failures for case in self.cases),
-            "passed": sum(not (case.failure or case.skip) for case in self.cases),
-            "failed": sum(bool(case.failure) for case in self.cases),
+            "passed": sum(not (case.error or case.skip) for case in self.cases),
+            "failed": sum(bool(case.error) for case in self.cases),
             "skipped": sum(bool(case.skip) for case in self.cases),
-            "coverage": coverage, "cases": [asdict(case) for case in self.cases],
+            "coverage": coverage, "cases": [asdict(case) | {"failure": case.error} for case in self.cases],
         }
 
     def write(self, directory):
@@ -90,9 +98,9 @@ class Report:
                 "passed", "failed", "skipped")) + " |")
         lines += ["", "## Case details", ""]
         for case in self.cases:
-            status = "Failed" if case.failure else "Skipped" if case.skip else "Passed"
+            status = "Failed" if case.error else "Skipped" if case.skip else "Passed"
             detail = (f"{case.assertions} assertions, {case.allowed} allowed, {case.denied} denied"
-                      if not (case.failure or case.skip) else case.failure or case.skip)
+                      if not (case.error or case.skip) else case.error or case.skip)
             lines.append(f"- **{status}** {case.name} — {detail}")
         lines += ["", "## Commissioning evidence digests", "",
                   "| Fixture | Basis revision | Before SHA-256 | Target SHA-256 |",
@@ -263,6 +271,7 @@ class Case:
 class Gates:
     def __init__(self, dsn, case):
         self.conn = connect(dsn)
+        self.conn.execute("SET statement_timeout TO '8s'")
         self.case = case
         self.open = set()
         self.executor = ThreadPoolExecutor(max_workers=3)
@@ -327,6 +336,19 @@ class Gates:
             ORDER BY a.pid LIMIT 1
         """, (first, first)).fetchone(), f"peer blocked by writer {first}")
         return result[0]
+
+    def terminate_staged_writer(self, headers, pid):
+        key = self.number(headers)
+        self.case.check(key in self.open and "X-P3A-Gate-Before-Commit" in headers,
+                        "termination requires the controller's held before-commit gate")
+        result = self.conn.execute("""
+            SELECT pg_terminate_backend(l.pid,5000)
+            FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+            WHERE l.pid=%s AND a.datname=current_database() AND a.backend_xid IS NOT NULL
+              AND l.locktype='advisory' AND l.classid=%s AND l.objid=%s AND l.objsubid=2
+              AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))
+        """, (pid, GATE_CLASS, key)).fetchone()
+        self.case.equal(result, (True,), "terminated only the staged writer waiting on the held gate")
 
     def start(self, *args, **kwargs):
         return self.executor.submit(self.case.client.send, *args, **kwargs)

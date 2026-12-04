@@ -54,6 +54,9 @@ def damage_and_loans(case):
     case.posted(posted, kind="settle", effects=effects((fit, "2"), (damaged, "1")))
     case.mutate("/settlements", settle(first, f.members[0], f.a, "2", lot=lot), status=409,
                 code="LOAN_REMAINDER", field="/lines/0")
+    cumulative = (settle(first, f.members[0], f.a, lot=lot)["lines"]
+                  + settle(first, f.members[0], outcome="lost", lot=lot)["lines"])
+    case.mutate("/settlements", at(cumulative), status=409, code="LOAN_REMAINDER", field="/lines/1")
     case.mutate("/settlements", settle(first, f.members[0], f.a, lot=wrong_lot),
                 status=409, code="DEPENDENCY", field="/lines/0")
     case.mutate("/settlements", settle(second, f.members[0], f.a, lot=lot),
@@ -122,10 +125,16 @@ def expiry(case):
     for lot in (expired, inclusive, uncertain, unknown):
         response = case.mutate("/receipts", receipt(item, f.a, "4", lot=lot))
         case.equal(response["expiredLotIds"], [lot] if lot == expired else [], "receipt expiry evidence")
+    case.mutate("/receipts", receipt(item, f.a, "1", lot=expired))
+    arrival = case.mutate("/damage", condition_move(item, f.a, f.a, lot=expired))
+    credit, = [row for row in case.db.effect(arrival["eventId"]) if row["qty"] > 0]
+    case.mutate("/issues", issue(item, f.a, lot=expired, uses=[{"deltaId": str(credit["id"]), "qty": "1"}]),
+                status=422, code="ALLOCATION_MISMATCH", field="/lines/0/allocations/0/damageFrom")
     for qty in ("2", "40"):
         case.mutate("/issues", issue(item, f.a, qty, lot=expired), status=409,
                     code="EXPIRED_CONFIRMATION_REQUIRED", field="/lines/0/confirmExpired")
-    case.mutate("/issues", issue(item, f.a, "1", lot=expired, confirmExpired=True))
+    case.posted(case.mutate("/issues", issue(item, f.a, "1", lot=expired, confirmExpired=True)),
+                kind="issue", effects=effects((f.stock_key(item, lot=expired), "-1")))
     case.mutate("/transfers", move(item, f.a, f.b, "1", lot=expired))
     case.mutate("/loans", checkout(item, f.a, f.members[0], f.id("loan", 0), lot=expired))
     case.mutate("/issues", issue(item, f.a, "1", lot=expired, purpose="dispose"))
@@ -146,6 +155,13 @@ def expiry(case):
 
 def conversion_and_catalog(case):
     f = case.fixture()
+    packages = f.item(2, factor="2")
+    key = case.request_key()
+    case.mutate("/receipts", receipt(packages, f.a, "1.5", base="pk", allocation_qty="3"), request_key=key,
+                status=422, code="UNREPRESENTABLE_QTY", field="/lines/0/qty")
+    valid = case.mutate("/receipts", receipt(packages, f.a, "2", base="pk", allocation_qty="4"), request_key=key)
+    case.posted(valid, kind="receipt", effects=effects((f.stock_key(packages), "4")), line_count=1)
+    expect_balance(case, packages, f.a, "4")
     item = f.item(base="lb", factor="1.005", code="SYN-OLD", alias="SYN-LEGACY", name="Synthetic %_ label")
     original = case.get(f"/items/{item}")
     case.mutate("/receipts", receipt(item, f.a, "1", base="pk", allocation_qty="1.005"), status=422,
@@ -264,6 +280,8 @@ def scan_scope(case):
     case.equal(case.get("/scan", code_query=held_tag)["id"], held, "loan-origin reader can scan tag")
     case.mutate("/settlements", settle(loan_id, f.members[0], outcome="lost", unit=held))
     case.get("/scan", actor="a-viewer", status=404, code="NOT_FOUND", code_query=held_tag)
+    case.equal(case.get("/scan", actor="ab-operator", code_query=held_tag),
+               {"type": "unit", "id": held, "itemId": serial}, "last physical place authorizes terminal scan")
 
 
 def time_and_history(case):
@@ -322,11 +340,14 @@ def prefixes(case):
 def legacy(case):
     k, other = Key("A", "item"), Key("B", "item")
     t1, t2, t3, t4 = [instant(time_at(i)) for i in range(4)]
-    rows = [LegacyRow(k, t1, t1, 1, 5, 5), LegacyRow(k, t2, t2, 2, 7, 7),
-            LegacyRow(k, t3, t3, 3, 0, 0), LegacyRow(k, t3, t4, 4, 50, 50, True),
+    rows = [LegacyRow(k, t1, t1, 1, 5, 5), LegacyRow(k, t2, t2, 20, 7, 7),
+            LegacyRow(k, t3, t2, 30, 8, 8), LegacyRow(k, t3, t3, 3, 6, 6),
+            LegacyRow(k, t3, t3, 4, 0, 0), LegacyRow(k, t3, t4, 40, 50, 50, True),
             LegacyRow(other, t1, t1, 1, 2, 2), LegacyRow(k, t4, t4, 5, 1, 1)]
     case.equal(legacy_balance(reversed(rows), t2), {k: 7, other: 2}, "positive legacy anchor")
-    case.equal(legacy_balance(reversed(rows), t3), {k: 0, other: 2}, "explicit zero and cancelled row")
+    case.equal(legacy_balance(reversed(rows), t3), {k: 0, other: 2},
+               "same-instant active rows use creation time then sequence and retain the winning zero")
+    case.equal(legacy_balance(rows, t3), {k: 0, other: 2}, "legacy tie-break is independent of enumeration order")
     case.equal(legacy_balance(rows, t4), {k: 1, other: 2}, "movement after zero")
     case.check(sum(row.actual_delta for row in rows if row.key == k and not row.cancelled and row.effective <= t3)
                != legacy_balance(rows, t3)[k], "legacy actual quantities are not a fold")
