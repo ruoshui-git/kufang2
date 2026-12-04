@@ -26,7 +26,9 @@ prototypes/p3b-gate.sh rust production
 
 **Verified.** At `47b713e`, S0 added D-039 checks for a stable queued draft payload across leases, exactly one internal receipt and post, client receipt isolation and opaque thumbnail denial after worker failure. The worker reported 41/41 shared tests in 2.450 s and 87/87 probes. Integration reproduced 41/41 in 2.443 s and 87/87, and reran the physical recovery smoke in 12.31 s at the same synthetic WAL cutoff. [Queued-draft checks](shared/src/p3a/p3b_workflows.py), [thumbnail and recovery checks](shared/src/p3a/p3b_delivery.py).
 
-**Assumption.** S0 initial implementation took approximately 15 minutes and the D-039 follow-up took approximately 2 minutes 45 seconds, from the worker's handoffs. S0 used `codex_ws1 / gpt-6.2-sol` with high reasoning effort and priority service. The provider supplied no measured token count.
+**Verified.** The first Rust dev run exposed two fixture setup errors. Runner commit `084c3c3` seeds the unsupported ready job through the canonical insert guard and gives the transfer item a distinct ID and code in the 1,000-item overlap fixture. Integration reproduced 42/42 shared tests in 2.047 s and 87/87 probes on PostgreSQL 18.7. [Delivery fixtures](shared/src/p3a/p3b_delivery.py), [PostgreSQL tests](shared/tests/test_postgres.py).
+
+**Assumption.** S0 initial implementation took approximately 15 minutes, the D-039 follow-up took approximately 2 minutes 45 seconds, and the fixture correction took approximately 1 minute 35 seconds, from the worker's handoffs. S0 used `codex_ws1 / gpt-6.2-sol` with high reasoning effort and priority service. The provider supplied no measured token count.
 
 ## Framework evidence
 
