@@ -238,3 +238,12 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - P3c benchmarks only the production-mode profiles. If Laravel Rust shows no large, meaningful gain under the 3 GiB / 1.5 GiB caps, P4 recommends Laravel PHP on correctness and agent-effort evidence.
 - P3b records implementation effort per stack (agent wall time, review/fix rounds and, where the provider reports it, token usage) as P4 comparison evidence.
 - **Approved by:** owner ("keep going with your rec").
+
+## D-038: P3b contract gaps P3B-01..04 (contract 1.0.15) (2026-12-04)
+- Root ruling on the P3b orchestrator's CONTRACT ISSUEs. The normative text is in `CONTRACTS.md` 1.0.15, in the "Drafts, approval and background work" section.
+- **P3B-01, drafts:** owner-only visibility with current read over the draft's references (404 otherwise). Create and update run stage 3 and 4, plus a stage 6 capability check in direct or approval mode; business stages run only at confirm/queue. A stale or posted version is 409 `STALE_VERSION`. Delete needs visibility only.
+- **P3B-02, approvals:** visible to the proposer or to a distinct account with read + direct `approve` at every scope place (§2 already requires direct `approve`), so a non-reviewer gets 404, not 403. In stage 5: already approved → `STALE_VERSION`; a wrong supplied digest → `REVIEW_REQUIRED` at `/basisDigest`; a changed recomputed basis → `REVIEW_REQUIRED` null. Self-approval or a proposer who lost authority → 403. **Grant replacement increments `auth_rev` but keeps sessions**; current grants are evaluated per request (ADV-21).
+- **P3B-03, exports:** server-generated report UUID, stable on replay. The leaf set is frozen at request (read ∩ report ∩ filter). The worker publishes `failed` if the requester's scope no longer covers that set, and doesn't regenerate narrower. The report and its artifact are requester-only and need current read + report on every frozen leaf (404 otherwise).
+- **P3B-04, uploads:** 413 `LIMIT` for size or megapixels; 415 for media type or malformed bytes; 422 `INVALID_FIELD` at `/digest` for a missing, malformed or mismatched header. Normative 24-hour staging expiry, injectable for tests. An expired upload, or missing or corrupt bytes, on a new posting → 409 `FILE_REQUIRED` at `/evidence/{n}/uploadId`.
+- **Integration conventions** (not contract): the P3a runner's `kufang_session` cookie name and `X-CSRF-Token` header carry forward to P3b.
+- **Approved by:** root (the owner delegated contract rulings within the investigation).
