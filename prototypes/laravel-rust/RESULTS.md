@@ -157,3 +157,55 @@
 | Production-test | 80 | 0 | 3 | 5,100 | 1,050 | 39,283 | 14 | 0 | 314.14 s |
 
 **Verified.** App cgroup memory peaked at 207,032,320 bytes in dev and 214,945,792 bytes in production-test during the independent runs. The final `down` returned zero and Docker listed no containers, volumes, or networks for the worker stack. The browser suite and physical PITR smoke were outside this worker run. [Container limits](compose.yaml), [cleanup command](scripts/run.sh).
+
+# P3b review round R2
+
+**Verified.** This round implements D-042 and D-043 and uses frozen contract 1.0.20 and the independent runner at `7a3e984`. The engine's release executable serves both optimized profiles. [Contract](../../docs/project/CONTRACTS.md#L374), [D-042](../../docs/project/DECISIONS.md#L283), [D-043](../../docs/project/DECISIONS.md#L288), [runner](../shared/src/p3a/__main__.py).
+
+| Finding | Change and regression test |
+| --- | --- |
+| R2-05 | Ordinary, workflow and upload replays verify a live session just before returning the stored response. The hooks-off test first replays each operation successfully, then holds that request's receipt guard while the authenticated session expires and checks for 401. [Mutation replay](src/http.rs#L532), [upload replay](src/media.rs#L318), [native test](tests/p3b_r2.py#L66). |
+| R2-06 | The plan rebuilds at the pinned effective instant. The actual recording time is validated after proposer authorization. The native suite covers issue, count and correction approvals before and after the pin, revoked authority, and an unconstructable conversion basis. [Approval](src/approvals.rs), [native test](tests/p3b_r2.py#L288). |
+| R2-07 | Hooks-off startup uses an injected nonzero key or generates a random key. The deterministic fixture key is available only with hooks. Unit tests cover key selection and the native production test checks pagination and rejection of an injected fixture key. [Key selection](src/main.rs#L90), [native test](tests/p3b_r2.py#L133). |
+| CI-A | Draft header errors precede visibility. The owner can replay a completed edit after removal while retaining the original scope. The test covers malformed key, CSRF and media headers, exact replay, foreign ownership and scope revocation. [Draft request stages](src/http.rs), [native test](tests/p3b_r2.py#L156). |
+| CI-B | Uploads normalize the media type for storage and hashing. A parameter or mismatched image is denied. Media type wins over size, the image header precedes the 50 MP check, and the terminator and full decode follow it. The tests cover uppercase replay, multiple transport failures and truncated images on each side of the dimension cap. [Decoder](src/media.rs#L106), [native test](tests/p3b_r2.py#L204). |
+| CI-C | Direct confirmation returns `STALE_VERSION` for a confirmed or superseded count, `REVIEW_REQUIRED` with a null field for a changed revision, and `REVIEW_REQUIRED` at `/reviewDigest` for a bad digest. The native test also covers a successful confirmation and exact replay. [Count confirmation](src/workflows.rs#L191), [native test](tests/p3b_r2.py#L247). |
+| CI-D | A worker-owned trigger cancels ready or leased draft jobs in the delete transaction. The job is visible to its owner under the queued receipt's retained scope. Mixed handled failures and expired leases use one attempt counter. The next worker delivery after the fifth lease expires settles the job without a sixth claim. The native tests cover ready and leased cancellation, retained-scope revocation, mixed exhaustion and successful reclaim. [Cancellation](scripts/roles.sh#L29), [retained scope](src/drafts.rs#L105), [retry budget](src/worker.rs#L54), [native tests](tests/p3b_r2.py#L391). |
+| R2-08 | The launcher rejects a present hook setting before build or client path validation and emits the exact S0 diagnostic. The binary applies the same refusal, and the production smoke checks the exit, diagnostic, and container state. [Launcher](scripts/run.sh#L3), [shared smoke](../shared/src/p3a/p3b_production.py). |
+| D-043 | Item reads, holdings with explicit `itemId`, and report filters share the same visibility rule. Native controls cover global catalog read, positive and zero holdings, open and closed loan allocations, and hidden stock at a different place. [Item visibility](src/catalog.rs#L71), [holdings filter](src/reads.rs#L405), [report filter](src/reports.rs#L106), [native test](tests/p3b_r2.py#L516). |
+
+## Verification
+
+**Verified.** Cargo Audit 0.22.1 scanned 440 dependencies against 1,597 RustSec advisories. The lockfile scan reported the optional SQLite advisory and three warnings. The PostgreSQL normal/build dependency graph excluded `libsqlite3-sys`, and the graph recheck passed with three warnings. [Lockfile](Cargo.lock), [audit command](scripts/run.sh), [SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459).
+
+**Verified.** The x86-64 WSL2 compile container used 2 CPUs and a 2,800 MiB cap. Builds ran sequentially. GNU `time` reported the build process's peak RSS. The cgroup metric also includes shared memory and cached pages. [Toolchain](Dockerfile), [Compose caps](compose.yaml).
+
+| Build | Wall time | Peak RSS | Cgroup memory peak |
+| --- | ---: | ---: | ---: |
+| Initial R2 debug build | 185.90 s | 750,812 KiB | 2,670,379,008 bytes |
+| Final debug rebuild after D-043 | 11.16 s | 750,456 KiB | 1,477,713,920 bytes |
+| Optimized build including D-043 | 586.64 s | 948,576 KiB | 2,229,989,376 bytes |
+
+**Verified.** Dev and production-test ran the engine checks and separate fixture resets ahead of the shared contract runner. The results below apply to both profiles. [Wrapper](scripts/run.sh), [native tests](tests), [shared tests](../shared/tests).
+
+| Check | Result per profile |
+| --- | --- |
+| `unit` | 11 passed, 0 failed |
+| `check` | rustfmt and Clippy passed |
+| Native retained HTTP suite | 23 groups, 676 assertions, 181 allowed, 127 denied |
+| Native R1 and D-041 suite | 10 groups, 207 assertions, 52 allowed, 47 denied |
+| Native R2 and D-043 suite | 7 groups, 181 assertions, 52 allowed, 45 denied |
+| Native PostgreSQL reconciliation | Three runs of six assertions |
+| Canonical SQL probes | 87 passed, 0 failed |
+| Shared PostgreSQL and offline suite | 45 passed, 0 failed |
+
+**Verified.** The production refusal probe passed on a clean stack. The shared hooks-off HTTP smoke passed with 126 assertions, 5 allowed outcomes, and 14 denied outcomes. The native R2 production checks passed with 36 assertions, 10 allowed outcomes, and 3 denied outcomes. The three denials were session expiry during a guarded replay of an ordinary command, a draft update, and an upload. Production and production-test used the same release executable, SHA-256 `4406cb6f287c3215a0c3847a6be9d337a9dda229f45cfebb353c124fddcd6a6f`. [Shared smoke](../shared/src/p3a/p3b_production.py), [native production cases](tests/p3b_r2.py#L66).
+
+**Verified.** The final `contract --phase p3b` runs used engine revision `5795b64`, fresh databases, and the S0 runner at `7a3e984`. The three skips are P3c deferrals. [Runner](../shared/src/p3a/__main__.py).
+
+| Profile | Passed | Failed | Deferred | Allowed | Denied | Assertions | Retries | Reconciliation failures | Wall time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dev | 84 | 0 | 3 | 5,146 | 1,073 | 39,747 | 14 | 0 | 381.86 s |
+| Production-test | 84 | 0 | 3 | 5,146 | 1,073 | 39,747 | 14 | 0 | 313.32 s |
+
+**Verified.** App cgroup memory peaked at 196,263,936 bytes in dev and 219,373,568 bytes in production-test. The final `down` returned zero and the worker's containers, volumes, and network were removed. The browser suite and physical PITR smoke were outside this worker run. [Container limits](compose.yaml), [cleanup command](scripts/run.sh).
