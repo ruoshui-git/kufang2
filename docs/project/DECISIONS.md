@@ -252,3 +252,21 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **P3B-05:** each engine owns the namespace and derivation of the `draft_post` `requestKey` and its internal receipt. The key must stay stable across deliveries. At most one internal receipt and one posting may commit per successful intent. The key must never collide with a client `Idempotency-Key`. The runner checks these through effects and reconciliation, not key format. This is the orchestrator's recommendation, adopted.
 - **P3B-06:** after the derivative fails terminally, a visible original's thumbnail returns 404 `NOT_FOUND` (field null, no bytes). Access to the original is unchanged. This is the recommendation, adopted.
 - **Approved by:** root.
+
+## D-040: P3B-R1 rulings (contract 1.0.17) and production-profile rules (2026-12-04)
+- **Contract 1.0.17** resolves the review's CONTRACT ISSUEs CI-1..3 and pins R1-02/03/05/07. See the normative block before the shared-client paragraph.
+- **CI-4, ADV-15 mapping.** P3b closes ADV-15 with the retained P3a commissioning replay checks plus the ordinary receipt crash/retry with a required original. The literal versioned commissioning package with evidence belongs to the §6 decisive experiment (P3c).
+- **Test hooks never run in production (R1-01).** Each engine's production launcher refuses to start when `KUFANG_P3A_TEST_HOOKS` is set. Deterministic oracle schedules run on `dev` and on a `production-test` profile, which uses the same optimized artifacts (PHP-FPM + OPcache; Rust `--release`) with hooks on. The gate then starts the real `production` profile with hooks off and runs a smoke check:
+  - log in;
+  - send `X-P3A-Clock` and any fault headers, and show they are ignored;
+  - confirm that an expired session stays expired.
+
+  P3c benchmarks use only the hooks-off `production` profile.
+- **Upload admission (R1-04).** Stage-1 checks stay before authentication, but are bounded:
+  - a concurrency limit taken before the body is read;
+  - a read deadline;
+  - a cap on concurrent staged bytes;
+  - image dimensions read from the header before any full decode, which runs under a decoder permit.
+
+  PHP sets the same bounds at the web-server ingress (body size, timeouts, connection limits). Each engine adds native tests.
+- **Approved by:** root (contract rulings delegated within the investigation).

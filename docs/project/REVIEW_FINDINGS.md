@@ -119,3 +119,23 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 |---|---|---|---|---|
 | R4-1 | Minor | Current reads now check whether any later effect exists, and loan detail sums deltas per allocation. Both add read cost that hasn't been measured. | Accepted, deferred | Measure in P3c (benchmarks); revisit the projection strategy in P4 |
 | R4-2 | Minor | The D-035 tests do not submit a valid backdate before a count boundary, so the precedence between `COUNT_BOUNDARY` and `DEPENDENCY` is not pinned by a test | Accepted, deferred | Carry into the production test plan (P4); the engines implement the correct order |
+
+## Review P3B-R1: integration/p3b at `a13ce21`
+
+**Reviewer:** codex_ws2 / gpt-6.2-sol high, task `e317ad87`, 2026-12-04. Read-only and static, with 33 offline shared tests. **Verdict:** gate NOT met. Root verified R1-01 (`p3b-gate.sh` exports `KUFANG_P3A_TEST_HOOKS=1` for every profile; PHP `Harness::now` and Rust `main.rs` honor it with no profile check) and R1-02 (PHP `Posting.php:121` attaches evidence with no `attach` check; Rust `http.rs:798` requires it).
+
+| ID | Sev | Engine | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|---|
+| P3B-R1-01 | High | Both | The production profile honors test hooks (request clock, faults), so an expired session can be revived with an earlier clock | Accepted | D-040: production refuses hooks; the oracle uses an optimized `production-test` profile; a hooks-off production smoke runs in the gate |
+| P3B-R1-02 | High | PHP | Evidence posts without an `attach` grant (direct, draft confirm, queued) | Accepted | 1.0.17 makes it explicit; PHP fix; oracle cases |
+| P3B-R1-03 | High | Both | `PUT /drafts/{id}` reveals whether a hidden draft exists, and its kind, through 422 validation before the 404 | Accepted | 1.0.17 stage order for draft update; both engines; oracle case |
+| P3B-R1-04 | High | Both | Unauthenticated uploads can tie up PHP workers or pile up Rust staging files | Accepted | D-040 admission bounds; engine fixes and native tests |
+| P3B-R1-05 | Medium | Both | Disabling then re-enabling an account revives old cookies and queued session digests | Accepted | 1.0.17 operator disable/enable CLI; both engines; oracle case |
+| P3B-R1-06 | Medium | Rust | The report receipt omits the explicit filter reference, so replay after losing read can give `KEY_CONFLICT` instead of 404 | Accepted | Rust fix; oracle case |
+| P3B-R1-07 | Medium | Both | Duplicate-digest evidence: PHP collapses it (an optional entry can mask a required one); Rust returns a database `IDENTITY_CONFLICT` | Accepted | 1.0.17 explicit rule; both engines; oracle case |
+| P3B-R1-08 | Medium | PHP | A proposal returns `INVALID_TIME` before `ROOM_PHASE`; a provenance-only approval is rejected after visibility instead of at stage 3 | Accepted | PHP fix; oracle mixed-error cases |
+| P3B-R1-09 | Medium | Rust | A publication SQL failure escapes retry accounting; the queued draft fences before taking evidence blob guards | Accepted | Rust fix; native tests |
+| P3B-R1-10 | Medium | PHP | The worker renews its lease only after preparation; preparation longer than 60 s is reclaimed forever | Accepted | PHP heartbeat; native test |
+| P3B-R1-11 | Medium | Rust | A long login used as a raw index key fails the counter write, so the Argon2 work runs without the counter advancing | Accepted | Hash the login bucket key; oracle case |
+| P3B-R1-12 | Medium | Runner | The private download accepts a missing `Cache-Control`; the throttle buckets are never filled independently; browser-back is never tested after a grant-only revocation | Accepted | Independent S0 (runner) and S4 (browser suite) fixes |
+| P3B-R1-CI-1..4 | — | Contract | Draft kind opacity; unconstructable basis / already-confirmed count; duplicate evidence metadata; ADV-15 mapping | Resolved | D-040, contract 1.0.17 |

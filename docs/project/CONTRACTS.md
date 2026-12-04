@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.16 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039)
+# Kufang v2 · P3 prototype contract · Version 1.0.17 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -349,6 +349,23 @@ b441d140a796dafeb97b799d93b635512fa7519305d2696d47e1cdf2860945e1|{"effectiveAt":
   - The runner asserts these through observable effects and reconciliation only, never through a particular key format.
 - **Failed thumbnail (P3B-06).** After the `thumbnail` derivative for a visible original has reached terminal `failed`, `GET /attachments/{id}/thumbnail` returns 404 `NOT_FOUND`, field null, with no bytes. Access to the original stays governed by parent scope and is unchanged. Visibility is checked first, so a caller who cannot see the parent gets the same 404.
 
+**Normative (1.0.17, D-040, review P3B-R1).**
+- **Draft update order (CI-1, R1-03).** `PUT /drafts/{id}` checks in this order:
+  1. Stage 3 on the envelope only: `{expectedVersion,input}`, with `input` a JSON object.
+  2. Stage 4 on the stored draft: 404 if it is absent, removed without a completed operation, owned by another account, or out of current scope.
+  3. Stage 3 on `input` against the stored kind's schema (422).
+  4. Stage 4 on the submitted references (404).
+  5. Stages 5–8 as in 1.0.15.
+
+  Hidden, removed and absent drafts are therefore indistinguishable to a non-owner, including on replay.
+- **Evidence needs `attach` (R1-02).** A posting with non-empty `evidence` requires direct `attach` at every place it affects. Without it the result is stage 6, 403 `FORBIDDEN`, field null. This applies to direct commands and draft confirmation, and queued execution rechecks it.
+- **Duplicate evidence bytes (CI-3, R1-07).** Two evidence entries of one posting may name distinct uploads whose digests are equal. The posting is then rejected at stage 8, just before the required-bytes check, with 409 `IDENTITY_CONFLICT` at `/evidence/{n}/uploadId`. Here `n` is the smallest submitted index whose digest equals that of an earlier entry. Nothing is merged.
+- **Re-evaluation at approval (CI-2).** Sometimes `approve` cannot rebuild the basis at the pinned `effectiveAt` because state changed after the proposal (for example a conversion edit makes an allocation unrepresentable). That gives stage 5, 409 `REVIEW_REQUIRED`, field null. A `count_confirm` approval whose count is no longer pending (confirmed by another route, or superseded) gives stage 5, 409 `STALE_VERSION`, field null.
+- **Account disable (R1-05).** Provide operator-only commands `kufang account-disable --account <ID> --reason <text>` and `kufang account-enable --account <ID> --reason <text>`.
+  - **Disable** runs in one transaction under the account lock and then its sessions' locks. It sets `enabled=false`, increments `auth_rev`, deletes every session of the account and appends an operator audit entry, as password reset does.
+  - **Enable** sets `enabled=true`, increments `auth_rev` and appends an audit entry. It never restores a session.
+  - A queued job whose captured session no longer exists fails terminally without effects.
+
 **Recommendation.** The shared Vue/Inertia client covers password login, holdings browse, receipt/transfer review, loan settlement, count review, an authorized printable record and a report read. Use the same scoped services for pages and JSON. Test initial visit, partial reload, validation return, version mismatch, revocation during a write and during browser-back navigation. Send private no-store responses for sensitive props and clear privileged stale props on revocation. Test desktop and narrow mobile. Retain the two UI library evaluations in the investigation plan and physical iPhone photo-picker acceptance for release (P2R-14). [D-012/D-018](DECISIONS.md), [P1R2-05](REVIEW_FINDINGS.md), [P3 plan](../investigation/PLAN.md).
 
 ### Wire examples
@@ -484,6 +501,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.17 (root amendment, D-040):** P3B-R1: draft update stage order (opacity), `attach` required for evidence, duplicate-digest evidence → `IDENTITY_CONFLICT`, unconstructable approval basis → `REVIEW_REQUIRED`, non-pending count approval → `STALE_VERSION`, operator account disable/enable. No vectors change.
 - **1.0.16 (root amendment, D-039):** P3B-05: the `draft_post` request-key namespace is engine-owned, with stability, one-receipt and no-collision properties. P3B-06: a terminally failed thumbnail returns 404 `NOT_FOUND`. No vectors change.
 - **1.0.15 (root amendment, D-038):** P3B-01..04: draft visibility, capability and version codes; approval visibility, digest and self-approval codes; grant replacement keeps sessions; report frozen leaf set and requester-only access; upload transport codes, 24-hour staging expiry and `FILE_REQUIRED` pointer. No vectors change.
 - **1.0.14 (root amendment, D-035):** Any correction of a count confirmation returns stage 8, 409 `DEPENDENCY` with field null, after 404/403. No vectors change.
