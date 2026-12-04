@@ -1916,8 +1916,11 @@ test('R2-04 report replay checks the saved serial independently from the frozen 
     grantFixture($actor, 'read', uid(41));
     grantFixture($actor, 'report', uid(40));
     $db = fixtureDb();
-    $db->prepare("INSERT INTO kufang.tracked_unit (id,item_id,asset_tag) VALUES (?,?,'R2-FIXTURE-SERIAL')")->execute([uid(581), uid(5)]);
+    $unit = $db->prepare('INSERT INTO kufang.tracked_unit (id,item_id,asset_tag) VALUES (?,?,?)');
+    $unit->execute([uid(581), uid(5), 'R2-FIXTURE-SERIAL']);
+    $unit->execute([uid(589), uid(5), 'R2-FIXTURE-VISIBLE-SERIAL']);
     data(receive(41, item: 5, unit: 581));
+    data(receive(40, item: 5, unit: 589));
     $key = ['Idempotency-Key' => uid(582)];
     $changed = ['filters' => ['placeId' => uid(40), 'itemId' => uid(5)]];
     $original = ['filters' => $changed['filters'] + ['unitId' => uid(581)]];
@@ -1925,6 +1928,8 @@ test('R2-04 report replay checks the saved serial independently from the frozen 
     assertError(send('POST', '/reports', $changed, $actor, $key), 409, 'KEY_CONFLICT');
     $db->prepare("DELETE FROM kufang.capability WHERE account_id=? AND name='read' AND place_id=?")->execute([uid($actor), uid(41)]);
     data(send('GET', '/reports/'.$report['id'], actor: $actor), 200);
+    data(send('GET', '/items/'.uid(5), actor: $actor), 200);
+    data(send('POST', '/reports', $changed, $actor), 202);
     assertError(send('POST', '/reports', $changed, $actor, $key), 404, 'NOT_FOUND');
     assertError(send('POST', '/reports', $original, $actor, $key), 404, 'NOT_FOUND');
     grantFixture($actor, 'read', uid(41));
