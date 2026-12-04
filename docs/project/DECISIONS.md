@@ -269,4 +269,7 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - image dimensions read from the header before any full decode, which runs under a decoder permit.
 
   PHP sets the same bounds at the web-server ingress (body size, timeouts, connection limits). Each engine adds native tests.
+- **Addendum (S0 questions, 2026-12-04):**
+  - **Test-only source address.** With hooks on, engines take the observed login source address from a valid IPv4/IPv6 literal in `X-P3A-Source-IP`, so the runner can fill the network buckets independently (R1-12). A malformed value is treated as absent. With hooks off the header is ignored.
+  - **Provenance-only approval.** `POST /approvals` with `command:"correction"` and a `provenance` correction has no signed effect, so it is a stage 3 422 `INVALID_FIELD` at `/input/correction/mode` (R1-08).
 - **Approved by:** root (contract rulings delegated within the investigation).
