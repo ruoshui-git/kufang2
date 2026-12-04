@@ -25,6 +25,28 @@ command_log=$reports/$engine/gate.log
 printf 'P3a %s gate at %s\n' "$engine" "$(git rev-parse HEAD)" >"$command_log"
 export P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 KUFANG_P3A_TEST_HOOKS=1
 
+retain_summaries() {
+    awk -v repo="$repo" -v log="$command_log" '
+        { print; gsub(/\033\[[0-9;]*m/, "") }
+        /^[[:space:]]*total[[:space:]]*\|.*passed.*failed.*allowed.*denied.*assertions/ ||
+        /^[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*$/ ||
+        /^[[:space:]]*Tests:.*assertions/ || /^Ran [0-9]+ tests? in / ||
+        /^(OK|FAILED( \(.*\))?)$/ || /^test result: / || /^stack (groups|wall_seconds)=/ ||
+        /^(image-build|docker-build|test) wall=/ || /max-process-rss=/ ||
+        /^[[:space:]]*(User time|System time|Elapsed \(wall clock\) time|Maximum resident set size)/ ||
+        /^\{"command":.*"wallSeconds":.*"peakRssKiBByContainer":/ ||
+        /^\{"passed":.*"reconciliationFailures":/ {
+            line = $0
+            safe = ""
+            while (start = index(line, repo)) {
+                safe = safe substr(line, 1, start - 1) "<repo>"
+                line = substr(line, start + length(repo))
+            }
+            print safe line >> log
+        }
+    '
+}
+
 run() {
     local status=0 argument
     printf '+'
@@ -33,11 +55,11 @@ run() {
     {
         printf 'cwd .%s\n+' "${PWD#"$repo"}"
         for argument in "$@"; do
-            printf ' %q' "${argument/#"$repo"/<repo>}"
+            printf ' %q' "${argument//"$repo"/<repo>}"
         done
         printf '\n'
     } >>"$command_log"
-    "$@" || status=$?
+    "$@" 2>&1 | retain_summaries || status=$?
     printf 'exit %s\n' "$status" | tee -a "$command_log"
     return "$status"
 }
