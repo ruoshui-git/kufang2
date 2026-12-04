@@ -64,13 +64,17 @@ impl CountRow {
     }
 }
 
-async fn count_custody(db: &mut PgConnection, unit: Uuid, place: Uuid) -> Result<bool> {
+async fn count_custody(db: &mut PgConnection, unit: Uuid, key: &Key) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM holding WHERE tracked_unit_id=$1 AND place_id=$2 AND qty>0)
+        "SELECT EXISTS(SELECT 1 FROM holding WHERE tracked_unit_id=$1 AND place_id=$2
+            AND item_id=$3 AND lot_id IS NOT DISTINCT FROM $4 AND condition=$5 AND qty>0)
             OR NOT EXISTS(SELECT 1 FROM allocation WHERE tracked_unit_id=$1)",
     )
     .bind(unit)
-    .bind(place)
+    .bind(key.place_id)
+    .bind(key.item_id)
+    .bind(key.lot_id)
+    .bind(&key.condition)
     .fetch_one(db)
     .await?)
 }
@@ -139,7 +143,7 @@ pub async fn preview(
         ledger::trace_revision(db, &item, key.lot_id, key.unit_id, &trace_qty, &pointer).await?;
         if qty > 0
             && let Some(unit) = key.unit_id
-            && !count_custody(db, unit, key.place_id).await?
+            && !count_custody(db, unit, &key).await?
         {
             return Err(Error::at("DEPENDENCY", pointer));
         }
@@ -234,7 +238,7 @@ pub async fn confirm(
         let damage = Use::requested(&sources, &sources, "");
         if row.observed.as_ref().is_some_and(|qty| qty > &Qty::from(0))
             && let Some(unit) = row.key.unit_id
-            && !count_custody(db, unit, row.key.place_id).await?
+            && !count_custody(db, unit, &row.key).await?
         {
             return Err(Error::code("DEPENDENCY"));
         }

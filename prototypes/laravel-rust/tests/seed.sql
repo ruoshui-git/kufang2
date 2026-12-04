@@ -21,7 +21,8 @@ INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) 
     (pg_temp.id(13),pg_temp.id(99),pg_temp.id(13),'C','Synthetic C','room',false,'commissioning',NULL),
     (pg_temp.id(14),pg_temp.id(13),pg_temp.id(13),'C1','Synthetic C1','shelf',true,NULL,NULL),
     (pg_temp.id(15),pg_temp.id(13),pg_temp.id(13),'C2','Synthetic C2','shelf',true,NULL,NULL),
-    (pg_temp.id(16),pg_temp.id(99),pg_temp.id(16),'D','Synthetic D','room',true,'live','2026-09-01Z');
+    (pg_temp.id(16),pg_temp.id(99),pg_temp.id(16),'D','Synthetic D','room',true,'live','2026-09-01Z'),
+    (pg_temp.id(17),pg_temp.id(99),pg_temp.id(17),'E','Synthetic empty room','room',false,'commissioning',NULL);
 
 INSERT INTO capability (account_id,name,mode)
 SELECT pg_temp.id(10),name,'direct' FROM unnest(ARRAY['read','receipt','issue','dispose','transfer','lend','settle','damage',
@@ -52,7 +53,7 @@ VALUES (pg_temp.id(26),1,'day','2026-10-12','2026-10-12');
 INSERT INTO member VALUES (pg_temp.id(30),'Synthetic member 1',true),(pg_temp.id(31),'Synthetic member 2',true),
     (pg_temp.id(60),'Synthetic inactive member',false);
 INSERT INTO donor VALUES (pg_temp.id(60),'Synthetic active donor',true),(pg_temp.id(61),'Synthetic inactive donor',false);
-INSERT INTO conversion VALUES (pg_temp.id(6),'box',1.250000);
+INSERT INTO conversion VALUES (pg_temp.id(3),'box',2),(pg_temp.id(6),'box',1.250000);
 
 -- D-021 golden fixture has recorded stock at B without advancing its seed revision.
 INSERT INTO event (kind,effective_at,recorded_at,actor_id)

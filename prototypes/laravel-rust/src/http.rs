@@ -147,6 +147,7 @@ async fn read(state: &State, route: &str, request: Request) -> Result<Response> 
     let target = target(route, request.uri().path())?;
     let params = reads::parameters(route, request.uri().query())?;
     let acl = Acl::load(&mut tx, actor.id).await?;
+    hooks.read_snapshot(&mut tx).await?;
     let value = match route {
         "/session" => json!({"accountId":actor.id,"expiresAt":wire::timestamp(actor.expires)}),
         "/items/{id}" => {
@@ -327,6 +328,10 @@ impl Mutation {
             };
             if let Some(place) = stable_place {
                 acl.visible_place(place)?;
+            }
+            if self.command == "POST /events/{E}/corrections" {
+                let event = receipt.response["data"].event("eventId");
+                reads::event_scope(&mut tx, &acl, event).await?;
             }
             if receipt.digest != digest {
                 return Err(Error::code("KEY_CONFLICT"));

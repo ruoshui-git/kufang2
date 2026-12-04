@@ -747,8 +747,8 @@ pub async fn ordinary(
             }
             let entered = line.number("qty");
             let entry_unit = line.text("entryUnit");
-            let factor = item
-                .factor(db, entry_unit)
+            let (factor, entry_scale) = item
+                .conversion(db, entry_unit)
                 .await
                 .map_err(|error| match error {
                     Error::Wire(_, _) => {
@@ -757,7 +757,10 @@ pub async fn ordinary(
                     error => error,
                 })?;
             let base = (&entered * &factor).normalized();
-            if entered <= 0 || !wire::quantity(&base, i64::from(item.scale)) {
+            if entered <= 0
+                || !wire::quantity(&entered, i64::from(entry_scale))
+                || !wire::quantity(&base, i64::from(item.scale))
+            {
                 return Err(Error::at("UNREPRESENTABLE_QTY", format!("{pointer}/qty")));
             }
             let from = line.opt_uuid("from");

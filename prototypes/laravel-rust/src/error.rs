@@ -1,3 +1,5 @@
+use std::io::ErrorKind;
+
 use axum::{
     Json,
     http::StatusCode,
@@ -55,8 +57,19 @@ impl IntoResponse for Error {
             Self::Wire(code, pointer) => (code, pointer),
             Self::Rediscover => ("RETRYABLE", None),
             Self::Database(ref error) => match self.sqlstate().as_deref() {
-                Some("40001" | "40P01" | "55P03" | "57014") => ("RETRYABLE", None),
+                Some("40001" | "40P01" | "55P03" | "57014" | "57P01" | "08003" | "08006" | "08007") => {
+                    ("RETRYABLE", None)
+                }
                 Some("23505" | "23P01") => ("IDENTITY_CONFLICT", None),
+                // The client can replay the key when the connection could have
+                // been lost during COMMIT.
+                _ if matches!(error, sqlx::Error::Io(error) if matches!(
+                    error.kind(),
+                    ErrorKind::UnexpectedEof
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted
+                        | ErrorKind::BrokenPipe
+                )) => ("RETRYABLE", None),
                 _ => {
                     eprintln!(
                         "Database operation failed ({:?}): {}",

@@ -32,12 +32,13 @@ impl Item {
             .bind(id).fetch_optional(db).await?.ok_or_else(|| Error::code("NOT_FOUND"))
     }
 
-    pub async fn factor(&self, db: &mut PgConnection, entry: &str) -> Result<Qty> {
+    pub async fn conversion(&self, db: &mut PgConnection, entry: &str) -> Result<(Qty, i16)> {
         if entry == self.base_unit {
-            return Ok(Qty::from(1));
+            return Ok((Qty::from(1), self.scale));
         }
-        sqlx::query_scalar(
-            "SELECT factor::numeric FROM conversion WHERE item_id=$1 AND entry_unit=$2",
+        sqlx::query_as(
+            "SELECT c.factor::numeric,u.quantity_scale FROM conversion c
+            JOIN unit u ON u.code=c.entry_unit WHERE c.item_id=$1 AND c.entry_unit=$2",
         )
         .bind(self.id)
         .bind(entry)
