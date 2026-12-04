@@ -497,6 +497,24 @@ def recovery_smoke(case):
         case.reconcile()
 
 
+def seed_unsupported_thumbnail(seed, job):
+    # Preserve the full engine-generated intent while giving the disposable
+    # fixture an unsupported version at insertion. Canonical triggers stay active.
+    with seed.transaction():
+        source = seed.execute("""
+            DELETE FROM kufang.outbox WHERE id=%s AND topic='thumbnail' AND state='ready'
+            RETURNING id,topic,effect_key,event_id,report_id,actor_id,payload::text,run_after
+        """, (job,)).fetchone()
+        if source is None:
+            raise AssertionError("unsupported-version fixture requires a ready thumbnail job")
+        seed.execute("""
+            INSERT INTO kufang.outbox
+                (id,topic,schema_version,effect_key,event_id,report_id,actor_id,payload,state,run_after)
+            OVERRIDING SYSTEM VALUE
+            VALUES (%s,%s,32767,%s,%s,%s,%s,%s::jsonb,'ready',%s)
+        """, source)
+
+
 def incompatible_worker(case):
     f = case.fixture()
     item = f.item()
@@ -504,24 +522,30 @@ def incompatible_worker(case):
     uid = staged(case, data)
     posted = case.mutate("/receipts", bearing(item, f.a, uid))
     aid, job = attachment(case, posted, sha256(data))
-    original = row(case, "SELECT schema_version FROM outbox WHERE id=%s", job)["schema_version"]
-    case.seed.execute("UPDATE kufang.outbox SET schema_version=32767 WHERE id=%s", (job,))
+    seed_unsupported_thumbnail(case.seed, job)
+    parked = row(case, "SELECT * FROM outbox WHERE id=%s", job)
     before = case.db.state_hash()
     case.adapter.worker(job, clock=CLOCK)
     case.equal(case.db.state_hash(), before, "unsupported job remains parked without claim, retry or effect")
     download(case, aid, variant="thumbnail", status=409, code="FILE_PENDING")
-    # Migration-owner fixture control restores the original compatible version on the disposable job.
-    case.seed.execute("UPDATE kufang.outbox SET schema_version=%s WHERE id=%s", (original, job))
-    case.adapter.worker(job, clock=CLOCK)
-    thumbnail(case, aid, sha256(data), (1, 1))
+
+    supported = png(606)
+    supported_id = staged(case, supported)
+    supported_post = case.mutate("/receipts", bearing(item, f.a, supported_id))
+    supported_aid, supported_job = attachment(case, supported_post, sha256(supported))
+    case.adapter.worker(supported_job, clock=CLOCK)
+    thumbnail(case, supported_aid, sha256(supported), (1, 1))
+    case.equal(row(case, "SELECT * FROM outbox WHERE id=%s", job), parked,
+               "compatible work leaves the unsupported job parked")
+    download(case, aid, variant="thumbnail", status=409, code="FILE_PENDING")
     worker_invariants(case)
 
 
 def report_write_overlap(case):
     for transfer_first in (True, False):
         f = case.fixture("transfer-first" if transfer_first else "bulk-first")
-        item = f.item()
         bulk = f.bulk_items(1000)
+        item = f.item(len(bulk))
         code = row(case, "SELECT code FROM item_code WHERE item_id=%s AND canonical", item)["code"]
         name = row(case, "SELECT name FROM item WHERE id=%s", item)["name"]
         identity, login = account(case, "p3b-overlap-" + ("transfer" if transfer_first else "bulk"))

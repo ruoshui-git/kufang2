@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from p3a.commands import time_at
 from p3a.db import Reader, connect
 from p3a.oracle import Key, Violation, minor
+from p3a.p3b_delivery import seed_unsupported_thumbnail
 from p3a.p3b_workflows import posting_receipt_key
 from p3a.runner import Case, CaseReport, GATE_CLASS, Gates
 from p3a.schedules import database_deadlocks, interlock_places
@@ -82,6 +83,24 @@ class PostgresTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "exactly one internal posting receipt"):
             posting_receipt_key(case, event)
         self.assertEqual(case.result.reconciliation_failures, 2)
+
+    def test_unsupported_thumbnail_fixture_reinserts_with_canonical_guards(self):
+        jobs = []
+        for label in ("parked", "compatible"):
+            job = self.seed.execute("""
+                INSERT INTO kufang.outbox (topic,schema_version,effect_key,actor_id,payload,state,run_after)
+                VALUES ('thumbnail',1,%s,%s,%s,'ready',%s) RETURNING id
+            """, ("a" * 64 + ":" + label, principal("admin").id, Jsonb({"purpose": label}), time_at())).fetchone()[0]
+            jobs.append(job)
+        parked, _ = jobs
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.seed.execute("UPDATE kufang.outbox SET schema_version=32767 WHERE id=%s", (parked,))
+        with self.read.snapshot():
+            original = self.read.rows("SELECT * FROM outbox WHERE id=ANY(%s) ORDER BY id", (jobs,))
+        seed_unsupported_thumbnail(self.seed, parked)
+        with self.read.snapshot():
+            actual = self.read.rows("SELECT * FROM outbox WHERE id=ANY(%s) ORDER BY id", (jobs,))
+        self.assertEqual(actual, [original[0] | {"schema_version": 32767}, original[1]])
 
     def test_controller_observes_actual_gate_and_waiting_writer(self):
         with connect(SEED) as a, connect(SEED) as b, ThreadPoolExecutor(max_workers=2) as workers:
