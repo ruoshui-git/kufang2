@@ -660,7 +660,23 @@ def approvals(db):
     deny(call(path, basis, actor=11), 409, "STALE_VERSION")
     _, _, path, basis = propose_count(514)
     allow(call("/receipts", receipt()))
-    deny(call(path, basis, actor=11), 409, "STALE_VERSION")
+    deny(call(path, basis, actor=11), 409, "REVIEW_REQUIRED")
+    _, _, path, basis = propose_count(516)
+    later = {
+        "id": uid(518),
+        "placeIds": [uid(1)],
+        "observations": [{"key": key(1), "qty": "5"}],
+    }
+    later_clock = {"X-P3A-Clock": clock(60)}
+    newer = allow(call("/counts", later, extra=later_clock))
+    allow(
+        call(
+            f"/counts/{newer['id']}/confirm",
+            {"reviewDigest": newer["reviewDigest"]},
+            extra=later_clock,
+        )
+    )
+    deny(call(path, basis, actor=11, extra=later_clock), 409, "STALE_VERSION")
 
 
 def production_smoke(db):
