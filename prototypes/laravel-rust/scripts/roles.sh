@@ -22,29 +22,4 @@ ALTER ROLE p3a_reader SET default_transaction_read_only TO on;
 ALTER ROLE p3b_operator SET search_path TO kufang, public;
 ALTER ROLE p3a_reader SET search_path TO kufang, public;
 ALTER ROLE p3a_reader SET timezone TO 'UTC';
-
--- Draft removal and cancellation must commit together. The trigger delegates
--- just this transition to the existing worker role without granting the web
--- role permission to update outbox rows.
-CREATE FUNCTION kufang.cancel_removed_draft_jobs() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $cancel$
-BEGIN
-  -- The canonical transition guard requires ready jobs to pass through
-  -- leased. This intermediate state remains private to the deleting transaction.
-  UPDATE kufang.outbox SET state='leased', lease_token=gen_random_uuid(),
-      lease_until=statement_timestamp()
-    WHERE topic='draft_post' AND schema_version=1 AND actor_id=NEW.owner_id
-      AND payload->>'draftId'=NEW.id::text AND state='ready';
-  UPDATE kufang.outbox SET state='failed', error_code='STALE_VERSION',
-      lease_token=NULL, lease_until=NULL
-    WHERE topic='draft_post' AND schema_version=1 AND actor_id=NEW.owner_id
-      AND payload->>'draftId'=NEW.id::text AND state='leased';
-  RETURN NEW;
-END;
-$cancel$;
-ALTER FUNCTION kufang.cancel_removed_draft_jobs() OWNER TO kufang_worker;
-REVOKE ALL ON FUNCTION kufang.cancel_removed_draft_jobs() FROM PUBLIC;
-CREATE TRIGGER cancel_removed_draft_jobs AFTER UPDATE OF removed ON kufang.draft
-  FOR EACH ROW WHEN (NEW.removed AND NOT OLD.removed)
-  EXECUTE FUNCTION kufang.cancel_removed_draft_jobs();
 SQL

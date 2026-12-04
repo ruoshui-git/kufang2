@@ -433,11 +433,8 @@ pub async fn queued(job: &Job, clock: &worker::Clock) -> Result<bool> {
     if draft.owner_id != actor {
         return Err(Error::code("NOT_FOUND"));
     }
-    if draft.removed {
-        return Err(Error::code("STALE_VERSION"));
-    }
-    let resources = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;
     draft.version(job.payload.integer("expectedVersion"), false)?;
+    let resources = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;
     resources.lock(&mut tx, &acl, draft.command()).await?;
     let acl = Acl::load(&mut tx, actor).await?;
     let checked = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;

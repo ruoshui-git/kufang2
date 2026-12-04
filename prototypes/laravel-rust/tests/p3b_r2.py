@@ -405,11 +405,11 @@ def deleted_queued_draft(db):
         200,
     )
     before = query(db, "SELECT count(*) FROM event")
+    before_receipts = query(
+        db, "SELECT count(*) FROM request_receipt WHERE command='draft_post'"
+    )
     allow(call(path, {"expectedVersion": 2}, actor=12, method="DELETE"), 200)
-    assert_job(db, job, "failed", 0, "STALE_VERSION")
-    worker(job)
-    eq(query(db, "SELECT count(*) FROM event"), before)
-    eq(query(db, "SELECT count(*) FROM outbox_effect WHERE outbox_id=%s", [job]), (0,))
+    assert_job(db, job, "ready", 0)
     deny(call(f"/jobs/{job}"), 404, "NOT_FOUND")
 
     query(
@@ -422,9 +422,9 @@ def deleted_queued_draft(db):
             allow(call(f"/jobs/{job}", actor=12), 200),
             {
                 "id": str(job),
-                "status": "failed",
+                "status": "ready",
                 "eventId": None,
-                "errorCode": "STALE_VERSION",
+                "errorCode": None,
             },
         )
     finally:
@@ -447,6 +447,18 @@ def deleted_queued_draft(db):
             [uid(12), uid(1)],
         )
 
+    worker(job)
+    assert_job(db, job, "failed", 1, "STALE_VERSION")
+    eq(
+        allow(call(f"/jobs/{job}", actor=12), 200),
+        {
+            "id": str(job),
+            "status": "failed",
+            "eventId": None,
+            "errorCode": "STALE_VERSION",
+        },
+    )
+
     leased = queued(db, 723, body)
     with ThreadPoolExecutor(1) as pool:
         with gate(db, 7200):
@@ -454,13 +466,61 @@ def deleted_queued_draft(db):
                 worker, leased, 0, P3B_WORKER_GATE_BEFORE_PUBLISH="7200"
             )
             eventually(lambda: waiting_pid(db, 7200))
+            lease = query(
+                db, "SELECT lease_token,lease_until FROM outbox WHERE id=%s", [leased]
+            )
             allow(
                 call(f"/drafts/{uid(723)}", {"expectedVersion": 1}, method="DELETE"),
                 200,
             )
-            assert_job(db, leased, "failed", 1, "STALE_VERSION")
+            assert_job(db, leased, "leased", 1)
+            eq(
+                query(
+                    db,
+                    "SELECT lease_token,lease_until FROM outbox WHERE id=%s",
+                    [leased],
+                ),
+                lease,
+            )
         pending.result()
+    assert_job(db, leased, "failed", 1, "STALE_VERSION")
+
+    stale = queued(db, 728, body, actor=12)
+    allow(
+        call(
+            f"/drafts/{uid(728)}",
+            {"expectedVersion": 1, "input": receipt(place=2)},
+            actor=12,
+            method="PUT",
+        ),
+        200,
+    )
+    query(
+        db,
+        "UPDATE capability SET mode='deny' WHERE account_id=%s AND name='read' AND place_id=%s",
+        [uid(12), uid(2)],
+    )
+    try:
+        worker(stale)
+        assert_job(db, stale, "failed", 1, "STALE_VERSION")
+    finally:
+        query(
+            db,
+            "UPDATE capability SET mode='direct' WHERE account_id=%s AND name='read' AND place_id=%s",
+            [uid(12), uid(2)],
+        )
     eq(query(db, "SELECT count(*) FROM event"), before)
+    eq(
+        query(db, "SELECT count(*) FROM request_receipt WHERE command='draft_post'"),
+        before_receipts,
+    )
+    for cancelled in (job, leased, stale):
+        eq(
+            query(
+                db, "SELECT count(*) FROM outbox_effect WHERE outbox_id=%s", [cancelled]
+            ),
+            (0,),
+        )
 
 
 def retry_budget(db):
