@@ -120,10 +120,12 @@ run_engine() (
     run "$P3B_ENGINE_RUN" check || status=1
     run "$P3B_ENGINE_RUN" audit || status=1
     run "$P3B_ENGINE_RUN" probes || status=1
-    if ! rg -q '^\s*87\s*\|\s*87\s*\|\s*0\s*\|' "$log"; then
+    if ! grep -Eq '^[[:space:]]*87[[:space:]]*[|][[:space:]]*87[[:space:]]*[|][[:space:]]*0[[:space:]]*[|]' "$log"; then
         printf 'Missing the 87/87 canonical probe summary.\n' | tee -a "$log" >&2
         status=1
     fi
+    # The shared PostgreSQL tests require a fresh canonical-schema database.
+    timed reset-for-shared-tests "$P3B_ENGINE_RUN" reset || return
     run env P3A_TEST_READ_DSN="$READ_DSN" P3A_TEST_SEED_DSN="$SEED_DSN" \
         uv run --locked --project prototypes/shared python -m unittest discover -s prototypes/shared/tests -v \
         || status=1
