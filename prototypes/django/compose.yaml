@@ -1,0 +1,49 @@
+name: kufang2-p3a-s3
+services:
+  db:
+    image: postgres:18.7-bookworm
+    container_name: kufang2-p3a-s3-db
+    cpus: 0.75
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment:
+      POSTGRES_DB: kufang
+      POSTGRES_USER: p3a_owner
+      POSTGRES_PASSWORD: ${P3A_OWNER_PASSWORD:?generate disposable credentials}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      P3A_RUNTIME_PASSWORD: ${P3A_RUNTIME_PASSWORD:?generate disposable credentials}
+      P3A_READ_PASSWORD: ${P3A_READ_PASSWORD:?generate disposable credentials}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=36"]
+    ports: ["127.0.0.1:8331:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/10-canonical.sql:ro
+      - ./scripts/init-roles.sh:/docker-entrypoint-initdb.d/20-roles.sh:ro
+      - ../../docs/project/contract/probes.sql:/contract/probes.sql:ro
+      - ./scripts/reconcile.sql:/contract/reconcile.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "p3a_owner", "-d", "kufang"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+  app:
+    image: kufang2-p3a-s3-django:local
+    container_name: kufang2-p3a-s3-app
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      KUFANG_DB_PASSWORD: ${P3A_RUNTIME_PASSWORD:?generate disposable credentials}
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:?supply the fixture key}
+      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
+    ports: ["127.0.0.1:8330:8330"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client; c=http.client.HTTPConnection('localhost',8330); c.request('GET','/api/v1/holdings'); assert c.getresponse().status == 401"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+volumes:
+  postgres:
