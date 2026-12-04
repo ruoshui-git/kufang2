@@ -5,10 +5,10 @@ use App\Wire;
 use Illuminate\Support\Str;
 
 test('R1-01 production startup rejects the presence of hooks and accepts an unset flag', function (): void {
-    $env = getenv();
-    unset($env['KUFANG_P3A_TEST_HOOKS']);
     foreach ([null, '', '0', '1'] as $hooks) {
-        $process = proc_open(['docker/start', 'true'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, env_vars: ($hooks === null ? [] : ['KUFANG_P3A_TEST_HOOKS' => $hooks]) + ['P3B_PROFILE' => 'production'] + $env);
+        $setting = $hooks === null ? ['-u', 'KUFANG_P3A_TEST_HOOKS'] : ['KUFANG_P3A_TEST_HOOKS='.$hooks];
+        $command = ['env', ...$setting, 'P3B_PROFILE=production', 'docker/start', 'true'];
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
         $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
         fclose($pipes[1]);
         fclose($pipes[2]);
