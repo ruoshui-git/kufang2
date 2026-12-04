@@ -102,3 +102,12 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **2FA recovery:** server command-line reset only for now; no email dependency; recovery codes not required in R1.
 - **Future effective times:** reject more than 5 minutes ahead (default, not objected to).
 - **Approved by:** owner (root recommendation for undated lots).
+
+## D-017: Root decisions to freeze the prototype contract (2026-12-04)
+- **Custody recovery (P2R-01):** a dated, linked operation records a tagged unit found at a place while its record says lost or on loan. On an open loan it atomically settles the obligation as "recovered by staff" and adds one holding; after a recorded loss it adds the holding and keeps the loss as history (losses remain independently reportable). Requires authority over origin and destination and respects count boundaries.
+- **Approvals (P2R-03):** any signed stock adjustment (count adjustment, correction, disposal) goes through the same approval transaction when the actor's grant requires approval; a matching count with zero effect needs none; administrators are exempt.
+- **Future times (P2R-04):** a supplied effective time up to +5 min ahead of server time is clamped to server time; beyond +5 min is rejected. No event is ever effective in the future.
+- **Authentication (P2R-08):** session revocation wins at commit: commands recheck the session under lock with account → session order. Throttling uses a fixed window. 2FA recovery is CLI-only; no recovery codes, no web password reset in P3. WebAuthn is a separate optional spike, not a P3 gate.
+- **History (P2R-10):** reports show effective history including current corrections; every export stores a snapshot manifest (query, as-of, row count, digest).
+- **P3 phasing:** P3a inventory engine + oracle; P3b security and operational seam (+ shared Inertia client); P3c paired benchmarks and decisive recovery experiment. Agent import API excluded (D-016).
+- **Approved by:** root (technical, within owner decisions).

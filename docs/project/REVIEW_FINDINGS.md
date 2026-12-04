@@ -44,3 +44,25 @@ Root check: reasoning read in full; findings are consistent with D/H text cited.
 | P1R2-08 | High | Prove WAL + media restorable watermark | Accepted | P3 recovery gate per H; outbox ordering case included |
 | P1R2-09 | High | Crash recovery across a version boundary is the decisive experiment | Accepted | P3 decisive experiment for both stacks |
 | P1R2-10 | Medium | Keep Django 5.2 LTS as fallback; measure agent work | Accepted (fallback only) | Not prototyped unless both Laravel candidates fail; agent-productivity comparison added to P3 (same model, swapped-order tasks) |
+
+## Review P2R: domain model, invariants, draft contract (`18315ed` + D-015/D-016)
+
+**Reviewer:** codex_ws3 / gpt-6.2-sol high, task `83e8dc6b`, 2026-12-04. Report: `docs/investigation/reviews/P2R.md`. **Verdict:** keep Model B; freeze after fixes. Ran: DDL on PG 18.7 with 543 constraint probes (all as expected), 100× synthetic browse EXPLAIN, two-session lock probes, three state-fold traces.
+Root check: read model traces and all High findings; P3 phasing accepted. Root decisions for the open points are D-017.
+
+| ID | Sev | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|
+| P2R-01 | High | Found-after-loss / found-while-on-loan has no legal posting | Accepted | D-017: explicit dated "custody recovery" operation; loss stays reportable |
+| P2R-02 | High | Commissioning vs live counts must follow D-016 | Accepted | Contract revision |
+| P2R-03 | High | Approval gate has no adjustment path | Accepted | D-017: approval binds any signed adjustment incl. count adjustments; zero-effect counts need none |
+| P2R-04 | High | 5-minute future tolerance semantics | Accepted | D-017: clamp to server time within +5 min, reject beyond; no future-effective events exist |
+| P2R-05 | High | Constraint claims vs write privileges | Accepted | Contract revision: precise claims + runtime role grants |
+| P2R-06 | High | Damage lineage / exact reversal quantity rule | Accepted | Contract revision |
+| P2R-07 | High | Replay scope, wire normalization, failure order under-specified | Accepted | Contract revision (comparability) |
+| P2R-08 | High | Lock order misses sessions/rate limits; recovery-code surface vs D-016 | Accepted | D-017: session revocation wins at commit (account→session order); fixed-window throttle; CLI reset only; no recovery codes; WebAuthn separate spike |
+| P2R-09 | High | Remove agent import surface throughout P3 | Accepted | Contract revision (D-016) |
+| P2R-10 | Medium | Historical reporting revision/snapshot contract | Accepted | D-017: effective history with current corrections; exports record a snapshot manifest |
+| P2R-11 | Medium | Browse index gaps on selective filters | Accepted | Contract revision: add indexes for lot and text search (pg_trgm) |
+| P2R-12 | Medium | Local checks admit alternate states | Accepted | Contract revision |
+| P2R-13 | High | Unreachable recovery checkpoint; old envelope | Accepted | Contract revision; envelope 3 GiB primary (D-015) |
+| P2R-14 | Medium | Some R1 requirements only partially accepted | Accepted | Contract revision lists P3 coverage vs later |
