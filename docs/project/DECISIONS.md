@@ -284,3 +284,11 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Contract 1.0.19 resolves the four contract issues the R2 reviewer raised (draft header precedence, upload stage-1 form and order, direct count stale codes, deleted queued draft and retry budget). Each picks one behaviour where PHP and Rust differed.
 - **Bounded closing rule for P3b.** One more fix round covers R2-01..08 and the 1.0.19 rules. A narrow re-review (R3) then checks only those fixes. After R3, Medium and Low findings that don't affect correctness of the comparison may be deferred to P4 or release, with a disposition. Repeated full re-reviews give diminishing returns for a disposable prototype, and finding counts per round are recorded as P4 comparison evidence.
 - **Approved by:** root.
+
+## D-043: Item visibility (contract 1.0.20) (2026-12-04)
+- **Found by:** the PHP fixer, in S0 case `report-replay-serial-filter-visibility`.
+  - Rust shows an item to any actor with global `catalog_read`, and otherwise requires `read` where the item is held or lent.
+  - PHP requires `read` where the item is held, even when the actor has `catalog_read`.
+  - The contract settled this only for `/scan` (D-028).
+- **Ruling:** keep Rust's rule, which matches D-028: the catalog belongs to one organization (D-011) and an item response discloses no placement. The S0 case stays as written; PHP changes.
+- **Approved by:** root.
