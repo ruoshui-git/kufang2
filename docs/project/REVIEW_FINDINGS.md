@@ -66,3 +66,23 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 | P2R-12 | Medium | Local checks admit alternate states | Accepted | Contract revision |
 | P2R-13 | High | Unreachable recovery checkpoint; old envelope | Accepted | Contract revision; envelope 3 GiB primary (D-015) |
 | P2R-14 | Medium | Some R1 requirements only partially accepted | Accepted | Contract revision lists P3 coverage vs later |
+
+## Review P3A-R1: integration/p3a at `6b0fb18`
+
+**Reviewer:** codex_ws1 / gpt-6.2-sol high, task `44cc37d6`, 2026-12-04. Read-only; ran the 17 offline harness tests and reproduced the fold false negative. **Verdict:** exit gate NOT met.
+**Root check:** read the entry-scale paths in all three engines and confirmed B1 (Rust `ledger.rs` and Django `inventory.py` skip the entry-unit scale check, PHP `Posting.php` does it).
+**Fix round:** row 3.3.
+
+| ID | Sev | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|
+| R1-1 | Blocker | Rust and Django accept fractional packages when the base quantity fits (ADV-13) | Accepted | Engine fix plus oracle case (3.3) |
+| R1-2 | Blocker | The oracle fold accepts serial resurrection from terminal state; no custody-recovery cross-check | Accepted | Independent oracle worker (3.3) |
+| R1-3 | Major | Rust count custody ignores condition (a same-shelf fit→damaged change is possible via count) | Accepted | Rust fix plus oracle case |
+| R1-4 | Major | Rust correction on an empty/hidden-room opening bypasses room visibility | Accepted | Rust fix plus oracle case |
+| R1-5 | Major | Django runs expiry confirmation before the damageFrom allocation check | Accepted | Django fix plus oracle case |
+| R1-6 | Major | Rust D-030 first pointer is lost when a placeId is malformed | Accepted | Rust fix plus oracle case |
+| R1-7 | Major | Generated histories (ADV-24) are narrow; a case with zero assertions counts as passed | Accepted | Oracle extension |
+| R1-8 | Major | Concurrency gaps: 40P01, retry exhaustion, kill before commit, ADV-30 engine snapshot | Accepted | Oracle extension |
+| R1-9 | Major | Missing controls (opening targets digest, confirm-time custody, terminal scan positive, hidden-origin recovery, multi-line overdraw, physical-loss credit, legacy tie-break) | Accepted | Oracle extension |
+| R1-10 | Minor | Integrated per-case reports are not committed | Accepted | Commit reports under `prototypes/results/` |
+| R1-11 | Minor | Shared oracle's psycopg LGPL disposition | Accepted | D-024 extended to test tooling (`9f8a902`) |
