@@ -26,7 +26,7 @@ printf 'P3a %s gate at %s\n' "$engine" "$(git rev-parse HEAD)" >"$command_log"
 export P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 KUFANG_P3A_TEST_HOOKS=1
 
 retain_summaries() {
-    awk -v repo="$repo" -v log="$command_log" '
+    awk -v repo="$repo" -v summary_log="$command_log" '
         { print; gsub(/\033\[[0-9;]*m/, "") }
         /^[[:space:]]*total[[:space:]]*\|.*passed.*failed.*allowed.*denied.*assertions/ ||
         /^[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*$/ ||
@@ -42,7 +42,7 @@ retain_summaries() {
                 safe = safe substr(line, 1, start - 1) "<repo>"
                 line = substr(line, start + length(repo))
             }
-            print safe line >> log
+            print safe line >> summary_log
         }
     '
 }
