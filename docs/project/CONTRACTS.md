@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.11 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032)
+# Kufang v2 · P3 prototype contract · Version 1.0.12 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -60,6 +60,7 @@
   - It returns that set as `Posted.placeIds`, sorted by UUID bytes.
   - Visibility (404) and capability use that set and never fall back to a global grant.
   - For a provenance correction of an empty-room opening, `Posted.placeIds` is `[roomId]`.
+- **(1.0.12, D-033.) Unknown entry unit.** A line's `entryUnit` may be neither the item's base unit nor one of its configured conversions. That fails the stage 8 conversion check, which comes first among the business checks, with 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/entryUnit`. An entered quantity that exceeds the entry unit's configured scale is 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/qty` (ADV-13).
 
 
 **Recommendation.** For live counts, preview preserves the exact selected storable places even when empty, recorded snapshot, per-place revisions, effective baseline rows (including historical positive/current zero), explicit new rows and observations. Blank leaves quantity unchanged. Require at least one explicit observation in the session, which may be zero in an empty place. Confirm under the same scope and revisions with a signed event or a zero-delta match. The P3 rule applies a place-wide boundary to every selected place, including blanks and selected empty places. A newer effective count supersedes the boundary and preserves both sessions. Revisions make even a zero-net intervening movement or same-time count stale. Keep the recheck without a dedicated stale-count UI (P2R-02, D-016). Root confirmation of the whole-place boundary for partial tallies is recorded as a freeze question in §7. [G INV-08/09/11](../investigation/G-invariants.md), [G ADV-06/07/22](../investigation/G-testing-strategy.md).
@@ -436,6 +437,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.12 (root amendment, D-033):** An unknown entry unit returns 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/entryUnit`. No vectors change.
 - **1.0.11 (root amendment, D-032):** Recovery `unitId` uses D-028 custody visibility at stage 4. An empty-room opening's scope set is `[roomId]`, which also covers its corrections' `event_place` and `Posted.placeIds`. No vectors change.
 - **1.0.10 (root amendment, D-031):** P3A-11/12/13: exact codes and pointers for settlement identity/chronology/remainder, damaged-use sum and source lineage, and the custody-recovery 404-versus-`DEPENDENCY` split. No vectors change.
 - **1.0.9 (root amendment, D-030):** P3A-10: an observation outside `placeIds` is a stage-3 `INVALID_FIELD` at `/observations/{n}/key/placeId`. Error pointers always use submitted indices. No vectors change.

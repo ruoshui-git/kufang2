@@ -208,3 +208,7 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - (2) An opening with no storable coverage has the scope set `[roomId]`, stored as a single `event_place` row. Corrections, including zero-effect provenance, record and return the original's scope set as `Posted.placeIds`. There is no global-grant fallback.
 - Rationale: one visibility rule for units everywhere. No event has an empty scope, so authorization can never silently widen.
 - **Approved by:** root.
+
+## D-033: Unknown entry unit (2026-12-04)
+- Root found during P3a verification that the engines disagreed: PHP and Rust returned `UNREPRESENTABLE_QTY`, Django `ALLOCATION_MISMATCH`, both at `/lines/{n}/entryUnit`. The contract (1.0.12) fixes 422 `UNREPRESENTABLE_QTY` at `/lines/{n}/entryUnit` for an entry unit that is neither the base unit nor a configured conversion.
+- **Approved by:** root.
