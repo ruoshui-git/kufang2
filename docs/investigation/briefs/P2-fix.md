@@ -6,7 +6,7 @@
 `docs/investigation/reviews/P2R.md` (14 findings + P3 phasing), `docs/project/REVIEW_FINDINGS.md` (P2R section: every row is Accepted with a stated resolution), **binding decisions D-015, D-016, D-017** in `docs/project/DECISIONS.md`.
 
 ## Owned files
-`docs/project/CONTRACTS.draft.md`, `docs/investigation/G-domain-model.md`, `docs/investigation/G-invariants.md`, `docs/investigation/G-testing-strategy.md`, plus new `docs/project/contract/schema.sql` (the canonical DDL extracted from the contract, loadable as-is) and `docs/project/contract/probes.sql` (constraint probes, allowed and denied, self-checking).
+`docs/project/CONTRACTS.md`, `docs/investigation/G-domain-model.md`, `docs/investigation/G-invariants.md`, `docs/investigation/G-testing-strategy.md`, plus new `docs/project/contract/schema.sql` (the canonical DDL extracted from the contract, loadable as-is) and `docs/project/contract/probes.sql` (constraint probes, allowed and denied, self-checking).
 
 ## Do
 1. Resolve every P2R finding exactly as dispositioned; where the resolution says "contract revision", make the concrete change and cite the finding ID inline.

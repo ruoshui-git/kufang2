@@ -32,22 +32,17 @@ CREATE TABLE account (
   id uuid PRIMARY KEY, login text UNIQUE NOT NULL,
   password_hash text NOT NULL,
   enabled boolean NOT NULL DEFAULT true,
-  totp_secret_ciphertext bytea,
   auth_rev bigint NOT NULL DEFAULT 1 CHECK (auth_rev > 0)
 );
 CREATE TABLE auth_session (
   token_digest sha256 PRIMARY KEY, account_id uuid NOT NULL REFERENCES account,
-  auth_rev bigint NOT NULL, stage text NOT NULL CHECK (stage IN ('second_factor','full')),
+  auth_rev bigint NOT NULL CHECK (auth_rev > 0),
   csrf_digest sha256 NOT NULL, expires_at timestamptz NOT NULL CHECK (isfinite(expires_at))
 );
 CREATE TABLE auth_limit (
   bucket text PRIMARY KEY, attempts integer NOT NULL CHECK (attempts > 0),
   window_started timestamptz NOT NULL CHECK (isfinite(window_started))
 );
-CREATE TABLE totp_used_step (
-  account_id uuid REFERENCES account, step bigint, PRIMARY KEY (account_id, step)
-);
-
 CREATE TABLE place (
   id uuid PRIMARY KEY, parent_id uuid REFERENCES place, room_id uuid REFERENCES place,
   code text NOT NULL, label text NOT NULL,
@@ -250,10 +245,11 @@ CREATE TABLE custody_recovery (
   event_id bigint PRIMARY KEY REFERENCES event,
   tracked_unit_id uuid NOT NULL REFERENCES tracked_unit,
   source_event_id bigint NOT NULL REFERENCES event,
-  loan_allocation_id uuid NOT NULL REFERENCES loan_allocation,
-  destination_id uuid NOT NULL REFERENCES place,
+  loan_allocation_id uuid REFERENCES loan_allocation,
+  origin_id uuid NOT NULL REFERENCES place, destination_id uuid NOT NULL REFERENCES place,
   from_state text NOT NULL CHECK (from_state IN ('on_loan','lost')),
   CHECK (source_event_id < event_id),
+  CHECK (from_state <> 'on_loan' OR loan_allocation_id IS NOT NULL),
   UNIQUE (tracked_unit_id, source_event_id)
 );
 CREATE TABLE serial_presence (
@@ -278,7 +274,7 @@ CREATE TABLE draft (
 CREATE TABLE count_session (
   id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES account,
   observed_at timestamptz NOT NULL CHECK (isfinite(observed_at)), reviewed_at timestamptz NOT NULL CHECK (isfinite(reviewed_at)),
-  review_snapshot pg_snapshot NOT NULL,
+  review_snapshot pg_snapshot NOT NULL, explicit_backdate boolean NOT NULL,
   event_id bigint UNIQUE REFERENCES event, review_digest sha256 NOT NULL,
   CHECK (observed_at <= reviewed_at)
 );
@@ -292,6 +288,7 @@ CREATE TABLE count_row (
   condition text NOT NULL CHECK (condition IN ('fit','damaged')),
   baseline quantity NOT NULL CHECK (baseline >= 0),
   observed quantity CHECK (observed >= 0), reason text,
+  damage_from jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(damage_from) = 'array'),
   PRIMARY KEY (count_id, place_id, row_no),
   FOREIGN KEY (count_id, place_id) REFERENCES count_scope,
   FOREIGN KEY (lot_id, item_id) REFERENCES lot (id, item_id),
@@ -311,7 +308,7 @@ CREATE INDEX opening_history ON opening_revision (room_id, event_id);
 CREATE TABLE approval (
   id uuid PRIMARY KEY, proposer_id uuid NOT NULL REFERENCES account,
   reviewer_id uuid REFERENCES account, command text NOT NULL
-    CHECK (command IN ('dispose','count_confirm','correction')), input jsonb NOT NULL,
+    CHECK (command IN ('dispose','stock_loss','count_confirm','correction')), input jsonb NOT NULL,
   input_digest sha256 NOT NULL, basis jsonb NOT NULL,
   basis_digest sha256 NOT NULL, event_id bigint UNIQUE REFERENCES event,
   CHECK (reviewer_id IS DISTINCT FROM proposer_id),
@@ -363,7 +360,9 @@ CREATE TABLE request_receipt (
   actor_id uuid REFERENCES account, command text, request_key uuid,
   digest sha256 NOT NULL, targets jsonb NOT NULL,
   response jsonb NOT NULL, http_status smallint NOT NULL CHECK (http_status IN (200,201,202)),
-  PRIMARY KEY (actor_id, command, request_key)
+  PRIMARY KEY (actor_id, command, request_key),
+  CHECK (jsonb_typeof(targets) = 'object'),
+  CHECK (jsonb_typeof(response) = 'object' AND response ? 'data')
 );
 CREATE TABLE outbox (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -374,6 +373,7 @@ CREATE TABLE outbox (
   tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0), run_after timestamptz NOT NULL CHECK (isfinite(run_after)),
   error_code text, lease_token uuid, lease_until timestamptz CHECK (isfinite(lease_until)),
   UNIQUE (topic, effect_key),
+  CHECK ((state = 'failed') = (error_code IS NOT NULL)),
   CHECK ((state = 'leased' AND num_nonnulls(lease_token, lease_until) = 2)
       OR (state <> 'leased' AND num_nonnulls(lease_token, lease_until) = 0))
 );
@@ -391,6 +391,27 @@ BEGIN
     USING ERRCODE = '23514';
 END;
 $$;
+
+CREATE TRIGGER room_lifecycle BEFORE UPDATE ON place
+FOR EACH ROW WHEN ((OLD.phase = 'live' AND NEW.phase IS DISTINCT FROM OLD.phase)
+  OR (OLD.live_at IS NOT NULL AND NEW.live_at IS DISTINCT FROM OLD.live_at)
+  OR (OLD.retired AND NOT NEW.retired) OR NEW.revision <> OLD.revision + 1)
+EXECUTE FUNCTION pending_workflow_only();
+
+CREATE FUNCTION opening_commissioning_only() RETURNS trigger LANGUAGE plpgsql
+SET search_path = kufang, pg_catalog AS $$
+BEGIN
+  PERFORM 1 FROM place WHERE id = NEW.room_id AND phase = 'commissioning' AND NOT retired
+    FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'room must be commissioning' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER opening_room_guard BEFORE INSERT ON opening_revision
+FOR EACH ROW EXECUTE FUNCTION opening_commissioning_only();
 
 CREATE TRIGGER draft_pending BEFORE UPDATE ON draft
 FOR EACH ROW WHEN (OLD.removed OR OLD.event_id IS NOT NULL OR
@@ -478,10 +499,11 @@ GRANT INSERT ON item, item_code, conversion, lot, lot_revision, tracked_unit,
   loan, loan_allocation, loan_delta, custody_recovery, serial_presence,
   draft, count_session, count_scope, count_row, opening_revision, approval,
   report, blob, staged_upload, attachment, audit, request_receipt, outbox,
-  auth_session, auth_limit, totp_used_step, capability TO kufang_app;
+  auth_session, auth_limit, capability TO kufang_app;
 GRANT INSERT (kind, effective_at, recorded_at, actor_id, approver_id, original_id,
   reason, note, context, donor_id, declared_value, currency) ON event TO kufang_app;
-GRANT UPDATE (auth_rev, enabled, totp_secret_ciphertext) ON account TO kufang_app;
+GRANT UPDATE (auth_rev, enabled) ON account TO kufang_app;
+GRANT UPDATE (token_digest) ON auth_session TO kufang_app;  -- required for FOR SHARE
 GRANT UPDATE (window_started, attempts) ON auth_limit TO kufang_app;
 GRANT UPDATE (phase, live_at, retired, revision) ON place TO kufang_app;
 GRANT UPDATE (name, description, category, variant, base_unit, tracking,
@@ -504,6 +526,9 @@ GRANT UPDATE (id) ON account TO kufang_worker;  -- required for FOR SHARE, guard
 GRANT INSERT ON blob, attachment, derivative, outbox_effect TO kufang_worker;
 GRANT UPDATE (snapshot, as_of, row_count, result_digest, state) ON report TO kufang_worker;
 GRANT UPDATE (state, tries, run_after, lease_token, lease_until, error_code) ON outbox TO kufang_worker;
+
+CREATE TRIGGER auth_session_identity_immutable BEFORE UPDATE OF token_digest ON auth_session
+FOR EACH ROW EXECUTE FUNCTION pending_workflow_only();
 
 CREATE TRIGGER account_identity_immutable BEFORE UPDATE OF id ON account
 FOR EACH ROW EXECUTE FUNCTION pending_workflow_only();

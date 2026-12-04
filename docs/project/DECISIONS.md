@@ -116,3 +116,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Supersedes D-007 and the authentication parts of D-016/D-017. Login is username + password only, with the basics kept: password hashing, failed-login throttling, secure/expiring sessions, session revocation, CSRF. No TOTP, no recovery codes, no passkeys/WebAuthn, and no passkey spike. Password reset for the owner is via the server command line.
 - Rationale: no current need; Laravel Rust lacks first-party 2FA, so dropping it also keeps the stack comparison fair.
 - **Approved by:** owner.
+
+## D-019: Django joins P3a; permissive licenses allowed (2026-12-04)
+- Django 5.2 LTS implements the P3a inventory-engine phase of the frozen contract alongside Laravel PHP 13 and Laravel Rust 0.2.0. Whether it continues into P3b/P3c is decided after P3a (R7: scores within noise of Laravel PHP).
+- License rule (refines D-013 "free only"): any free, OSI-approved permissive license (MIT, BSD, Apache-2.0, ISC and similar). Excludes paid/commercial tiers and restrictive copyleft.
+- **Approved by:** owner.
+
+## D-020: Count boundary covers every selected place (2026-12-04)
+- Resolves the P2-F CONTRACT ISSUE (P2R-02). A confirmed (non-commissioning) count sets a count boundary for **every place selected in the session**, including selected empty places and places whose rows were left blank. Blank rows produce no adjustment but the place is still protected from earlier-dated postings. Commissioning room replacement is separate (D-016).
+- Rationale: conservative and simple to explain; the owner selects whole places when counting.
+- **Approved by:** root.

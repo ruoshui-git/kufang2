@@ -3,7 +3,7 @@
 **Role:** independent reviewer. Follow `/home/ruoshui/code/kufang2/AGENTS.md` (public repo). **Don't edit** anything except your owned output. Don't commit. Disposable containers `kufang2-p2r-*` (≤1 GiB, removed after) and scratch `scratch/p2r/` are allowed.
 
 ## Under review
-`docs/investigation/G-domain-model.md` (recommends Model B: physical ledger + condition + separate loan obligations), `G-invariants.md` (26 INV), `G-testing-strategy.md`, `docs/project/CONTRACTS.draft.md` (~600 lines: schema, rules, HTTP API, seeds, acceptance, benchmark, decisive recovery experiment). Governing: decisions D-001…D-014 (binding), `docs/project/REQUIREMENTS.md`, `REVIEW_FINDINGS.md`, `G-adversarial-catalogue.md`, `ROOT-NOTES.md`.
+`docs/investigation/G-domain-model.md` (recommends Model B: physical ledger + condition + separate loan obligations), `G-invariants.md` (26 INV), `G-testing-strategy.md`, `docs/project/CONTRACTS.md` (~600 lines: schema, rules, HTTP API, seeds, acceptance, benchmark, decisive recovery experiment). Governing: decisions D-001…D-014 (binding), `docs/project/REQUIREMENTS.md`, `REVIEW_FINDINGS.md`, `G-adversarial-catalogue.md`, `ROOT-NOTES.md`.
 
 ## Look for
 1. **Model choice:** is B right for our real workflows (D-011)? Walk 3 scenarios yourself through B and through A; find a case where B produces a wrong or unexplainable balance (e.g. serial moving between room and loan, damaged return then repair then count, loss of a set, count finding a unit that is recorded as on loan).
