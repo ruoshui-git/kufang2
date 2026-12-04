@@ -139,3 +139,26 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 | P3B-R1-11 | Medium | Rust | A long login used as a raw index key fails the counter write, so the Argon2 work runs without the counter advancing | Accepted | Hash the login bucket key; oracle case |
 | P3B-R1-12 | Medium | Runner | The private download accepts a missing `Cache-Control`; the throttle buckets are never filled independently; browser-back is never tested after a grant-only revocation | Accepted | Independent S0 (runner) and S4 (browser suite) fixes |
 | P3B-R1-CI-1..4 | — | Contract | Draft kind opacity; unconstructable basis / already-confirmed count; duplicate evidence metadata; ADV-15 mapping | Resolved | D-040, contract 1.0.17 |
+
+## Review P3B-R2: integration/p3b at `df34394` (the R1 fix round)
+
+**Reviewer:** codex (personal) / gpt-6.2-sol high, task `a212fe52`, 2026-12-04. Read-only and static; 35 offline shared tests. **Verdict:** gate NOT met.
+
+**R1 dispositions:**
+- **Fixed:** R1-01, 02, 06, 07, 08, 09, 10, 11 and 12.
+- **Partial in PHP:** R1-03 (replay of a removed draft, R2-02), R1-04 (R2-01) and R1-05 (R2-03).
+- **Contract issues:** CI-1 and CI-2 partial, CI-3 and CI-4 fixed.
+
+The runner (S0) is unchanged from `ab5475b`, and the reviewer found no sign that it was fitted to engine behaviour.
+
+| ID | Sev | Engine | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|---|
+| P3B-R2-01 | High | PHP | The nginx timeout runs between reads, so a continuously slow client holds the single upload slot | Accepted | Bound the total time, or per-client admission; test with a slow client |
+| P3B-R2-02 | Medium | PHP | Replaying a completed update after the draft is deleted returns 404; the draft guard is taken before the receipt guard | Accepted | 1.0.19; PHP fix; native test corrected; oracle case |
+| P3B-R2-03 | High | PHP | The account disable/enable commands run as the fixture database owner from the web container | Accepted | Dedicated narrowly granted operator login; test denial under the web role |
+| P3B-R2-04 | Medium | PHP | Replaying a serial-filtered report after losing serial visibility returns `KEY_CONFLICT` instead of 404 | Accepted | Recheck the saved query references; oracle case |
+| P3B-R2-05 | Medium | Rust | A successful replay can be returned after the session expired while waiting on guards | Accepted | Fresh session check before any replay; test |
+| P3B-R2-06 | Medium | Rust | Approval with a clock earlier than the pin maps `INVALID_TIME` to stage 5 `REVIEW_REQUIRED` | Accepted | Rebuild the basis independently of the clock; time check after stage 6; oracle case |
+| P3B-R2-07 | Low | Rust | The hooks-off production profile defaults to the public cursor fixture key | Accepted | Require an injected key or generate one when hooks are off |
+| P3B-R2-08 | Medium | Runner | The production-refusal probe passes on any nonzero exit with no containers | Accepted | Require the hook-refusal diagnostic; add a negative control |
+| P3B-R2-CI-A..D | — | Contract | Draft header precedence; upload stage-1 form and order; direct count stale codes; deleted queued draft and retry budget | Resolved | D-042, contract 1.0.19 |
