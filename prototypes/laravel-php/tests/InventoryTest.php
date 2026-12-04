@@ -1230,10 +1230,10 @@ test('P3b current grant replacement preserves the session and controls draft vis
     workerOnce($queued['jobId']);
     $posted = data(send('GET', $draft, actor: $actor), 200);
     expect($posted['status'])->toBe('posted');
-    $statement = $db->prepare("SELECT command, request_key FROM kufang.request_receipt WHERE actor_id = ? AND command IN ('POST /drafts/{id}/queue', 'draft_post') ORDER BY command");
+    $statement = $db->prepare("SELECT command, request_key FROM kufang.request_receipt WHERE actor_id = ? AND command IN ('POST /drafts/{id}/queue', 'draft_post')");
     $statement->execute([uid($actor)]);
-    [$external, $internal] = $statement->fetchAll(PDO::FETCH_ASSOC);
-    expect($external['request_key'])->toBe(uid(486))->and($internal['request_key'])->not->toBe($external['request_key']);
+    $keys = $statement->fetchAll(PDO::FETCH_KEY_PAIR);
+    expect($keys['POST /drafts/{id}/queue'])->toBe(uid(486))->and($keys['draft_post'])->not->toBe(uid(486));
     expect(data(send('GET', '/jobs/'.$queued['jobId'], actor: $actor), 200)['eventId'])->toBe($posted['eventId']);
     assertError(send('DELETE', $draft, ['expectedVersion' => 2], $actor), 409, 'STALE_VERSION');
     data(send('PUT', '/admin/grants', ['accountId' => uid($actor), 'grants' => []]), 200);

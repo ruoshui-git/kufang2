@@ -113,12 +113,19 @@ final class Worker
         }
     }
 
-    private function beforePublish(Store $store): void
+    private function beforePublish(Store $store): bool
     {
-        Harness::cli($store, 'P3B_WORKER_GATE_BEFORE_PUBLISH');
+        try {
+            Harness::cli($store, 'P3B_WORKER_GATE_BEFORE_PUBLISH');
+        } catch (PDOException) {
+            // A stopped gate models loss of the worker. Leave its lease for reclaim.
+            return false;
+        }
         if (config('kufang.test_hooks') && getenv('P3B_WORKER_FAULT') === 'transient-before-publish') {
             throw new ApiError('RETRYABLE');
         }
+
+        return true;
     }
 
     private function renew(stdClass $job): bool
@@ -181,7 +188,9 @@ final class Worker
         if ($artifact !== null) {
             Media::durable($artifact['bytes'], $artifact['digest']);
         }
-        $this->beforePublish($this->store);
+        if (! $this->beforePublish($this->store)) {
+            return false;
+        }
 
         return $this->transaction(function () use ($job, $artifact): bool {
             $account = $this->store->table('account')->select('id', 'enabled')->where('id', $job->actor_id)->sharedLock()->first();
@@ -232,7 +241,9 @@ final class Worker
             return false;
         }
         Media::durable($bytes, $digest);
-        $this->beforePublish($this->store);
+        if (! $this->beforePublish($this->store)) {
+            return false;
+        }
 
         return $this->transaction(function () use ($job, $blob, $original, $profile, $bytes, $digest): bool {
             $digests = array_unique([$original, $digest]);
@@ -259,7 +270,9 @@ final class Worker
         $payload = json_decode($job->payload, true, 512, JSON_THROW_ON_ERROR);
         $id = $payload['draftId'];
         $input = ['expectedVersion' => $payload['expectedVersion']];
-        $this->beforePublish($store);
+        if (! $this->beforePublish($store)) {
+            return false;
+        }
 
         return $store->db->transaction(function () use ($store, $job, $payload, $id, $input): bool {
             $request = new Request;

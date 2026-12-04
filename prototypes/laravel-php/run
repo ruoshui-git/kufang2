@@ -35,7 +35,7 @@ case "$target" in
         ;;
     test)
         "${compose[@]}" exec -T app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
-            vendor/bin/pest "$@"
+            php -d sys_temp_dir=/app/storage vendor/bin/pest "$@"
         ;;
     probes)
         "${compose[@]}" exec -T db sh -eu -c '

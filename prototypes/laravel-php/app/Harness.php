@@ -5,6 +5,7 @@ namespace App;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Http\Request;
+use PDOException;
 
 final class Harness
 {
@@ -65,12 +66,19 @@ final class Harness
 
     private function waitOutside(int $key): void
     {
-        $this->store->db->statement("SET lock_timeout = '20s'");
+        // A gate belongs to the original backend. Avoid Laravel's automatic
+        // retry of a lost autocommit connection when the harness kills it.
+        $pdo = $this->store->db->getPdo();
+        $pdo->exec("SET lock_timeout = '20s'");
         try {
-            $this->store->db->select('SELECT pg_advisory_lock(1345536257, ?::integer)', [$key]);
-            $this->store->db->select('SELECT pg_advisory_unlock(1345536257, ?::integer)', [$key]);
+            $pdo->prepare('SELECT pg_advisory_lock(1345536257, ?::integer)')->execute([$key]);
+            $pdo->prepare('SELECT pg_advisory_unlock(1345536257, ?::integer)')->execute([$key]);
         } finally {
-            $this->store->db->statement('RESET lock_timeout');
+            try {
+                $pdo->exec('RESET lock_timeout');
+            } catch (PDOException) {
+                // The terminated backend has no session settings left to reset.
+            }
         }
     }
 
