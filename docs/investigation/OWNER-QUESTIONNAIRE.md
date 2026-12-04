@@ -1,6 +1,6 @@
 # Owner questionnaire (draft v1, 2026-12-04)
 
-Consolidated from P1 reports (B, C, D, F, H, I; A pending). Each question has a **proposed default**
+Consolidated from P1 reports (A, B, C, D, F, H, I). Production evidence (RN-04): valuation is unused, so Q10 defaults to quantities only. Each question has a **proposed default**
 (root's recommendation) so "accept default" is a valid answer. Answers become `D-NNN` decisions and
 feed the P2 domain model. Source report in brackets.
 
@@ -16,11 +16,16 @@ feed the P2 domain model. Source report in brackets.
 9. **Backdating.** How far back may an operation be dated, and by whom? Do disposals or count adjustments need a second approver? *Default: you may backdate within the current month; no second approver while you are the sole operator.* [C, D-006]
 10. **Donations and value.** Record donor identity at intake? Need monetary values (insurance, donor receipts, accounting), or quantities only? *Default: optional donor reference; quantities only, optional declared value field.* [C]
 
+26. **Backdating across counts.** May an operation be dated before the latest count of that location (requires a defined rule, see C §backdating), only within an open period after it, or must late discoveries be entered as current-time corrections? *Default: no backdating before the latest confirmed count of that location; correct with a current-time adjustment instead.* [A, C]
+27. **Initial-count replacement.** After commissioning, is "replace a room's opening counts" still needed, or is it a one-time commissioning tool that is then switched off? *Default: commissioning-only; afterwards counts post adjustments.* [A]
+
 ## 2. Scope of the first release
 11. **Phone workflows.** Which tasks must be completable on a phone at launch (lookup, scan, count, receive, issue, transfer, lend/return, photo)? *Default: all except bulk import and exports.* [B]
 12. **Printing.** Keep record/report printing only, or add barcode/QR label printing (which printer and label stock)? *Default: records/reports at launch; labels designed for later.* [B, F]
 13. **Image capture.** Standard file/image picker, or a dedicated in-app camera? Which phone model(s) to test? *Default: standard picker; test on your iPhone.* [F]
 14. **Capture.** Keep Kufang Capture separate with a reviewed ZIP import, or also an authorized pull from Capture? *Default: ZIP import first.* [B]
+
+28. **Admin surface.** ERPNext Desk lets you edit any record generically. Do you need a generic admin editor, a focused admin area (items, locations, users, settings), or nothing beyond the app plus a read-only legacy archive? Which history (versions, comments, attachments) must stay searchable? *Default: focused admin area; legacy history read-only.* [A]
 
 ## 3. Technology and operations
 15. ✅ **Answered → D-008: allow a pre-1.0 beta if it passes every prototype test.** ~~**Framework maturity.** Production only on a framework with a published stable support policy (Laravel PHP), or allow a pre-1.0 beta (Laravel Rust) if it passes every prototype test? *Default: stable policy required; Rust still prototyped.* [D]~~
