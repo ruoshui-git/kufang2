@@ -182,3 +182,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Settlement of an inactive member's outstanding allocations still works.
 - Rationale: root chose this over the orchestrator's 404-for-both. Settlement must still find inactive borrowers, so they cannot be "invisible". Staff who are allowed to lend should see "borrower inactive" rather than a misleading "not found". Hiding which borrowers exist is not a requirement for a single-organization member list.
 - **Approved by:** root.
+
+## D-030: Count observation outside selected places (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-10 with contract amendment 1.0.9. An observation whose `key.placeId` is not among the input's `placeIds` is a stage-3 error: 422 `INVALID_FIELD` at `/observations/{n}/key/placeId`. Root accepted the orchestrator's recommendation.
+- General rule: error pointers index the submitted document.
+- **Approved by:** root.
