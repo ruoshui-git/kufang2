@@ -82,7 +82,7 @@ case "$target" in
     contract)
         export P3B_ENGINE_RUN=${P3B_ENGINE_RUN:-$PWD/run}
         cd ../..
-        uv run --locked --project prototypes/shared python -m p3a contract \
+        exec uv run --locked --project prototypes/shared python -m p3a contract \
             --base-url "${BASE_URL:-http://127.0.0.1:${P3A_HTTP_PORT:-8310}}" \
             --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" \
             --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" "$@"
