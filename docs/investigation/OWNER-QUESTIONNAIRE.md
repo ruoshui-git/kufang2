@@ -1,0 +1,38 @@
+# Owner questionnaire (draft v1, 2026-12-04)
+
+Consolidated from P1 reports (B, C, D, F, H, I; A pending). Each question has a **proposed default**
+(root's recommendation) so "accept default" is a valid answer. Answers become `D-NNN` decisions and
+feed the P2 domain model. Source report in brackets.
+
+## 1. Real-world workflows (how things actually happen)
+1. **Ownership.** Does each item belong to a specific temple (with an explicit "change owner" operation), or does one organization own everything and temples are just places? *Default: one organization owns; record "home temple" as an optional attribute.* [B, C]
+2. **Cross-site transfers.** When goods move between temples, is a one-step transfer enough, or must the receiving side confirm (in-transit state)? *Default: one-step now; in-transit designed for later.* [C]
+3. **Lending.** Who borrows (other temples, members, outside groups)? Immediate checkout, checkout with due date, or date-window reservations? Free-text borrower or managed borrower list? *Default: managed borrower list, checkout with optional due date, no reservations yet.* [B, C]
+4. **Sets and kits.** Are costume sets lent/counted as one unit, as independent pieces, or as kits whose pieces are checked on return? *Default: independent pieces; kits deferred.* [C]
+5. **Repairs.** When something goes out for repair, do you need to track who has it and when it is due back? *Default: yes, as custody "at repairer".* [B]
+6. **Counting.** During a count, can other movements continue (with a recheck before confirming), or should counted locations be frozen? Record a count where everything matched? *Default: no freeze, baseline recheck (current behavior); record matched counts as a count session with no adjustment.* [C]
+7. **Initial counting.** Do rooms switch from initial counting to normal transactions individually, or all together? *Default: per room.* [B]
+8. **Expiry.** Suggest earliest-expiring batch first (FEFO), enforce it for some categories, or leave manual? Which operations may handle expired stock (receive donated expired goods, dispose)? *Default: suggest FEFO; expired stock may be received (flagged) and disposed, not issued without confirmation.* [C]
+9. **Backdating.** How far back may an operation be dated, and by whom? Do disposals or count adjustments need a second approver? *Default: you may backdate within the current month; no second approver while you are the sole operator.* [C, D-006]
+10. **Donations and value.** Record donor identity at intake? Need monetary values (insurance, donor receipts, accounting), or quantities only? *Default: optional donor reference; quantities only, optional declared value field.* [C]
+
+## 2. Scope of the first release
+11. **Phone workflows.** Which tasks must be completable on a phone at launch (lookup, scan, count, receive, issue, transfer, lend/return, photo)? *Default: all except bulk import and exports.* [B]
+12. **Printing.** Keep record/report printing only, or add barcode/QR label printing (which printer and label stock)? *Default: records/reports at launch; labels designed for later.* [B, F]
+13. **Image capture.** Standard file/image picker, or a dedicated in-app camera? Which phone model(s) to test? *Default: standard picker; test on your iPhone.* [F]
+14. **Capture.** Keep Kufang Capture separate with a reviewed ZIP import, or also an authorized pull from Capture? *Default: ZIP import first.* [B]
+
+## 3. Technology and operations
+15. **Framework maturity.** Production only on a framework with a published stable support policy (Laravel PHP), or allow a pre-1.0 beta (Laravel Rust) if it passes every prototype test? *Default: stable policy required; Rust still prototyped.* [D]
+16. **Login.** Password sessions with optional TOTP at launch, or passkeys required? *Default: password + optional TOTP.* [D]
+17. **Performance budget.** Size for normal single-operator use only, or also an import + report peak at the same time? *Default: include the peak.* [D]
+18. **Component licensing.** MIT-only libraries, or would you consider a renewable paid license (PrimeVue 5)? *Default: MIT-only.* [F]
+19. **Recovery targets.** Accept ≤15 min data loss and ≤2 h recovery? *Default: accept.* [H]
+20. **File storage.** Local volume with off-host backups, or private object storage (S3/B2) from launch? *Default: local volume + off-host backup.* [H]
+
+## 4. Migration and cutover
+21. **Cutover host.** Temporary VPS for cutover, or run v2 beside ERPNext on the current production VPS after measuring headroom? *Default: beside ERPNext if measured headroom allows.* [H]
+22. **History.** Opening balances + open loans + read-only archive (searchable export plus sealed ERPNext backup), or a live read-only ERPNext? *Default: export + sealed backup.* [I]
+23. **Old costume loans.** Keep pre-furniture loans as history only, or verify selected ones against current physical custody and import as open? *Default: you tell us which are still out.* [I]
+24. **Labels.** Which identifiers are physically printed on items/locations and must scan unchanged? [I]
+25. **Freeze window.** How long can inventory writes pause during cutover? *Default: one day.* [I]
