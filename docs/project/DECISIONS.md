@@ -231,3 +231,10 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - The D-024 owner question is answered: an LGPL PostgreSQL driver is acceptable for a self-hosted, never-distributed server. On licensing alone, Django would remain eligible.
 - Rationale: in P3a the independent reviews found more defects in Django than in PHP (about 5 vs 1), and three Codex accounts are out of credits.
 - **Approved by:** owner.
+
+## D-037: Lean Laravel PHP; P3b on both Laravel stacks; P3c benchmarks in production mode (2026-12-04)
+- Root's P3a reading, accepted by the owner: Laravel PHP is ahead on correctness effort (≈1 vs ≈5 engine defects found by independent review, ≈1.7× less code, faster fix rounds). P3a timings do not compare speed, because neither engine ran in production mode: PHP used the built-in CLI server (`prototypes/laravel-php/Dockerfile:18-19`) with no OPcache settings, and Rust ran a debug build (`prototypes/laravel-rust/Dockerfile:16`).
+- P3b continues on Laravel PHP 13 and Laravel Rust 0.2.0 (D-036). P3b also adds a production-mode run profile per engine and reruns the P3a gate under it: PHP with OPcache enabled behind a production server (PHP-FPM + a web server, or Octane/FrankenPHP; record the choice and why), Rust built with `--release`. The debug/dev profile stays for the dev loop.
+- P3c benchmarks only the production-mode profiles. If Laravel Rust shows no large, meaningful gain under the 3 GiB / 1.5 GiB caps, P4 recommends Laravel PHP on correctness and agent-effort evidence.
+- P3b records implementation effort per stack (agent wall time, review/fix rounds and, where the provider reports it, token usage) as P4 comparison evidence.
+- **Approved by:** owner ("keep going with your rec").
