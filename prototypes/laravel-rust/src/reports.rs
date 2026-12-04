@@ -69,11 +69,36 @@ fn filter(query: &Value) -> Result<Filter> {
     Filter::parse(&parameters)
 }
 
-pub async fn references(db: &mut PgConnection, acl: &Acl, query: &Value) -> Result<Scope> {
+pub async fn references(
+    db: &mut PgConnection,
+    acl: &Acl,
+    actor: Uuid,
+    query: &Value,
+) -> Result<Scope> {
     let filter = filter(query)?;
     let mut scope = Scope::default();
-    if let Some(place) = filter.place {
-        acl.visible_place(place)?;
+    if let Some(place) = filter.place
+        && acl.visible_place(place)?.storable
+    {
+        scope.place_ids.insert(place);
+    }
+    for (kind, id) in [
+        (
+            "report_filter_place",
+            filter
+                .place
+                .filter(|place| !scope.place_ids.contains(place)),
+        ),
+        ("report_filter_lot", filter.lot),
+        ("report_filter_unit", filter.unit),
+    ] {
+        if let Some(id) = id {
+            scope.resources.insert(Resource {
+                kind: kind.to_owned(),
+                id,
+                owner_id: actor,
+            });
+        }
     }
     scope.item_ids.extend(filter.item);
     if let Some(lot) = filter.lot {
@@ -84,15 +109,27 @@ pub async fn references(db: &mut PgConnection, acl: &Acl, query: &Value) -> Resu
             .ok_or_else(|| Error::code("NOT_FOUND"))?;
         scope.item_ids.insert(item);
     }
-    if let Some(unit) = filter.unit
-        && !catalog::unit_visible(db, acl, unit).await?
-    {
-        return Err(Error::code("NOT_FOUND"));
+    if let Some(unit) = filter.unit {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM tracked_unit WHERE id=$1)")
+                .bind(unit)
+                .fetch_one(&mut *db)
+                .await?;
+        if !exists || !catalog::unit_visible(db, acl, unit).await? {
+            return Err(Error::code("NOT_FOUND"));
+        }
     }
     for id in &scope.item_ids {
         catalog::visible_item(db, acl, *id).await?;
     }
     Ok(scope)
+}
+
+pub async fn check_receipt(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Result<()> {
+    let report = visible(db, acl, actor, id).await?;
+    // Also covers receipts that predate explicit filters in the stored scope.
+    references(db, acl, actor, &report.query).await?;
+    Ok(())
 }
 
 pub async fn request(

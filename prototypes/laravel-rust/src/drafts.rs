@@ -30,8 +30,16 @@ impl Draft {
         wire::draft_command(&self.kind).expect("stored draft kind")
     }
 
+    fn normalized_input(&self) -> Value {
+        let mut input = self.input.clone();
+        if let Some(evidence) = input.get_mut("evidence").and_then(Value::as_array_mut) {
+            evidence.sort_by_key(|row| row.uuid("uploadId"));
+        }
+        input
+    }
+
     fn data(&self, reading: bool) -> Value {
-        let mut result = json!({"id":self.id,"kind":self.kind,"input":self.input,"version":self.version,
+        let mut result = json!({"id":self.id,"kind":self.kind,"input":self.normalized_input(),"version":self.version,
             "status":if self.event_id.is_some() { "posted" } else { "draft" }});
         if reading {
             result["eventId"] = json!(self.event_id.map(|id| id.to_string()));
@@ -51,7 +59,7 @@ impl Draft {
     }
 }
 
-pub async fn kind(db: &mut PgConnection, id: Uuid) -> Result<Option<String>> {
+async fn kind(db: &mut PgConnection, id: Uuid) -> Result<Option<String>> {
     Ok(sqlx::query_scalar("SELECT kind FROM draft WHERE id=$1")
         .bind(id)
         .fetch_optional(db)
@@ -99,6 +107,63 @@ pub async fn read(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Re
     Ok(draft.data(true))
 }
 
+pub struct DraftUpdate {
+    draft: Draft,
+    prior_scope: Scope,
+}
+
+impl DraftUpdate {
+    pub fn kind(&self) -> &str {
+        &self.draft.kind
+    }
+}
+
+pub async fn prepare_update(
+    db: &mut PgConnection,
+    acl: &Acl,
+    actor: Uuid,
+    id: Uuid,
+    receipt: Option<&Receipt>,
+) -> Result<DraftUpdate> {
+    guard(db, id).await?;
+    let draft = load(db, id).await?;
+    if draft.owner_id != actor {
+        return Err(Error::code("NOT_FOUND"));
+    }
+    let prior_scope = if draft.removed {
+        let receipt = receipt.ok_or_else(|| Error::code("NOT_FOUND"))?;
+        if !receipt.targets.resources.iter().any(|resource| {
+            resource.kind == "draft" && resource.id == id && resource.owner_id == actor
+        }) {
+            return Err(Error::code("NOT_FOUND"));
+        }
+        receipt.targets.check(db, acl, actor).await?;
+        http::check_items(db, acl, &receipt.targets).await?;
+        receipt.targets.0.clone()
+    } else {
+        discover(db, acl, actor, draft.command(), &draft.input)
+            .await?
+            .scope
+    };
+    Ok(DraftUpdate { draft, prior_scope })
+}
+
+fn stored_input(normalized: &Value, submitted: &Value) -> Value {
+    let mut input = normalized.clone();
+    // Stage 8 pointers use the submission order, while responses and digests
+    // use the contract's canonical order.
+    if let Some(evidence) = input.get_mut("evidence").and_then(Value::as_array_mut) {
+        let indices: std::collections::BTreeMap<_, _> = submitted
+            .array("evidence")
+            .iter()
+            .enumerate()
+            .map(|(index, row)| (row.uuid("uploadId"), index))
+            .collect();
+        evidence.sort_by_key(|row| indices[&row.uuid("uploadId")]);
+    }
+    input
+}
+
 async fn guard(db: &mut PgConnection, id: Uuid) -> Result<()> {
     db::advisory(db, "draft", &id.to_string(), true).await?;
     sqlx::query("SELECT id FROM draft WHERE id=$1 FOR UPDATE")
@@ -118,8 +183,7 @@ fn owned_scope(mut scope: Scope, id: Uuid, actor: Uuid) -> Scope {
 }
 
 async fn audit(db: &mut PgConnection, draft: &Draft, now: Instant, action: &str) -> Result<()> {
-    let information =
-        json!({"version":draft.version,"inputDigest":wire::digest(&wire::canonical(&draft.input))});
+    let information = json!({"version":draft.version,"inputDigest":wire::digest(&wire::canonical(&draft.normalized_input()))});
     sqlx::query("INSERT INTO audit(actor_id,at,object_type,object_key,action,evidence) VALUES ($1,$2,'draft',$3,$4,$5)")
         .bind(draft.owner_id).bind(now).bind(draft.id.to_string()).bind(action).bind(information).execute(db).await?;
     Ok(())
@@ -129,6 +193,7 @@ pub async fn mutate(
     db: &mut PgConnection,
     acl: &Acl,
     workflow: &mut Workflow<'_>,
+    update: Option<DraftUpdate>,
 ) -> Result<Outcome> {
     let actor = workflow.actor;
     let input = workflow.input;
@@ -139,7 +204,9 @@ pub async fn mutate(
     } else {
         workflow.target.uuid("id")
     };
-    guard(db, id).await?;
+    if !edit {
+        guard(db, id).await?;
+    }
     let (mut draft, prior_scope) = if create {
         let prior = if kind(db, id).await?.is_some() {
             Some(visible(db, acl, actor, id, true).await?.1.scope)
@@ -151,13 +218,15 @@ pub async fn mutate(
                 id,
                 owner_id: actor,
                 kind: input.text("kind").to_owned(),
-                input: input["input"].clone(),
+                input: stored_input(&input["input"], &workflow.submitted["input"]),
                 version: 1,
                 removed: false,
                 event_id: None,
             },
             prior,
         )
+    } else if let Some(update) = update {
+        (update.draft, Some(update.prior_scope))
     } else {
         let (draft, resources) = visible(db, acl, actor, id, workflow.receipt.is_some()).await?;
         (draft, Some(resources.scope))
@@ -210,7 +279,7 @@ pub async fn mutate(
             scope.place_ids.extend(previous.place_ids);
             scope.item_ids.extend(previous.item_ids);
             scope.upload_ids.extend(previous.upload_ids);
-            draft.input = candidate.clone();
+            draft.input = stored_input(candidate, &workflow.submitted["input"]);
             draft.version += 1;
             sqlx::query("UPDATE draft SET input=$2,version=$3 WHERE id=$1")
                 .bind(id)
@@ -289,18 +358,23 @@ async fn plan(
         &resources.business,
     );
     plan.workflow = json!({"draftId":draft.id,"draftVersion":draft.version,
-        "inputDigest":wire::digest(&wire::canonical(&draft.input))});
+        "inputDigest":wire::digest(&wire::canonical(&draft.normalized_input()))});
     http::ordinary_plan(db, acl, plan, &draft.input, &draft.input, command, None).await
 }
 
 async fn post(db: &mut PgConnection, acl: &Acl, draft: &Draft, plan: &Plan) -> Result<Value> {
     let result = plan.post(db, acl).await?;
+    complete(db, draft, &result).await?;
+    Ok(result)
+}
+
+async fn complete(db: &mut PgConnection, draft: &Draft, result: &Value) -> Result<()> {
     sqlx::query("UPDATE draft SET event_id=$2 WHERE id=$1")
         .bind(draft.id)
         .bind(result.event("eventId"))
         .execute(db)
         .await?;
-    Ok(result)
+    Ok(())
 }
 
 pub async fn queued(job: &Job, clock: &worker::Clock) -> Result<bool> {
@@ -340,12 +414,14 @@ pub async fn queued(job: &Job, clock: &worker::Clock) -> Result<bool> {
     }
     let now = clock.now();
     let plan = plan(&mut tx, &acl, &draft, &resources, now).await?;
+    let evidence = plan.guard_evidence(&mut tx).await?;
     if !worker::fence(&mut tx, job, clock.now()).await? {
         return Ok(false);
     }
-    let value = post(&mut tx, &acl, &draft, &plan).await?;
+    let value = plan.post_guarded(&mut tx, &acl, &evidence).await?;
+    complete(&mut tx, &draft, &value).await?;
     let envelope = json!({"data":value});
-    let digest = wire::request_digest(internal, &json!({"id":id}), &draft.input);
+    let digest = wire::request_digest(internal, &json!({"id":id}), &draft.normalized_input());
     let mut scope = owned_scope(resources.scope, id, actor);
     scope.attachment_ids.extend(
         value

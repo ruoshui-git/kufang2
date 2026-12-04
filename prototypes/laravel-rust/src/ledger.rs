@@ -225,7 +225,28 @@ impl Plan {
     }
 
     pub async fn post(&self, db: &mut PgConnection, acl: &Acl) -> Result<Value> {
+        let evidence = self.guard_evidence(db).await?;
+        self.post_guarded(db, acl, &evidence).await
+    }
+
+    pub async fn guard_evidence<'a>(
+        &'a self,
+        db: &mut PgConnection,
+    ) -> Result<Vec<media::Evidence<'a>>> {
+        media::guard_evidence(db, self.actor, &self.evidence).await
+    }
+
+    pub async fn post_guarded(
+        &self,
+        db: &mut PgConnection,
+        acl: &Acl,
+        evidence: &[media::Evidence<'_>],
+    ) -> Result<Value> {
         let projection = self.validate_physical(db).await?;
+        if !evidence.is_empty() {
+            self.validate_prefixes(db).await?;
+            media::validate_evidence(self.recorded, evidence).await?;
+        }
         let mut context = json!({"expiredLotIds":self.expired,"replacesCorrectionId":self.replacement.map(|e|e.to_string())});
         if let Some(workflow) = self.workflow.as_object() {
             context.as_object_mut().unwrap().extend(workflow.clone());
@@ -344,7 +365,7 @@ impl Plan {
             sqlx::query("UPDATE loan_allocation SET remaining=(SELECT sum(qty) FROM loan_delta WHERE loan_allocation_id=$1) WHERE id=$1")
                 .bind(loan).execute(&mut *db).await?;
         }
-        media::associate(db, self.actor, id, self.recorded, &self.evidence).await?;
+        media::associate(db, self.actor, id, self.recorded, evidence).await?;
         if self.kind != "provenance" {
             db::bump_places(db, acl, &self.places).await?;
         }
@@ -433,6 +454,12 @@ impl Plan {
 
     pub async fn preflight(&self, db: &mut PgConnection) -> Result<()> {
         self.validate_physical(db).await?;
+        self.validate_prefixes(db).await?;
+        let evidence = self.guard_evidence(db).await?;
+        media::validate_evidence(self.recorded, &evidence).await
+    }
+
+    async fn validate_prefixes(&self, db: &mut PgConnection) -> Result<()> {
         let mut arrivals = BTreeMap::<i64, Qty>::new();
         let mut serial = BTreeMap::<Uuid, Vec<SerialStep>>::new();
         for (index, (key, (delta, uses))) in self.net_effects().into_iter().enumerate() {
@@ -512,7 +539,6 @@ impl Plan {
             candidate.sort_by_key(|step| (step.0, step.1));
             serial_intervals(&candidate)?;
         }
-        media::validate_evidence(db, self.actor, self.recorded, &self.evidence).await?;
         Ok(())
     }
 

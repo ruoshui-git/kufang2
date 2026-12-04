@@ -23,13 +23,19 @@ use laravel::http::middleware::{LimitBody, LimitUploads, SpoofMethods};
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let config = |name| env::var(name).map_err(io::Error::other);
+    let hooks = test_hooks(
+        env::var("P3B_PROFILE").as_deref().unwrap_or("dev"),
+        env::var_os("KUFANG_P3A_TEST_HOOKS").as_deref(),
+    )?;
     let args: Vec<String> = env::args().skip(1).collect();
     if !args.is_empty() {
         return match args[0].as_str() {
-            "worker-once" => worker::once(&args[1..])
+            "worker-once" => worker::once(&args[1..], hooks)
                 .await
                 .map_err(|error| io::Error::other(format!("{error:?}"))),
-            "password-reset" => auth::reset(&args[1..]).await.map_err(io::Error::other),
+            "password-reset" => auth::reset(&args[1..], hooks).await,
+            "account-disable" => auth::set_enabled(&args[1..], false).await,
+            "account-enable" => auth::set_enabled(&args[1..], true).await,
             _ => Err(io::Error::other("unknown command")),
         };
     }
@@ -48,7 +54,7 @@ async fn main() -> io::Result<()> {
         .map_err(|err| io::Error::other(format!("database setup failed: {err:?}")))?;
     let state = http::State {
         pool,
-        hooks: env::var("KUFANG_P3A_TEST_HOOKS").as_deref() == Ok("1"),
+        hooks,
         cursor_key,
     };
     let pages_state = state.clone();
@@ -82,4 +88,39 @@ async fn main() -> io::Result<()> {
     application
         .serve(env::var("KUFANG_BIND").unwrap_or_else(|_| "127.0.0.1:8320".to_owned()))
         .await
+}
+
+fn test_hooks(profile: &str, setting: Option<&std::ffi::OsStr>) -> io::Result<bool> {
+    match profile {
+        "dev" => Ok(setting == Some(std::ffi::OsStr::new("1"))),
+        "production-test" => Ok(true),
+        "production" if setting.is_none() => Ok(false),
+        "production" => Err(io::Error::other("Production refuses KUFANG_P3A_TEST_HOOKS")),
+        _ => Err(io::Error::other(
+            "P3B_PROFILE must be dev, production-test or production",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::test_hooks;
+
+    #[test]
+    fn production_rejects_any_presence_of_the_hook_setting() {
+        assert!(!test_hooks("production", None).unwrap());
+        for setting in ["", "0", "1"] {
+            assert!(test_hooks("production", Some(OsStr::new(setting))).is_err());
+        }
+    }
+
+    #[test]
+    fn test_profiles_enable_hooks_as_configured() {
+        assert!(!test_hooks("dev", None).unwrap());
+        assert!(test_hooks("dev", Some(OsStr::new("1"))).unwrap());
+        assert!(test_hooks("production-test", None).unwrap());
+        assert!(test_hooks("unknown", None).is_err());
+    }
 }

@@ -10,12 +10,17 @@ builder=kufang2-p3b-s2
 profile_args=()
 case "${P3B_PROFILE:-dev}" in
     dev) export P3B_TARGET=debug P3B_APP_ENV=local ;;
-    production)
+    production-test|production)
         export P3B_TARGET=release P3B_APP_ENV=production
         profile_args=(--release)
         ;;
-    *) printf '%s\n' 'P3B_PROFILE must be dev or production' >&2; exit 2 ;;
+    *) printf '%s\n' 'P3B_PROFILE must be dev, production-test or production' >&2; exit 2 ;;
 esac
+
+export P3B_PROFILE="${P3B_PROFILE:-dev}"
+if [[ "$P3B_PROFILE" == production-test ]]; then
+    export KUFANG_P3A_TEST_HOOKS=1
+fi
 
 export KUFANG_PUBLIC_ORIGIN="${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}"
 compose_files=(-f compose.yaml)
@@ -48,13 +53,18 @@ build() {
 
 stack() {
     image test-client tests
+    if [[ "$P3B_PROFILE" != production ]]; then
+        sql kufang < tests/seed.sql
+        compose run --rm --no-deps --name kufang2-p3b-s2-tests tests
+        sql kufang < tests/reconcile.sql
+    fi
     sql kufang < tests/seed.sql
-    compose run --rm --no-deps --name kufang2-p3b-s2-tests tests
+    compose run --rm --no-deps --name kufang2-p3b-s2-tests tests python -u p3b_r1.py
     sql kufang < tests/reconcile.sql
 }
 
 test_hooks() {
-    [[ "${KUFANG_P3A_TEST_HOOKS:-0}" == 1 ]] || {
+    [[ "$P3B_PROFILE" != production && "${KUFANG_P3A_TEST_HOOKS:-0}" == 1 ]] || {
         printf '%s\n' 'This command requires KUFANG_P3A_TEST_HOOKS=1' >&2
         exit 2
     }
@@ -67,6 +77,14 @@ licenses() {
 
 task=${1:-}
 if [[ -n "$task" ]]; then shift; fi
+if [[ "$P3B_PROFILE" == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
+    case "$task" in
+        up|reset|worker-once|password-reset|account-disable|account-enable)
+            printf '%s\n' 'Production refuses KUFANG_P3A_TEST_HOOKS' >&2
+            exit 2
+            ;;
+    esac
+fi
 case "$task" in
     build) build ;;
     up)
@@ -129,11 +147,11 @@ case "$task" in
             -e P3B_WORKER_CLOCK -e P3B_WORKER_FAULT -e P3B_WORKER_GATE_BEFORE_PUBLISH \
             -e P3B_WORKER_GATE_AFTER_COMMIT app worker-once "$1"
         ;;
-    password-reset)
+    password-reset|account-disable|account-enable)
         image runtime runtime
         compose run --rm --no-deps --name "kufang2-p3b-s2-operator-$$" \
             -e "KUFANG_OPERATOR_URL=${KUFANG_OPERATOR_URL:-postgres://p3b_operator@db/kufang}" \
-            -e P3B_RESET_GATE_BEFORE_COMMIT app password-reset "$@"
+            -e P3B_RESET_GATE_BEFORE_COMMIT app "$task" "$@"
         ;;
     test-media)
         test_hooks
@@ -156,7 +174,7 @@ case "$task" in
         fi
         ;;
     *)
-        printf '%s\n' 'Usage: scripts/run.sh {build|up|reset|unit|stack|test|check|format|audit|licenses|timings|probes|contract|worker-once|password-reset|test-media|down}' >&2
+        printf '%s\n' 'Usage: scripts/run.sh {build|up|reset|unit|stack|test|check|format|audit|licenses|timings|probes|contract|worker-once|password-reset|account-disable|account-enable|test-media|down}' >&2
         exit 2
         ;;
 esac
