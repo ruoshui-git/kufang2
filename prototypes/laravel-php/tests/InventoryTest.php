@@ -898,7 +898,6 @@ test('D-030 checks selected places in submitted order before place visibility', 
     expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(126)."'")->fetchColumn())->toBe(0);
 });
 
-
 test('whole entry units reject a fractional package even if the base quantity is exact', function (): void {
     $key = ['Idempotency-Key' => uid(150)];
     $before = counts();
