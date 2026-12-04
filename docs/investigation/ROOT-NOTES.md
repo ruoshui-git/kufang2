@@ -20,3 +20,6 @@ Findings root verified itself while reviewing P1 reports. Each records the comma
 ## RN-04: Valuation is unused in production (2026-12-04)
 - **Verified** (production copy 20261204T081537Z): 0 of 655 ledger rows have a nonzero valuation rate; 0 GL entries; 0 Repost Item Valuation records. R1's "valuation is exercised" applies to the dev seed only.
 - **Implication (Recommendation).** v2 tracks quantities only; at most an optional declared value per item/receipt, no costing engine or GL. Removes ERPNext's repost/valuation machinery entirely.
+
+## RN-05: Rust build memory on this host (2026-12-04)
+- **Verified (P1R2-04).** Building the Laravel Rust 0.2.0 full database test binary under a 1 GiB container cap was OOM-killed (signal 9). P3 Rust workers need ≥2–3 GiB build headroom on a 6 GB WSL host shared with ERPNext: at most one Rust build at a time, shared `CARGO_TARGET_DIR`/sccache, and no concurrent browser suite. Dev-loop resource cost is a measured P3 criterion.

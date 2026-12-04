@@ -40,3 +40,10 @@ Each entry records the decision, the reason, the rejected alternatives and who a
 ## D-009: Size for more than one person (2026-12-04)
 - Performance and concurrency budgets include concurrent imports, reporting peaks and multiple simultaneous users, not only the single operator. Refines D-006: the sole-operator fact shapes today's workflows and UX priorities, but architecture, permissions and concurrency must not assume a single person.
 - **Approved by:** owner.
+
+## D-010: Prototype technical baseline (2026-12-04)
+- PostgreSQL **18.7** for every prototype, benchmark and the infrastructure plan (P1R2-06).
+- Required background work (reports, reconciliation, thumbnails, notifications) goes through a **transactional outbox** written in the same DB transaction as the business effect; handlers are idempotent (P1R2-04).
+- Instants are stored as `timestamptz`; business dates and site civil time (America/New_York) are modelled separately (P1R1-05, P1R2-03).
+- PHP pins come from a clean Composer solve (P1R2-02).
+- **Approved by:** root (technical, reversible; within D-002 investigation scope).
