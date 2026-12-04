@@ -133,12 +133,17 @@ final class Workflows
     {
         $session = $this->store->table('count_session')->where('id', $id)->first();
         ApiError::require($session !== null && $session->actor_id === $this->access->actor, 'NOT_FOUND');
-        ApiError::require($session->event_id === null && hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED');
+        if ($this->pin === null) {
+            ApiError::require(self::countIsPending($this->store, $session), 'STALE_VERSION');
+        } else {
+            ApiError::require($session->event_id === null && hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED');
+        }
         $scope = $this->store->table('count_scope')->where('count_id', $id)->orderBy('place_id')->get();
         $places = $scope->pluck('place_id')->all();
         foreach ($scope as $place) {
             ApiError::require($this->locks[$place->place_id]->revision === $place->place_revision, 'REVIEW_REQUIRED');
         }
+        ApiError::require(hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED', '/reviewDigest');
         $observedAt = Wire::instant($session->observed_at);
         $baseline = $this->baseline($places, $observedAt);
         $this->access->action('count', $places);
@@ -181,6 +186,16 @@ final class Workflows
         $this->store->table('count_session')->where('id', $id)->update(['event_id' => $event]);
 
         return $event;
+    }
+
+    public static function countIsPending(Store $store, stdClass $count): bool
+    {
+        return $count->event_id === null && ! $store->table('count_scope as pending')
+            ->join('count_scope as newer', 'newer.place_id', '=', 'pending.place_id')
+            ->join('count_session as confirmed', 'confirmed.id', '=', 'newer.count_id')
+            ->where('pending.count_id', $count->id)->whereNotNull('confirmed.event_id')
+            ->whereColumn('newer.place_revision', '>=', 'pending.place_revision')
+            ->where('confirmed.observed_at', '>=', $count->observed_at)->exists();
     }
 
     private function room(string $id, int $expected, array $places): stdClass

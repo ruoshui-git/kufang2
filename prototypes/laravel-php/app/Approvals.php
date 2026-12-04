@@ -96,7 +96,7 @@ final class Approvals
         $basis = self::basis($row);
         if ($row->command === 'count_confirm') {
             $count = $this->store->table('count_session')->where('id', $body['countId'])->first();
-            ApiError::require($count !== null && $count->event_id === null && ! $this->countSuperseded($count), 'STALE_VERSION');
+            ApiError::require($count !== null && Workflows::countIsPending($this->store, $count), 'STALE_VERSION');
             ApiError::require(hash_equals($count->review_digest, $body['reviewDigest']), 'REVIEW_REQUIRED');
         }
         $evidence = $this->store->table('audit')->where([
@@ -140,16 +140,6 @@ final class Approvals
         $this->store->table('approval')->where('id', $row->id)->update(['reviewer_id' => $this->access->actor, 'event_id' => $event]);
 
         return (new InventoryRead($this->store, $this->access, $now))->posted($event);
-    }
-
-    private function countSuperseded(stdClass $count): bool
-    {
-        return $this->store->table('count_scope as pending')
-            ->join('count_scope as newer', 'newer.place_id', '=', 'pending.place_id')
-            ->join('count_session as confirmed', 'confirmed.id', '=', 'newer.count_id')
-            ->where('pending.count_id', $count->id)->whereNotNull('confirmed.event_id')
-            ->whereColumn('newer.place_revision', '>=', 'pending.place_revision')
-            ->where('confirmed.observed_at', '>=', $count->observed_at)->exists();
     }
 
     private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer): string

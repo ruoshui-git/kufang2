@@ -86,25 +86,16 @@ final class Api
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
                         $input = $this->normalize($command, $body);
-                        if ($command === 'PUT /drafts/{id}') {
-                            $store->guard('draft', $target['id']);
-                            $draft = (new Drafts($store, $access))->visible($target['id']);
-                            $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($draft->kind)), '/input');
+                        $key = $this->requestKey($request, $command);
+                        if ($command !== 'PUT /drafts/{id}') {
+                            $this->limits($input['input']['correction'] ?? $input['input'] ?? $input);
                         }
-                        $key = Wire::normalize($request->header('Idempotency-Key'), 'uuid', '/Idempotency-Key');
-                        $this->limits($input['input']['correction'] ?? $input['input'] ?? $input);
 
                         $submittedIndices = $this->submittedIndices($command, $body);
                         $damageIndices = $this->damageIndices($body);
 
-                        $evidenceIndices = [];
-                        $evidenceBody = in_array($command, ['POST /drafts', 'PUT /drafts/{id}'], true) ? $body->input : $body;
-                        foreach ($evidenceBody->evidence ?? [] as $index => $entry) {
-                            $evidenceIndices[$entry->uploadId] = $index;
-                        }
-
                         return $this->write($store, $access, $hooks, $command, $target, $input, $key, $attempt,
-                            $submittedIndices, $damageIndices, $evidenceIndices, $upload['bytes'] ?? null, Session::tokenDigest($request), $participants);
+                            $submittedIndices, $damageIndices, $body, $upload['bytes'] ?? null, Session::tokenDigest($request), $participants);
                     });
                     if ($write) {
                         $hooks->gate('After-Commit');
@@ -134,6 +125,16 @@ final class Api
         }
 
         throw new \LogicException('Transaction attempts exhausted');
+    }
+
+    private function requestKey(Request $request, string $command): string
+    {
+        try {
+            return Wire::normalize($request->header('Idempotency-Key'), 'uuid', '/Idempotency-Key');
+        } catch (ApiError $error) {
+            // An invalid header on draft update has no JSON body pointer.
+            throw $command === 'PUT /drafts/{id}' ? new ApiError($error->error) : $error;
+        }
     }
 
     private function normalize(string $command, mixed $body): array
@@ -301,13 +302,13 @@ final class Api
         return Wire::normalize((object) $query, Wire::FILTER + ['cursor' => '?text', 'limit' => 'pageLimit']);
     }
 
-    private function write(Store $store, Access $access, Harness $hooks, string $command, array $target, array $input, string $key, int $attempt, array $submittedIndices, array $damageIndices, array $evidenceIndices, ?string $upload, ?string $session, array $participants): JsonResponse
+    private function write(Store $store, Access $access, Harness $hooks, string $command, array $target, array $input, string $key, int $attempt, array $submittedIndices, array $damageIndices, stdClass $body, ?string $upload, ?string $session, array $participants): JsonResponse
     {
-        $digest = Wire::digest(['contractVersion' => 1, 'command' => $command, 'target' => (object) $target, 'input' => (object) $input]);
         $receipt = ['actor_id' => $access->actor, 'command' => $command, 'request_key' => $key];
         $store->guard('receipt', Wire::canonical(array_values($receipt)));
         $hooks->gate('After-Claim');
         $receiptRow = $store->table('request_receipt')->where($receipt)->first();
+        $storedTargets = $receiptRow === null ? null : json_decode($receiptRow->targets, true, 512, JSON_THROW_ON_ERROR);
         if (str_starts_with($command, 'POST /counts')) {
             $countId = $target['id'] ?? $input['id'];
             $store->guard('count', $countId);
@@ -325,8 +326,16 @@ final class Api
             $store->guard('draft', $id);
             if ($command !== 'POST /drafts') {
                 $store->table('draft')->where('id', $id)->lockForUpdate()->first();
-                $draft = $drafts->visible($id, $receiptRow !== null);
-                $scope->discover(Drafts::command($draft->kind), Drafts::input($draft), []);
+                $sameDraft = array_any($storedTargets['resources'] ?? [],
+                    static fn ($resource) => $resource['type'] === 'draft' && $resource['id'] === $id);
+                $draft = $drafts->visible($id, retainedScope: $sameDraft ? $storedTargets : null);
+                if (! $draft->removed) {
+                    $scope->discover(Drafts::command($draft->kind), Drafts::input($draft), []);
+                }
+                if ($command === 'PUT /drafts/{id}') {
+                    $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($draft->kind)), '/input');
+                    $this->limits($input['input']);
+                }
             }
             if (isset($input['input'])) {
                 $scope->discover(Drafts::command($input['kind'] ?? $draft->kind), $input['input'], []);
@@ -361,11 +370,14 @@ final class Api
         } else {
             $scope->discover($command, $input, $target);
         }
+        $digest = Wire::digest(['contractVersion' => 1, 'command' => $command, 'target' => (object) $target, 'input' => (object) $input]);
         if ($receiptRow !== null) {
-            WriteScope::visibleStored($store, $access, json_decode($receiptRow->targets, true, 512, JSON_THROW_ON_ERROR));
+            WriteScope::visibleStored($store, $access, $storedTargets);
             $data = json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
             if ($command === 'POST /reports') {
-                (new Reports($store, $access))->visible($data->id);
+                $report = (new Reports($store, $access))->visible($data->id);
+                (new InventoryRead($store, $access, $hooks->now()))
+                    ->filterScope(json_decode($report->query, true, 512, JSON_THROW_ON_ERROR));
             }
             if ($command === 'POST /custody-recoveries') {
                 $unit = $store->table('custody_recovery')->where('event_id', $data->eventId)->value('tracked_unit_id');
@@ -394,6 +406,12 @@ final class Api
         $hooks->gate('After-Guards');
         $now = $hooks->now();
         $access->assertSessionAt($now);
+        $evidenceBody = in_array($command, ['POST /drafts', 'PUT /drafts/{id}'], true) ? $body->input : $body;
+        $evidenceIndices = [];
+        foreach ($evidenceBody->evidence ?? [] as $index => $entry) {
+            $evidenceIndices[$entry->uploadId] = $index;
+        }
+
         $catalog = new Catalog($store, $access);
         $workflows = new Workflows($store, $access, $locks, $now);
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);

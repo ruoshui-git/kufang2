@@ -19,10 +19,16 @@ final class Drafts
         };
     }
 
-    public function visible(string $id, bool $replay = false): stdClass
+    public function visible(string $id, ?array $retainedScope = null, string $removedError = 'NOT_FOUND'): stdClass
     {
         $draft = $this->store->table('draft')->where('id', $id)->where('owner_id', $this->access->actor)->first();
-        ApiError::require($draft !== null && (! $draft->removed || $replay), 'NOT_FOUND');
+        ApiError::require($draft !== null, 'NOT_FOUND');
+        if ($draft->removed) {
+            ApiError::require($retainedScope !== null, $removedError);
+            WriteScope::visibleStored($this->store, $this->access, $retainedScope);
+
+            return $draft;
+        }
         $scope = new WriteScope($this->store, $this->access);
         $scope->discover('', self::input($draft), []);
         if ($draft->event_id !== null) {

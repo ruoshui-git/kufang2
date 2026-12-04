@@ -4,6 +4,7 @@ namespace App;
 
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use PDOException;
@@ -12,6 +13,8 @@ use stdClass;
 
 final class Worker
 {
+    private const MAX_ATTEMPTS = 5;
+
     private readonly Store $store;
 
     private readonly int $leaseSeconds;
@@ -52,12 +55,46 @@ final class Worker
         });
     }
 
+    private function supportedJob(string $id): Builder
+    {
+        return $this->store->table('outbox')->where('id', $id)->where('schema_version', 1)
+            ->whereIn('topic', ['thumbnail', 'holdings_csv', 'draft_post']);
+    }
+
+    private static function backoff(int $attempts): int
+    {
+        return 2 ** max(0, $attempts - 1);
+    }
+
+    private function finishExhaustedLease(string $id): bool
+    {
+        return $this->transaction(function () use ($id): bool {
+            $now = $this->clock();
+            $candidate = $this->supportedJob($id)->where('state', 'leased')
+                ->where('tries', '>=', self::MAX_ATTEMPTS)->where('lease_until', '<=', $now);
+            $job = $candidate->first();
+            if ($job === null) {
+                return false;
+            }
+            // Report publication locks its report before it fences the job.
+            if ($job->report_id !== null) {
+                $this->store->table('report')->where('id', $job->report_id)->lockForUpdate()->first();
+            }
+            $job = $candidate->lock('FOR UPDATE SKIP LOCKED')->first();
+            if ($job === null) {
+                return false;
+            }
+            self::finish($this->store, $job, $now, 'RETRYABLE');
+
+            return true;
+        });
+    }
+
     private function claim(string $id): ?stdClass
     {
         return $this->transaction(function () use ($id): ?stdClass {
             $now = $this->clock();
-            $row = $this->store->table('outbox')->where('id', $id)->where('schema_version', 1)
-                ->whereIn('topic', ['thumbnail', 'holdings_csv', 'draft_post'])->where('run_after', '<=', $now)
+            $row = $this->supportedJob($id)->where('run_after', '<=', $now)->where('tries', '<', self::MAX_ATTEMPTS)
                 ->where(static fn ($q) => $q->where('state', 'ready')->orWhere(static fn ($q) => $q
                     ->where('state', 'leased')->where('lease_until', '<=', $now)))
                 ->lock('FOR UPDATE SKIP LOCKED')->first();
@@ -69,6 +106,9 @@ final class Worker
             $this->store->table('outbox')->where('id', $id)->update([
                 'state' => 'leased', 'lease_token' => $row->lease_token, 'tries' => $row->tries,
                 'lease_until' => self::plus($now, $this->leaseSeconds),
+                // A crashed worker has already waited through its lease. Keep
+                // the backoff floor even when tests inject a shorter lease.
+                'run_after' => self::plus($now, self::backoff($row->tries)),
             ]);
 
             return $row;
@@ -98,6 +138,11 @@ final class Worker
 
     public function once(string $id): void
     {
+        if ($this->finishExhaustedLease($id)) {
+            Harness::cli($this->store, 'P3B_WORKER_GATE_AFTER_COMMIT');
+
+            return;
+        }
         $job = $this->claim($id);
         if ($job === null) {
             return;
@@ -190,14 +235,14 @@ final class Worker
             if (! self::fence($this->store, $job, $now)) {
                 return false;
             }
-            if ($permanent !== null || $job->tries >= 5) {
+            if ($permanent !== null || $job->tries >= self::MAX_ATTEMPTS) {
                 self::finish($this->store, $job, $now, $permanent ?? 'RETRYABLE');
 
                 return true;
             }
             $this->store->table('outbox')->where('id', $job->id)->update([
                 'state' => 'ready', 'lease_token' => null, 'lease_until' => null,
-                'run_after' => self::plus($now, 2 ** ($job->tries - 1)),
+                'run_after' => self::plus($now, self::backoff($job->tries)),
             ]);
 
             return false;
@@ -336,7 +381,7 @@ final class Worker
             $store->guard('draft', $id);
             $store->table('draft')->where('id', $id)->lockForUpdate()->first();
             $drafts = new Drafts($store, $access);
-            $draft = $drafts->visible($id);
+            $draft = $drafts->visible($id, removedError: 'STALE_VERSION');
             $scope = new WriteScope($store, $access);
             $scope->discover(Drafts::command($draft->kind), Drafts::input($draft), []);
             $scope->resources[] = ['type' => 'draft', 'id' => $id, 'ownerId' => $access->actor];
@@ -376,7 +421,9 @@ final class Worker
             (new Reports($store, $access))->visible($row->report_id);
         } elseif ($row->topic === 'draft_post') {
             $payload = json_decode($row->payload, true, 512, JSON_THROW_ON_ERROR);
-            (new Drafts($store, $access))->visible($payload['draftId']);
+            $targets = $store->table('request_receipt')->where('actor_id', $access->actor)
+                ->where('command', 'POST /drafts/{id}/queue')->where('response->data->jobId', $id)->value('targets');
+            (new Drafts($store, $access))->visible($payload['draftId'], retainedScope: $targets === null ? null : json_decode($targets, true, 512, JSON_THROW_ON_ERROR));
         } elseif ($row->event_id !== null) {
             $access->visibleEvent((string) $row->event_id);
         }
