@@ -245,10 +245,12 @@ impl Credentials {
         if cookies.next().is_some() {
             return Err(Error::code("UNAUTHENTICATED"));
         }
-        let csrf = headers
-            .get("X-CSRF-Token")
+        let mut tokens = headers.get_all("X-CSRF-Token").iter();
+        let csrf = tokens
+            .next()
             .and_then(|v| v.to_str().ok())
-            .and_then(token_digest);
+            .and_then(token_digest)
+            .filter(|_| tokens.next().is_none());
         Ok(Self { session, csrf })
     }
 }

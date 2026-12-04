@@ -61,6 +61,9 @@ stack() {
     sql kufang < tests/seed.sql
     compose run --rm --no-deps --name kufang2-p3b-s2-tests tests python -u p3b_r1.py
     sql kufang < tests/reconcile.sql
+    sql kufang < tests/seed.sql
+    compose run --rm --no-deps --name kufang2-p3b-s2-tests tests python -u p3b_r2.py
+    sql kufang < tests/reconcile.sql
 }
 
 test_hooks() {

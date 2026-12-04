@@ -117,10 +117,10 @@ def operator(command, actor, *, dsn=None, ok=True):
     eq(result.returncode == 0, ok)
 
 
-def worker(job, seconds=0):
+def worker(job, seconds=0, **settings):
     result = subprocess.run(
         [BINARY, "worker-once", str(job)],
-        env=os.environ | {"P3B_WORKER_CLOCK": clock(seconds)},
+        env=os.environ | {"P3B_WORKER_CLOCK": clock(seconds)} | settings,
         capture_output=True,
         text=True,
         timeout=20,
@@ -238,10 +238,10 @@ def draft_opacity(db):
         )
 
 
-def open_upload(length=None, *, expect=False):
+def open_upload(length=None, *, expect=False, media="image/png"):
     conn = http.client.HTTPConnection(HOST.hostname, HOST.port, timeout=10)
     conn.putrequest("POST", HOST.path + "/uploads")
-    conn.putheader("Content-Type", "image/png")
+    conn.putheader("Content-Type", media)
     if expect:
         conn.putheader("Expect", "100-continue")
     if length is None:

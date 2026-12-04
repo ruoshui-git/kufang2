@@ -188,6 +188,7 @@ def counts_and_wire(db):
         call("/counts/" + uid(7) + "/confirm", {"reviewDigest": "a" * 64}),
         409,
         "REVIEW_REQUIRED",
+        "/reviewDigest",
     )
     confirmed = allow(
         call(
@@ -294,7 +295,7 @@ def counts_and_wire(db):
             "/counts/" + uid(8) + "/confirm", {"reviewDigest": review["reviewDigest"]}
         ),
         409,
-        "STALE_VERSION",
+        "REVIEW_REQUIRED",
     )
     allow(call("/receipts", receipt(item=6, entry="lb")))
     allow(call("/issues", issue(item=6, entry="lb")))
