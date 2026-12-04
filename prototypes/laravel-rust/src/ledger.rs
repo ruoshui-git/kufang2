@@ -769,7 +769,9 @@ pub async fn ordinary(
 
         let mut expired_issue = None;
         let mut loan_ids = BTreeSet::new();
-        for (line, pointer, item, entered, entry_unit, factor, base) in converted {
+        for (index, (line, pointer, item, entered, entry_unit, factor, base)) in
+            converted.into_iter().enumerate()
+        {
             let from = line.opt_uuid("from");
             let to = line.opt_uuid("to");
 
