@@ -117,7 +117,7 @@ beforeAll(function (): void {
     }
     $insert = $db->prepare('INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) VALUES (?,?,?,?,?,?,?,?,?)');
     $insert->execute([uid(90), null, null, 'SYNTH', 'Fixture temple', 'temple', 'false', null, null]);
-    foreach ([1, 2, ...range(20, 41), 57] as $room) {
+    foreach ([1, 2, ...range(20, 41), 57, 156, 157, 158, 159] as $room) {
         $live = ! in_array($room, [30, 57], true);
         $insert->execute([uid($room), uid(90), uid($room), "R$room", "Room $room", 'room', 'true', $live ? 'live' : 'commissioning', $live ? '2026-09-01Z' : null]);
     }
@@ -672,16 +672,16 @@ test('on-loan recovery posts the staff outcome and physical-loss recovery preser
 });
 
 test('rediscovery after reversal guards the physical loss origin and new destination', function (): void {
-    $a = uid(35);
-    $b = uid(36);
-    $c = uid(37);
+    $a = uid(156);
+    $b = uid(157);
+    $c = uid(158);
     $unit = uid(150);
     $item = uid(151);
     $db = fixtureDb();
     $db->exec('SET search_path = kufang, public');
     $db->prepare("INSERT INTO item (id,name,base_unit,tracking) VALUES (?,'Synthetic serial','ea','serial')")->execute([$item]);
     data(send('POST', '/units/tracked', ['id' => $unit, 'itemId' => $item, 'assetTag' => 'RECOVERY-REVERSED']));
-    data(receive(35, '1', 151, unit: 150));
+    data(receive(156, '1', 151, unit: 150));
     $lost = data(send('POST', '/issues', [
         'purpose' => 'loss', 'lines' => [line(['from' => $a, 'condition' => 'fit'], '1', 151, unit: 150)],
     ]));
@@ -694,9 +694,12 @@ test('rediscovery after reversal guards the physical loss origin and new destina
     $db->prepare("INSERT INTO capability VALUES (?,'read',?,'direct')")->execute([uid(86), $a]);
     expect(data(send('GET', '/scan?code=RECOVERY-REVERSED', actor: 86), 200)['id'])->toBe($unit);
 
-    foreach ([[$a, uid(152), '16:01'], [$b, uid(153), '16:03']] as [$place, $count, $clock]) {
+    foreach ([[156, uid(152), '16:01'], [157, uid(153), '16:03']] as [$room, $count, $clock]) {
         $headers = ['X-P3A-Clock' => '2026-10-15T'.$clock.':00.000000Z'];
-        $review = data(send('POST', '/counts', ['id' => $count, 'placeIds' => [$place], 'observations' => []], headers: $headers));
+        $review = data(send('POST', '/counts', [
+            'id' => $count, 'placeIds' => [uid($room)],
+            'observations' => [['key' => holdingKey($room, 151, unit: 150), 'qty' => '0']],
+        ], headers: $headers));
         data(send('POST', '/counts/'.$count.'/confirm', ['reviewDigest' => $review['reviewDigest']], headers: $headers));
     }
     $recovery = array_replace($recovery, ['sourceEventId' => $reverse['eventId'], 'to' => $c]);
@@ -720,7 +723,7 @@ test('rediscovery after reversal guards the physical loss origin and new destina
 
     assertError(send('POST', '/receipts', ['lines' => [line(['to' => $c], '1', 151, unit: 150, entry: 'unknown')]]),
         422, 'UNREPRESENTABLE_QTY', '/lines/0/entryUnit');
-    assertError(receive(37, '1', 151, unit: 150), 409, 'DEPENDENCY', '/lines/0/itemId');
+    assertError(receive(158, '1', 151, unit: 150), 409, 'DEPENDENCY', '/lines/0/itemId');
 });
 
 test('D-023 site-date floor applies to effective time, observations and historical cutoffs', function (): void {
@@ -1007,7 +1010,7 @@ test('deadlock retry and serialization exhaustion preserve a single business eff
 test('a terminated writer and three PostgreSQL deadlocks leave the same key unclaimed', function (): void {
     $db = fixtureDb();
     $db->exec("SET search_path = kufang, public; SET deadlock_timeout = '4s'; SET statement_timeout = '6s'");
-    $place = uid(38);
+    $place = uid(159);
     $gate = 341038;
     $headers = ['Idempotency-Key' => uid(155)];
     $body = ['lines' => [line(['to' => $place])]];
@@ -1044,7 +1047,8 @@ test('a terminated writer and three PostgreSQL deadlocks leave the same key uncl
     }
     $posted = data(send('POST', '/receipts', $body, headers: $headers));
     expect(counts())->toBe(array_map(static fn ($count) => $count + 1, $before));
-    expect(data(send('POST', '/receipts', $body, headers: $headers)))->toBe($posted);
+    $replay = send('POST', '/receipts', $body, headers: $headers);
+    expect(data($replay) == $posted)->toBeTrue()->and($replay[2])->toContain('Idempotency-Replayed: true');
 });
 
 test('holdings keeps its read snapshot across a concurrent receipt commit', function (): void {

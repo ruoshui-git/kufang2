@@ -1013,7 +1013,11 @@ def rediscovery_after_reversal(db):
         count = allow(
             call(
                 "/counts",
-                {"id": identity, "placeIds": [uid(place)], "observations": []},
+                {
+                    "id": identity,
+                    "placeIds": [uid(place)],
+                    "observations": [{"key": key(place, item=78, unit=79), "qty": "0"}],
+                },
                 extra=hook,
             )
         )

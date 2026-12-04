@@ -841,7 +841,14 @@ class InventoryHTTPTests(unittest.TestCase):
             count_id = uid()
             hook = {"X-P3A-Clock": f"2026-10-15T{clock}:00.000000Z"}
             count = self.allowed(
-                201, "/counts", {"id": count_id, "placeIds": [place], "observations": []}, hook=hook
+                201,
+                "/counts",
+                {
+                    "id": count_id,
+                    "placeIds": [place],
+                    "observations": [{"key": self.holding(place, unitId=unit), "qty": "0"}],
+                },
+                hook=hook,
             )
             self.allowed(
                 201, f"/counts/{count_id}/confirm", {"reviewDigest": count["reviewDigest"]}, hook=hook
