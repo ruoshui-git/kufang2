@@ -180,6 +180,13 @@ pub async fn record_blob(
     Ok(())
 }
 
+async fn oversized(mut body: Body) -> Error {
+    // Keep the connection available for the 413 while a client is still sending
+    // its request. No rejected bytes go to the temporary file or decoder.
+    while let Some(Ok(_)) = body.frame().await {}
+    Error::code("LIMIT")
+}
+
 async fn stream(body: Body) -> Result<(NamedTempFile, String, i64)> {
     tokio::fs::create_dir_all(root()).await.map_err(media_io)?;
     let tmp = NamedTempFile::new_in(root()).map_err(media_io)?;
@@ -194,7 +201,9 @@ async fn stream(body: Body) -> Result<(NamedTempFile, String, i64)> {
         {
             size += bytes.len();
             if size > IMAGE_LIMIT {
-                return Err(Error::code("LIMIT"));
+                drop(output);
+                drop(tmp);
+                return Err(oversized(body).await);
             }
             digest.update(&bytes);
             output.write_all(&bytes).await.map_err(media_io)?;
@@ -218,7 +227,7 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
         .and_then(|x| x.to_str().ok()?.parse::<usize>().ok())
         .is_some_and(|size| size > IMAGE_LIMIT)
     {
-        return Err(Error::code("LIMIT"));
+        return Err(oversized(body).await);
     }
     let (file, actual, size) = stream(body).await?;
     let path = file.path().to_owned();
@@ -446,4 +455,27 @@ pub async fn delivery(
         HeaderValue::from_static("nosniff"),
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_transport_accepts_complete_files_of_the_declared_format() {
+        let source = DynamicImage::new_rgb8(4, 2);
+        for format in [ImageFormat::Jpeg, ImageFormat::Png] {
+            let mut bytes = Cursor::new(Vec::new());
+            source.write_to(&mut bytes, format).unwrap();
+            let bytes = bytes.into_inner();
+            let mut file = NamedTempFile::new().unwrap();
+            file.write_all(&bytes).unwrap();
+            assert_eq!(decode(file.path(), format).unwrap().dimensions(), (4, 2));
+            file.as_file().set_len(bytes.len() as u64 - 1).unwrap();
+            assert!(matches!(
+                decode(file.path(), format),
+                Err(Error::Wire("UNSUPPORTED_MEDIA", None))
+            ));
+        }
+    }
 }

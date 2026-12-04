@@ -85,17 +85,17 @@ pub async fn visible(
     actor: Uuid,
     id: Uuid,
     removed: bool,
-) -> Result<Draft> {
+) -> Result<(Draft, Discovery)> {
     let draft = load(db, id).await?;
     if draft.owner_id != actor || (draft.removed && !removed) {
         return Err(Error::code("NOT_FOUND"));
     }
-    discover(db, acl, actor, draft.command(), &draft.input).await?;
-    Ok(draft)
+    let resources = discover(db, acl, actor, draft.command(), &draft.input).await?;
+    Ok((draft, resources))
 }
 
 pub async fn read(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Result<Value> {
-    let draft = visible(db, acl, actor, id, false).await?;
+    let (draft, _) = visible(db, acl, actor, id, false).await?;
     Ok(draft.data(true))
 }
 
@@ -140,18 +140,27 @@ pub async fn mutate(
         workflow.target.uuid("id")
     };
     guard(db, id).await?;
-    let mut draft = if create {
-        Draft {
-            id,
-            owner_id: actor,
-            kind: input.text("kind").to_owned(),
-            input: input["input"].clone(),
-            version: 1,
-            removed: false,
-            event_id: None,
-        }
+    let (mut draft, prior_scope) = if create {
+        let prior = if kind(db, id).await?.is_some() {
+            Some(visible(db, acl, actor, id, true).await?.1.scope)
+        } else {
+            None
+        };
+        (
+            Draft {
+                id,
+                owner_id: actor,
+                kind: input.text("kind").to_owned(),
+                input: input["input"].clone(),
+                version: 1,
+                removed: false,
+                event_id: None,
+            },
+            prior,
+        )
     } else {
-        visible(db, acl, actor, id, workflow.receipt.is_some()).await?
+        let (draft, resources) = visible(db, acl, actor, id, workflow.receipt.is_some()).await?;
+        (draft, Some(resources.scope))
     };
     let candidate = if edit { &input["input"] } else { &draft.input };
     let command = draft.command();
@@ -179,7 +188,7 @@ pub async fn mutate(
     let now = workflow.hooks.now();
     let mut scope = owned_scope(resources.scope.clone(), id, actor);
     if create || edit {
-        if create && kind(db, id).await?.is_some() {
+        if create && prior_scope.is_some() {
             return Err(Error::code("IDENTITY_CONFLICT"));
         }
         let current = Acl::load(db, actor).await?.allow_approval_mode();
@@ -197,6 +206,10 @@ pub async fn mutate(
                 .await?;
             audit(db, &draft, now, "create").await?;
         } else {
+            let previous = prior_scope.expect("edit has an existing draft");
+            scope.place_ids.extend(previous.place_ids);
+            scope.item_ids.extend(previous.item_ids);
+            scope.upload_ids.extend(previous.upload_ids);
             draft.input = candidate.clone();
             draft.version += 1;
             sqlx::query("UPDATE draft SET input=$2,version=$3 WHERE id=$1")
@@ -317,9 +330,8 @@ pub async fn queued(job: &Job, clock: &worker::Clock) -> Result<bool> {
     .await?;
     let acl = Acl::load(&mut tx, actor).await?;
     guard(&mut tx, id).await?;
-    let draft = visible(&mut tx, &acl, actor, id, true).await?;
+    let (draft, resources) = visible(&mut tx, &acl, actor, id, true).await?;
     draft.version(job.payload.integer("expectedVersion"), false)?;
-    let resources = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;
     resources.lock(&mut tx, &acl, draft.command()).await?;
     let acl = Acl::load(&mut tx, actor).await?;
     let checked = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;

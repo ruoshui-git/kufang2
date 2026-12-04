@@ -1854,7 +1854,9 @@ def scoped_inertia_pages(db):
         request = dict(headers or {})
         if actor is not None:
             request["Cookie"] = f"kufang_session={token(actor)}"
-        with closing(http.client.HTTPConnection(host.hostname, host.port, timeout=15)) as conn:
+        with closing(
+            http.client.HTTPConnection(host.hostname, host.port, timeout=15)
+        ) as conn:
             conn.request("GET", path, headers=request)
             with conn.getresponse() as response:
                 eq(response.getheader("Cache-Control"), "private, no-store")
@@ -1870,7 +1872,7 @@ def scoped_inertia_pages(db):
     status, _, login = visit("/login")
     eq(status, 200)
     eq(b'"component":"Login"' in login, True)
-    eq(b'/build/p3b.js' in login, True)
+    eq(b"/build/p3b.js" in login, True)
 
     status, headers, body = visit("/holdings", actor=10, headers=inertia)
     eq(status, 409)
@@ -1904,13 +1906,23 @@ def scoped_inertia_pages(db):
     denied = [uid(10), "read", uid(2)]
     query(db, "INSERT INTO capability VALUES (%s,%s,%s,'deny')", denied)
     try:
-        for headers in (inertia, current | {"X-Inertia-Partial-Component": "PrintableRecord",
-                                          "X-Inertia-Partial-Data": "data"}):
+        for headers in (
+            inertia,
+            current
+            | {
+                "X-Inertia-Partial-Component": "PrintableRecord",
+                "X-Inertia-Partial-Data": "data",
+            },
+        ):
             status, response_headers, body = visit(path, actor=10, headers=headers)
             eq((status, response_headers.get("X-Inertia-Location")), (404, None))
             eq(json.loads(body), {"error": {"code": "NOT_FOUND", "field": None}})
     finally:
-        query(db, "DELETE FROM capability WHERE account_id=%s AND name=%s AND place_id=%s", denied)
+        query(
+            db,
+            "DELETE FROM capability WHERE account_id=%s AND name=%s AND place_id=%s",
+            denied,
+        )
 
 
 def main():

@@ -1,4 +1,4 @@
-use std::env;
+use std::{env, future::Future, time::Duration as Tick};
 
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
@@ -51,6 +51,32 @@ async fn claim(pool: &PgPool, id: i64, now: Instant) -> Result<Option<Job>> {
     Ok(job)
 }
 
+async fn prepare<T>(
+    pool: &PgPool,
+    job: &Job,
+    clock: &Clock,
+    work: impl Future<Output = Result<T>>,
+) -> Result<Option<Result<T>>> {
+    let period = Tick::from_secs(20);
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            prepared = &mut work => return Ok(Some(prepared)),
+            _ = heartbeat.tick() => {
+                let now = clock.now();
+                let renewed = sqlx::query("UPDATE outbox SET lease_until=$3
+                    WHERE id=$1 AND state='leased' AND lease_token=$2 AND lease_until>$4")
+                    .bind(job.id).bind(job.token).bind(now+Duration::seconds(60)).bind(now)
+                    .execute(pool).await?;
+                if renewed.rows_affected() == 0 {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+}
+
 pub async fn fence(db: &mut PgConnection, job: &Job, now: Instant) -> Result<bool> {
     Ok(sqlx::query_scalar::<_, i64>(
         "SELECT id FROM outbox WHERE id=$1 AND state='leased'
@@ -78,13 +104,14 @@ pub async fn done(db: &mut PgConnection, job: &Job, now: Instant, outcome: Value
     Ok(())
 }
 
-async fn failed(db: &mut PgConnection, job: &Job, now: Instant, error: Error) -> Result<()> {
+async fn failed(db: &mut PgConnection, job: &Job, now: Instant, error: Error) -> Result<bool> {
     let (code, permanent) = match error {
         Error::Wire("RETRYABLE", _) => ("RETRYABLE", false),
         Error::Wire(code, _) => (code, true),
         _ => ("RETRYABLE", false),
     };
-    if !permanent && job.tries < 5 {
+    let terminal = permanent || job.tries >= 5;
+    if !terminal {
         let delay = 1_i64 << (job.tries - 1);
         sqlx::query("UPDATE outbox SET state='ready',run_after=$2,lease_token=NULL,lease_until=NULL WHERE id=$1")
             .bind(job.id).bind(now+Duration::seconds(delay)).execute(db).await?;
@@ -98,7 +125,7 @@ async fn failed(db: &mut PgConnection, job: &Job, now: Instant, error: Error) ->
         sqlx::query("UPDATE outbox SET state='failed',error_code=$2,lease_token=NULL,lease_until=NULL WHERE id=$1")
             .bind(job.id).bind(code).execute(db).await?;
     }
-    Ok(())
+    Ok(terminal)
 }
 
 pub async fn read(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: i64) -> Result<Value> {
@@ -181,7 +208,16 @@ pub async fn once(args: &[String]) -> Result<()> {
     let committed = match job.topic.as_str() {
         "holdings_csv" => {
             let report = job.report_id.ok_or_else(|| Error::code("INTERNAL"))?;
-            let artifact = reports::generate(&pool, report, job.actor_id, clock.now()).await;
+            let Some(artifact) = prepare(
+                &pool,
+                &job,
+                &clock,
+                reports::generate(&pool, report, job.actor_id, clock.now()),
+            )
+            .await?
+            else {
+                return Ok(());
+            };
             if artifact.is_ok()
                 && let Some(key) = before
             {
@@ -201,19 +237,22 @@ pub async fn once(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             let now = clock.now();
-            match artifact {
+            let published = match artifact {
                 Ok(artifact) if authorized => {
                     let outcome = reports::publish(&mut tx, report, now, artifact).await?;
                     done(&mut tx, &job, now, outcome).await?;
+                    true
                 }
                 Err(error) if authorized => failed(&mut tx, &job, now, error).await?,
                 _ => failed(&mut tx, &job, now, Error::code("FORBIDDEN")).await?,
-            }
+            };
             tx.commit().await?;
-            true
+            published
         }
         "thumbnail" => {
-            let artifact = thumbnail(&pool, &job).await;
+            let Some(artifact) = prepare(&pool, &job, &clock, thumbnail(&pool, &job)).await? else {
+                return Ok(());
+            };
             if artifact.is_ok()
                 && let Some(key) = before
             {
@@ -236,7 +275,7 @@ pub async fn once(args: &[String]) -> Result<()> {
                 return Ok(());
             }
             let now = clock.now();
-            match artifact {
+            let published = match artifact {
                 Ok(artifact) => {
                     media::record_blob(
                         &mut tx,
@@ -262,11 +301,12 @@ pub async fn once(args: &[String]) -> Result<()> {
                         json!({"digest":artifact.digest,"profile":media::PROFILE}),
                     )
                     .await?;
+                    true
                 }
                 Err(error) => failed(&mut tx, &job, now, error).await?,
-            }
+            };
             tx.commit().await?;
-            true
+            published
         }
         "draft_post" => {
             if let Some(key) = before {
@@ -285,9 +325,9 @@ pub async fn once(args: &[String]) -> Result<()> {
                     if !fence(&mut tx, &job, now).await? {
                         return Ok(());
                     }
-                    failed(&mut tx, &job, now, error).await?;
+                    let published = failed(&mut tx, &job, now, error).await?;
                     tx.commit().await?;
-                    true
+                    published
                 }
             }
         }

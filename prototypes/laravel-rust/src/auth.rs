@@ -317,3 +317,18 @@ pub async fn reset(args: &[String]) -> io::Result<()> {
     tx.commit().await.map_err(io::Error::other)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_buckets_use_the_trusted_peer_network() {
+        let bucket = |address: &str| source_bucket(address.parse().unwrap());
+        assert_eq!(bucket("192.0.2.4"), bucket("192.0.2.249"));
+        assert_eq!(bucket("::ffff:192.0.2.4"), bucket("192.0.2.4"));
+        assert_ne!(bucket("192.0.2.4"), bucket("192.0.3.4"));
+        assert_eq!(bucket("2001:db8:1:2::3"), bucket("2001:db8:1:2::4"));
+        assert_ne!(bucket("2001:db8:1:2::3"), bucket("2001:db8:1:3::3"));
+    }
+}

@@ -41,3 +41,35 @@
 **Verified.** Physical line counts, including blank lines and comments, are 5,307 lines of application Rust, 172 lines of Rust unit tests, 1,371 lines of Python stack tests and 103 lines of stack SQL fixture and reconciliation checks. These counts exclude the Cargo lockfile and infrastructure scripts. [Rust source](src), [stack tests](tests).
 
 **Verified.** P3b password login, approval execution, media publication and queued work, and P3c scaled query plans, benchmarking and recovery remain outside this verification. The results here use synthetic fixtures. [Phase gates](../../docs/project/CONTRACTS.md#5-p3-phase-gates-and-deliverables).
+
+# P3b Laravel Rust results
+
+**Verified.** S2 uses frozen contract v1.0.16 for password login and operator reset, current-scope pages and API, optimistic drafts, signed approvals, private originals and thumbnails, and queued CSV reports. The dev executable uses the default Cargo profile. The production-mode executable uses `cargo build --release` with the same canonical SQL and PostgreSQL 18.7. Both run on the disposable loopback stack. [Frozen contract](../../docs/project/CONTRACTS.md), [profiles and commands](scripts/run.sh), [container limits](compose.yaml).
+
+## Framework and application work
+
+| Area | Verified implementation |
+| --- | --- |
+| HTTP and Inertia | Laravel Rust registers and serves routes. Its packaged `inertia` feature, enabled in the crate's defaults and selected explicitly here, supplies the page object, initial HTML bootstrap, partial-prop filtering, version response and history controls. The application defines the page root, asset paths, version source and authorization middleware. That middleware runs before the adapter's version handling and uses the same scoped read service as the API. [Laravel Rust 0.2.0 Inertia guide](https://docs.rs/crate/laravel-rust/0.2.0/source/docs/inertia.md), [adapter protocol](https://docs.rs/crate/inertia-laravel-rust/0.1.1/source/src/protocol.rs), [page implementation](src/pages.rs). |
+| Authentication and operation guards | Laravel Rust 0.2.0 supplies a bcrypt hashing API. The application uses RustCrypto Argon2id and OS-generated entropy for the required PHC format and token digests. It owns the SQL-backed minute buckets, origin and CSRF checks, account/session guards, grant revision handling and the hidden operator reset transaction. [Laravel Rust 0.2.0 hashing guide](https://docs.rs/crate/laravel-rust/0.2.0/source/docs/hashing.md), [authentication](src/auth.rs), [guards](src/db.rs). |
+| Business workflows | The application uses SQLx bindings and explicit transactions against the frozen SQL. It owns the canonical workflow inputs and receipts, guarded posting plans, approval basis and draft versions. Direct, reviewed and queued posting all use the inventory posting plan. [HTTP commands](src/http.rs), [posting plan](src/ledger.rs), [drafts](src/drafts.rs), [approvals](src/approvals.rs). |
+| Jobs and files | Laravel Rust 0.2.0 provides a queue worker and extensible queue drivers. The prototype's application-owned outbox performs the PostgreSQL claim, lease, fence, retry and publication so the effects can commit together. The application owns the filesystem durability order, media checksum checks, scope checks and CSV; the image crate supplies PNG/JPEG decode and encode and the resize routine. [Laravel Rust 0.2.0 queue guide](https://docs.rs/crate/laravel-rust/0.2.0/source/docs/queues.md), [worker](src/worker.rs), [private media](src/media.rs), [reports](src/reports.rs). |
+
+## Dependency evidence
+
+**Verified.** The locked x86-64 Linux normal/build graph comprises 369 dependencies. `./scripts/run.sh licenses` reproduces the entire license expression histogram and direct dependency list from Cargo metadata. The P3b dependencies include Laravel Rust 0.2.0 and its Inertia adapter (MIT), Argon2 0.5.3 and image 0.25.10 (MIT or Apache-2.0), and rpassword 7.5.5 (Apache-2.0). The sole CDLA-Permissive-2.0 package is webpki-roots 1.0.12. [Cargo.lock](Cargo.lock), [license summary](scripts/licenses.py).
+
+**Verified.** Cargo Audit 0.22.1 scanned 440 locked dependencies with 1,597 advisories and returned one vulnerability and three denied warnings. `cargo tree --locked --offline --target x86_64-unknown-linux-gnu -e normal,build -i libsqlite3-sys` returned an empty tree. The lockfile finding is in the optional SQLite graph. The maintenance warnings cover chrono and chrono-tz, and RustSec reports an I/O-safety warning for the locked Tokio version. [SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459), [chrono advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543), [chrono-tz advisory](https://rustsec.org/advisories/RUSTSEC-2026-0555), [Tokio advisory](https://rustsec.org/advisories/RUSTSEC-2026-0386).
+
+## Developer-loop measurements
+
+**Verified.** The same WSL2 installation ran both profiles. Physical application Rust excluding test modules grew from 5,406 to 8,604 lines (+3,198). Rust unit tests grew from 172 to 212 lines (+40), and the native Python/SQL stack fixtures and checks grew from 2,005 to 2,084 lines (+79). Counts include comments and blank lines and use the P3b base `dcca71c`. The compiler container was capped at 2 CPUs and 2,800 MiB. The app and database were capped at 640 and 384 MiB. [Source](src), [native tests](tests), [Compose](compose.yaml).
+
+| Observed command or operation | Wall time | Peak RSS |
+| --- | ---: | ---: |
+| Initial dev Cargo build | 139 s | Unmeasured inside container |
+| Dev rebuild of the app after source changes | 8.12 s | Unmeasured inside container |
+| Cold release Cargo build with downloaded dependencies and no compiler-result cache | 506.21 s | 956,996 KiB |
+| Dev native HTTP scenarios | 8.234 s | 34,024 KiB (test client) |
+
+**Verified.** The reproducible timing command is `P3B_PROFILE=dev ./scripts/run.sh timings` or `P3B_PROFILE=production ./scripts/run.sh timings`. Each profile uses separate empty targets for its cold build and cold Rust test, reuses each target for the corresponding warm invocation, and records GNU `time -v` wall time and RSS. The measurements above are correctness and developer-loop observations. [Timing script](scripts/timings.sh).

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${P3B_CLIENT_DIST:-}" && "${1:-}" != down ]]; then
+    P3B_CLIENT_DIST="$(realpath -e "$P3B_CLIENT_DIST")"
+    export P3B_CLIENT_DIST
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 builder=kufang2-p3b-s2
@@ -15,14 +19,15 @@ esac
 
 export KUFANG_PUBLIC_ORIGIN="${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}"
 compose_files=(-f compose.yaml)
-if [[ -n "${P3B_CLIENT_DIST:-}" ]]; then
-    P3B_CLIENT_DIST="$(realpath -e "$P3B_CLIENT_DIST")"
-    export P3B_CLIENT_DIST
+if [[ -n "${P3B_CLIENT_DIST:-}" && "${1:-}" != down ]]; then
     compose_files+=(-f compose.client.yaml)
 fi
 
 compose() { docker compose "${compose_files[@]}" "$@"; }
-rust() { compose run --rm --no-deps --name kufang2-p3b-s2-compile toolchain "$@"; }
+rust() {
+    image toolchain toolchain
+    compose run --rm --no-deps --name kufang2-p3b-s2-compile toolchain "$@"
+}
 owner() { compose exec -T db "$@" -U p3a_owner; }
 sql() { owner psql --no-psqlrc -v ON_ERROR_STOP=1 -d "$1"; }
 
@@ -37,7 +42,6 @@ image() {
 }
 
 build() {
-    image toolchain toolchain
     image runtime runtime
     rust cargo build --locked "${profile_args[@]}"
 }
@@ -86,7 +90,9 @@ case "$task" in
     licenses) licenses ;;
     audit)
         licenses
-        rust sh -ec 'command -v cargo-audit >/dev/null || cargo install --locked cargo-audit --version 0.22.1; cargo audit --deny warnings'
+        # Cargo installs into the container's private cache.
+        # shellcheck disable=SC2016
+        rust sh -ec 'export PATH="$CARGO_HOME/bin:$PATH"; command -v cargo-audit >/dev/null || cargo install --locked cargo-audit --version 0.22.1; cargo audit --deny warnings'
         ;;
     timings) rust bash scripts/timings.sh "${profile_args[@]}" ;;
     probes)
@@ -104,6 +110,7 @@ case "$task" in
         ;;
     worker-once)
         [[ $# == 1 && $1 =~ ^[1-9][0-9]*$ ]] || exit 2
+        image runtime runtime
         compose run -T --rm --no-deps --name "kufang2-p3b-s2-worker-$1-$$" \
             -e KUFANG_WORKER_URL=postgres://p3a_worker@db/kufang \
             -e KUFANG_QUEUE_URL=postgres://p3b_queue@db/kufang \
@@ -111,7 +118,8 @@ case "$task" in
             -e P3B_WORKER_GATE_AFTER_COMMIT app worker-once "$1"
         ;;
     password-reset)
-        compose run --rm --no-deps --name kufang2-p3b-s2-operator \
+        image runtime runtime
+        compose run --rm --no-deps --name "kufang2-p3b-s2-operator-$$" \
             -e "KUFANG_OPERATOR_URL=${KUFANG_OPERATOR_URL:-postgres://p3b_operator@db/kufang}" \
             -e P3B_RESET_GATE_BEFORE_COMMIT app password-reset "$@"
         ;;
