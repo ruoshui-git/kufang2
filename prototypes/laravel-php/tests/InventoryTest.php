@@ -1333,7 +1333,7 @@ test('P3b report worker makes a frozen manifest, repairs a transient attempt and
     data(receive(160, item: 8));
     $db = fixtureDb();
     $db->prepare("UPDATE kufang.item SET name = ' =synthetic' WHERE id = ?")->execute([uid(8)]);
-    $report = data(send('POST', '/reports', ['filters' => ['placeId' => $place]]), 202);
+    $report = data(send('POST', '/reports', ['filters' => ['placeId' => $place, 'itemId' => uid(8)]]), 202);
     $path = '/reports/'.$report['id'];
     assertError(send('GET', $path, actor: 82), 404, 'NOT_FOUND');
     $lookup = $db->prepare('SELECT id FROM kufang.outbox WHERE report_id = ?');
