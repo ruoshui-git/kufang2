@@ -35,9 +35,22 @@ try {
             return (string) $helper->ask($input, $output, $question);
         };
         ApiError::require(stream_isatty(STDIN), 'FORBIDDEN');
-        $password = $prompt('New password: ');
-        ApiError::require(hash_equals($password, $prompt('Repeat password: ')), 'INVALID_FIELD', '/password');
+        $terminal = exec('stty -g < /dev/tty 2>/dev/null', result_code: $status);
+        ApiError::require($status === 0 && $terminal !== false && $terminal !== '', 'FORBIDDEN');
+        // Disable echo before printing a prompt. Symfony can print it before
+        // setting the TTY mode, and a fast PTY caller may answer immediately.
+        exec('stty -echo < /dev/tty 2>/dev/null', result_code: $status);
+        ApiError::require($status === 0, 'FORBIDDEN');
+        try {
+            $password = $prompt('New password: ');
+            $confirmation = $prompt('Repeat password: ');
+        } finally {
+            exec('stty '.escapeshellarg($terminal).' < /dev/tty 2>/dev/null');
+        }
+        ApiError::require(hash_equals($password, $confirmation), 'INVALID_FIELD', '/password');
+        unset($confirmation);
         $hash = Session::hash($password);
+        unset($password);
         $store = new Store('operator');
         $store->db->transaction(function () use ($store, $account, $reason, $hash): void {
             ApiError::require($store->table('account')->where('id', $account)->lockForUpdate()->first() !== null, 'NOT_FOUND');
