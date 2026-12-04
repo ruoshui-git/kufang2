@@ -144,17 +144,20 @@ def movement(
 ) -> dict:
     kind = inventory.MOVEMENTS[route]
     affected = Scope()
-    inventory.references(body, affected)
-    for loan in inventory.existing_loans(kind, body, target):
-        affected.places.add(ledger.loan_row(loan)["source_place_id"])
     if kind == "correction":
         inventory.inherit_event(affected, target["E"])
     elif kind == "custody_recovery":
         affected.places.update(scope.places)
+    else:
+        inventory.references(body, affected)
+        for loan in inventory.existing_loans(kind, body, target):
+            affected.places.add(ledger.loan_row(loan)["source_place_id"])
     access.lock_places(access.touched(affected.places), scope.places - affected.places)
     original = int(target["E"]) if kind == "correction" else None
     inventory.master_guards(body, scope, original=original)
     inventory.lock_dependencies(kind, target, body)
+    if kind == "custody_recovery":
+        access.visible_unit(body["unitId"])
     for upload in sorted(scope.uploads):
         db.advisory("upload", upload)
     checkpoint("After-Guards")
@@ -176,6 +179,12 @@ def replay(ar: db.Row, access: Access, expected_digest: str) -> tuple[int, dict]
     if response["data"].get("kind") == "custody_recovery":
         # Earlier receipts recorded only the recovered unit's endpoints.
         scope.places.update(event_places(response["data"]["originalId"]))
+        unit = db.value(
+            "SELECT tracked_unit_id FROM custody_recovery WHERE event_id = %s", (response["data"]["eventId"],)
+        )
+        if unit is None:
+            raise Error("NOT_FOUND")
+        access.visible_unit(unit)
     access.check_scope(scope)
     if ar["digest"] != expected_digest:
         raise Error("KEY_CONFLICT")

@@ -322,13 +322,15 @@ final class Posting
     {
         $this->ledger->validateDamageAmounts($lines, 'opening');
 
-        return $this->ledger->publish($this->event('opening', $this->now, [], null), $places, $lines,
+        return $this->ledger->publish($this->event('opening', $this->now, [], null), $places ?: [$evidence['room_id']], $lines,
             $this->locks, ['roomId' => $evidence['room_id']], opening: $evidence);
     }
 
-    public function correction(string $id, array $input, array $places, array $submittedIndices): string
+    public function correction(string $id, array $input, array $submittedIndices): string
     {
         $original = $this->store->table('event')->where('id', $id)->first();
+        $places = $this->access->eventScope($id);
+        ApiError::require($places !== [], 'NOT_FOUND');
         $kind = match ($input['mode']) {
             'adjust' => 'correction',
             'reverse' => 'reverse',
@@ -358,10 +360,9 @@ final class Posting
             ApiError::require($effective >= Wire::instant($original->effective_at), 'DEPENDENCY');
             $lines = $this->reverse($id);
         } elseif ($kind === 'correction') {
-            $originalPlaces = $this->store->table('event_place')->where('event_id', $id)->pluck('place_id')->all();
             foreach ($input['adjustments'] as $adjustment) {
                 $key = $adjustment['key'];
-                ApiError::require(in_array($key['placeId'], $originalPlaces, true), 'DEPENDENCY');
+                ApiError::require(in_array($key['placeId'], $places, true), 'DEPENDENCY');
                 $index = $submittedIndices[Wire::canonical($key)];
                 $lines[] = $this->adjustment($key, BigDecimal::of($adjustment['delta']), $adjustment['damageFrom'], 'correction', '/adjustments/'.$index);
             }

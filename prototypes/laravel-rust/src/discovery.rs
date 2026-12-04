@@ -339,14 +339,14 @@ impl Discovery {
                     .bind(unit)
                     .fetch_optional(&mut *db)
                     .await?;
-            d.scope
-                .item_ids
-                .insert(owner.ok_or_else(|| Error::code("NOT_FOUND"))?);
-            if command == "POST /custody-recoveries"
-                && input.opt_uuid("unitId") == Some(*unit)
-                && !catalog::unit_visible(db, acl, *unit).await?
-            {
-                return Err(Error::code("NOT_FOUND"));
+            let owner = owner.ok_or_else(|| Error::code("NOT_FOUND"))?;
+            if command == "POST /custody-recoveries" && input.opt_uuid("unitId") == Some(*unit) {
+                if !catalog::unit_visible(db, acl, *unit).await? {
+                    return Err(Error::code("NOT_FOUND"));
+                }
+                d.items.insert(owner);
+            } else {
+                d.scope.item_ids.insert(owner);
             }
         }
         let members: i64 = sqlx::query_scalar("SELECT count(*) FROM member WHERE id=ANY($1)")

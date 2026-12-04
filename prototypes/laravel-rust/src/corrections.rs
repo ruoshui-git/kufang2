@@ -44,8 +44,11 @@ pub async fn correction(
     let original = plan.original.expect("correction target");
     let mode = input.text("mode");
     let (old_time, old_kind) = correction_identity(db, original, mode).await?;
-    let old_places = db::event_scope_places(db, &[original]).await?;
-    acl.require("correct", &old_places)?;
+    plan.places = db::event_scope_places(db, &[original]).await?;
+    if plan.places.is_empty() {
+        return Err(Error::code("NOT_FOUND"));
+    }
+    acl.require("correct", &plan.places)?;
     match mode {
         "reverse" => {
             let capability = match old_kind.as_str() {
@@ -58,32 +61,31 @@ pub async fn correction(
                 "correction" => "adjust".to_owned(),
                 _ => old_kind,
             };
-            acl.require(&capability, &old_places)?;
+            acl.require(&capability, &plan.places)?;
             let stock: bool =
                 sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM stock_delta WHERE event_id=$1)")
                     .bind(original)
                     .fetch_one(&mut *db)
                     .await?;
             if stock {
-                acl.require("adjust", &old_places)?;
+                acl.require("adjust", &plan.places)?;
             }
         }
-        "adjust" => acl.require("adjust", &old_places)?,
+        "adjust" => acl.require("adjust", &plan.places)?,
         _ => (),
     }
-    acl.eligible(&plan.places, "live")?;
+    if mode == "provenance" {
+        acl.provenance_eligible(&plan.places)?;
+    } else {
+        acl.eligible(&plan.places, "live")?;
+    }
     let (at, explicit) = db::effective(
         plan.recorded,
         input.opt_text("effectiveAt").and_then(wire::instant),
     )?;
     plan.effective = at;
     if explicit {
-        let places = if plan.places.is_empty() {
-            &old_places
-        } else {
-            &plan.places
-        };
-        acl.require("backdate", places)?;
+        acl.require("backdate", &plan.places)?;
     }
     db::check_boundary(
         db,
@@ -107,7 +109,7 @@ pub async fn correction(
                 let key = Key::from_input(&row["key"]);
                 let index = submitted_indices[&key];
                 let delta = row.number("delta");
-                if !old_places.contains(&key.place_id) || delta == 0 {
+                if !plan.places.contains(&key.place_id) || delta == 0 {
                     return Err(Error::invalid(format!("/adjustments/{index}")));
                 }
                 plan.lines.push(

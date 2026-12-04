@@ -421,9 +421,23 @@ impl Acl {
     }
 
     pub fn eligible(&self, places: &BTreeSet<Uuid>, phase: &str) -> Result<()> {
+        self.eligible_places(places, phase, false)
+    }
+
+    pub fn provenance_eligible(&self, places: &BTreeSet<Uuid>) -> Result<()> {
+        self.eligible_places(places, "live", true)
+    }
+
+    fn eligible_places(
+        &self,
+        places: &BTreeSet<Uuid>,
+        phase: &str,
+        allow_room: bool,
+    ) -> Result<()> {
         for id in places {
             let place = &self.places[id];
-            if !place.storable
+            let eligible = place.storable || (allow_room && place.kind == "room");
+            if !eligible
                 || self
                     .ancestry(*id)
                     .iter()

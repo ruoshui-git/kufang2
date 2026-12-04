@@ -333,6 +333,19 @@ impl Mutation {
                 let event = receipt.response["data"].event("eventId");
                 reads::event_scope(&mut tx, &acl, event).await?;
             }
+            if self.command == "POST /custody-recoveries" {
+                let event = receipt.response["data"].event("eventId");
+                let unit = sqlx::query_scalar::<_, Uuid>(
+                    "SELECT tracked_unit_id FROM custody_recovery WHERE event_id=$1",
+                )
+                .bind(event)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or_else(|| Error::code("NOT_FOUND"))?;
+                if !catalog::unit_visible(&mut tx, &acl, unit).await? {
+                    return Err(Error::code("NOT_FOUND"));
+                }
+            }
             if receipt.digest != digest {
                 return Err(Error::code("KEY_CONFLICT"));
             }

@@ -1206,12 +1206,12 @@ def empty_opening_scope(db):
     eq(
         query(
             db,
-            "SELECT count(*) FROM event_place WHERE event_id=%s",
+            "SELECT place_id::text FROM event_place WHERE event_id=%s",
             [opening["eventId"]],
         ),
-        (0,),
+        (uid(17),),
     )
-    eq(allow(call(original_path), 200)["placeIds"], [])
+    eq(allow(call(original_path), 200)["placeIds"], [uid(17)])
     deny(call(original_path, actor=11), 404, "NOT_FOUND")
     deny(call(correction_path, provenance, actor=11), 404, "NOT_FOUND")
 
@@ -1233,6 +1233,15 @@ def empty_opening_scope(db):
     allow(call("/admin/grants", grants, method="PUT"), 200)
     saved = allow(call(correction_path, provenance, actor=12, key=request_key))
     eq(saved["originalId"], opening["eventId"])
+    eq(saved["placeIds"], [uid(17)])
+    eq(
+        query(
+            db,
+            "SELECT place_id::text FROM event_place WHERE event_id=%s",
+            [saved["eventId"]],
+        ),
+        (uid(17),),
+    )
     provenance_path = "/events/" + saved["eventId"]
     eq(allow(call(provenance_path, actor=12), 200), saved)
     deny(call(provenance_path, actor=11), 404, "NOT_FOUND")

@@ -384,7 +384,12 @@ pub async fn opening(
         }
         target.insert(key, qty);
     }
-    let mut plan = Plan::new("opening", actor, now, now, &covered);
+    let scope = if covered.is_empty() {
+        BTreeSet::from([room_id])
+    } else {
+        covered
+    };
+    let mut plan = Plan::new("opening", actor, now, now, &scope);
     let keys: BTreeSet<_> = before.keys().chain(target.keys()).collect();
     let zero = Qty::from(0);
     for key in keys {
@@ -423,9 +428,6 @@ pub async fn opening(
     sqlx::query("INSERT INTO opening_revision (event_id,room_id,basis_revision,before_rows,target_rows) VALUES ($1,$2,$3,$4,$5)")
         .bind(posted.event("eventId")).bind(room.id).bind(room.revision).bind(rows(before)).bind(rows(target))
         .execute(&mut *db).await?;
-    if covered.is_empty() {
-        db::bump_places(db, acl, &BTreeSet::from([room_id])).await?;
-    }
     Ok(
         json!({"roomId":room_id,"revision":room.revision+1,"eventId":posted["eventId"],"effectiveAt":posted["effectiveAt"]}),
     )

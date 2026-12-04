@@ -327,15 +327,16 @@ pub async fn write_unit(db: &mut PgConnection, acl: &Acl, input: &Value) -> Resu
 
 pub async fn unit_visible(db: &mut PgConnection, acl: &Acl, id: Uuid) -> Result<bool> {
     let custody: Option<Uuid> = sqlx::query_scalar(
-                "SELECT coalesce(
-                    (SELECT place_id FROM holding WHERE tracked_unit_id=$1 AND qty>0),
-                    (SELECT la.source_place_id FROM loan_allocation la JOIN allocation a
-                       ON (a.event_id,a.line_no,a.allocation_no)=(la.checkout_id,la.line_no,la.allocation_no)
-                       WHERE a.tracked_unit_id=$1 AND la.remaining>0),
-                    (SELECT h.place_id FROM stock_delta d JOIN holding h ON h.id=d.holding_id
-                       WHERE h.tracked_unit_id=$1 ORDER BY d.effective_at DESC,d.event_id DESC,d.id DESC LIMIT 1)
-                )",
-            ).bind(id).fetch_one(&mut *db).await?;
+        "SELECT coalesce(h.place_id, la.source_place_id) FROM serial_presence s
+         LEFT JOIN holding h ON h.id = s.holding_id
+         LEFT JOIN loan_allocation la ON la.id = s.loan_allocation_id
+         WHERE s.tracked_unit_id = $1 AND (s.to_event_id IS NULL OR s.holding_id IS NOT NULL)
+         ORDER BY (s.to_event_id IS NULL) DESC, lower(s.ord_span) DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .flatten();
     Ok(
         custody.map_or(acl.mode("catalog_read", None) == Mode::Direct, |place| {
             acl.can_read(place)

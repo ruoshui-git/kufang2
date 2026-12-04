@@ -27,8 +27,16 @@ final class WriteScope
     public function discover(string $command, array $input, array $target): void
     {
         $id = $target['id'] ?? $input['id'] ?? null;
-        foreach (['itemId' => 'item', 'unitId' => 'tracked_unit', 'memberId' => 'member', 'donorId' => 'donor'] as $field => $table) {
+        foreach (['itemId' => 'item', 'memberId' => 'member', 'donorId' => 'donor'] as $field => $table) {
             $this->ref($table, $input[$field] ?? null);
+        }
+        if ($command === 'POST /custody-recoveries') {
+            $unit = $input['unitId'];
+            $this->access->visibleUnit($unit);
+            $this->master('tracked_unit', $unit, true);
+            $this->master('item', $this->store->table('tracked_unit')->where('id', $unit)->value('item_id'));
+        } else {
+            $this->ref('tracked_unit', $input['unitId'] ?? null);
         }
         foreach (['to', 'from'] as $name) {
             $this->place($input[$name] ?? null);
@@ -49,7 +57,7 @@ final class WriteScope
         }
         foreach (['observations', 'adjustments', 'targets'] as $name) {
             foreach ($input[$name] ?? [] as $row) {
-                $this->holdKey($row['key']);
+                $this->holdKey($row['key'], $name === 'observations');
                 $this->trace($row);
             }
         }
@@ -147,9 +155,9 @@ final class WriteScope
         }
     }
 
-    public function holdKey(array $key): void
+    public function holdKey(array $key, bool $affected = true): void
     {
-        $this->place($key['placeId']);
+        $this->place($key['placeId'], $affected);
         $this->ref('item', $key['itemId']);
         $this->trace($key);
     }
@@ -200,16 +208,8 @@ final class WriteScope
 
     private function event(string $id, bool $affected = true): void
     {
-        $this->access->visibleEvent($id);
         $this->events[$id] = true;
-        $places = $this->store->table('event_place')->where('event_id', $id)->pluck('place_id')->all();
-        if ($places === []) {
-            $room = $this->store->table('opening_revision')->where('event_id', $id)->value('room_id');
-            if ($room !== null) {
-                $places[] = $room;
-            }
-        }
-        foreach ($places as $place) {
+        foreach ($this->access->visibleEvent($id) as $place) {
             $this->place($place, $affected);
         }
     }

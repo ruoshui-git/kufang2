@@ -101,15 +101,48 @@ final class Access
         ApiError::require(isset($this->places[$id]) && $this->mode('read', $id) === 'direct', 'NOT_FOUND');
     }
 
-    public function visibleEvent(string $id): void
+    public function eventScope(string $id): array
+    {
+        $places = $this->store->table('event_place')->where('event_id', $id)->orderBy('place_id')->pluck('place_id')->all();
+        if ($places !== []) {
+            return $places;
+        }
+
+        // Openings posted before D-032 may only retain the room in opening_revision.
+        $room = $this->store->table('opening_revision')->where('event_id', $id)->value('room_id');
+
+        return $room === null ? [] : [$room];
+    }
+
+    public function visibleEvent(string $id): array
     {
         ApiError::require($this->store->table('event')->where('id', $id)->exists(), 'NOT_FOUND');
-        foreach ($this->store->table('event_place')->where('event_id', $id)->pluck('place_id') as $place) {
+        $places = $this->eventScope($id);
+        foreach ($places as $place) {
             $this->visiblePlace($place);
         }
-        foreach ($this->store->table('opening_revision')->where('event_id', $id)->pluck('room_id') as $room) {
-            $this->visiblePlace($room);
-        }
+
+        return $places;
+    }
+
+    public function unitVisible(string $id): bool
+    {
+        $place = $this->store->db->scalar(
+            'SELECT coalesce(h.place_id, la.source_place_id)
+             FROM serial_presence s LEFT JOIN holding h ON h.id = s.holding_id
+             LEFT JOIN loan_allocation la ON la.id = s.loan_allocation_id
+             WHERE s.tracked_unit_id = ? AND (s.to_event_id IS NULL OR s.holding_id IS NOT NULL)
+             ORDER BY (s.to_event_id IS NULL) DESC, lower(s.ord_span) DESC LIMIT 1',
+            [$id],
+        );
+
+        return $place === null ? $this->mode('catalog_read') === 'direct' : $this->mode('read', $place) === 'direct';
+    }
+
+    public function visibleUnit(string $id): void
+    {
+        ApiError::require($this->store->table('tracked_unit')->where('id', $id)->exists()
+            && $this->unitVisible($id), 'NOT_FOUND');
     }
 
     public function clearItemVisibility(): void

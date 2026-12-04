@@ -113,6 +113,8 @@ def scope_for(access: Access, kind: str, target: dict, body: dict) -> Scope:
     if kind == "correction":
         inherit_event(scope, target["E"])
     if kind == "custody_recovery":
+        access.visible_unit(body["unitId"])
+        units.discard(body["unitId"])
         source = ledger.event_row(body["sourceEventId"])
         access.visible_places(event_places(source["id"]))
         leg = db.one(
@@ -171,9 +173,14 @@ def master_guards(
     members = {line["memberId"] for line in body.get("lines", []) if "memberId" in line}
     if body.get("memberId"):
         members.add(body["memberId"])
+    items = scope.items
+    if body.get("sourceEventId"):
+        recovered_item = db.value("SELECT item_id FROM tracked_unit WHERE id = %s", (body["unitId"],))
+        if recovered_item is not None:
+            items = items | {recovered_item}
     for name, keys_to_lock in (
         ("unit", entry_units),
-        ("item", scope.items),
+        ("item", items),
         ("lot", lots),
         ("tracked_unit", units),
         ("member", members),
@@ -211,8 +218,6 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
         if item["retired"]:
             raise Error("REFERENCE_IN_USE", path)
         entered = Decimal(raw["qty"])
-        if entered <= 0:
-            raise Error("UNREPRESENTABLE_QTY", path + "/qty")
         if raw["entryUnit"] == item["base_unit"]:
             factor, entry_scale = Decimal(1), item["quantity_scale"]
         else:
@@ -222,9 +227,9 @@ def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str,
                 (item["id"], raw["entryUnit"]),
             )
             if conversion is None:
-                raise Error("ALLOCATION_MISMATCH", path + "/entryUnit")
+                raise Error("UNREPRESENTABLE_QTY", path + "/entryUnit")
             factor, entry_scale = conversion["factor"], conversion["quantity_scale"]
-        ledger.qty_valid(entered, entry_scale, path + "/qty")
+        ledger.qty_valid(entered, entry_scale, path + "/qty", positive=True)
         base = entered * factor
         ledger.qty_valid(base, item["quantity_scale"], path + "/qty", positive=True)
         purpose = body["purpose"] if kind == "issue" else kind
@@ -487,8 +492,10 @@ def prepare(
     if kind == "custody_recovery":
         actual_places.places.update(scope.places)
     original_places = event_places(original["id"]) if original else set()
-    places = actual_places.places | original_places
+    places = original_places if original else actual_places.places
     if original:
+        if not original_places:
+            raise Error("NOT_FOUND")
         if body["mode"] != "provenance" and db.value(
             "SELECT EXISTS (SELECT 1 FROM event WHERE original_id = %s AND kind IN ('reverse','correction'))",
             (original["id"],),

@@ -228,9 +228,14 @@ final class Api
         $scope->discover($command, $input, $target);
         if ($receiptRow !== null) {
             WriteScope::visibleStored($store, $access, json_decode($receiptRow->targets, true, 512, JSON_THROW_ON_ERROR));
+            $data = json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
+            if ($command === 'POST /custody-recoveries') {
+                $unit = $store->table('custody_recovery')->where('event_id', $data->eventId)->value('tracked_unit_id');
+                ApiError::require($unit !== null, 'NOT_FOUND');
+                $access->visibleUnit($unit);
+            }
             ApiError::require(hash_equals($receiptRow->digest, $digest), 'KEY_CONFLICT');
             $access->assertSessionAt($hooks->now());
-            $data = json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
 
             return $this->json($data, $receiptRow->http_status, ['Idempotency-Replayed' => 'true']);
         }
@@ -244,6 +249,9 @@ final class Api
         $scope->guardMasters();
         $access->clearItemVisibility();
         WriteScope::visibleStored($store, $access, $scope->targets());
+        if ($command === 'POST /custody-recoveries') {
+            $access->visibleUnit($input['unitId']);
+        }
         $hooks->gate('After-Guards');
         $now = $hooks->now();
         $access->assertSessionAt($now);
@@ -262,7 +270,7 @@ final class Api
             'POST /openings/replace' => $workflows->opening($input, $places, $submittedIndices),
             'POST /counts' => $workflows->preview($input, $submittedIndices),
             'POST /counts/{id}/confirm' => $inventory->posted($workflows->confirm($target['id'], $input['reviewDigest'])),
-            'POST /events/{E}/corrections' => $inventory->posted($posting->correction($target['E'], $input, $places, $submittedIndices)),
+            'POST /events/{E}/corrections' => $inventory->posted($posting->correction($target['E'], $input, $submittedIndices)),
             'POST /custody-recoveries' => $inventory->posted($posting->recover($input)),
             'PUT /admin/grants' => $catalog->grants($input, $now, $submittedIndices),
             default => $inventory->posted($posting->basic(self::kind($command), $input, $places)),

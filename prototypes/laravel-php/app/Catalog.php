@@ -169,24 +169,12 @@ final class Catalog
                 return $this->access->mode('catalog_read') === 'direct';
             }
 
-            return $this->scanUnitVisible($result['id']);
+            return $this->access->unitVisible($result['id']);
         }));
         ApiError::require($visible !== [], 'NOT_FOUND');
         ApiError::require(count($visible) === 1, 'IDENTITY_CONFLICT');
 
         return $visible[0];
-    }
-
-    private function scanUnitVisible(string $id): bool
-    {
-        $place = $this->store->table('holding')->where('tracked_unit_id', $id)->where('qty', '>', 0)->value('place_id');
-        $place ??= $this->store->loan()->where('a.tracked_unit_id', $id)->where('la.remaining', '>', 0)
-            ->first()?->source_place_id;
-        $place ??= $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
-            ->where('h.tracked_unit_id', $id)->orderByDesc('d.effective_at')->orderByDesc('d.event_id')->orderByDesc('d.id')
-            ->value('h.place_id');
-
-        return $place === null ? $this->access->mode('catalog_read') === 'direct' : $this->access->mode('read', $place) === 'direct';
     }
 
     public function place(string $id): array

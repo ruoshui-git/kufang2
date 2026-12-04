@@ -138,6 +138,24 @@ class Access:
             if self.mode("read", place) != "direct":
                 raise Error("NOT_FOUND")
 
+    def unit_visible(self, unit: str) -> bool:
+        place = db.value(
+            """
+            SELECT coalesce(h.place_id, x.source_place_id) FROM serial_presence s
+            LEFT JOIN holding h ON h.id = s.holding_id
+            LEFT JOIN loan_allocation x ON x.id = s.loan_allocation_id
+            WHERE s.tracked_unit_id = %s AND (s.to_event_id IS NULL OR s.holding_id IS NOT NULL)
+            ORDER BY (s.to_event_id IS NULL) DESC, lower(s.ord_span) DESC LIMIT 1
+            """,
+            (unit,),
+        )
+        mode = self.mode("catalog_read") if place is None else self.mode("read", place)
+        return mode == "direct"
+
+    def visible_unit(self, unit: str) -> None:
+        if not db.value("SELECT id FROM tracked_unit WHERE id = %s", (unit,)) or not self.unit_visible(unit):
+            raise Error("NOT_FOUND")
+
     def catalog_visible(self, item: str) -> bool:
         if self.mode("catalog_read") == "direct":
             return True
