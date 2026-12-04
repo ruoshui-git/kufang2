@@ -40,7 +40,7 @@ final class Harness
         ApiError::require(preg_match('/\A[1-9][0-9]{0,9}\z/', $key) === 1
             && (int) $key <= 2147483647, 'INVALID_FIELD');
         if ($checkpoint === 'After-Commit') {
-            $this->store->db->transaction(fn () => $this->wait((int) $key));
+            $this->waitOutside((int) $key);
 
             return;
         }
@@ -59,7 +59,18 @@ final class Harness
         if ($inside) {
             $hook->wait((int) $value);
         } else {
-            $store->db->transaction(fn () => $hook->wait((int) $value));
+            $hook->waitOutside((int) $value);
+        }
+    }
+
+    private function waitOutside(int $key): void
+    {
+        $this->store->db->statement("SET lock_timeout = '20s'");
+        try {
+            $this->store->db->select('SELECT pg_advisory_lock(1345536257, ?::integer)', [$key]);
+            $this->store->db->select('SELECT pg_advisory_unlock(1345536257, ?::integer)', [$key]);
+        } finally {
+            $this->store->db->statement('RESET lock_timeout');
         }
     }
 

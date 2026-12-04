@@ -39,20 +39,26 @@ function httpOptions(string $method, ?string $body, int $actor, array $headers):
 function send(string $method, string $path, array|string|null $body = null, int $actor = 80, array $headers = []): array
 {
     $bytes = is_array($body) ? Wire::canonical((object) $body) : $body;
-    $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers));
-    $stream = fopen('http://127.0.0.1:8310/api/v1'.$path, 'r', false, $context);
-    $response = stream_get_contents($stream);
-    $metadata = stream_get_meta_data($stream);
-    fclose($stream);
-    $status = (int) explode(' ', $metadata['wrapper_data'][0], 3)[1];
-
+    [$status, $response, $headers] = sendRaw($method, '/api/v1'.$path, $bytes, $actor, $headers);
     try {
         $json = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
     } catch (JsonException $exception) {
         throw new RuntimeException($response, previous: $exception);
     }
 
-    return [$status, $json, $metadata['wrapper_data']];
+    return [$status, $json, $headers];
+}
+
+function sendRaw(string $method, string $path, ?string $bytes = null, int $actor = 80, array $headers = []): array
+{
+    $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers));
+    $stream = fopen('http://127.0.0.1:8310'.$path, 'r', false, $context);
+    $response = stream_get_contents($stream);
+    $metadata = stream_get_meta_data($stream);
+    fclose($stream);
+    $status = (int) explode(' ', $metadata['wrapper_data'][0], 3)[1];
+
+    return [$status, $response, $metadata['wrapper_data']];
 }
 
 function assertError(array $result, int $status, string $code, ?string $pointer = null): void
@@ -1146,4 +1152,178 @@ test('all correction modes on a confirmed count honor visibility and action befo
         assertError(send('POST', $path, $body + ['effectiveAt' => '2026-10-15T16:06:00.000000Z']), 422, 'INVALID_TIME');
     }
     expect(counts())->toBe($before);
+});
+
+test('P3b login rotates and logout revokes tokens; login failures share a source window', function (): void {
+    $db = fixtureDb();
+    $password = 'synthetic fixture '.bin2hex(random_bytes(8));
+    $hash = \App\Session::hash($password);
+    expect(password_get_info($hash)['options'])->toBe(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]);
+    $db->prepare('INSERT INTO kufang.account (id,login,password_hash) VALUES (?,?,?)')->execute([uid(480), 'p3b-login', $hash]);
+    $attempt = ['login' => 'P3B-LOGIN', 'password' => $password];
+    $origin = ['Origin' => 'http://127.0.0.1:8310'];
+    assertError(send('POST', '/session', $attempt, 180, ['Origin' => 'https://synthetic.invalid']), 403, 'CSRF');
+    $first = send('POST', '/session', $attempt, 180, $origin);
+    $cookie = static function (array $response): string {
+        $header = current(array_filter($response[2], static fn ($value) => str_starts_with(strtolower($value), 'set-cookie: ')));
+        expect($header)->toContain('secure')->toContain('httponly')->toContain('samesite=lax');
+
+        return explode(';', substr($header, strlen('set-cookie: ')), 2)[0];
+    };
+    $firstData = data($first, 200);
+    expect($firstData['expiresAt'])->toBe('2026-10-16T00:00:00.000000Z');
+    $firstToken = ['Cookie' => $cookie($first)];
+    $second = send('POST', '/session', $attempt, 180, $firstToken + $origin);
+    $secondData = data($second, 200);
+    $secondToken = ['Cookie' => $cookie($second)];
+    expect($secondToken)->not->toBe($firstToken);
+    assertError(send('GET', '/session', headers: $firstToken), 401, 'UNAUTHENTICATED');
+    expect(data(send('GET', '/session', headers: $secondToken), 200)['accountId'])->toBe(uid(480));
+    assertError(send('DELETE', '/session', headers: $secondToken + ['X-CSRF-Token' => $firstData['csrfToken']]), 403, 'CSRF');
+    expect(data(send('DELETE', '/session', headers: $secondToken + ['X-CSRF-Token' => $secondData['csrfToken']]), 200))
+        ->toBe(['signedOut' => true]);
+    assertError(send('GET', '/session', headers: $secondToken), 401, 'UNAUTHENTICATED');
+
+    for ($i = 0; $i < 10; $i++) {
+        assertError(send('POST', '/session', ['login' => 'missing-'.$i, 'password' => $password], 180, $origin), 401, 'UNAUTHENTICATED');
+    }
+    $blocked = send('POST', '/session', $attempt, 180, $origin);
+    assertError($blocked, 429, 'THROTTLED');
+    expect(array_map('strtolower', $blocked[2]))->toContain('retry-after: 60');
+    data(send('POST', '/session', $attempt, 180, $origin + ['X-P3A-Clock' => '2026-10-15T16:01:00.000000Z']), 200);
+});
+
+function workerOnce(string $id, array $env = []): void
+{
+    $process = proc_open([PHP_BINARY, 'docker/console', 'worker-once', $id], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+        env_vars: $env + getenv());
+    $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    expect(proc_close($process))->toBe(0, $output);
+}
+
+test('P3b current grant replacement preserves the session and controls draft visibility and posting', function (): void {
+    $db = fixtureDb();
+    $actor = 86;
+    $place = uid(20);
+    $grants = [
+        ['name' => 'read', 'placeId' => $place, 'mode' => 'direct'],
+        ['name' => 'receipt', 'placeId' => $place, 'mode' => 'direct'],
+        ['name' => 'catalog_read', 'mode' => 'direct'],
+    ];
+    data(send('PUT', '/admin/grants', ['accountId' => uid($actor), 'grants' => $grants]), 200);
+    expect((int) $db->query("SELECT auth_rev FROM kufang.account WHERE id = '".uid($actor)."'")->fetchColumn())->toBeGreaterThan(1);
+    $draft = '/drafts/'.uid(481);
+    $body = ['lines' => [line(['to' => $place])]];
+    $new = data(send('POST', '/drafts', ['id' => uid(481), 'kind' => 'receipt', 'input' => $body], $actor));
+    expect($new['status'])->toBe('draft')->and($new['version'])->toBe(1);
+    assertError(send('GET', $draft), 404, 'NOT_FOUND');
+    $changed = data(send('PUT', $draft, ['expectedVersion' => 1, 'input' => $body], $actor), 200);
+    expect($changed['version'])->toBe(2);
+    assertError(send('POST', $draft.'/confirm', ['expectedVersion' => 1], $actor), 409, 'STALE_VERSION');
+    $queued = data(send('POST', $draft.'/queue', ['expectedVersion' => 2], $actor), 202);
+    expect($queued['status'])->toBe('queued');
+    workerOnce($queued['jobId']);
+    $posted = data(send('GET', $draft, actor: $actor), 200);
+    expect($posted['status'])->toBe('posted');
+    expect(data(send('GET', '/jobs/'.$queued['jobId'], actor: $actor), 200)['eventId'])->toBe($posted['eventId']);
+    assertError(send('DELETE', $draft, ['expectedVersion' => 2], $actor), 409, 'STALE_VERSION');
+    data(send('PUT', '/admin/grants', ['accountId' => uid($actor), 'grants' => []]), 200);
+    expect(data(send('GET', '/session', actor: $actor), 200)['accountId'])->toBe(uid($actor));
+    assertError(send('GET', $draft, actor: $actor), 404, 'NOT_FOUND');
+});
+
+test('P3b disposal binds the reviewed signed effect and the independent reviewer', function (): void {
+    $db = fixtureDb();
+    $place = uid(158);
+    data(receive(158, '5'));
+    $db->prepare("INSERT INTO kufang.capability VALUES (?,'dispose',?,'approval')")->execute([uid(80), $place]);
+    foreach (['read', 'approve'] as $name) {
+        $db->prepare("INSERT INTO kufang.capability VALUES (?,?,?,'direct')")->execute([uid(82), $name, $place]);
+    }
+    $body = ['purpose' => 'dispose', 'lines' => [line(['from' => $place, 'condition' => 'fit'], '2')]];
+    assertError(send('POST', '/issues', $body), 409, 'APPROVAL_REQUIRED');
+    $proposal = data(send('POST', '/approvals', ['id' => uid(482), 'command' => 'dispose', 'input' => $body]));
+    $approve = '/approvals/'.uid(482).'/approve';
+    $digest = ['basisDigest' => $proposal['basisDigest']];
+    assertError(send('POST', $approve, $digest), 403, 'FORBIDDEN');
+    assertError(send('POST', $approve, $digest, 86), 404, 'NOT_FOUND');
+    assertError(send('POST', $approve, ['basisDigest' => str_repeat('0', 64)], 82), 409, 'REVIEW_REQUIRED', '/basisDigest');
+    $posted = data(send('POST', $approve, $digest, 82));
+    $event = $db->query("SELECT actor_id,approver_id FROM kufang.event WHERE id = ".(int) $posted['eventId'])->fetch(PDO::FETCH_ASSOC);
+    expect($event)->toBe(['actor_id' => uid(80), 'approver_id' => uid(82)]);
+    assertError(send('POST', $approve, $digest, 82), 409, 'STALE_VERSION');
+});
+
+test('P3b required evidence is durable, actor-bound and retried without duplicating the receipt', function (): void {
+    $image = imagecreatetruecolor(320, 160);
+    ob_start();
+    imagepng($image);
+    $bytes = ob_get_clean();
+    $digest = hash('sha256', $bytes);
+    $headers = ['Content-Type' => 'image/png', 'X-Content-Sha256' => $digest, 'Idempotency-Key' => uid(483)];
+    $invalid = send('POST', '/uploads', 'invalid png', headers: $headers);
+    assertError($invalid, 415, 'UNSUPPORTED_MEDIA');
+    $upload = data(send('POST', '/uploads', $bytes, headers: $headers));
+    expect(data(send('POST', '/uploads', $bytes, headers: $headers)))->toBe($upload);
+    expect(\App\Media::read($digest))->toBe($bytes);
+    $body = [
+        'lines' => [line(['to' => uid(159)])],
+        'evidence' => [['uploadId' => $upload['uploadId'], 'filename' => 'synthetic.png', 'required' => true]],
+    ];
+    $db = fixtureDb();
+    $db->prepare("UPDATE kufang.staged_upload SET expires_at = '2026-10-15Z' WHERE id = ?")->execute([$upload['uploadId']]);
+    $key = ['Idempotency-Key' => uid(484)];
+    assertError(send('POST', '/receipts', $body, headers: $key), 409, 'FILE_REQUIRED', '/evidence/0/uploadId');
+    $db->prepare("UPDATE kufang.staged_upload SET expires_at = '2026-10-16Z' WHERE id = ?")->execute([$upload['uploadId']]);
+    $posted = data(send('POST', '/receipts', $body, headers: $key));
+    $path = '/api/v1/attachments/'.$posted['attachmentIds'][0];
+    expect(sendRaw('GET', $path.'/original')[1])->toBe($bytes);
+    expect(sendRaw('GET', $path.'/original', actor: 82)[0])->toBe(404);
+    expect(sendRaw('GET', $path.'/thumbnail')[0])->toBe(409);
+    $lookup = $db->prepare("SELECT id FROM kufang.outbox WHERE topic = 'thumbnail' AND effect_key = ?");
+    $lookup->execute([$digest.':'.\App\Media::PROFILE]);
+    $job = (string) $lookup->fetchColumn();
+    workerOnce($job);
+    [$status, $thumbnail] = sendRaw('GET', $path.'/thumbnail');
+    expect($status)->toBe(200)->and(array_slice(getimagesizefromstring($thumbnail), 0, 2))->toBe([256, 128]);
+    $db->prepare("UPDATE kufang.staged_upload SET expires_at = '2026-10-15Z' WHERE id = ?")->execute([$upload['uploadId']]);
+    expect(data(send('POST', '/receipts', $body, headers: $key)))->toEqual($posted);
+});
+
+test('P3b report worker makes a frozen manifest, repairs a transient attempt and restricts delivery', function (): void {
+    $place = uid(160);
+    data(receive(160, item: 8));
+    $db = fixtureDb();
+    $db->prepare("UPDATE kufang.item SET name = ' =synthetic' WHERE id = ?")->execute([uid(8)]);
+    $report = data(send('POST', '/reports', ['filters' => ['placeId' => $place]]), 202);
+    $path = '/reports/'.$report['id'];
+    assertError(send('GET', $path, actor: 82), 404, 'NOT_FOUND');
+    $lookup = $db->prepare('SELECT id FROM kufang.outbox WHERE report_id = ?');
+    $lookup->execute([$report['id']]);
+    $job = (string) $lookup->fetchColumn();
+    workerOnce($job, ['P3B_WORKER_FAULT' => 'transient-before-publish']);
+    expect(data(send('GET', '/jobs/'.$job), 200)['status'])->toBe('ready');
+    workerOnce($job, ['P3B_WORKER_CLOCK' => '2026-10-15T16:00:01.000000Z']);
+    $ready = data(send('GET', $path), 200);
+    expect($ready['status'])->toBe('ready')->and($ready['manifest']['rowCount'])->toBe('1');
+    [$status, $csv] = sendRaw('GET', '/api/v1/attachments/'.$ready['attachmentId'].'/original');
+    expect($status)->toBe(200)->and(hash('sha256', $csv))->toBe($ready['manifest']['digest'])
+        ->and($csv)->toContain('"\' =synthetic"');
+    expect(sendRaw('GET', '/api/v1/attachments/'.$ready['attachmentId'].'/thumbnail')[0])->toBe(404);
+    $db->prepare("INSERT INTO kufang.capability VALUES (?,'report',?,'deny')")->execute([uid(80), $place]);
+    assertError(send('GET', $path), 404, 'NOT_FOUND');
+    expect(sendRaw('GET', '/api/v1/attachments/'.$ready['attachmentId'].'/original')[0])->toBe(404);
+});
+
+test('P3b Inertia authorizes the underlying read before version or partial handling', function (): void {
+    [$status, $html, $headers] = sendRaw('GET', '/holdings');
+    expect($status)->toBe(200)->and($html)->toContain('data-page=')->toContain('p3b.js')
+        ->and(array_map('strtolower', $headers))->toContain('cache-control: no-store, private');
+    $headers = ['X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'Holdings', 'X-Inertia-Partial-Data' => 'session'];
+    [$status, $partial] = sendRaw('GET', '/holdings', headers: $headers);
+    expect($status)->toBe(200)->and(array_keys(json_decode($partial, true)['props']))->toBe(['session']);
+    expect(sendRaw('GET', '/holdings', headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(409);
+    expect(sendRaw('GET', '/holdings?placeId='.uid(160), actor: 82, headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(404);
 });

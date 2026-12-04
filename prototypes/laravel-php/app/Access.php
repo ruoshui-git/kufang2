@@ -91,7 +91,7 @@ final class Access
         return $this->grants[$name][''] ?? 'deny';
     }
 
-    public function action(string $name, array $places = []): void
+    public function action(string $name, array $places = [], bool $allowProposal = false): void
     {
         $needsApproval = false;
         foreach ($places === [] ? [null] : $places as $place) {
@@ -99,7 +99,7 @@ final class Access
             ApiError::require($mode !== 'deny', 'FORBIDDEN');
             $needsApproval = $needsApproval || $mode === 'approval';
         }
-        ApiError::require(! $needsApproval, 'APPROVAL_REQUIRED');
+        ApiError::require(! $needsApproval || $allowProposal, 'APPROVAL_REQUIRED');
     }
 
     public function path(?string $place): array

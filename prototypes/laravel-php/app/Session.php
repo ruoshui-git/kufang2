@@ -93,7 +93,8 @@ final class Session
             }
         }
 
-        $hash = $account?->password_hash ?? self::DUMMY;
+        $stored = $account->password_hash ?? '';
+        $hash = str_starts_with($stored, '$argon2id$') ? $stored : self::DUMMY;
         $matches = self::hasher()->check($input['password'], $hash);
         if (! $matches || ! $account?->enabled) {
             foreach ($counts as $bucket => $attempts) {

@@ -1,0 +1,98 @@
+<?php
+
+namespace App;
+
+use stdClass;
+
+final class Drafts
+{
+    public function __construct(private readonly Store $store, private readonly Access $access) {}
+
+    public static function command(string $kind): string
+    {
+        return match ($kind) {
+            'receipt' => 'POST /receipts',
+            'issue' => 'POST /issues',
+            'transfer' => 'POST /transfers',
+            default => throw new ApiError('NOT_FOUND'),
+        };
+    }
+
+    public function visible(string $id, bool $replay = false): stdClass
+    {
+        $draft = $this->store->table('draft')->where('id', $id)->where('owner_id', $this->access->actor)->first();
+        ApiError::require($draft !== null && (! $draft->removed || $replay), 'NOT_FOUND');
+        $scope = new WriteScope($this->store, $this->access);
+        $scope->discover(self::command($draft->kind), self::input($draft), []);
+        if ($draft->event_id !== null) {
+            $this->access->visibleEvent((string) $draft->event_id);
+        }
+
+        return $draft;
+    }
+
+    public static function input(stdClass $draft): array
+    {
+        return json_decode($draft->input, true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function read(string $id): array
+    {
+        $draft = $this->visible($id);
+
+        return [
+            'id' => $id, 'kind' => $draft->kind, 'input' => self::input($draft), 'version' => $draft->version,
+            'status' => $draft->event_id === null ? 'draft' : 'posted',
+            'eventId' => $draft->event_id === null ? null : (string) $draft->event_id,
+        ];
+    }
+
+    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, string $key, ?string $session): array
+    {
+        $new = $command === 'POST /drafts';
+        if ($new) {
+            ApiError::require(! $this->store->table('draft')->where('id', $id)->exists(), 'IDENTITY_CONFLICT');
+        } else {
+            ApiError::require($draft !== null && $draft->event_id === null && ! $draft->removed
+                && $input['expectedVersion'] === $draft->version, 'STALE_VERSION');
+        }
+        $kind = $new ? $input['kind'] : $draft->kind;
+        if ($command === 'DELETE /drafts/{id}') {
+            ApiError::require($draft->version < 2147483647, 'STALE_VERSION');
+            $this->store->table('draft')->where('id', $id)->update(['removed' => true, 'version' => $draft->version + 1]);
+
+            return ['id' => $id, 'removed' => true];
+        }
+        if ($new || $command === 'PUT /drafts/{id}') {
+            $body = $input['input'];
+            $scope = new WriteScope($this->store, $this->access);
+            $scope->discover(self::command($kind), $body, []);
+            $operation = Posting::operation($kind, $body['purpose'] ?? $kind);
+            $this->access->action($operation, array_keys($scope->places), allowProposal: true);
+            $version = $new ? 1 : $draft->version + 1;
+            ApiError::require($version <= 2147483647, 'STALE_VERSION');
+            $values = ['input' => Wire::canonical($body), 'version' => $version];
+            if ($new) {
+                $this->store->table('draft')->insert($values + ['id' => $id, 'owner_id' => $this->access->actor, 'kind' => $kind]);
+            } else {
+                $this->store->table('draft')->where('id', $id)->update($values);
+            }
+
+            return ['id' => $id, 'kind' => $kind, 'input' => $body, 'version' => $version, 'status' => 'draft'];
+        }
+        $posting = new Posting($this->store, $this->access, $locks, $now);
+        if ($command === 'POST /drafts/{id}/queue') {
+            $this->store->preview(fn () => $posting->basic($kind, self::input($draft), $places));
+            $version = $draft->version;
+            $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [
+                'draftId' => $id, 'expectedVersion' => $version, 'requestKey' => $key, 'sessionDigest' => $session,
+            ]);
+
+            return ['jobId' => $job, 'status' => 'queued'];
+        }
+        $event = $posting->basic($kind, self::input($draft), $places);
+        $this->store->table('draft')->where('id', $id)->update(['event_id' => $event]);
+
+        return (new InventoryRead($this->store, $this->access, $now))->posted($event);
+    }
+}

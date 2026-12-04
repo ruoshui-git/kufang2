@@ -24,7 +24,7 @@ final class WriteScope
 
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
-    public function discover(string $command, array $input, array $target): void
+    public function discover(string $command, array $input, array $target, ?string $workflowOwner = null): void
     {
         $id = $target['id'] ?? $input['id'] ?? null;
         foreach (['itemId' => 'item', 'memberId' => 'member', 'donorId' => 'donor'] as $field => $table) {
@@ -128,8 +128,10 @@ final class WriteScope
                 break;
             case 'POST /counts/{id}/confirm':
                 $count = $this->store->table('count_session')->where('id', $id)->first();
-                ApiError::require($count !== null && $count->actor_id === $this->access->actor, 'NOT_FOUND');
-                $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
+                ApiError::require($count !== null && $count->actor_id === ($workflowOwner ?? $this->access->actor), 'NOT_FOUND');
+                if ($workflowOwner === null) {
+                    $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
+                }
                 foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
                     $this->place($place);
                 }

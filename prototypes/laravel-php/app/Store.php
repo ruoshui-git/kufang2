@@ -75,6 +75,16 @@ final class Store
             ->where('l.id', $id)->orderByDesc('r.revision')->first();
     }
 
+    public function preview(callable $operation): mixed
+    {
+        $this->db->beginTransaction();
+        try {
+            return $operation();
+        } finally {
+            $this->db->rollBack();
+        }
+    }
+
     public function enqueue(string $topic, string $effect, string $actor, string $now, array $payload, ?string $event = null, ?string $report = null): string
     {
         $this->table('outbox')->insertOrIgnore([

@@ -15,7 +15,8 @@ final class Reports
             $this->access->action('report', [$filter['placeId']]);
         }
         $places = array_values(array_filter($visiblePlaces, fn ($id) => $this->access->mode('report', $id) === 'direct'));
-        ApiError::require($places !== [], 'FORBIDDEN');
+        ApiError::require($places !== [] || array_any($this->access->descendants(null),
+            fn ($id) => $this->access->mode('report', $id) === 'direct'), 'FORBIDDEN');
         $id = (string) Str::uuid();
         $this->store->table('report')->insert([
             'id' => $id, 'actor_id' => $this->access->actor,
@@ -28,7 +29,7 @@ final class Reports
 
     public static function places(stdClass $report): array
     {
-        return explode(',', trim($report->scope, '{}'));
+        return $report->scope === '{}' ? [] : explode(',', trim($report->scope, '{}'));
     }
 
     public function visible(string $id): stdClass

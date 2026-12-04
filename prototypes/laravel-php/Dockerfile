@@ -1,6 +1,6 @@
 FROM composer:2.11.3 AS composer
 FROM php:8.5.13-fpm-bookworm AS toolchain
-ENV COMPOSER_ALLOW_SUPERUSER=1
+ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_HOME=/tmp/kufang-composer
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev libpng-dev libjpeg62-turbo-dev nginx unzip time \
     && /usr/bin/time -f 'pdo-pgsql wall=%e sec max-process-rss=%M KiB' sh -c 'docker-php-ext-configure gd --with-jpeg && docker-php-ext-install pdo_pgsql gd' \
@@ -24,5 +24,6 @@ RUN cp docker/nginx.conf /etc/nginx/nginx.conf \
 CMD ["docker/production"]
 
 FROM dependencies AS dev
+USER www-data
 ENV PHP_CLI_SERVER_WORKERS=4
 CMD ["php", "-d", "display_errors=0", "-d", "log_errors=1", "-d", "post_max_size=17M", "-S", "0.0.0.0:8310", "-t", "public", "public/index.php"]

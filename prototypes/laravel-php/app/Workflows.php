@@ -14,8 +14,10 @@ final class Workflows
         private readonly Access $access,
         private readonly array $locks,
         string $now,
+        ?string $reviewer = null,
+        private readonly ?array $pin = null,
     ) {
-        $this->posting = new Posting($store, $access, $locks, $now);
+        $this->posting = new Posting($store, $access, $locks, $now, reviewer: $reviewer, pin: $pin);
     }
 
     public function preview(array $input, array $observationIndices): array
@@ -107,6 +109,26 @@ final class Workflows
         ApiError::require(! $this->store->table('allocation')->where('tracked_unit_id', $unit)->exists(), 'DEPENDENCY', $field);
     }
 
+    public function review(string $id): array
+    {
+        $session = $this->store->table('count_session')->where('id', $id)->first();
+        ApiError::require($session !== null && $session->actor_id === $this->access->actor, 'NOT_FOUND');
+        foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
+            $this->access->visiblePlace($place);
+        }
+        $rows = [];
+        foreach ($this->store->table('count_row')->where('count_id', $id)->orderBy('row_no')->get() as $row) {
+            $this->access->visibleCatalogReference($row->item_id);
+            $rows[] = [
+                'key' => Store::key($row), 'baseline' => Wire::decimal($row->baseline),
+                'observed' => $row->observed === null ? null : Wire::decimal($row->observed),
+                'reason' => $row->reason, 'damageFrom' => json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR),
+            ];
+        }
+
+        return ['id' => $id, 'reviewDigest' => $session->review_digest, 'observedAt' => Wire::instant($session->observed_at), 'rows' => $rows];
+    }
+
     public function confirm(string $id, string $digest): string
     {
         $session = $this->store->table('count_session')->where('id', $id)->first();
@@ -141,7 +163,7 @@ final class Workflows
         }
         ApiError::require($baseline === [], 'REVIEW_REQUIRED');
         if ($deltas !== []) {
-            $this->access->action('adjust', $places);
+            $this->access->action('adjust', $places, $this->pin !== null);
         }
         $this->posting->live($places);
         ApiError::require($observedAt <= $this->posting->now, 'INVALID_TIME');
