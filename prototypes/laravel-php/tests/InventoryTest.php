@@ -2026,3 +2026,49 @@ test('CI-D expired and handled failures share the same five-attempt budget', fun
     expect($status)->toMatchArray(['status' => 'failed', 'attachmentId' => null, 'manifest' => null]);
     expect($db->query('SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id='.(int) $id)->fetchColumn())->toBe(0);
 });
+
+test('D-043 catalog read, current holdings and open loan origins grant item metadata visibility', function (): void {
+    $actor = 98;
+    $item = uid(590);
+    $a = uid(40);
+    $b = uid(41);
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES (?,'D-043 synthetic item','ea','none')")->execute([$item]);
+    $db->prepare("INSERT INTO kufang.item_code VALUES ('R2-D043-ITEM',?,true)")->execute([$item]);
+    data(receive(41, item: 590));
+    seedSessionActor($actor);
+    grantFixture($actor, 'read', $a);
+    grantFixture($actor, 'report', $a);
+    grantFixture($actor, 'catalog_read');
+    $path = '/items/'.$item;
+    $holdings = '/holdings?placeId='.$a.'&itemId='.$item;
+    $report = ['filters' => ['placeId' => $a, 'itemId' => $item]];
+    expect(data(send('GET', $path, actor: $actor), 200)['id'])->toBe($item);
+    expect(data(send('GET', $holdings, actor: $actor), 200)['rows'])->toBe([]);
+    data(send('POST', '/reports', $report, $actor), 202);
+
+    $db->prepare("UPDATE kufang.capability SET mode='deny' WHERE account_id=? AND name='catalog_read'")->execute([uid($actor)]);
+    assertError(send('GET', $path, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('GET', $holdings, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('POST', '/reports', $report, $actor), 404, 'NOT_FOUND');
+    grantFixture($actor, 'read', $b);
+    data(send('GET', $path, actor: $actor), 200);
+
+    $loan = uid(591);
+    data(send('POST', '/loans', ['memberId' => uid(47), 'lines' => [
+        line(['from' => $b, 'loanAllocationIds' => [$loan]], item: 590),
+    ]]));
+    $stock = $db->prepare('SELECT qty FROM kufang.holding WHERE place_id=? AND item_id=?');
+    $stock->execute([$b, $item]);
+    expect(Wire::decimal($stock->fetchColumn()))->toBe('0');
+    data(send('GET', $path, actor: $actor), 200);
+    data(send('GET', $holdings, actor: $actor), 200);
+    data(send('POST', '/reports', $report, $actor), 202);
+
+    data(send('POST', '/settlements', ['lines' => [[
+        'loanAllocationId' => $loan, 'memberId' => uid(47), 'qty' => '1', 'outcome' => 'lost',
+    ]]]));
+    assertError(send('GET', $path, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('GET', $holdings, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('POST', '/reports', $report, $actor), 404, 'NOT_FOUND');
+});

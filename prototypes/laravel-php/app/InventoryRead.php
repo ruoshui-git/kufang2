@@ -101,7 +101,7 @@ final class InventoryRead
 
     public function balances(array $filter): array
     {
-        $this->access->visibleItem($filter['itemId']);
+        $this->access->visibleTraceItem($filter['itemId']);
         $places = $this->scope($filter['placeId']);
         $item = $this->store->table('item')->where('id', $filter['itemId'])->first();
         $cutoff = $this->foldCutoff($filter['asOf']);
@@ -143,7 +143,7 @@ final class InventoryRead
             if ($filter[$name] !== null) {
                 $trace = $this->store->table($table)->where('id', $filter[$name])->first();
                 ApiError::require($trace !== null, 'NOT_FOUND');
-                $this->access->visibleItem($trace->item_id, $name === 'unitId' ? $trace->id : null);
+                $this->access->visibleTraceItem($trace->item_id, $name === 'unitId' ? $trace->id : null);
             }
         }
 

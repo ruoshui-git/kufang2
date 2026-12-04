@@ -195,10 +195,27 @@ final class Access
             return;
         }
 
-        $this->visibleItem($id);
+        $this->visibleTraceItem($id);
     }
 
-    public function visibleItem(string $id, ?string $unit = null): void
+    public function visibleItem(string $id): void
+    {
+        $cacheKey = 'item:'.$id;
+        if (isset($this->itemVisibility[$cacheKey])) {
+            return;
+        }
+        ApiError::require($this->store->table('item')->where('id', $id)->exists(), 'NOT_FOUND');
+        if ($this->mode('catalog_read') !== 'direct') {
+            $holdings = $this->store->table('holding')->where('item_id', $id)->where('qty', '>', 0)
+                ->distinct()->pluck('place_id')->all();
+            $loans = $this->store->loan()->where('a.item_id', $id)->where('la.remaining', '>', 0)
+                ->select('la.source_place_id')->distinct()->pluck('la.source_place_id')->all();
+            ApiError::require(array_any([...$holdings, ...$loans], fn ($place) => $this->mode('read', $place) === 'direct'), 'NOT_FOUND');
+        }
+        $this->itemVisibility[$cacheKey] = true;
+    }
+
+    public function visibleTraceItem(string $id, ?string $unit = null): void
     {
         $cacheKey = $id.':'.$unit;
         if (isset($this->itemVisibility[$cacheKey])) {
