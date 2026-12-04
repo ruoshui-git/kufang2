@@ -114,6 +114,9 @@ def draft_edit_opacity(case):
                 field="/input/lines/0/allocations/0/qty", **owner)
     edit_key = case.request_key()
     edit = {"expectedVersion": 1, "input": issue(item, f.a, "3")}
+    for path, actor in ((hidden, {"actor": outsider}), (absent, owner), (hidden, owner)):
+        case.mutate(path, edit, method="PUT", request_key="not-a-uuid", status=422,
+                    code="INVALID_FIELD", **actor)
     changed = case.mutate(hidden, edit, method="PUT", status=200, request_key=edit_key, **owner)
     case.equal(changed["version"], 2, "visible owner may update a valid issue")
     case.equal(case.mutate(hidden, edit, method="PUT", status=200, request_key=edit_key, replay=True, **owner),
@@ -128,6 +131,28 @@ def draft_edit_opacity(case):
             for _ in range(2):
                 case.mutate(path, invalid, method="PUT", request_key=key, status=404, code="NOT_FOUND", **actor)
         case.mutate(hidden, edit, method="PUT", request_key=edit_key, status=404, code="NOT_FOUND", **actor)
+    case.reconcile()
+
+
+def deleted_draft_update_replay(case):
+    f = case.fixture()
+    item = f.item()
+    owner = f.actor("owner", "read", "receipt")
+    other = f.actor("other", "read", "receipt")
+    path, draft = create_draft(case, f, item, actor=owner)
+    body = {"expectedVersion": 1, "input": receipt(item, f.a, "3")}
+    key = case.request_key()
+    updated = case.mutate(path, body, method="PUT", actor=owner, request_key=key, status=200)
+    case.equal(updated, draft | {"input": normalize_small_post(body["input"]), "version": 2},
+               "draft update returns the normalized new version")
+    removed = case.mutate(path, {"expectedVersion": 2}, method="DELETE", actor=owner, status=200)
+    case.equal(removed, {"id": draft["id"], "removed": True}, "owner removed the updated draft")
+    case.get(path, actor=owner, status=404, code="NOT_FOUND")
+    case.equal(case.mutate(path, body, method="PUT", actor=owner, request_key=key, status=200, replay=True),
+               updated, "retained scope permits the exact update replay after deletion")
+    different = body | {"input": receipt(item, f.a, "4")}
+    case.mutate(path, different, method="PUT", actor=owner, request_key=key, status=409, code="KEY_CONFLICT")
+    case.mutate(path, body, method="PUT", actor=other, request_key=key, status=404, code="NOT_FOUND")
     case.reconcile()
 
 
@@ -189,11 +214,11 @@ def draft_races(case):
     case.reconcile()
 
 
-def prepare_proposal(case, name, actor, auth):
+def prepare_proposal(case, name, actor, auth, *, stock_at=None):
     f = case.fixture(name)
     viewer = f.actor("viewer", "read")
     item = f.item()
-    original = str(prior_receipt(case.seed, f.a, item, 8, time_at(-3)))
+    original = str(prior_receipt(case.seed, f.a, item, 8, stock_at or time_at(-3)))
     k = f.stock_key(item)
     grants = [grant("read", f.a), grant("count", f.a), grant("correct", f.a), grant("approve", f.a),
               grant("catalog_read")]
@@ -349,6 +374,37 @@ def count_session_ownership(case):
     case.reconcile()
 
 
+def count_confirmation_stage_five(case):
+    f = case.fixture()
+    item = f.item()
+    prior_receipt(case.seed, f.a, item, 8, time_at(-3))
+    owner = f.actor("owner", "read", "count", "adjust")
+    k = f.stock_key(item)
+    first = count_preview(case, f.id("count", 0), [f.a], [observation(k, "6")], actor=owner)
+    key = case.request_key()
+    confirm(case, first | {"reviewDigest": "0" * 64}, actor=owner, request_key=key,
+            status=409, code="REVIEW_REQUIRED", field="/reviewDigest")
+    case.posted(confirm(case, first, actor=owner, request_key=key), kind="count",
+                places=(f.a,), effects=effects((k, "-2")))
+    confirm(case, first, actor=owner, status=409, code="STALE_VERSION")
+
+    clock = time_at(1)
+    newer = count_preview(case, f.id("count", 1), [f.a], [observation(k, "6")], actor=owner, clock=clock)
+    case.posted(confirm(case, newer, actor=owner, headers={"X-P3A-Clock": clock}),
+                kind="count", places=(f.a,), effects=(), recorded=clock)
+    confirm(case, first, actor=owner, headers={"X-P3A-Clock": clock}, status=409, code="STALE_VERSION")
+
+    pending = count_preview(case, f.id("count", 2), [f.a], [observation(k, "6")], actor=owner, clock=clock)
+    case.mutate("/receipts", receipt(item, f.a), headers={"X-P3A-Clock": time_at(2)})
+    case.check(row(case, """SELECT c.event_id IS NULL AND p.revision > s.place_revision AS stale_pending
+        FROM count_session c JOIN count_scope s ON s.count_id=c.id JOIN place p ON p.id=s.place_id
+        WHERE c.id=%s AND p.id=%s""", pending["id"], f.a)["stale_pending"],
+        "pending count retains the older scope revision")
+    confirm(case, pending, actor=owner, headers={"X-P3A-Clock": time_at(2)}, status=409, code="REVIEW_REQUIRED")
+    expect_balance(case, item, f.a, "7", headers={"X-P3A-Clock": time_at(2)})
+    case.reconcile()
+
+
 def approval_unavailable_basis(case):
     f = case.fixture("conversion")
     item = f.item(factor="2")
@@ -385,6 +441,22 @@ def approval_unavailable_basis(case):
     approval = case.get(target, actor="approver")
     case.equal((approval["status"], approval["eventId"]), ("pending", None),
                "stale approval does not claim the direct count's event or post again")
+    expect_balance(case, item, f.a, "6")
+    case.reconcile()
+
+
+def approval_clock_before_pin(case):
+    proposer, login = account(case, "p3b-approval-clock")
+    auth = sign_in(case, proposer, login)
+    f, item, k, target, reviewed, *_ = prepare_proposal(case, "dispose-clock", proposer, auth,
+                                                        stock_at=time_at(-10))
+    key = case.request_key()
+    case.mutate(target + "/approve", reviewed, actor="approver", request_key=key,
+                headers={"X-P3A-Clock": time_at(-6)}, status=422, code="INVALID_TIME")
+    clock = time_at(1)
+    posted = case.mutate(target + "/approve", reviewed, actor="approver", request_key=key,
+                         headers={"X-P3A-Clock": clock})
+    case.posted(posted, kind="issue", places=(f.a,), effects=effects((k, "-2")), effective=CLOCK, recorded=clock)
     expect_balance(case, item, f.a, "6")
     case.reconcile()
 
@@ -487,9 +559,10 @@ def post_with_reclaimed_lease(case, job, queued_payload):
         first_gate = gates.hold("Draft-Worker-First-Lease")
         first = gates.parallel(case.adapter.worker, job, clock=CLOCK, before=Gates.number(first_gate))
         pid = gates.arrived(first_gate)
-        first_lease = row(case, "SELECT state,lease_token,payload FROM outbox WHERE id=%s", job)
+        first_lease = row(case, "SELECT state,tries,lease_token,payload FROM outbox WHERE id=%s", job)
         case.check(first_lease["state"] == "leased" and first_lease["lease_token"] is not None,
                    "queued draft has a durable first lease")
+        case.equal(first_lease["tries"], 1, "first lease counts as one attempt before publication")
         case.equal(first_lease["payload"], queued_payload, "first claim preserves the enqueued payload")
         gates.terminate_waiter(first_gate, pid, require_xid=False)
         gates.release(first_gate)
@@ -506,9 +579,10 @@ def post_with_reclaimed_lease(case, job, queued_payload):
         second = gates.parallel(case.adapter.worker, job, clock=time_at(1, microseconds=1),
                                 before=Gates.number(second_gate))
         gates.arrived(second_gate)
-        second_lease = row(case, "SELECT state,lease_token,payload FROM outbox WHERE id=%s", job)
+        second_lease = row(case, "SELECT state,tries,lease_token,payload FROM outbox WHERE id=%s", job)
         case.check(second_lease["state"] == "leased" and second_lease["lease_token"] is not None
                    and second_lease["lease_token"] != first_lease["lease_token"], "redelivery owns a new lease")
+        case.equal(second_lease["tries"], 2, "expired first lease used the same retry budget")
         case.equal(second_lease["payload"], queued_payload, "redelivery preserves the enqueued payload")
         gates.release(second_gate)
         second.result()
@@ -529,7 +603,7 @@ def posting_receipt_key(case, event_id):
 
 
 def queued_drafts(case):
-    for fault in ("none", "revoked", "stale", "logout"):
+    for fault in ("none", "revoked", "stale", "deleted", "logout"):
         f = case.fixture(fault)
         item = f.item()
         actor_name = "p3b-queued-" + fault
@@ -563,6 +637,20 @@ def queued_drafts(case):
         if fault == "stale":
             case.mutate(path, body | {"input": receipt(item, f.a, "3")}, actor=None, headers=auth,
                         method="PUT", status=200)
+        if fault == "deleted":
+            removed = case.mutate(path, body, actor=None, headers=auth, method="DELETE", status=200)
+            case.equal(removed, {"id": draft["id"], "removed": True}, "queued draft may be deleted")
+            case.get(path, actor=None, headers=auth, status=404, code="NOT_FOUND")
+            expect_failed_draft_job(case, job, "STALE_VERSION", headers=auth)
+            case.get(f"/jobs/{job}", status=404, code="NOT_FOUND")
+            set_grants(case, identity, [grant("catalog_read")])
+            case.get(f"/jobs/{job}", actor=None, headers=auth, status=404, code="NOT_FOUND")
+            set_grants(case, identity, grants)
+            case.equal(case.get(f"/jobs/{job}", actor=None, headers=auth),
+                       {"id": job, "status": "failed", "eventId": None, "errorCode": "STALE_VERSION"},
+                       "restoring retained read scope restores the failed job's visibility")
+            expect_balance(case, item, f.a, "0")
+            continue
         if fault == "logout":
             case.expect(case.client.send("DELETE", "/session", actor=None, headers=auth), 200)
         if fault == "none":

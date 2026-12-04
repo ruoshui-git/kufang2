@@ -120,15 +120,19 @@ class P3bVerifierTests(unittest.TestCase):
                 self.fail("corrupt fixture must never be removed")
         self.assertEqual(adapter.content, data)
 
-    def test_production_refusal_requires_nonzero_exit_and_no_remaining_containers(self):
+    def test_production_refusal_requires_diagnostic_nonzero_exit_and_no_remaining_containers(self):
         args = Namespace(engine_run="/synthetic/wrapper", stack_prefix="kufang2-smoke")
-        for exit_code, left, error in (
-            (0, "", "nonzero exit"),
-            (1, "kufang2-smoke-app-1", "left containers"),
-            (1, "another-stack-app-1", None),
+        diagnostic = "production refuses KUFANG_P3A_TEST_HOOKS\n"
+        for exit_code, left, output, error in (
+            (0, "", diagnostic, "nonzero exit"),
+            (1, "kufang2-smoke-app-1", diagnostic, "left containers"),
+            (1, "", "Docker daemon unavailable\n", "hook-refusal diagnostic"),
+            (1, "", "KUFANG_P3A_TEST_HOOKS=1\nDocker connection refused\n", "hook-refusal diagnostic"),
+            (1, "", "KUFANG_P3A_TEST_HOOKS=1: Docker connection refused\n", "hook-refusal diagnostic"),
+            (1, "another-stack-app-1", diagnostic, None),
         ):
             with (
-                self.subTest(exit_code=exit_code, left=left),
+                self.subTest(exit_code=exit_code, left=left, output=output),
                 patch.dict("os.environ", {"P3B_PROFILE": "production", "KUFANG_P3A_TEST_HOOKS": "0"}),
                 patch("p3a.p3b_production.Adapter") as adapter,
                 patch("p3a.p3b_production.subprocess.check_output", side_effect=["", left]),
@@ -136,7 +140,7 @@ class P3bVerifierTests(unittest.TestCase):
                 redirect_stdout(StringIO()),
             ):
                 adapter.return_value.executable = Path(args.engine_run)
-                run.return_value = subprocess.CompletedProcess([], exit_code)
+                run.return_value = subprocess.CompletedProcess([], exit_code, stdout=output)
                 if error:
                     with self.assertRaisesRegex(Violation, error):
                         refusal(args)

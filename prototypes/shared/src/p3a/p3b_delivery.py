@@ -22,10 +22,10 @@ CSV_COLUMNS = ("placeId", "itemId", "lotId", "unitId", "condition", "qty", "base
                "itemCode", "itemName", "expiry")
 
 
-def image(width=320, height=160, color=b"\xab\x12\x23"):
+def image(width=320, height=160, color=b"\xab\x12\x23", *, level=zlib.Z_DEFAULT_COMPRESSION):
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
-    compressor = zlib.compressobj()
+    compressor = zlib.compressobj(level)
     scanline = b"\0" + color * width
     pixels = b"".join(compressor.compress(scanline) for _ in range(height)) + compressor.flush()
     return (PNG_HEADER + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
@@ -76,10 +76,10 @@ def upload(case, data, *, actor="admin", clock=CLOCK, digest=None, media="image/
     return case.mutate("/uploads", data, actor=actor, request_key=request_key, headers=headers, **options)
 
 
-def staged(case, data, *, actor="admin", clock=CLOCK, request_key=None):
+def staged(case, data, *, actor="admin", clock=CLOCK, request_key=None, media="image/png"):
     key = request_key or case.request_key()
     wanted = sha256(data)
-    got = upload(case, data, actor=actor, clock=clock, request_key=key)
+    got = upload(case, data, actor=actor, clock=clock, request_key=key, media=media)
     case.equal(got, {"uploadId": got["uploadId"], "digest": wanted, "bytes": len(data)}, "upload response")
     metadata = row(case, """SELECT s.actor_id,s.digest,s.expires_at,b.byte_length,b.media_type
         FROM staged_upload s JOIN blob b USING(digest) WHERE s.id=%s""", got["uploadId"])
@@ -132,16 +132,24 @@ def upload_validation(case):
     operator = f.actor("operator", "read", "receipt", "attach")
     item = f.item()
     data = png(601)
+    key = case.request_key()
     for supplied in ("", sha256(data).upper(), "a" * 63, "0" * 64):
         upload(case, data, digest=supplied, status=422, code="INVALID_FIELD", field="/digest")
-    for content, media in ((data, "application/octet-stream"), (data, "image/jpeg"),
-                           (data[:-9], "image/png"), (b"not a synthetic image", "image/png")):
-        upload(case, content, media=media, status=415, code="UNSUPPORTED_MEDIA")
-    upload(case, b"x" * (16 * 1024 * 1024 + 1), status=413, code="LIMIT")
-    upload(case, image(10001, 5000), status=413, code="LIMIT")
-    key = case.request_key()
-    uid = staged(case, data, request_key=key)
-    case.equal(upload(case, data, request_key=key, replay=True)["uploadId"], uid, "exact upload replay")
+    for content, media in ((data, "application/octet-stream"), (data, "image/png; charset=x"),
+                           (data, "image/jpeg"), (data[:-12], "image/png"),
+                           (b"not a synthetic image", "image/png")):
+        upload(case, content, media=media, request_key=key, status=415, code="UNSUPPORTED_MEDIA")
+    oversized = image(2500, 2250, level=0)
+    case.check(len(oversized) > 16 * 1024 * 1024, "valid synthetic PNG exceeds the byte limit")
+    upload(case, oversized, media="application/octet-stream", request_key=key,
+           status=415, code="UNSUPPORTED_MEDIA")
+    upload(case, b"x" * len(PNG_HEADER) + oversized[len(PNG_HEADER):], request_key=key, status=413, code="LIMIT")
+    # Both PNGs have valid IHDR and IDAT chunks but lack a terminator. The small
+    # one above reaches decode, and the large one fails at the dimension check.
+    upload(case, image(10001, 5000)[:-12], request_key=key, status=413, code="LIMIT")
+    uid = staged(case, data, request_key=key, media="IMAGE/PNG")
+    case.equal(upload(case, data, request_key=key, replay=True),
+               {"uploadId": uid, "digest": sha256(data), "bytes": len(data)}, "case-normalized upload replay")
     case.mutate("/receipts", bearing(item, f.a, uid), actor=operator, status=404, code="NOT_FOUND")
     held = staged(case, png(602), clock=time_at(-1440, microseconds=-1))
     case.mutate("/receipts", bearing(item, f.a, held), status=409, code="FILE_REQUIRED", field="/evidence/0/uploadId")
@@ -513,6 +521,42 @@ def report_filter_replay_visibility(case):
     case.reconcile()
 
 
+def report_serial_filter_replay_visibility(case):
+    f = case.fixture()
+    item = f.item(tracking="serial")
+    serial = "SYN-P3B-REPORT-FILTER-SERIAL"
+    unit = f.unit(item, 0, manufacturer=serial)
+    case.posted(case.mutate("/receipts", receipt(item, f.b, unit=unit)), kind="receipt",
+                places=(f.b,), effects=effects((f.stock_key(item, place=f.b, unit=unit), "1")))
+    identity, login = account(case, "p3b-serial-filter-replay")
+    leaf_grants = [grant("read", f.a), grant("report", f.a), grant("catalog_read")]
+    serial_grants = [*leaf_grants, grant("read", f.b)]
+    set_grants(case, identity, serial_grants)
+    auth = sign_in(case, identity, login)
+    who = {"actor": None, "headers": auth}
+    scan = {"type": "unit", "id": unit, "itemId": item}
+    case.equal(case.get("/scan", code_query=serial, **who), scan, "requester initially sees serial custody")
+    visible_filter = {"placeId": f.a, "itemId": item}
+    query = visible_filter | {"unitId": unit}
+    key = case.request_key()
+    rid, _ = enqueue_report(case, identity, auth, query, (f.a,), request_key=key)
+    case.mutate("/reports", {"filters": visible_filter}, request_key=key, status=409, code="KEY_CONFLICT", **who)
+
+    set_grants(case, identity, leaf_grants)
+    case.get("/scan", code_query=serial, status=404, code="NOT_FOUND", **who)
+    case.equal(case.get(f"/items/{item}", **who)["id"], item, "catalog item remains visible")
+    case.equal(case.get(f"/reports/{rid}", **who),
+               {"id": rid, "status": "queued", "attachmentId": None, "manifest": None},
+               "report remains visible through its frozen leaf")
+    for filters in (query, visible_filter):
+        case.mutate("/reports", {"filters": filters}, request_key=key, status=404, code="NOT_FOUND", **who)
+
+    set_grants(case, identity, serial_grants)
+    case.equal(case.mutate("/reports", {"filters": query}, request_key=key, status=202, replay=True, **who),
+               {"id": rid, "status": "queued"}, "restoring serial visibility permits the original replay")
+    case.reconcile()
+
+
 def verify_durable_original(case, aid, expected):
     meta = row(case, """SELECT a.digest,b.byte_length FROM attachment a
                          JOIN blob b ON a.digest=b.digest WHERE a.id=%s AND required AND NOT detached""", aid)
@@ -736,11 +780,12 @@ def transient_worker(case):
             download(case, aid, variant="thumbnail", actor=viewer, status=404, code="NOT_FOUND")
         business_before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
         seconds = 0
-        for delay in (1, 2, 4, 8) if terminal else (1, 2):
+        for attempt, delay in enumerate((1, 2, 4, 8) if terminal else (1, 2), start=1):
             case.adapter.worker(job, clock=time_at(microseconds=seconds * 10**6), fault="transient-before-publish")
             seconds += delay
-            job_state = row(case, "SELECT state,run_after,lease_token,lease_until FROM outbox WHERE id=%s", job)
-            case.equal(job_state, {"state": "ready", "run_after": instant(time_at(microseconds=seconds * 10**6)),
+            job_state = row(case, "SELECT state,tries,run_after,lease_token,lease_until FROM outbox WHERE id=%s", job)
+            case.equal(job_state, {"state": "ready", "tries": attempt,
+                                   "run_after": instant(time_at(microseconds=seconds * 10**6)),
                                    "lease_token": None, "lease_until": None}, "exact bounded backoff and cleared lease")
             case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
                        "transient failure publishes no business state")
@@ -753,8 +798,10 @@ def transient_worker(case):
         deadline = time_at(microseconds=seconds * 10**6)
         if terminal:
             case.adapter.worker(job, clock=deadline, fault="transient-before-publish")
-            state = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
-            case.check(state["state"] == "failed" and state["error_code"], "exhausted retries publish terminal reason")
+            state = row(case, "SELECT state,tries,error_code,lease_token,lease_until FROM outbox WHERE id=%s", job)
+            case.check(bool(state.pop("error_code")), "exhausted retries publish terminal reason")
+            case.equal(state, {"state": "failed", "tries": 5, "lease_token": None, "lease_until": None},
+                       "exactly the fifth unsuccessful attempt fails the job and clears the lease")
             download(case, aid, variant="thumbnail", status=404, code="NOT_FOUND")
             download(case, aid, variant="thumbnail", actor=viewer, status=404, code="NOT_FOUND")
             case.equal(download(case, aid), original, "exhausted thumbnail work preserves the original")
