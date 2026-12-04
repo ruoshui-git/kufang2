@@ -27,22 +27,24 @@ export P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 KUFANG_P3A_TEST_HOOKS=1
 
 retain_summaries() {
     awk -v repo="$repo" -v summary_log="$command_log" '
-        { print; gsub(/\033\[[0-9;]*m/, "") }
+        { print; fflush(); gsub(/\033\[[0-9;]*m/, "") }
         /^[[:space:]]*total[[:space:]]*\|.*passed.*failed.*allowed.*denied.*assertions/ ||
         /^[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*\|[[:space:]]*[0-9]+[[:space:]]*$/ ||
         /^[[:space:]]*Tests:.*assertions/ || /^Ran [0-9]+ tests? in / ||
         /^(OK|FAILED( \(.*\))?)$/ || /^test result: / || /^stack (groups|wall_seconds)=/ ||
-        /^(image-build|docker-build|test|shared-runner) wall=/ || /max-process-rss=/ ||
+        /^(image-build|docker-build|test|shared-runner) wall=/ || /max-process-rss=[0-9]+ KiB/ ||
         /^[[:space:]]*(User time|System time|Elapsed \(wall clock\) time|Maximum resident set size)/ ||
         /^\{"command":.*"wallSeconds":.*"peakRssKiBByContainer":/ ||
         /^\{"passed":.*"reconciliationFailures":/ {
             line = $0
+            sub(/[[:space:]]+$/, "", line)
             safe = ""
             while (start = index(line, repo)) {
                 safe = safe substr(line, 1, start - 1) "<repo>"
                 line = substr(line, start + length(repo))
             }
             print safe line >> summary_log
+            fflush(summary_log)
         }
     '
 }
