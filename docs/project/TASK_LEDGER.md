@@ -30,4 +30,4 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.7 | P3a independent re-review R3 (read-only) | shared | codex_ws1 / gpt-6.2-sol high | `0d65d3d1` | — | Done: 0 blockers, 4 major, 1 minor → P3A-R3 |
 | 3.8 | P3a R3 independent oracle cases (the personal codex account hit its usage limit; moved to ws1) | oracle worktree `t3/p3a-r2-oracle` | codex_ws1 / gpt-6.2-sol high | `9993100e` | `t3/p3a-r2-oracle` | Done (11aafc7; offline 25, PG 7) |
 | 3.9 | P3a R3 engine fixes + merge oracle + full gate | integration worktree | codex_ws4 (thread f787c7cb) | `aac57407` | `integration/p3a` | Done (eafe510; 53/0/3 on all engines) |
-| 3.10 | P3a narrow re-review R4 (R3 fixes only) | shared | codex_ws1 / gpt-6.2-sol high | `282e7ccc` | — | Running |
+| 3.10 | P3a narrow re-review R4 (R3 fixes only) | shared | codex_ws1 / gpt-6.2-sol high | `282e7ccc` | — | Done: gate met with 2 deferred minors; merged b5ab201 |
