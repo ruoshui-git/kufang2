@@ -165,13 +165,21 @@ impl inertia::Middleware for Adapter {
     }
 
     fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
+        // The shared v2 client reads the data-page attribute. The framework
+        // adapter's default root uses the v3 script element instead.
+        let attribute = serde_json::to_string(page.page())
+            .expect("serializable Inertia page")
+            .replace('&', "&amp;")
+            .replace('"', "&quot;")
+            .replace('\'', "&#39;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
         Ok(Html::raw(format!(
             r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kufang</title><link rel="stylesheet" href="/build/p3b.css">
-<script type="module" src="/build/p3b.js"></script>{}</head><body>{}</body></html>"#,
-            page.head(),
-            page.body()
+<script type="module" src="/build/p3b.js"></script>{}</head><body><div id="app" data-page="{attribute}"></div></body></html>"#,
+            page.head()
         )))
     }
 }

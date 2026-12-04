@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import hashlib
+from html import unescape
 import http.client
 import json
 import os
@@ -1871,7 +1872,8 @@ def scoped_inertia_pages(db):
 
     status, _, login = visit("/login")
     eq(status, 200)
-    eq(b'"component":"Login"' in login, True)
+    page_attr = login.decode().split('<div id="app" data-page="', 1)[1].split('"', 1)[0]
+    eq(json.loads(unescape(page_attr))["component"], "Login")
     eq(b"/build/p3b.js" in login, True)
 
     status, headers, body = visit("/holdings", actor=10, headers=inertia)
