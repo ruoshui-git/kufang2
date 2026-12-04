@@ -1,19 +1,23 @@
 # Project state
 
-Updated 2026-12-04 (repo public at github.com/ruoshui-git/kufang2, D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
+Updated 2026-12-04. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
 
 ## Current milestone
-**P1 Research** (see `docs/investigation/PLAN.md`). Six research delegates running in the shared checkout, each writing its own files under `docs/investigation/`. Running ledger rows: 1.1–1.6. Exit gate: root reads every report, spot-verifies key claims, commits, then starts P1R challenge reviews and P2 domain modelling.
+**P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
+**P1R challenge + P2 prep: running** — rows 1.7, 1.8 (independent reviews), 2.1 (adversarial test catalogue).
+Owner is answering `docs/investigation/OWNER-QUESTIONNAIRE.md` (Q15–17 answered → D-007..D-009).
 
-## Baseline on `main` (`bbc0fbf`)
+## Baseline on `main`
 Docs only. No code, no tests yet.
 
+## Data
+- `kufang2-proddata-mariadb` container (no published port; root password in ENVIRONMENT.local.md is not needed — local only): db `prod_20261111` (pre-furniture production) and `prod_20261204` (current production). Raw backups in `/home/ruoshui/code/kufang2-data/` (outside repo). Aggregates only may be published (RN-03).
+
 ## Open
-- **Waiting on the owner:** SSH agent for the read-only fetch of a current production backup (the agent socket was down on 2026-12-04).
-- **Production data (D-005):** pre-furniture production backup 20261111T135618Z (138 items, 202 SLEs, loans) restored into container `kufang2-proddata-mariadb` (db `prod_20261111`, no published port; files in `/home/ruoshui/code/kufang2-data/`). Current production (furniture baseline + per-room 期初) not yet fetched.
-- **Unverified:** everything in P1 until root review.
+- **Waiting on the owner:** questionnaire answers (Q1–14, Q18–28).
+- **Unverified:** P1 recommendations pending P1R reviews.
 
 ## Next
-1. Review P1 reports as they land; record findings; commit.
-2. P1R independent challenge reviews (A/B lost-functionality, D stack verdict).
-3. P2 domain model + frozen prototype contract, then P3 prototype orchestrator.
+1. Disposition P1R findings in `REVIEW_FINDINGS.md`; fold into reports or ROOT-NOTES.
+2. P2: root writes `G-domain-model.md` (alternatives + recommendation), `G-invariants.md`, `G-testing-strategy.md` using questionnaire answers + G-ADV; then freeze `CONTRACTS.md` for prototypes (reviewed independently).
+3. P3: Codex Sol orchestrator builds Laravel PHP and Laravel Rust prototypes + 2 UI prototypes (Nuxt UI vs Element Plus) against the contract; benchmarks incl. ERPNext baseline.
