@@ -19,11 +19,13 @@ final class Media
 
     public static function upload(Request $request): array
     {
-        $stream = $request->getContent(true);
-        $bytes = stream_get_contents($stream, 16 * 1024 * 1024 + 1);
-        ApiError::require($bytes !== false && strlen($bytes) <= 16 * 1024 * 1024, 'LIMIT');
-        $type = strtolower(trim(explode(';', (string) $request->header('Content-Type'), 2)[0]));
+        $type = strtolower((string) $request->header('Content-Type'));
         ApiError::require(in_array($type, ['image/jpeg', 'image/png'], true), 'UNSUPPORTED_MEDIA');
+        $limit = 16 * 1024 * 1024;
+        ApiError::require((int) $request->server('CONTENT_LENGTH') <= $limit, 'LIMIT');
+        $stream = $request->getContent(true);
+        $bytes = stream_get_contents($stream, $limit + 1);
+        ApiError::require($bytes !== false && strlen($bytes) <= $limit, 'LIMIT');
         self::image($bytes, $type);
 
         return ['bytes' => $bytes, 'type' => $type];

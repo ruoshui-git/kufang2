@@ -16,6 +16,7 @@ services:
       - data:/var/lib/postgresql
       - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./docker/roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+      - ./docker/database-auth.sh:/docker-entrypoint-initdb.d/03-database-auth.sh:ro
       - ../../docs/project/contract/probes.sql:/probes.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fixture_owner -d kufang"]
@@ -29,7 +30,7 @@ services:
     cpus: 1
     mem_limit: 768m
     memswap_limit: 768m
-    environment:
+    environment: &app-environment
       KUFANG_DB_HOST: db
       COMPOSER_CACHE_DIR: /app/storage/framework/composer
       KUFANG_PUBLIC_ORIGIN: http://127.0.0.1:${P3A_HTTP_PORT:-8310}
@@ -48,6 +49,16 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  test:
+    profiles: [native]
+    image: kufang2-p3b-s1-app:${P3B_ARTIFACT:-dev}
+    network_mode: service:app
+    cpus: 0.75
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment: *app-environment
+    volumes:
+      - media:/var/lib/kufang/private
 volumes:
   data:
   media:

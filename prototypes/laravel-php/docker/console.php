@@ -27,6 +27,7 @@ try {
         (new Worker)->heartbeat(Wire::normalize($argv[2], 'event'), Wire::normalize($argv[3], 'uuid'));
     } elseif (in_array($command, ['password-reset', 'account-disable', 'account-enable'], true)
         && count($argv) === 6 && $argv[2] === '--account' && $argv[4] === '--reason') {
+        ApiError::require((string) config('database.connections.operator.password') !== '', 'FORBIDDEN');
         $account = Wire::normalize($argv[3], 'uuid');
         $reason = Wire::normalize($argv[5], 'reason');
         if ($command === 'password-reset') {
@@ -36,10 +37,10 @@ try {
         }
         $store = new Store('operator');
         $store->db->transaction(function () use ($store, $account, $reason, $command, $values): void {
-            ApiError::require($store->table('account')->where('id', $account)->lockForUpdate()->first() !== null, 'NOT_FOUND');
+            ApiError::require($store->table('account')->where('id', $account)->lockForUpdate()->first(['id']) !== null, 'NOT_FOUND');
             $sessions = $store->table('auth_session')->where('account_id', $account);
             if ($command !== 'account-enable') {
-                $sessions->orderBy('token_digest')->lockForUpdate()->get();
+                $sessions->orderBy('token_digest')->lockForUpdate()->get(['token_digest']);
             }
             $store->table('account')->where('id', $account)->increment('auth_rev', 1, $values);
             if ($command !== 'account-enable') {
@@ -65,6 +66,9 @@ try {
     }
 } catch (ApiError $error) {
     fwrite(STDERR, $error->error.PHP_EOL);
+    exit(1);
+} catch (Throwable) {
+    fwrite(STDERR, "Operation failed\n");
     exit(1);
 }
 

@@ -18,6 +18,6 @@ return [
         'pgsql' => $postgres + ['username' => 'php_runtime'],
         'worker' => $postgres + ['username' => 'php_worker'],
         'draft_worker' => $postgres + ['username' => 'php_draft_worker'],
-        'operator' => $postgres + ['username' => 'fixture_owner'],
+        'operator' => array_replace($postgres, ['username' => 'php_operator', 'password' => env('KUFANG_OPERATOR_DB_PASSWORD')]),
     ],
 ];
