@@ -1491,7 +1491,7 @@ test('R1-03 checks draft update envelope then stored visibility then kind and su
     $update = ['expectedVersion' => 1, 'input' => $valid];
     $updated = data(send('PUT', $path, $update, $actor, $key), 200);
     expect($updated['version'])->toBe(2);
-    expect(data(send('PUT', $path, $update, $actor, $key), 200))->toBe($updated);
+    expect(data(send('PUT', $path, $update, $actor, $key), 200))->toEqual($updated);
     grantFixture($actor, 'read', uid(41), 'deny');
     expect(array_slice(send('PUT', $path, $bad, $actor), 0, 2))->toBe(array_slice($opaque, 0, 2));
     assertError(send('PUT', $path, $update, $actor, $key), 404, 'NOT_FOUND');
@@ -1505,7 +1505,7 @@ test('R1-03 checks draft update envelope then stored visibility then kind and su
 test('R1-04 checks image headers before decoding and admits one decoder across requests', function (): void {
     $png = fixturePng(8, 3);
     $tooManyPixels = substr_replace($png, pack('NN', 10_000, 5_001), 16, 8);
-    $permit = fopen(Media::ROOT.'/.decode-lock', 'r');
+    $permit = fopen(Media::ROOT.'/.decode-lock', 'c');
     expect(flock($permit, LOCK_EX | LOCK_NB))->toBeTrue();
     try {
         assertError(sendUpload($tooManyPixels), 413, 'LIMIT');

@@ -39,7 +39,7 @@ final class Media
         ApiError::require(str_ends_with($bytes, $end), 'UNSUPPORTED_MEDIA');
         // One GD decoder across HTTP requests and thumbnail workers. The OS
         // releases the permit even if the process exits during decoding.
-        $permit = fopen(self::ROOT.'/.decode-lock', 'r');
+        $permit = fopen(self::ROOT.'/.decode-lock', 'c');
         if ($permit === false) {
             throw new RuntimeException('Unable to open image decoder permit');
         }
