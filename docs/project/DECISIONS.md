@@ -174,3 +174,11 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Hidden matches act as if they don't exist: no visible match returns 404, and only two or more visible matches return `IDENTITY_CONFLICT`.
 - **Owner note:** if you ever want plain item IDs hidden from staff who only work at other temples, that would be a later scoped-catalog change. P3 assumes a shared catalog.
 - **Approved by:** root.
+
+## D-029: Inactive borrower is a business error, not "not found" (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-09 with contract amendment 1.0.8.
+- Unknown members are a stage-4 error: 404 `NOT_FOUND`, field null.
+- A known inactive member on a new checkout is a stage-8 error: 409 `DEPENDENCY` at `/memberId`. Inactive donors on receipts follow the same rule at `/donorId`.
+- Settlement of an inactive member's outstanding allocations still works.
+- Rationale: root chose this over the orchestrator's 404-for-both. Settlement must still find inactive borrowers, so they cannot be "invisible". Staff who are allowed to lend should see "borrower inactive" rather than a misleading "not found". Hiding which borrowers exist is not a requirement for a single-organization member list.
+- **Approved by:** root.
