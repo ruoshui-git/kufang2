@@ -313,6 +313,42 @@ def approvals(case):
     case.reconcile()
 
 
+def count_session_ownership(case):
+    f = case.fixture()
+    item = f.item()
+    prior_receipt(case.seed, f.a, item, 8, time_at(-3))
+    owner, login = account(case, "p3b-count-owner")
+    set_grants(case, owner, [grant("read", f.a), grant("count", f.a), grant("adjust", f.a),
+                             grant("catalog_read")])
+    auth = sign_in(case, owner, login)
+    k = f.stock_key(item)
+    review = count_preview(case, f.id("count", 0), [f.a], [observation(k, "6")], actor=None, headers=auth)
+    path = f"/counts/{review['id']}"
+    case.get(path, actor=None, headers=auth)
+    expect_balance(case, item, f.a, "8", actor="admin")
+
+    key = case.request_key()
+    denied = {"actor": "admin", "status": 404, "code": "NOT_FOUND"}
+    hidden = case.get(path, **denied)
+    for _ in range(2):
+        case.equal(confirm(case, review, request_key=key, **denied), hidden,
+                   "administrator receives the same count denial on read, confirm and retry")
+
+    posted = confirm(case, review, actor=None, headers=auth, request_key=key)
+    case.posted(posted, kind="count", effects=effects((k, "-2")), places=(f.a,))
+    saved = case.db.receipt(owner, key, "POST /counts/{id}/confirm")
+    case.check(saved is not None, "owner confirmation has a durable receipt")
+    case.equal(saved["targets"]["resources"], [{"type": "count", "id": review["id"], "ownerId": owner}],
+               "confirmation receipt retains count ownership")
+    case.equal(confirm(case, review, actor=None, headers=auth, request_key=key, replay=True), posted,
+               "owner can replay the successful confirmation")
+    case.equal(case.get(path, **denied), hidden, "posting does not expose the count to an administrator")
+    case.equal(confirm(case, review, request_key=key, **denied), hidden,
+               "the owner's committed receipt does not expose a replay to an administrator")
+    expect_balance(case, item, f.a, "6")
+    case.reconcile()
+
+
 def approval_unavailable_basis(case):
     f = case.fixture("conversion")
     item = f.item(factor="2")
@@ -340,9 +376,10 @@ def approval_unavailable_basis(case):
     case.posted(posted, kind="issue", effects=effects((f.stock_key(item), "-2")))
     expect_balance(case, item, f.a, "6")
 
-    f, item, k, target, reviewed, _, _, _, _, direct, direct_body, _ = prepare_proposal(
+    f, item, k, target, reviewed, grants, capability, _, _, direct, direct_body, _ = prepare_proposal(
         case, "count-other-route", proposer, auth)
-    posted = case.mutate(direct, direct_body)
+    set_grants(case, proposer, [*grants, grant(capability, f.a)])
+    posted = case.mutate(direct, direct_body, actor=None, headers=auth)
     case.posted(posted, kind="count", effects=effects((k, "-2")), places=(f.a,))
     case.mutate(target + "/approve", reviewed, actor="approver", status=409, code="STALE_VERSION")
     approval = case.get(target, actor="approver")

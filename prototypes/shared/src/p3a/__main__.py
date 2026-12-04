@@ -108,6 +108,7 @@ P3B_CASES = (
     ("draft-update-kind-opacity", ids(18, 6, 15, 26), p3b_workflows.draft_edit_opacity),
     ("draft-edit-delete-confirm-races", ids(29, 6, 15, 20, 26), p3b_workflows.draft_races),
     ("reviewed-adjustments-and-disposal", tagged(6, 15, 23), p3b_workflows.approvals),
+    ("principal-bound-count-session", ids(18, 6, 8, 15), p3b_workflows.count_session_ownership),
     ("approval-basis-unavailable-or-count-completed", tagged(6, 8, 23), p3b_workflows.approval_unavailable_basis),
     ("approval-proposal-stage-order", tagged(15, 23), p3b_workflows.approval_error_order),
     ("queued-draft-current-grants-version-session", ids(21, 6, 15, 20, 24, 26), p3b_workflows.queued_drafts),

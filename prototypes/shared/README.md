@@ -54,7 +54,7 @@ uv run --locked --project prototypes/shared python -m unittest discover -s proto
 **Verified.** `contract --phase p3b` runs the full retained registry followed by the
 [P3b cases](src/p3a/__main__.py). The reports include functional wall time per case,
 allowed and denied HTTP outcomes, observed retry counts, reconciliation failures, and
-the remaining P3c deferrals. The runtime compares against frozen contract v1.0.17 and
+the remaining P3c deferrals. The runtime compares against frozen contract v1.0.18 and
 the canonical PostgreSQL 18.7 schema. [P3b gate](../../docs/project/CONTRACTS.md#p3b--security-and-operational-seam).
 
 **Verified.** The queued-draft case compares the enqueued payload across two
