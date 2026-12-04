@@ -66,9 +66,11 @@ def many(conn, statement, values):
 
 
 class Fixture:
-    def __init__(self, conn, name, *, live=True, same_room=False, shelf=False):
+    def __init__(self, conn, name, *, live=True, same_room=False, shelf=False,
+                 live_at="2026-08-01T00:00:00Z"):
         self.conn = conn
         self.name = name
+        self.live_at = live_at
         self.temple_a, self.temple_b = [self.id("temple", i) for i in range(2)]
         self.a, self.b, self.c = [self.id("leaf", i) for i in range(3)]
         self.room_a = self.id("room", 0) if same_room or shelf else self.a
@@ -106,7 +108,7 @@ class Fixture:
             "INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase,live_at)"
             " VALUES (%s,%s,%s,%s,%s,'room',%s,%s,%s)",
             (room, parent, room, room, "Synthetic room", storable,
-             "live" if live else "commissioning", "2026-08-01T00:00:00Z" if live else None),
+             "live" if live else "commissioning", self.live_at if live else None),
         )
 
     def shelf(self, shelf, room, code):

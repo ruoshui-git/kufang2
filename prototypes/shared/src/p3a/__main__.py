@@ -26,6 +26,7 @@ CASES = (
     ("frozen-digests", tagged(6, 8, 15), goldens.offline),
     ("wire-goldens", ids(15, 6, 8, 9, 11, 15, 21), goldens.runtime),
     ("transport-and-bindings", tagged(6, 10, 12, 15), wire_cases.requests),
+    ("site-instant-floor", tagged(6, 8, 10, 11, 15), wire_cases.site_instant_floor),
     ("nul-and-same-place-wire", tagged(4, 5, 6, 12, 15), wire_cases.nul_and_same_place),
     ("receipt-identity", ids(1, 4, 6, 15, 20), schedules.replay),
     ("interrupted-ledger-effect", ids(2, 4, 6, 18, 20), schedules.lost_response_and_fault),

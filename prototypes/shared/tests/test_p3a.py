@@ -14,7 +14,8 @@ from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Stock
                         Violation, converted, fold, legacy_balance, minor, ordinal, quantity)
 from p3a.runner import ADV, INV, Case, CaseReport, Client, Report, Response
 from p3a.seeds import arena, cohort, history, manifest, png
-from p3a.wire import CLOCK, civil_date, decimal_input, instant, instant_text, site_civil
+from p3a.wire import (CLOCK, SITE, SITE_INSTANT_CEILING, SITE_INSTANT_FLOOR, SiteDateRangeError,
+                      civil_date, decimal_input, instant, instant_text, site_civil)
 
 
 class Checks(unittest.TestCase):
@@ -47,6 +48,19 @@ class WireTests(Checks):
                       "2026-10-15T16:00:00+14:01", "2026-10-15T16:00:60Z"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 instant(value)
+
+    def test_literal_instant_site_bounds_and_normalization(self):
+        floor = instant(SITE_INSTANT_FLOOR)
+        self.assertEqual(floor.astimezone(SITE).date().isoformat(), "0001-01-01")
+        self.assertEqual(instant_text(instant("0001-01-01T00:00:02-04:56")), SITE_INSTANT_FLOOR)
+        self.assertEqual(instant_text(instant(SITE_INSTANT_CEILING)), SITE_INSTANT_CEILING)
+        for value in ("0001-01-01T04:56:01.999999Z", "0001-01-01T00:00:00-04:56"):
+            with self.subTest(value=value), self.assertRaises(SiteDateRangeError):
+                instant(value)
+        for value in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-00:01"):
+            with self.subTest(value=value), self.assertRaises(ValueError) as result:
+                instant(value)
+            self.assertNotIsInstance(result.exception, SiteDateRangeError)
 
     def test_exact_conversion(self):
         self.assertEqual(converted("2", "1.005", 0, 2), 2010000)

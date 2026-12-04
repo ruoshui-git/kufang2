@@ -104,3 +104,50 @@ def nul_and_same_place(case):
     damaged = f.stock_key(item, condition="damaged")
     result = case.mutate("/damage", condition_move(item, f.a, f.a, "1"))
     case.posted(result, kind="damage", effects=effects((a, "-1"), (damaged, "1")))
+
+
+def site_instant_floor(case):
+    from .commands import confirm, count_preview, effects, expect_balance, observation
+    from .wire import SITE_INSTANT_CEILING, SITE_INSTANT_FLOOR
+
+    f = case.fixture(live_at=SITE_INSTANT_FLOOR)
+    item = f.item()
+    stock_key = f.stock_key(item)
+    invalid = ("0001-01-01T04:56:01.999999Z", "0001-01-01T00:00:00-04:56")
+    request_key = case.request_key()
+    for when in invalid:
+        case.mutate("/receipts", receipt(item, f.a, when=when), request_key=request_key,
+                    status=422, code="INVALID_TIME", field="/effectiveAt")
+    shape_conflict = receipt(f.id("missing", 0), f.a, when=invalid[0])
+    shape_conflict["lines"][0]["qty"] = "01"
+    case.mutate("/receipts", shape_conflict, request_key=request_key, status=422,
+                code="INVALID_TIME", field="/effectiveAt")
+    case.equal(case.db.receipt(principal("admin").id, request_key, "POST /receipts"), None,
+               "invalid effectiveAt did not claim the receipt key")
+    posted = case.mutate("/receipts", receipt(item, f.a, when=SITE_INSTANT_FLOOR), request_key=request_key)
+    case.posted(posted, kind="receipt", effective=SITE_INSTANT_FLOOR, effects=effects((stock_key, "1")))
+    case.equal(posted["businessDate"], "0001-01-01", "business date at the literal floor")
+    expect_balance(case, item, f.a, "1", asOf=SITE_INSTANT_FLOOR)
+    expect_balance(case, item, f.a, "1", asOf=SITE_INSTANT_CEILING)
+    before = case.db.state_hash()
+    for when in invalid:
+        case.get("/balances", itemId=item, placeId=f.a, asOf=when, status=422, code="INVALID_TIME", field="/asOf")
+        case.get("/holdings", asOf=when, status=422, code="INVALID_TIME", field="/asOf")
+    case.equal(case.db.state_hash(), before, "invalid read cutoffs leave business state unchanged")
+
+    observations = [observation(stock_key, "1")]
+    count_id = f.id("count", 0)
+    request_key = case.request_key()
+    for when in invalid:
+        body = {"id": count_id, "placeIds": [f.a], "observations": observations, "observedAt": when}
+        case.mutate("/counts", body, request_key=request_key, status=422,
+                    code="INVALID_TIME", field="/observedAt")
+    case.equal(case.db.receipt(principal("admin").id, request_key, "POST /counts"), None,
+               "invalid observedAt did not claim the preview key")
+    review = count_preview(case, count_id, [f.a], observations, when=SITE_INSTANT_FLOOR)
+    case.posted(confirm(case, review), kind="count", effective=SITE_INSTANT_FLOOR, effects=(), places=(f.a,))
+
+    case.mutate("/receipts", receipt(f.id("missing", 0), f.a, when=SITE_INSTANT_CEILING),
+                status=404, code="NOT_FOUND")
+    case.mutate("/receipts", receipt(item, f.a, when=SITE_INSTANT_CEILING), status=422,
+                code="INVALID_TIME", field="/effectiveAt")

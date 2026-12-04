@@ -17,6 +17,10 @@ CONTRACT = ROOT / "docs/project/CONTRACTS.md"
 UTC = timezone.utc
 SITE = ZoneInfo("America/New_York")
 CLOCK = "2026-10-15T16:00:00.000000Z"
+SITE_INSTANT_FLOOR = "0001-01-01T04:56:02.000000Z"
+SITE_INSTANT_CEILING = "9999-12-31T23:59:59.999999Z"
+_MIN_INSTANT = datetime.fromisoformat(SITE_INSTANT_FLOOR)
+_MAX_INSTANT = datetime.fromisoformat(SITE_INSTANT_CEILING)
 FILTER = dict.fromkeys(("asOf", "condition", "expiry", "itemId", "lotId", "placeId", "q", "unitId"))
 ZERO_KEY = bytes(32)
 
@@ -52,14 +56,21 @@ def civil_date(value):
     return date.fromisoformat(value)
 
 
+class SiteDateRangeError(ValueError):
+    """A valid normalized UTC instant falls outside the contract range."""
+
+
 def instant(value):
     match = _INSTANT.fullmatch(value) if isinstance(value, str) else None
     if not match or match["offset"] == "-00:00":
         raise ValueError("invalid instant syntax")
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+        normalized = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
     except OverflowError as error:
         raise ValueError("normalized year outside wire domain") from error
+    if not _MIN_INSTANT <= normalized <= _MAX_INSTANT:
+        raise SiteDateRangeError("normalized instant outside site date range")
+    return normalized
 
 
 def instant_text(value):
