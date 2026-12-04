@@ -159,8 +159,10 @@ def holdings(access: Access, raw: dict, now: datetime) -> dict:
     seek = decode_cursor(access.actor, filters, raw["cursor"]) if raw["cursor"] else None
     places = access.scoped_leaves(filters["placeId"])
     limit = raw["limit"]
-    cutoff = parse_instant(filters["asOf"]) if filters["asOf"] else now
-    results = _rows(places, filters, cutoff, historical=bool(filters["asOf"]), seek=seek, limit=limit + 1)
+    cutoff = _cutoff(filters, now)
+    results = _rows(
+        places, filters, cutoff, historical=_use_history(filters, cutoff), seek=seek, limit=limit + 1
+    )
     cursor = None
     if len(results) > limit:
         row = results[limit - 1]
@@ -185,8 +187,8 @@ def _item(access: Access, identity: str) -> db.Row:
 def balances(access: Access, raw: dict, now: datetime) -> dict:
     item = _item(access, raw["itemId"])
     places = access.scoped_leaves(raw["placeId"])
-    at, historical = _cutoff(raw, now)
-    if historical:
+    at = _cutoff(raw, now)
+    if _use_history(raw, at):
         stock_sql = (
             "SELECT h.condition,sum(d.qty) AS qty FROM holding h JOIN stock_delta d ON d.holding_id = h.id "
             "WHERE h.item_id = %s AND h.place_id = ANY(%s::uuid[]) AND d.effective_at <= %s GROUP BY h.condition"
@@ -225,22 +227,29 @@ def balances(access: Access, raw: dict, now: datetime) -> dict:
     }
 
 
-def _cutoff(raw: dict, now: datetime) -> tuple[datetime, bool]:
-    at = raw["asOf"]
-    return (parse_instant(at), True) if at is not None else (now, False)
+def _cutoff(raw: dict, now: datetime) -> datetime:
+    return parse_instant(raw["asOf"]) if raw["asOf"] is not None else now
+
+
+def _use_history(raw: dict, cutoff: datetime) -> bool:
+    return raw["asOf"] is not None or bool(
+        db.value("SELECT EXISTS (SELECT 1 FROM event WHERE effective_at > %s)", (cutoff,))
+    )
 
 
 def fefo(access: Access, raw: dict, now: datetime) -> dict:
     item = _item(access, raw["itemId"])
     scoped = access.scoped_leaves(raw["placeId"])
-    at, historical = _cutoff(raw, now)
-    rows = _rows(scoped, {"itemId": item["id"], "condition": "fit"}, at, historical=historical, fefo=True)
+    at = _cutoff(raw, now)
+    rows = _rows(
+        scoped, {"itemId": item["id"], "condition": "fit"}, at, historical=_use_history(raw, at), fefo=True
+    )
     return {"rows": [format_holding(r) for r in rows]}
 
 
 def losses(access: Access, raw: dict, now: datetime) -> dict:
     scoped = access.scoped_leaves(raw["placeId"])
-    at, _ = _cutoff(raw, now)
+    at = _cutoff(raw, now)
     results = db.rows(
         """
         WITH effects AS (
@@ -282,16 +291,23 @@ def losses(access: Access, raw: dict, now: datetime) -> dict:
     }
 
 
-def loan(access: Access, event: str) -> dict:
-    checkout = db.one("SELECT * FROM loan WHERE checkout_id = %s", (event,))
+def loan(access: Access, event: str, cutoff: datetime) -> dict:
+    checkout = db.one(
+        "SELECT l.* FROM loan l JOIN event e ON e.id = l.checkout_id "
+        "WHERE l.checkout_id = %s AND e.effective_at <= %s",
+        (event, cutoff),
+    )
     if checkout is None:
         raise Error("NOT_FOUND")
     access.visible_places(event_places(event))
     allocations = db.rows(
-        "SELECT x.*,a.item_id,a.lot_id,a.tracked_unit_id FROM loan_allocation x JOIN allocation a "
+        "SELECT x.id,x.source_place_id,x.lent,a.item_id,a.lot_id,a.tracked_unit_id, "
+        "(SELECT coalesce(sum(d.qty),0) FROM loan_delta d JOIN event e ON e.id = d.event_id "
+        " WHERE d.loan_allocation_id = x.id AND e.effective_at <= %s) AS remaining "
+        "FROM loan_allocation x JOIN allocation a "
         "ON (a.event_id,a.line_no,a.allocation_no) = (x.checkout_id,x.line_no,x.allocation_no) "
         "WHERE x.checkout_id = %s ORDER BY x.line_no,x.allocation_no",
-        (event,),
+        (cutoff, event),
     )
     return {
         "checkoutId": event,
@@ -352,6 +368,6 @@ def get(access: Access, route: str, target: dict, filters: dict, now: datetime) 
             access.visible_places(event_places(target["E"]))
             return ledger.posted(target["E"])
         case "GET /loans/{E}":
-            return loan(access, target["E"])
+            return loan(access, target["E"], now)
         case _:
             raise Error("NOT_FOUND")

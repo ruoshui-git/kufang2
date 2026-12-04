@@ -226,6 +226,117 @@ class InventoryHTTPTests(unittest.TestCase):
     def balance(self, place: str, **filters):
         return self.allowed(200, "/balances?" + urlencode({"itemId": self.item, "placeId": place} | filters))
 
+    def test_current_stock_fefo_loans_and_losses_use_server_cutoff(self):
+        self.item = self.seed_item(tracking="lot")
+        lot, member, loan = uid(), uid(), uid()
+        self.allowed(201, "/lots", {"id": lot, "itemId": self.item, "code": lot, "precision": "unknown"})
+        self.db.execute("INSERT INTO member (id,display_name) VALUES (%s,'Synthetic member')", (member,))
+        self.allowed(201, "/receipts", self.receipt(self.a, "3", lotId=lot))
+        checkout = self.allowed(
+            201,
+            "/loans",
+            {
+                "memberId": member,
+                "lines": [self.line(lotId=lot, loanAllocationIds=[loan], **{"from": self.a})],
+            },
+        )
+        loan_path = f"/loans/{checkout['eventId']}"
+        self.denied("NOT_FOUND", 404, loan_path, hook={"X-P3A-Clock": "2026-10-15T15:59:00.000000Z"})
+
+        later = {"X-P3A-Clock": "2026-10-15T16:02:00.000000Z"}
+        self.allowed(201, "/receipts", self.receipt(self.a, lotId=lot), hook=later)
+        loss = self.allowed(
+            201,
+            "/settlements",
+            {
+                "lines": [
+                    {
+                        "loanAllocationId": loan,
+                        "memberId": member,
+                        "lotId": lot,
+                        "qty": "1",
+                        "outcome": "lost",
+                    }
+                ]
+            },
+            hook=later,
+        )
+        filters = {"placeId": self.a, "itemId": self.item}
+        for route in ("/holdings", "/fefo"):
+            path = route + "?" + urlencode(filters)
+            self.assertEqual(self.allowed(200, path)["rows"][0]["qty"], "2")
+            self.assertEqual(self.allowed(200, path, hook=later)["rows"][0]["qty"], "3")
+        current = self.balance(self.a)
+        self.assertEqual((current["fit"], current["outstanding"]), ("2", "1"))
+        self.assertEqual(current, self.balance(self.a, asOf=FIXED))
+        self.assertEqual(self.allowed(200, loan_path)["allocations"][0]["remaining"], "1")
+        self.assertEqual(self.allowed(200, loan_path, hook=later)["allocations"][0]["remaining"], "0")
+        loss_path = "/losses?" + urlencode({"placeId": self.a})
+        self.assertEqual(self.allowed(200, loss_path)["rows"], [])
+        self.assertEqual(
+            [row["eventId"] for row in self.allowed(200, loss_path, hook=later)["rows"]], [loss["eventId"]]
+        )
+
+    def test_loan_only_inverse_needs_settle_and_correct_without_adjust(self):
+        member, loan = uid(), uid()
+        self.db.execute("INSERT INTO member (id,display_name) VALUES (%s,'Synthetic member')", (member,))
+        self.allowed(201, "/receipts", self.receipt(self.a, "2"))
+        checkout = self.allowed(
+            201,
+            "/loans",
+            {"memberId": member, "lines": [self.line("2", loanAllocationIds=[loan], **{"from": self.a})]},
+        )
+        entry = {"loanAllocationId": loan, "memberId": member, "qty": "1"}
+        lost = self.allowed(201, "/settlements", {"lines": [entry | {"outcome": "lost"}]})
+        returned = self.allowed(
+            201, "/settlements", {"lines": [entry | {"outcome": "returned", "to": self.a}]}
+        )
+        grants = (("catalog_read", None, "direct"), ("read", self.a, "direct"), ("correct", self.a, "direct"))
+        _, correct_only = self.principal(grants)
+        _, settler = self.principal(grants + (("settle", self.a, "direct"), ("adjust", self.a, "deny")))
+        body = {"mode": "reverse", "reason": "Synthetic reversal"}
+        loss_path = f"/events/{lost['eventId']}/corrections"
+        self.denied("FORBIDDEN", 403, loss_path, body, auth=correct_only)
+        self.denied("FORBIDDEN", 403, f"/events/{returned['eventId']}/corrections", body, auth=settler)
+        reversal = self.allowed(201, loss_path, body, auth=settler)
+        self.assertEqual(reversal["loanAllocationIds"], [loan])
+        self.assertEqual(
+            self.scalar("SELECT count(*) FROM stock_delta WHERE event_id = %s", (reversal["eventId"],)), 0
+        )
+        self.assertEqual(
+            self.allowed(200, f"/loans/{checkout['eventId']}")["allocations"][0]["remaining"], "1"
+        )
+        self.assertEqual(self.balance(self.a)["fit"], "1")
+
+    def test_all_corrections_of_a_count_check_policy_before_dependency(self):
+        count = uid()
+        key = self.holding(self.a)
+        review = self.allowed(
+            201, "/counts", {"id": count, "placeIds": [self.a], "observations": [{"key": key, "qty": "0"}]}
+        )
+        posted = self.allowed(201, f"/counts/{count}/confirm", {"reviewDigest": review["reviewDigest"]})
+        self.assertEqual(posted["lineCount"], 0)
+        path = f"/events/{posted['eventId']}/corrections"
+        grants = (
+            ("catalog_read", None, "direct"),
+            ("read", self.a, "direct"),
+            ("correct", self.a, "direct"),
+            ("count", self.a, "direct"),
+        )
+        for mode in ("reverse", "adjust", "provenance"):
+            body: dict = {"mode": mode, "reason": "Synthetic count correction"}
+            if mode == "adjust":
+                body["adjustments"] = [{"key": key, "delta": "1"}]
+            for denied, status, error in (
+                ("read", 404, "NOT_FOUND"),
+                ("correct", 403, "FORBIDDEN"),
+                ("count", 403, "FORBIDDEN"),
+                ("adjust", 409, "DEPENDENCY"),
+            ):
+                _, auth = self.principal(tuple(grant for grant in grants if grant[0] != denied))
+                self.denied(error, status, path, body, auth=auth)
+            self.denied("INVALID_TIME", 422, path, body | {"effectiveAt": "2026-10-15T16:06:00.000000Z"})
+
     def test_d023_site_date_floor(self):
         floor = "0001-01-01T04:56:02.000000Z"
         below_floor = "0001-01-01T04:56:01.999999Z"

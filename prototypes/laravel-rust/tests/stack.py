@@ -1739,6 +1739,114 @@ def terminated_backend_and_database_deadlock_exhaustion(db):
     eq(allow(call("/receipts", request, key=request_key)), posted)
 
 
+def server_cutoff_for_current_reads(db):
+    place, item, lot = 160, 5, 162
+    loan = uid(163)
+    allow(call("/receipts", receipt("3", place, item=item, lot=lot)))
+    checkout = allow(
+        call(
+            "/loans",
+            at(
+                memberId=uid(30),
+                lines=[
+                    line(
+                        item=item,
+                        lot=lot,
+                        **{"from": uid(place), "loanAllocationIds": [loan]},
+                    ),
+                ],
+            ),
+        )
+    )
+    loan_path = "/loans/" + checkout["eventId"]
+    deny(
+        call(loan_path, extra={"X-P3A-Clock": "2026-10-15T15:59:00.000000Z"}),
+        404,
+        "NOT_FOUND",
+    )
+    later = {"X-P3A-Clock": "2026-10-15T16:02:00.000000Z"}
+    allow(call("/receipts", receipt("1", place, item=item, lot=lot), extra=later))
+    loss = allow(
+        call(
+            "/settlements",
+            at(
+                lines=[
+                    {
+                        "loanAllocationId": loan,
+                        "memberId": uid(30),
+                        "lotId": uid(lot),
+                        "qty": "1",
+                        "outcome": "lost",
+                    }
+                ]
+            ),
+            extra=later,
+        )
+    )
+    for route in ("/holdings", "/fefo"):
+        path = as_of(route, placeId=uid(place), itemId=uid(item))
+        eq(allow(call(path), 200)["rows"][0]["qty"], "2")
+        eq(allow(call(path, extra=later), 200)["rows"][0]["qty"], "3")
+    current = balance(place, item)
+    eq((current["fit"], current["outstanding"]), ("2", "1"))
+    eq(current, balance(place, item, asOf=NOW))
+    eq(allow(call(loan_path), 200)["allocations"][0]["remaining"], "1")
+    eq(allow(call(loan_path, extra=later), 200)["allocations"][0]["remaining"], "0")
+    losses = as_of("/losses", placeId=uid(place))
+    eq(allow(call(losses), 200)["rows"], [])
+    eq(
+        [row["eventId"] for row in allow(call(losses, extra=later), 200)["rows"]],
+        [loss["eventId"]],
+    )
+
+
+def count_correction_policy_precedence(db):
+    place, count = uid(161), uid(164)
+    holding = key(161)
+    review = allow(
+        call(
+            "/counts",
+            {
+                "id": count,
+                "placeIds": [place],
+                "observations": [{"key": holding, "qty": "0"}],
+            },
+        )
+    )
+    posted = allow(
+        call(f"/counts/{count}/confirm", {"reviewDigest": review["reviewDigest"]})
+    )
+    eq(posted["lineCount"], 0)
+    path = f"/events/{posted['eventId']}/corrections"
+    before = state(db)
+    for mode in ("reverse", "adjust", "provenance"):
+        body = at(mode=mode, reason="Synthetic count correction")
+        if mode == "adjust":
+            body["adjustments"] = [{"key": holding, "delta": "1"}]
+        for capability, status, error in (
+            ("read", 404, "NOT_FOUND"),
+            ("correct", 403, "FORBIDDEN"),
+            ("count", 403, "FORBIDDEN"),
+            ("adjust", 409, "DEPENDENCY"),
+        ):
+            scope = [uid(10), capability, place]
+            query(db, "INSERT INTO capability VALUES (%s,%s,%s,'deny')", scope)
+            try:
+                deny(call(path, body), status, error)
+            finally:
+                query(
+                    db,
+                    "DELETE FROM capability WHERE account_id=%s AND name=%s AND place_id=%s",
+                    scope,
+                )
+        deny(
+            call(path, body | {"effectiveAt": "2026-10-15T16:06:00.000000Z"}),
+            422,
+            "INVALID_TIME",
+        )
+    eq(state(db), before)
+
+
 def main():
     dsn = urlsplit(DSN)
     with closing(
@@ -1773,6 +1881,8 @@ def main():
             retry_and_read_snapshot,
             rediscovery_after_reversal,
             terminated_backend_and_database_deadlock_exhaustion,
+            server_cutoff_for_current_reads,
+            count_correction_policy_precedence,
         )
         for check in checks:
             check(db)

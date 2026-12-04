@@ -117,7 +117,7 @@ beforeAll(function (): void {
     }
     $insert = $db->prepare('INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) VALUES (?,?,?,?,?,?,?,?,?)');
     $insert->execute([uid(90), null, null, 'SYNTH', 'Fixture temple', 'temple', 'false', null, null]);
-    foreach ([1, 2, ...range(20, 41), 57, 156, 157, 158, 159] as $room) {
+    foreach ([1, 2, ...range(20, 41), 57, 156, 157, 158, 159, 160, 161] as $room) {
         $live = ! in_array($room, [30, 57], true);
         $insert->execute([uid($room), uid(90), uid($room), "R$room", "Room $room", 'room', 'true', $live ? 'live' : 'commissioning', $live ? '2026-09-01Z' : null]);
     }
@@ -1074,4 +1074,74 @@ test('holdings keeps its read snapshot across a concurrent receipt commit', func
     }
     expect(data(pendingResponse($read), 200)['rows'])->toBe($before)
         ->and(array_column(data(send('GET', $path), 200)['rows'], 'qty'))->toBe(['2']);
+});
+
+test('current stock, FEFO, loans and loss history use the server effective cutoff', function (): void {
+    $place = uid(160);
+    $lot = uid(162);
+    $loan = uid(163);
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.lot VALUES (?,?,'CUTOFF-LOT')")->execute([$lot, uid(4)]);
+    $db->prepare("INSERT INTO kufang.lot_revision (lot_id,revision,precision) VALUES (?,1,'unknown')")->execute([$lot]);
+    data(receive(160, '3', 4, lot: 162));
+    $checkout = data(send('POST', '/loans', [
+        'memberId' => uid(47), 'lines' => [line(['from' => $place, 'loanAllocationIds' => [$loan]], '1', 4, lot: 162)],
+    ]));
+    $loanPath = '/loans/'.$checkout['eventId'];
+    assertError(send('GET', $loanPath, headers: ['X-P3A-Clock' => '2026-10-15T15:59:00.000000Z']), 404, 'NOT_FOUND');
+
+    $later = ['X-P3A-Clock' => '2026-10-15T16:02:00.000000Z'];
+    data(receive(160, '1', 4, lot: 162, headers: $later));
+    $loss = data(send('POST', '/settlements', ['lines' => [[
+        'loanAllocationId' => $loan, 'memberId' => uid(47), 'lotId' => $lot, 'qty' => '1', 'outcome' => 'lost',
+    ]]], headers: $later));
+
+    $query = '?placeId='.$place.'&itemId='.uid(4);
+    foreach (['/holdings', '/fefo'] as $route) {
+        $path = $route.$query;
+        expect(data(send('GET', $path), 200)['rows'][0]['qty'])->toBe('2')
+            ->and(data(send('GET', $path, headers: $later), 200)['rows'][0]['qty'])->toBe('3');
+    }
+    $balance = data(send('GET', '/balances'.$query), 200);
+    expect([$balance['fit'], $balance['outstanding']])->toBe(['2', '1'])
+        ->and($balance)->toBe(data(send('GET', '/balances'.$query.'&asOf='.urlencode(Harness::CLOCK)), 200));
+    expect(data(send('GET', $loanPath), 200)['allocations'][0]['remaining'])->toBe('1')
+        ->and(data(send('GET', $loanPath, headers: $later), 200)['allocations'][0]['remaining'])->toBe('0');
+    $lossPath = '/losses?placeId='.$place;
+    expect(data(send('GET', $lossPath), 200)['rows'])->toBe([])
+        ->and(array_column(data(send('GET', $lossPath, headers: $later), 200)['rows'], 'eventId'))->toBe([$loss['eventId']]);
+});
+
+test('all correction modes on a confirmed count honor visibility and action before dependency', function (): void {
+    $place = uid(161);
+    $count = uid(164);
+    $key = holdingKey(161);
+    $review = data(send('POST', '/counts', [
+        'id' => $count, 'placeIds' => [$place], 'observations' => [['key' => $key, 'qty' => '0']],
+    ]));
+    $confirmed = data(send('POST', '/counts/'.$count.'/confirm', ['reviewDigest' => $review['reviewDigest']]));
+    expect($confirmed['lineCount'])->toBe(0);
+    $path = '/events/'.$confirmed['eventId'].'/corrections';
+    $before = counts();
+    $db = fixtureDb();
+    $deny = $db->prepare("INSERT INTO kufang.capability VALUES (?,?,?,'deny')");
+    $restore = $db->prepare('DELETE FROM kufang.capability WHERE account_id=? AND name=? AND place_id=?');
+    foreach (['reverse', 'adjust', 'provenance'] as $mode) {
+        $body = ['mode' => $mode, 'reason' => 'Synthetic count correction'];
+        if ($mode === 'adjust') {
+            $body['adjustments'] = [['key' => $key, 'delta' => '1']];
+        }
+        foreach (['read' => [404, 'NOT_FOUND'], 'correct' => [403, 'FORBIDDEN'], 'count' => [403, 'FORBIDDEN'],
+            'adjust' => [409, 'DEPENDENCY']] as $grant => [$status, $error]) {
+            $parameters = [uid(80), $grant, $place];
+            $deny->execute($parameters);
+            try {
+                assertError(send('POST', $path, $body), $status, $error);
+            } finally {
+                $restore->execute($parameters);
+            }
+        }
+        assertError(send('POST', $path, $body + ['effectiveAt' => '2026-10-15T16:06:00.000000Z']), 422, 'INVALID_TIME');
+    }
+    expect(counts())->toBe($before);
 });

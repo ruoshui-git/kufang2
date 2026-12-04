@@ -509,9 +509,12 @@ def prepare(
         ):
             raise Error("ALREADY_COMPENSATED")
         access.require("correct", original_places)
-        if body["mode"] != "provenance":
+        mode = body["mode"]
+        if original["kind"] == "count":
+            access.require("count", original_places)
+        elif mode == "adjust":
             access.require("adjust", original_places)
-        if body["mode"] == "reverse":
+        elif mode == "reverse":
             purpose = db.value(
                 "SELECT purpose FROM event_line WHERE event_id = %s LIMIT 1", (original["id"],)
             )
@@ -520,6 +523,8 @@ def prepare(
             )
             if required and original["kind"] != "opening":
                 access.require(required, original_places)
+            if db.value("SELECT EXISTS (SELECT 1 FROM stock_delta WHERE event_id = %s)", (original["id"],)):
+                access.require("adjust", original_places)
     else:
         action = ISSUE_ACTIONS[body["purpose"]] if kind == "issue" else ACTIONS[kind]
         access.require(action, places)
@@ -530,6 +535,8 @@ def prepare(
     cutoff = ledger.boundary(places)
     if cutoff is not None and when < cutoff[0]:
         raise Error("COUNT_BOUNDARY")
+    if original and original["kind"] == "count":
+        raise Error("DEPENDENCY")
     if kind == "checkout" and not db.value("SELECT active FROM member WHERE id = %s", (body["memberId"],)):
         raise Error("DEPENDENCY", "/memberId")
     if (
@@ -553,7 +560,7 @@ def prepare(
             raise Error("INVALID_FIELD", "/adjustments")
         if mode == "provenance":
             post.kind = "provenance"
-        elif original["kind"] == "count" or original["kind"] in {
+        elif original["kind"] in {
             "reverse",
             "correction",
             "provenance",

@@ -349,22 +349,28 @@ final class Posting
             ApiError::require(! $this->store->table('event')->where('original_id', $id)->whereIn('kind', ['reverse', 'correction'])->exists(), 'ALREADY_COMPENSATED');
         }
         $this->access->action('correct', $places);
-        if ($kind === 'correction' || ($kind === 'reverse' && $this->store->table('stock_delta')->where('event_id', $id)->exists())) {
-            $this->access->action('adjust', $places);
-        }
-        if ($kind === 'reverse') {
-            foreach ($this->store->table('event_line')->where('event_id', $id)->distinct()->pluck('purpose') as $purpose) {
-                $this->access->action(self::operation($original->kind, $purpose), $places);
+        $isCount = $original->kind === 'count';
+        if ($isCount) {
+            $this->access->action('count', $places);
+        } else {
+            if ($kind === 'correction' || ($kind === 'reverse' && $this->store->table('stock_delta')->where('event_id', $id)->exists())) {
+                $this->access->action('adjust', $places);
+            }
+            if ($kind === 'reverse') {
+                foreach ($this->store->table('event_line')->where('event_id', $id)->distinct()->pluck('purpose') as $purpose) {
+                    $this->access->action(self::operation($original->kind, $purpose), $places);
+                }
             }
         }
         $this->live($places, provenance: $kind === 'provenance');
         [$effective] = $this->time($input['effectiveAt'], $places);
-        $this->boundary($places, $effective, $kind === 'reverse' ? $original : null);
+        $this->boundary($places, $effective, $kind === 'reverse' && ! $isCount ? $original : null);
+        ApiError::require(! $isCount, 'DEPENDENCY');
         ApiError::require($input['replacesCorrectionId'] === null, 'INVALID_FIELD', '/replacesCorrectionId');
         ApiError::require(($kind === 'correction') === ($input['adjustments'] !== []), 'INVALID_FIELD', '/adjustments');
         $lines = [];
         if ($kind === 'reverse') {
-            ApiError::require(! in_array($original->kind, ['count', 'opening', 'reverse', 'provenance'], true), 'DEPENDENCY');
+            ApiError::require(! in_array($original->kind, ['opening', 'reverse', 'provenance'], true), 'DEPENDENCY');
             ApiError::require($effective >= Wire::instant($original->effective_at), 'DEPENDENCY');
             $lines = $this->reverse($id);
         } elseif ($kind === 'correction') {

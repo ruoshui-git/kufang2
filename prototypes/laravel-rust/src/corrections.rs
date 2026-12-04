@@ -21,9 +21,7 @@ async fn correction_identity(
         .fetch_optional(&mut *db)
         .await?
         .ok_or_else(|| Error::code("NOT_FOUND"))?;
-    if matches!(row.1.as_str(), "count" | "opening") && mode != "provenance"
-        || row.1 == "reverse" && mode == "reverse"
-    {
+    if row.1 == "opening" && mode != "provenance" || row.1 == "reverse" && mode == "reverse" {
         return Err(Error::code("DEPENDENCY"));
     }
     if mode != "provenance" && sqlx::query_scalar::<_,bool>(
@@ -49,8 +47,10 @@ pub async fn correction(
         return Err(Error::code("NOT_FOUND"));
     }
     acl.require("correct", &plan.places)?;
-    match mode {
-        "reverse" => {
+    let is_count = old_kind == "count";
+    match (mode, is_count) {
+        (_, true) => acl.require("count", &plan.places)?,
+        ("reverse", false) => {
             let capability = match old_kind.as_str() {
                 "issue" => sqlx::query_scalar::<_,String>("SELECT CASE purpose WHEN 'dispose' THEN 'dispose' WHEN 'loss' THEN 'adjust'
                         ELSE 'issue' END FROM event_line WHERE event_id=$1 ORDER BY line_no LIMIT 1")
@@ -71,7 +71,7 @@ pub async fn correction(
                 acl.require("adjust", &plan.places)?;
             }
         }
-        "adjust" => acl.require("adjust", &plan.places)?,
+        ("adjust", false) => acl.require("adjust", &plan.places)?,
         _ => (),
     }
     if mode == "provenance" {
@@ -91,10 +91,10 @@ pub async fn correction(
         db,
         &plan.places,
         plan.effective,
-        (mode == "reverse").then_some((old_time, original)),
+        (mode == "reverse" && !is_count).then_some((old_time, original)),
     )
     .await?;
-    if mode == "reverse" && plan.effective < old_time {
+    if is_count || (mode == "reverse" && plan.effective < old_time) {
         return Err(Error::code("DEPENDENCY"));
     }
     plan.note = input.opt_text("note").map(str::to_owned);

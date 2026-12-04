@@ -22,7 +22,9 @@ INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) 
     (pg_temp.id(14),pg_temp.id(13),pg_temp.id(13),'C1','Synthetic C1','shelf',true,NULL,NULL),
     (pg_temp.id(15),pg_temp.id(13),pg_temp.id(13),'C2','Synthetic C2','shelf',true,NULL,NULL),
     (pg_temp.id(16),pg_temp.id(99),pg_temp.id(16),'D','Synthetic D','room',true,'live','2026-09-01Z'),
-    (pg_temp.id(17),pg_temp.id(99),pg_temp.id(17),'E','Synthetic empty room','room',false,'commissioning',NULL);
+    (pg_temp.id(17),pg_temp.id(99),pg_temp.id(17),'E','Synthetic empty room','room',false,'commissioning',NULL),
+    (pg_temp.id(160),pg_temp.id(99),pg_temp.id(160),'R160','Synthetic cutoff room','room',true,'live','2026-09-01Z'),
+    (pg_temp.id(161),pg_temp.id(99),pg_temp.id(161),'R161','Synthetic count room','room',true,'live','2026-09-01Z');
 
 INSERT INTO capability (account_id,name,mode)
 SELECT pg_temp.id(10),name,'direct' FROM unnest(ARRAY['read','receipt','issue','dispose','transfer','lend','settle','damage',
@@ -47,9 +49,9 @@ INSERT INTO item_code SELECT name,id,true FROM (VALUES
     ('FIXTURE',pg_temp.id(3)),('SERIAL',pg_temp.id(4)),('LOT',pg_temp.id(5)),('FRAC',pg_temp.id(6))
 ) AS codes(name,id);
 INSERT INTO tracked_unit VALUES (pg_temp.id(24),pg_temp.id(4),'ASSET-24',NULL),(pg_temp.id(25),pg_temp.id(4),'ASSET-25',NULL);
-INSERT INTO lot VALUES (pg_temp.id(26),pg_temp.id(5),'LOT-26');
+INSERT INTO lot VALUES (pg_temp.id(26),pg_temp.id(5),'LOT-26'),(pg_temp.id(162),pg_temp.id(5),'CUTOFF-LOT');
 INSERT INTO lot_revision (lot_id,revision,precision,expiry_first,expiry_last)
-VALUES (pg_temp.id(26),1,'day','2026-10-12','2026-10-12');
+VALUES (pg_temp.id(26),1,'day','2026-10-12','2026-10-12'),(pg_temp.id(162),1,'unknown',NULL,NULL);
 INSERT INTO member VALUES (pg_temp.id(30),'Synthetic member 1',true),(pg_temp.id(31),'Synthetic member 2',true),
     (pg_temp.id(60),'Synthetic inactive member',false);
 INSERT INTO donor VALUES (pg_temp.id(60),'Synthetic active donor',true),(pg_temp.id(61),'Synthetic inactive donor',false);

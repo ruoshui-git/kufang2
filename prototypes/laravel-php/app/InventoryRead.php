@@ -49,17 +49,21 @@ final class InventoryRead
     public function loan(string $id): array
     {
         $this->access->visibleEvent($id);
-        $loan = $this->store->table('loan')->where('checkout_id', $id)->first();
+        $loan = $this->store->table('loan as l')->join('event as e', 'e.id', '=', 'l.checkout_id')
+            ->where('l.checkout_id', $id)->where('e.effective_at', '<=', $this->now)->first(['l.*']);
         ApiError::require($loan !== null, 'NOT_FOUND');
 
         return [
             'checkoutId' => $id, 'memberId' => $loan->member_id, 'dueOn' => $loan->due_on,
             'allocations' => $this->store->loan()->where('la.checkout_id', $id)->orderBy('la.line_no')->orderBy('la.allocation_no')
-                ->get()->map(static fn ($row) => [
-                    'id' => $row->id, 'origin' => $row->source_place_id, 'itemId' => $row->item_id,
-                    'lotId' => $row->lot_id, 'unitId' => $row->tracked_unit_id,
-                    'lent' => Wire::decimal($row->lent), 'remaining' => Wire::decimal($row->remaining),
-                ])->all(),
+                ->addSelect(['remaining_at_cutoff' => $this->store->table('loan_delta as d')
+                    ->join('event as effect', 'effect.id', '=', 'd.event_id')
+                    ->whereColumn('d.loan_allocation_id', 'la.id')->where('effect.effective_at', '<=', $this->now)
+                    ->selectRaw('coalesce(sum(d.qty),0)')])->get()->map(static fn ($row) => [
+                        'id' => $row->id, 'origin' => $row->source_place_id, 'itemId' => $row->item_id,
+                        'lotId' => $row->lot_id, 'unitId' => $row->tracked_unit_id,
+                        'lent' => Wire::decimal($row->lent), 'remaining' => Wire::decimal($row->remaining_at_cutoff),
+                    ])->all(),
         ];
     }
 
@@ -72,16 +76,25 @@ final class InventoryRead
         return array_values(array_filter($this->access->descendants($place), fn ($id) => $this->access->mode('read', $id) === 'direct'));
     }
 
-    private function stock(array $filter, array $places): Builder
+    private function foldCutoff(?string $asOf): ?string
+    {
+        if ($asOf !== null) {
+            return $asOf;
+        }
+
+        return $this->store->table('event')->where('effective_at', '>', $this->now)->exists() ? $this->now : null;
+    }
+
+    private function stock(array $places, ?string $cutoff): Builder
     {
         $stock = $this->store->table('holding as h')->whereIn('h.place_id', $places);
-        if ($filter['asOf'] === null) {
+        if ($cutoff === null) {
             return $stock->selectRaw('h.*, h.qty AS quantity')->where('h.qty', '>', 0);
         }
 
         return $stock->joinLateral(
             $this->store->table('stock_delta as d')->whereColumn('d.holding_id', 'h.id')
-                ->where('d.effective_at', '<=', $filter['asOf'])->selectRaw('sum(d.qty) AS quantity'),
+                ->where('d.effective_at', '<=', $cutoff)->selectRaw('sum(d.qty) AS quantity'),
             'fold',
         )->where('fold.quantity', '>', 0)->selectRaw('h.*, fold.quantity');
     }
@@ -91,14 +104,15 @@ final class InventoryRead
         $this->access->visibleItem($filter['itemId']);
         $places = $this->scope($filter['placeId']);
         $item = $this->store->table('item')->where('id', $filter['itemId'])->first();
-        $physical = $this->store->db->query()->fromSub($this->stock($filter, $places)->where('h.item_id', $item->id), 'stock')
+        $cutoff = $this->foldCutoff($filter['asOf']);
+        $physical = $this->store->db->query()->fromSub($this->stock($places, $cutoff)->where('h.item_id', $item->id), 'stock')
             ->selectRaw('condition, sum(quantity) AS qty')->groupBy('condition')->pluck('qty', 'condition')->all();
         $loans = $this->store->loan()->whereIn('la.source_place_id', $places)->where('a.item_id', $item->id);
-        if ($filter['asOf'] === null) {
+        if ($cutoff === null) {
             $outstanding = $loans->sum('la.remaining');
         } else {
             $outstanding = $this->store->table('loan_delta as d')->join('event as e', 'e.id', '=', 'd.event_id')
-                ->where('e.effective_at', '<=', $filter['asOf'])
+                ->where('e.effective_at', '<=', $cutoff)
                 ->whereIn('d.loan_allocation_id', $loans->select('la.id'))->sum('d.qty');
         }
         $fit = BigDecimal::of($physical['fit'] ?? 0);
@@ -126,7 +140,7 @@ final class InventoryRead
             }
         }
 
-        $stock = $this->stock($filter, $places);
+        $stock = $this->stock($places, $this->foldCutoff($filter['asOf']));
         foreach (['itemId' => 'item_id', 'lotId' => 'lot_id', 'unitId' => 'tracked_unit_id', 'condition' => 'condition'] as $name => $column) {
             if ($filter[$name] !== null) {
                 $stock->where('h.'.$column, $filter[$name]);

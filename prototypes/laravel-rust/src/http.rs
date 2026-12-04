@@ -168,7 +168,7 @@ async fn read(state: &State, route: &str, request: Request) -> Result<Response> 
             catalog::scan(&mut tx, &acl, code).await?
         }
         "/events/{E}" => reads::event(&mut tx, &acl, target.event("E")).await?,
-        "/loans/{E}" => reads::loan(&mut tx, &acl, target.event("E")).await?,
+        "/loans/{E}" => reads::loan(&mut tx, &acl, target.event("E"), now).await?,
         "/holdings" | "/fefo" => {
             reads::browse(
                 &mut tx,

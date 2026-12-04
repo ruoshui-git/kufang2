@@ -147,21 +147,27 @@ struct LoanLine {
     remaining: Qty,
 }
 
-pub async fn loan(db: &mut PgConnection, acl: &Acl, id: i64) -> Result<Value> {
+pub async fn loan(db: &mut PgConnection, acl: &Acl, id: i64, cutoff: Instant) -> Result<Value> {
     event_scope(db, acl, id).await?;
-    let (member, due): (Uuid, Option<Date>) =
-        sqlx::query_as("SELECT member_id,due_on FROM loan WHERE checkout_id=$1")
-            .bind(id)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or_else(|| Error::code("NOT_FOUND"))?;
+    let (member, due): (Uuid, Option<Date>) = sqlx::query_as(
+        "SELECT l.member_id,l.due_on FROM loan l JOIN event e ON e.id=l.checkout_id
+            WHERE l.checkout_id=$1 AND e.effective_at<=$2",
+    )
+    .bind(id)
+    .bind(cutoff)
+    .fetch_optional(&mut *db)
+    .await?
+    .ok_or_else(|| Error::code("NOT_FOUND"))?;
     let rows: Vec<LoanLine> = sqlx::query_as(
         "SELECT l.id,l.source_place_id AS origin,a.item_id,a.lot_id,a.tracked_unit_id,
-        l.lent::numeric,l.remaining::numeric FROM loan_allocation l JOIN allocation a ON
+        l.lent::numeric,(SELECT coalesce(sum(d.qty),0) FROM loan_delta d JOIN event e ON e.id=d.event_id
+        WHERE d.loan_allocation_id=l.id AND e.effective_at<=$2) AS remaining
+        FROM loan_allocation l JOIN allocation a ON
         (a.event_id,a.line_no,a.allocation_no)=(l.checkout_id,l.line_no,l.allocation_no)
         WHERE l.checkout_id=$1 ORDER BY l.line_no,l.allocation_no",
     )
     .bind(id)
+    .bind(cutoff)
     .fetch_all(db)
     .await?;
     if rows.iter().any(|row| !acl.can_read(row.origin)) {
