@@ -11,7 +11,7 @@ services:
       POSTGRES_USER: fixture_owner
       POSTGRES_HOST_AUTH_METHOD: trust
     ports:
-      - "127.0.0.1:8311:5432"
+      - "127.0.0.1:${P3A_DB_PORT:-8311}:5432"
     volumes:
       - data:/var/lib/postgresql
       - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -34,7 +34,7 @@ services:
       KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
     ports:
-      - "127.0.0.1:8310:8310"
+      - "127.0.0.1:${P3A_HTTP_PORT:-8310}:8310"
     depends_on:
       db:
         condition: service_healthy

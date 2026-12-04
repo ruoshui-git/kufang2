@@ -39,9 +39,9 @@ case "$task" in
     contract)
         cd ../..
         "${UV:-uv}" run --locked --project prototypes/shared python -m p3a contract \
-            --base-url "${BASE_URL:-http://127.0.0.1:8320}" \
-            --read-dsn "${READ_DSN:-postgresql://p3a_reader@127.0.0.1:8321/kufang}" \
-            --seed-dsn "${SEED_DSN:-postgresql://p3a_owner@127.0.0.1:8321/kufang}" "$@"
+            --base-url "${BASE_URL:-http://127.0.0.1:${P3A_HTTP_PORT:-8320}}" \
+            --read-dsn "${READ_DSN:-postgresql://p3a_reader@127.0.0.1:${P3A_DB_PORT:-8321}/kufang}" \
+            --seed-dsn "${SEED_DSN:-postgresql://p3a_owner@127.0.0.1:${P3A_DB_PORT:-8321}/kufang}" "$@"
         ;;
     down) compose down --volumes --remove-orphans ;;
     *)

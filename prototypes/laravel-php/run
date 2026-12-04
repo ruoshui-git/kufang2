@@ -36,9 +36,9 @@ case "$target" in
     contract)
         cd ../..
         uv run --locked --project prototypes/shared python -m p3a contract \
-            --base-url "${BASE_URL:-http://127.0.0.1:8310}" \
-            --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:8311/kufang}" \
-            --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:8311/kufang}" "$@"
+            --base-url "${BASE_URL:-http://127.0.0.1:${P3A_HTTP_PORT:-8310}}" \
+            --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" \
+            --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" "$@"
         ;;
     down)
         docker compose down --volumes --remove-orphans

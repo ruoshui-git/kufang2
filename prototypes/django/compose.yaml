@@ -14,7 +14,7 @@ services:
       P3A_RUNTIME_PASSWORD: ${P3A_RUNTIME_PASSWORD:?generate disposable credentials}
       P3A_READ_PASSWORD: ${P3A_READ_PASSWORD:?generate disposable credentials}
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=36"]
-    ports: ["127.0.0.1:8331:5432"]
+    ports: ["127.0.0.1:${P3A_DB_PORT:-8331}:5432"]
     volumes:
       - postgres:/var/lib/postgresql
       - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/10-canonical.sql:ro
@@ -39,7 +39,7 @@ services:
       KUFANG_DB_PASSWORD: ${P3A_RUNTIME_PASSWORD:?generate disposable credentials}
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:?supply the fixture key}
       KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
-    ports: ["127.0.0.1:8330:8330"]
+    ports: ["127.0.0.1:${P3A_HTTP_PORT:-8330}:8330"]
     healthcheck:
       test: ["CMD", "python", "-c", "import http.client; c=http.client.HTTPConnection('localhost',8330); c.request('GET','/api/v1/holdings'); assert c.getresponse().status == 401"]
       interval: 1s

@@ -54,10 +54,10 @@ case "${1:?specify up, test, contract, probes, reconcile, versions, measure, or 
             exit 1
         fi
         cd ../..
-        uv run --project prototypes/shared python -m p3a contract \
-            --base-url http://127.0.0.1:8330 \
-            --read-dsn "postgresql://p3a_reader:$P3A_READ_PASSWORD@127.0.0.1:8331/kufang" \
-            --seed-dsn "postgresql://p3a_owner:$P3A_OWNER_PASSWORD@127.0.0.1:8331/kufang" "${@:2}"
+        uv run --locked --project prototypes/shared python -m p3a contract \
+            --base-url "http://127.0.0.1:${P3A_HTTP_PORT:-8330}" \
+            --read-dsn "postgresql://p3a_reader:$P3A_READ_PASSWORD@127.0.0.1:${P3A_DB_PORT:-8331}/kufang" \
+            --seed-dsn "postgresql://p3a_owner:$P3A_OWNER_PASSWORD@127.0.0.1:${P3A_DB_PORT:-8331}/kufang" "${@:2}"
         ;;
     versions)
         compose exec -T app python -c 'import sys, django, psycopg, gunicorn; print(sys.version); print(django.get_version(), psycopg.__version__, gunicorn.__version__)'
