@@ -1,35 +1,35 @@
 # P3a inventory engine comparison
 
-**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the shared independent oracle. The final gate ran on integration code and fixtures at `88c2151` on WSL2 Linux x86-64. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `13cc146`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
+**Verified.** P3a exercised three disposable HTTP engines against the same PostgreSQL 18.7 schema with the shared independent oracle. The final gate ran on integration code and fixtures at `4b8a52c` on WSL2 Linux x86-64. The live cases used synthetic fixtures and a separate read-only reconciliation login. The frozen contract, schema and SQL probes match `origin/main` at `61ebedd`. [Milestone brief](../docs/project/briefs/P3a-orchestrator.md), [frozen contract](../docs/project/CONTRACTS.md), [gate launcher](p3a-gate.sh), [oracle](shared/README.md).
 
 ## Integrated gate
 
 | Slice and engine | Stack and lint evidence | Probes pass / fail (allowed / denied / assertions) | Shared pass / fail / defer | Shared allowed / denied / assertions | Shared retry / reconciliation failures |
 | --- | --- | --- | --- | --- | --- |
-| **Verified.** S0 · Independent oracle | 23 unit tests, including 17 offline and six on PostgreSQL 18.7. | — | — | — | — |
-| **Verified.** S1 · Laravel PHP 13.45.0 | 28 Pest tests and 411 assertions on each of two runs. 20 syntax checks, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 40 / 0 / 3 | 1,201 / 735 / 15,965 | 1 / 0 |
-| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 15 HTTP groups and 439 stack assertions (126 allowed, 86 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 40 / 0 / 3 | 1,201 / 735 / 15,965 | 1 / 0 |
-| **Verified.** S3 · Django 5.2.20 | 17 HTTP tests on each of two runs and 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 40 / 0 / 3 | 1,201 / 735 / 15,965 | 1 / 0 |
+| **Verified.** S0 · Independent oracle | 28 tests including the live PostgreSQL 18.7 checks. | — | — | — | — |
+| **Verified.** S1 · Laravel PHP 13.45.0 | 32 Pest tests and 444 assertions on each of two runs. PHP syntax, PHPStan/Larastan and Pint passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
+| **Verified.** S2 · Laravel Rust 0.2.0 | 5 unit tests, 18 HTTP groups and 531 stack assertions (147 allowed, 104 denied). Clippy, rustfmt and Ruff passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
+| **Verified.** S3 · Django 5.2.20 | 25 stack tests on each of two runs (24 HTTP and one retry classifier), plus 7 wire tests. Ruff and mypy passed. | 87 / 0 (24 / 56 / 7) | 45 / 0 / 3 | 1,458 / 765 / 18,108 | 4 / 0 |
 
 **Verified.** The probe suite loads the canonical schema in each engine's PostgreSQL 18.7 stack. PHP and Rust use a separate probe database in the same service. The common runner rebuilt projections from the ledger on each stack using its independent fold. Rust's SQL check passed six assertions after the stack suite and after the oracle. Django's SQL check returned six zero mismatch counters after stack tests and after the oracle. PHPUnit/Pest and the Rust client report their own assertion counts. Django's unit runner reports test methods. [Canonical probes](../docs/project/contract/probes.sql), [shared fold](shared/src/p3a/oracle.py), [Rust checks](laravel-rust/tests/reconcile.sql), [Django checks](django/scripts/reconcile.sql).
 
-**Verified.** S0's offline tests check the deterministic 1×, 10× and 100× manifests, 128 generated histories, and the frozen request and basis vectors. The PostgreSQL tests check role boundaries, real writer waits, recorded snapshots and forgery detection. [Offline tests](shared/tests/test_p3a.py), [PostgreSQL tests](shared/tests/test_postgres.py).
+**Verified.** S0's offline tests check the deterministic 1×, 10× and 100× manifests, generated histories, forged histories, and the frozen request and basis vectors. The PostgreSQL tests check role boundaries, real writer waits, recorded snapshots and forgery detection. [Offline tests](shared/tests/test_p3a.py), [PostgreSQL tests](shared/tests/test_postgres.py).
 
 **Verified.** Each engine's report has the same per-requirement case counts below, written as passed / failed / deferred. A case may cover several requirements. The approval/upload/draft/report HTTP deferral has no additional INV or ADV identifier in the P3a registry. [Coverage registry](shared/src/p3a/__main__.py), [report aggregation](shared/src/p3a/runner.py).
 
 | Gate IDs | Cases per ID |
 | --- | --- |
-| **Verified.** INV-01–15 | INV-01 8/0/0, INV-02 6/0/0, INV-03 8/0/0, INV-04 15/0/0, INV-05 7/0/0, INV-06 16/0/0, INV-07 5/0/0, INV-08 10/0/0, INV-09 5/0/0, INV-10 11/0/0, INV-11 11/0/0, INV-12 5/0/0, INV-13 10/0/0, INV-14 7/0/0, INV-15 14/0/0 |
-| **Verified.** INV-18–22 | INV-18 1/0/1, INV-20 12/0/0, INV-21 5/0/0, INV-22 6/0/0 |
-| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 1/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 1/0/0, ADV-12 1/0/0, ADV-13 1/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
-| **Verified.** ADV-18–25 | ADV-18 2/0/1, ADV-22 1/0/0, ADV-23 1/0/1, ADV-24 2/0/0, ADV-25 3/0/0 |
+| **Verified.** INV-01–15 | INV-01 8/0/0, INV-02 6/0/0, INV-03 10/0/0, INV-04 16/0/0, INV-05 7/0/0, INV-06 17/0/0, INV-07 8/0/0, INV-08 12/0/0, INV-09 7/0/0, INV-10 11/0/0, INV-11 12/0/0, INV-12 5/0/0, INV-13 11/0/0, INV-14 7/0/0, INV-15 16/0/0 |
+| **Verified.** INV-18–22 | INV-18 1/0/1, INV-20 13/0/0, INV-21 7/0/0, INV-22 6/0/0 |
+| **Verified.** ADV-01–15 | ADV-01 1/0/0, ADV-02 2/0/1, ADV-03 1/0/0, ADV-04 1/0/0, ADV-05 1/0/0, ADV-06 1/0/0, ADV-07 1/0/0, ADV-08 1/0/0, ADV-09 2/0/0, ADV-10 1/0/0, ADV-11 2/0/0, ADV-12 1/0/0, ADV-13 1/0/0, ADV-14 1/0/0, ADV-15 2/0/1 |
+| **Verified.** ADV-18–25 | ADV-18 2/0/1, ADV-22 1/0/0, ADV-23 1/0/1, ADV-24 3/0/0, ADV-25 5/0/0 |
 | **Verified.** ADV-26–32 | ADV-26 1/0/0, ADV-27 1/0/0, ADV-28 1/0/0, ADV-30 1/0/1, ADV-31 2/0/0, ADV-32 1/0/0 |
 
 ## Exact evidence across the engines
 
-**Verified.** The D-021 count fixture with two revision-zero places passed its preview response and zero-delta confirmation on all three engines. The persisted review digest on each was `30ca1e34774c376007778ec590efb48ba49a63b5a0e8774605e8193ecaf642ec`. The same fixture checked revision increments and denied an older posting to each place. [HTTP count golden](shared/src/p3a/goldens.py), [read-only digest check](p3a-gate.sh).
+**Verified.** The D-021 count fixture with two revision-zero places passed its preview response and zero-delta confirmation on all three engines. The persisted review digest on each was `30ca1e34774c376007778ec590efb48ba49a63b5a0e8774605e8193ecaf642ec`. The fixture checked revision increments and denied an older posting to each place. [HTTP count golden](shared/src/p3a/goldens.py), [read-only digest check](p3a-gate.sh).
 
-**Verified.** D-025's independent verifier checked each stored JSONB array against the fixture before calculating its RFC 8785 SHA-256 digest. All three reports have the same five pairs by fixture and basis revision. [Evidence comparison](shared/src/p3a/counts.py).
+**Verified.** D-025's independent verifier checked each stored JSONB array against the fixture before calculating its RFC 8785 SHA-256 digest. All three reports have the same 8 pairs by fixture and basis revision. [Evidence comparison](shared/src/p3a/counts.py).
 
 | Fixture | Basis revision | Before SHA-256 | Target SHA-256 |
 | --- | ---: | --- | --- |
@@ -38,21 +38,24 @@
 | `commissioning-complete-target` | 1 | `018dd998b7b8e56448b6f4e333e2a89c8bbac10bc000b5988699528e62ec3c31` | `3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de` |
 | `commissioning-complete-target` | 2 | `3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de` | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
 | `commissioning-complete-target` | 3 | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` | `3840543196a7646faeed643edeb8a349fa7b0712d53206d6954d3eb2ac15b3de` |
+| `empty-opening-provenance-scope` | 0 | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
+| `empty-opening-provenance-scope` | 0 | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
+| `nonstorable-opening-provenance-scope` | 0 | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` | `4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945` |
 
 ## Dev-loop measurements
 
 | Slice | Application / test physical LOC | Build cold / warm, seconds | Test cold / warm, seconds | Peak RSS, cold / warm, KiB |
 | --- | ---: | ---: | ---: | --- |
-| **Verified.** S0 | 3,216 / 425 | — | — | — |
-| **Verified.** S1 Laravel PHP | 3,087 / 899 | 53.16 / 1.07 | 10.78 / 11.58 (Pest) | Build command 74,596 / cached layers. Pest 43,292 / 43,464. |
-| **Verified.** S2 Laravel Rust | 5,307 / 1,646 | 144.00 / 0.74 | 3.62 / 0.29 (units) | Build 887,588 / 86,988. Units 601,800 / 87,376. HTTP client 32,112 for 3.969 s. |
-| **Verified.** S3 Django | 3,586 / 916 | 21.609 / 2.286 | 3.906 / 3.660 | Builder 148,412 / 98,056. App 223,824 / 223,672. DB 210,928 / 223,568. |
+| **Verified.** S0 | 3,766 / 563 | — | — | — |
+| **Verified.** S1 Laravel PHP | 3,103 / 975 | 53.16 / 1.07 | 10.78 / 11.58 (Pest) | Build command 74,596 / cached layers. Pest 43,292 / 43,464. |
+| **Verified.** S2 Laravel Rust | 5,360 / 1,902 | 144.00 / 0.74 | 3.62 / 0.29 (units) | Build 887,588 / 86,988. Units 601,800 / 87,376. HTTP client 32,112 for 3.969 s. |
+| **Verified.** S3 Django | 3,619 / 1,175 | 25.260 / 2.851 | 10.953 / 10.620 | Builder 148,236 / 101,028. App 231,856 / 233,596. DB 225,660 / 289,300. |
 
-**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the integrated `./scripts/stack.sh measure` run. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,371 Python test lines and 103 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
+**Verified.** S1 and S2 timing values in the table are the slice measurements. S3 timing values are from the review-round measurement run. LOC counts describe the integrated review-round sources. S1's cold build used `5464362` with local base images and its warm build and tests used `11dfadb`. S2 used `ba659fa`, downloaded dependencies, an empty Cargo target directory and disabled compiler-result caching. Its cold build overlapped the worker's correctness run. Its test LOC include 172 inline Rust test lines, 1,626 Python test lines and 104 SQL lines. Counts include blanks and comments. PHP and Django exclude SQL and infrastructure from their app and test LOC. [S1 results](laravel-php/RESULTS.md), [S2 results](laravel-rust/RESULTS.md), [S3 results](django/RESULTS.md).
 
-**Verified.** The integration PHP image build took 64.61 s including base-layer pulls. Its largest measured build command used 74,876 KiB. The two integrated Pest runs took 8.28 and 10.17 s and peaked at 43,832 and 43,488 KiB. [Timed build](p3a-gate.sh), [timed tests](laravel-php/run).
+**Verified.** The review-round PHP image build took 86.82 s including base-layer pulls. Its largest measured build command used 74,588 KiB. The two integrated Pest runs took 12.89 and 12.05 s and peaked at 43,508 and 43,744 KiB. [Timed build](p3a-gate.sh), [timed tests](laravel-php/run).
 
-**Verified.** The integration Rust build from an empty Cargo cache took 198.57 s including downloads and peaked at 671,884 KiB. Its first unit run after the build took 4.24 s and peaked at 602,816 KiB. The integrated HTTP driver took 3.471 s and peaked at 32,400 KiB. [Timed Rust commands](p3a-gate.sh).
+**Verified.** The review-round Rust build from an empty Cargo cache took 156.73 s including downloads and peaked at 675,200 KiB. Its first unit run after the build took 3.51 s and peaked at 596,624 KiB. The HTTP driver took 5.277 s and peaked at 33,596 KiB. [Timed Rust commands](p3a-gate.sh).
 
 **Verified.** PHP and Rust use maximum command process RSS. Django samples the sum of container process RSS, which can count shared pages more than once and miss peaks between samples. The RSS values describe distinct measurement scopes. [PHP build](laravel-php/Dockerfile), [Rust timing script](laravel-rust/scripts/timings.sh), [Django sampler](django/scripts/measure.py).
 
@@ -64,7 +67,7 @@
 
 **Verified.** Cargo Audit 0.22.1 exited 1 using advisory database `5cbfe49`. Its one vulnerability is RUSTSEC-2026-0459 for locked `libsqlite3-sys` 0.37.0. The advisory concerns SQLite builds that open affected files. The selected Linux normal/build graph omits both `libsqlite3-sys` and `sqlx-sqlite`. The manifest disables default database features and selects PostgreSQL, and the locked reverse tree for `libsqlite3-sys` returns no dependents. These facts explain the lockfile finding for this build. The three warnings concern maintenance of `chrono` and `chrono-tz`, and Tokio's `AsyncFd` advisory. [Cargo feature choices](laravel-rust/Cargo.toml), [S2 audit evidence](laravel-rust/RESULTS.md), [SQLite advisory](https://rustsec.org/advisories/RUSTSEC-2026-0459), [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543), [chrono-tz](https://rustsec.org/advisories/RUSTSEC-2026-0555), [Tokio](https://rustsec.org/advisories/RUSTSEC-2026-0386).
 
-**Verified.** Django uses Python 3.12.16, Django 5.2.20 (BSD-3-Clause) and Gunicorn 26.2.0 (MIT). The lock has 47 package entries, including the project and platform-conditional packages. `uv tree --locked --no-dev` resolves eight dependencies in the Linux runtime tree. The `psycopg` and `psycopg-binary` 3.3.9 distributions declare LGPL-3.0-only. D-024 permits these in the disposable comparator. The production eligibility decision remains with the owner. Gunicorn's default control socket required a write unavailable to the numeric user, so the image disables that optional socket. [Django lock](django/uv.lock), [Django image](django/Dockerfile), [D-024](../docs/project/DECISIONS.md#d-024-lgpl-postgresql-driver-allowed-for-the-django-p3a-prototype-only-2026-12-04), [psycopg metadata](https://pypi.org/project/psycopg/3.3.9/), [psycopg-binary metadata](https://pypi.org/project/psycopg-binary/3.3.9/).
+**Verified.** Django uses Python 3.12.16, Django 5.2.20 (BSD-3-Clause) and Gunicorn 26.2.0 (MIT). The lock has 47 package entries, including the project and platform-conditional packages. `uv tree --locked --no-dev` resolves eight dependencies in the Linux runtime tree. The `psycopg` and `psycopg-binary` 3.3.9 distributions declare LGPL-3.0-only. D-024 permits these in the disposable comparator and separately covers the shared oracle as test tooling. The production eligibility decision remains with the owner. Gunicorn's default control socket required a write unavailable to the numeric user, so the image disables that optional socket. [Django lock](django/uv.lock), [Django image](django/Dockerfile), [D-024](../docs/project/DECISIONS.md#d-024-lgpl-postgresql-driver-allowed-for-the-django-p3a-prototype-only-2026-12-04), [psycopg metadata](https://pypi.org/project/psycopg/3.3.9/), [psycopg-binary metadata](https://pypi.org/project/psycopg-binary/3.3.9/).
 
 **Verified.** The oracle uses a separate lock of six package entries, including the project and platform markers, and four dependencies in the Linux `uv tree --locked --no-dev` output. Its test-tool dependencies also include LGPL-3.0-only `psycopg` and `psycopg-binary` 3.2.13. The runner imports no engine modules and uses exact integers, rational arithmetic and RFC 8785 canonical bytes. [S0 project and lock](shared/pyproject.toml), [S0 lock](shared/uv.lock), [S0 independence](shared/README.md), [psycopg 3.2.13](https://pypi.org/project/psycopg/3.2.13/), [psycopg-binary 3.2.13](https://pypi.org/project/psycopg-binary/3.2.13/).
 
@@ -95,7 +98,7 @@
 | **Verified.** P3A-02 | D-022 | Decoded U+0000 is a stage-3 field error. |
 | **Verified.** P3A-03 | D-022 | Same-place transfer fails at the submitted destination field. |
 | **Verified.** P3A-04 | D-023 | Use the literal America/New_York instant floor and stage-3 `INVALID_TIME`. |
-| **Verified.** — | D-024 | Permit the LGPL PostgreSQL drivers for the Django P3a comparator. |
+| **Verified.** — | D-024 | Permit the LGPL PostgreSQL drivers for the Django P3a comparator and the shared test oracle. |
 | **Verified.** P3A-05 | D-025 | Persist sorted positive commissioning rows with full holding keys and canonical decimal strings. |
 | **Verified.** P3A-06 | D-026 | Check stale revision before room phase. |
 | **Verified.** P3A-07 | D-027 | Reject custody-conflicting positive serial observations at preview and recheck at confirm. |
@@ -106,6 +109,32 @@
 | **Verified.** P3A-12 | D-031 | Give exact damaged-use total and source denials. |
 | **Verified.** P3A-13 | D-031 | Use a body-level business error for a known wrong recovery identity or custody state. |
 
+## Review round 1
+
+**Verified.** The independent review found two blockers, seven major findings and two minor findings in the original gate at `6b0fb18`. The current gate uses the independent oracle changes at `84ab91f` and the engine fixes below. The frozen contract and both SQL files match `origin/main`. [Review findings](../docs/project/REVIEW_FINDINGS.md#review-p3a-r1-integrationp3a-at-6b0fb18).
+
+| Finding | Fix and evidence |
+| --- | --- |
+| **Verified.** R1-1 | Rust `355c31b` and Django `3f2c077` enforce the configured entry scale before conversion. The common ADV-13 controls distinguish a fractional package with exact converted stock from a valid whole-package posting. |
+| **Verified.** R1-2 | Oracle `84ab91f` rejects illegal serial resurrection and checks recovery source and signed effects. The forged-history tests exercise the independent rebuild. |
+| **Verified.** R1-3 | Rust `355c31b` matches the full serial holding key during count preview and confirmation. The oracle checks a same-shelf condition change. |
+| **Verified.** R1-4 | Rust `355c31b`, Django `3f2c077` and PHP `e444753` cover source room visibility and scoped permission. Oracle `bef91f0` covers the no-storable-descendant case. |
+| **Verified.** R1-5 | Django `3f2c077` validates damage allocation before expiry confirmation. The common expired fit distribution control checks the exact allocation pointer. |
+| **Verified.** R1-6 | Rust `355c31b` preserves the D-030 first submitted pointer in the mixed valid and malformed selection case. |
+| **Verified.** R1-7 | Oracle `84ab91f` extends generated histories and fails active cases that complete with zero assertions. |
+| **Verified.** R1-8 | Oracle `84ab91f` and the three engine fixes exercise deadlock retry, retry exhaustion, disposable backend interruption before commit and a holdings HTTP snapshot held across a commit. |
+| **Verified.** R1-9 | Oracle `84ab91f` covers targets-only opening conflict, confirm-time custody with current revisions, terminal scan, hidden origin, the second settlement line, physical-loss effects and the legacy tie-break. |
+| **Verified.** R1-10 | Per-case reports and command logs are committed under `prototypes/results`. |
+| **Verified.** R1-11 | D-024 covers the shared oracle's psycopg dependency as disposable test tooling. [Decision](../docs/project/DECISIONS.md#d-024-lgpl-postgresql-driver-allowed-for-the-django-p3a-prototype-only-2026-12-04). |
+
+**Verified.** The first Rust build in this round exited 101 on a missing module import. The fix is `4b8a52c`. [Rust read scope](laravel-rust/src/reads.rs).
+
+**CONTRACT ISSUE.** D-031 requires hidden recovery references to return 404. D-028 defines custody visibility for scans. Whether that same visibility rule applies to an unrelated unit submitted with a visible recovery source needs root disposition. [D-028 and D-031](../docs/project/DECISIONS.md), [custody recovery rules](../docs/project/CONTRACTS.md#2-transaction-and-policy-rules).
+
+**CONTRACT ISSUE.** For a zero-effect provenance event referencing an opening with no physical coverage, the contract defines scope checks and the `Posted.placeIds` field. Its exact returned contents and storage representation are unspecified for this case. The common control checks visibility, scoped capability and zero effects. [Authorization and wire rules](../docs/project/CONTRACTS.md#3-http-interface).
+
+**Verified.** The per-case reports and gate logs contain synthetic fixtures and run evidence only. [PHP cases](results/php/contract.md), [PHP exits](results/php/gate.log), [Rust cases](results/rust/contract.md), [Rust exits](results/rust/gate.log), [Django cases](results/django/contract.md), [Django exits](results/django/gate.log).
+
 ## Deferred and unverified
 
 **Verified.** `durable-media-and-WAL-restore` defers required media publication to P3b and physical WAL/media restore to P3c. `draft-report-and-private-file-branches` defers draft authorization, saved reports and private file delivery to P3b, and the timed backup/receipt peak to P3c. `approval-upload-draft-report-http-vectors` defers those HTTP surfaces to P3b. Their frozen request and basis vectors are hashed offline in P3a. [Deferred case registry](shared/src/p3a/__main__.py), [phase gates](../docs/project/CONTRACTS.md#5-p3-phase-gates-and-deliverables).
@@ -114,7 +143,7 @@
 
 ## Reproduction
 
-**Recommendation.** From the repo root, run the three commands sequentially. The launcher selects integration loopback ports 8340/8341, starts each engine with caps, and tears down its disposable resources. Each engine gets a fresh database for the common oracle. The per-command statuses and reports provide the check counts. [Gate launcher](p3a-gate.sh).
+**Recommendation.** From the repo root, run the three commands sequentially. The launcher selects integration loopback ports 8340/8341, starts each engine with caps, and tears down its disposable resources. Each engine gets a fresh database for the common oracle. The launcher writes command statuses to gate.log beside each report. The committed logs also retain test totals, probe counts and measurements from the run. [Gate launcher](p3a-gate.sh).
 
 ```bash
 set -o pipefail
@@ -136,7 +165,7 @@ def commissioning(engine):
     return [(case["name"], row) for case in report["cases"] for row in case["opening_evidence"]]
 
 php = commissioning("php")
-assert len(php) == 5
+assert len(php) == 8
 assert php == commissioning("rust") == commissioning("django")
 PYTHON
 ```
@@ -154,7 +183,7 @@ PYTHON
 | ShellCheck 0.10.0 on the gate launcher and engine shell scripts | 0 | The generated-credential source and builder trap carry local ShellCheck annotations. |
 | Ruff 0.14.10 `check --no-cache` and `format --check --no-cache` on the Rust HTTP driver | 0 each | Rust stack driver's Python checks. |
 
-**Verified.** The first integrated Rust launcher exited 1 when Compose rejected `--no-build` on `compose run`. The launcher uses `--pull never` for that prebuilt test image as of `61978a5`. The completion changes cover the test launchers and reporting. [Rust launcher command](p3a-gate.sh).
+**Verified.** In the baseline round, the first integrated Rust launcher exited 1 when Compose rejected `--no-build` on `compose run`. The launcher uses `--pull never` for that prebuilt test image as of `61978a5`. The Rust gate continues to use the corrected launcher in review round 1. [Rust launcher command](p3a-gate.sh).
 
 **Verified.** `sha256sum` on the frozen inputs returned the following values. `git diff --exit-code origin/main -- docs/project/CONTRACTS.md docs/project/contract/schema.sql docs/project/contract/probes.sql` exited 0.
 

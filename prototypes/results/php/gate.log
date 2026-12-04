@@ -1,0 +1,72 @@
+P3a php gate at 4b8a52c948b0a8832580ce89e8752ff4015d9933
+cwd ./prototypes/laravel-php
++ docker run -d --name kufang2-p3a-gate-builder --memory=768m --memory-swap=768m --cpus=1 --privileged moby/buildkit:v0.27.1
+exit 0
+cwd ./prototypes/laravel-php
++ docker buildx create --name kufang2-p3a-gate-builder --driver remote docker-container://kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target app --tag kufang2-p3a-s1-app .
+exit 0
+cwd ./prototypes/laravel-php
++ docker buildx rm kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ docker rm -fv kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose up --wait --no-build
+exit 0
+cwd ./prototypes/laravel-php
++ env P3A_TEST_SEED_DSN=postgresql://fixture_owner@127.0.0.1:8341/kufang P3A_TEST_READ_DSN=postgresql://oracle_reader@127.0.0.1:8341/kufang uv run --locked --project ../shared python -m unittest discover -s ../shared/tests -v
+exit 0
+cwd ./prototypes/laravel-php
++ ./run test
+exit 0
+cwd ./prototypes/laravel-php
++ ./run test
+exit 0
+cwd ./prototypes/laravel-php
++ ./run probes
+exit 0
+cwd ./prototypes/laravel-php
++ ./run lint
+exit 0
+cwd ./prototypes/laravel-php
++ ./run static
+exit 0
+cwd ./prototypes/laravel-php
++ ./run format
+exit 0
+cwd ./prototypes/laravel-php
++ ./run audit
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose exec -T app composer licenses --format=json
+exit 0
+cwd ./prototypes/laravel-php
++ ./run down
+exit 0
+cwd ./prototypes/laravel-php
++ docker compose up --wait --no-build
+exit 0
+cwd ./prototypes/laravel-php
++ ./run contract --engine Laravel\ PHP\ 13.45.0 --report-dir \<repo\>/scratch/p3a-r1/gate/php
+exit 0
+cwd ./prototypes/laravel-php
++ count_digest kufang2-p3a-s1-db oracle_reader
+exit 0
+cwd ./prototypes/laravel-php
++ ./run down
+exit 0
+
+Measured checks
+image-build wall=86.82 sec
+Ran 28 tests in 1.048s
+Tests:    32 passed (444 assertions)
+test wall=12.89 sec max-process-rss=43508 KiB
+Tests:    32 passed (444 assertions)
+test wall=12.05 sec max-process-rss=43744 KiB
+87 |     87 |      0 |      24 |     56 |          7
+No security vulnerability advisories found.
+gate exit 0

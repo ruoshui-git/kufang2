@@ -1,0 +1,85 @@
+P3a rust gate at 4b8a52c948b0a8832580ce89e8752ff4015d9933
+cwd ./prototypes/laravel-rust
++ docker run -d --name kufang2-p3a-gate-builder --memory=768m --memory-swap=768m --cpus=1 --privileged moby/buildkit:v0.27.1
+exit 0
+cwd ./prototypes/laravel-rust
++ docker buildx create --name kufang2-p3a-gate-builder --driver remote docker-container://kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-rust
++ /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target toolchain --tag kufang2-p3a-s2-toolchain .
+exit 0
+cwd ./prototypes/laravel-rust
++ /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target runtime --tag kufang2-p3a-s2-runtime .
+exit 0
+cwd ./prototypes/laravel-rust
++ /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target test-client --tag kufang2-p3a-s2-tests .
+exit 0
+cwd ./prototypes/laravel-rust
++ docker buildx rm kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-rust
++ docker rm -fv kufang2-p3a-gate-builder
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose run --rm --no-deps --name kufang2-p3a-s2-compile toolchain /usr/bin/time -v cargo build --locked
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose run --rm --no-deps --name kufang2-p3a-s2-compile toolchain /usr/bin/time -v cargo test --locked
+exit 0
+cwd ./prototypes/laravel-rust
++ ./scripts/run.sh lint
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose up -d --wait --no-build db app
+exit 0
+cwd ./prototypes/laravel-rust
++ rust_sql tests/seed.sql p3a_owner
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose run --rm --no-deps --pull never --name kufang2-p3a-s2-tests tests
+exit 0
+cwd ./prototypes/laravel-rust
++ rust_sql tests/reconcile.sql p3a_owner
+exit 0
+cwd ./prototypes/laravel-rust
++ ./scripts/run.sh probes
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose down --remove-orphans
+exit 0
+cwd ./prototypes/laravel-rust
++ docker volume rm kufang2-p3a-s2-pg
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose up -d --wait --no-build db app
+exit 0
+cwd ./prototypes/laravel-rust
++ ./scripts/run.sh contract --engine Laravel\ Rust\ 0.2.0 --report-dir \<repo\>/scratch/p3a-r1/gate/rust
+exit 0
+cwd ./prototypes/laravel-rust
++ count_digest kufang2-p3a-s2-db p3a_reader
+exit 0
+cwd ./prototypes/laravel-rust
++ rust_sql tests/reconcile.sql p3a_reader
+exit 0
+cwd ./prototypes/laravel-rust
++ docker compose run --rm --no-deps --name kufang2-p3a-s2-compile toolchain cargo tree --locked --target x86_64-unknown-linux-gnu -e normal\,build -i libsqlite3-sys
+exit 0
+cwd ./prototypes/laravel-rust
++ ./scripts/run.sh down
+exit 0
+
+Measured checks
+image-build wall=69.85 sec
+image-build wall=4.82 sec
+image-build wall=10.52 sec
+Elapsed (wall clock) time (h:mm:ss or m:ss): 2:36.73
+Maximum resident set size (kbytes): 675200
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+Elapsed (wall clock) time (h:mm:ss or m:ss): 0:03.51
+Maximum resident set size (kbytes): 596624
+stack wall_seconds=5.277 client_peak_rss_kib=33596
+6 reconciliation assertions passed
+87 |     87 |      0 |      24 |     56 |          7
+6 reconciliation assertions passed
+gate exit 0

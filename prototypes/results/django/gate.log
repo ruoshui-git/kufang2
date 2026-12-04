@@ -1,0 +1,58 @@
+P3a django gate at 4b8a52c948b0a8832580ce89e8752ff4015d9933
+cwd ./prototypes/django
++ uv sync --locked
+exit 0
+cwd ./prototypes/django
++ uv lock --check
+exit 0
+cwd ./prototypes/django
++ uv run --locked ruff check p3a_django scripts tests
+exit 0
+cwd ./prototypes/django
++ uv run --locked ruff format --check p3a_django scripts tests
+exit 0
+cwd ./prototypes/django
++ uv run --locked mypy p3a_django scripts tests
+exit 0
+cwd ./prototypes/django
++ uv run --locked python -m unittest -v tests.test_wire
+exit 0
+cwd ./prototypes/django
++ ./scripts/audit.sh
+exit 0
+cwd ./prototypes/django
++ ./scripts/stack.sh measure
+exit 0
+cwd ./prototypes/django
++ ./scripts/stack.sh up
+exit 0
+cwd ./prototypes/django
++ ./scripts/stack.sh contract --engine Django\ 5.2.20 --report-dir \<repo\>/scratch/p3a-r1/gate/django
+exit 0
+cwd ./prototypes/django
++ count_digest kufang2-p3a-s3-db p3a_reader
+exit 0
+cwd ./prototypes/django
++ ./scripts/stack.sh reconcile
+exit 0
+cwd ./prototypes/django
++ ./scripts/stack.sh down
+exit 0
+
+Measured checks
+Ran 7 tests in 0.008s
+No known vulnerabilities found
+87 |     87 |      0 |      24 |     56 |          7
+Ran 25 tests in 7.669s
+Ran 25 tests in 6.076s
+stock_mismatches 0 loan_mismatches 0
+serial_prefix_mismatches 0 interval_mismatches 0
+damage_mismatches 0 audit_mismatches 0
+stock_mismatches 0 loan_mismatches 0
+serial_prefix_mismatches 0 interval_mismatches 0
+damage_mismatches 0 audit_mismatches 0
+build-cold exit 0 wall seconds 25.26 peak RSS KiB {'kufang2-p3a-s3-builder': 148236}
+build-warm exit 0 wall seconds 2.851 peak RSS KiB {'kufang2-p3a-s3-builder': 101028}
+test-cold exit 0 wall seconds 10.953 peak RSS KiB {'kufang2-p3a-s3-app': 231856, 'kufang2-p3a-s3-db': 225660}
+test-warm exit 0 wall seconds 10.62 peak RSS KiB {'kufang2-p3a-s3-app': 233596, 'kufang2-p3a-s3-db': 289300}
+gate exit 0
