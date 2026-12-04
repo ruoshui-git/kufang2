@@ -1,399 +1,56 @@
-# Kufang v2 · Draft P3 prototype contract
+# Kufang v2 · P3 prototype contract · Version 1.0-rc
 
-**Recommendation.** Root review draft. Freeze a single revision for Laravel PHP 13 and Laravel Rust 0.2.0. Both use PostgreSQL 18.7 and the shared schema below on separate databases and private file volumes. Both invoke the same observable commands through HTTP and the shared Inertia client. D-013 governs production framework eligibility. Source evidence and rationale are in [G design](../investigation/G-domain-model.md), [G invariants](../investigation/G-invariants.md), [G verification](../investigation/G-testing-strategy.md) the [requirements baseline](REQUIREMENTS.md) and [D-010–D-014, lines 44–87](DECISIONS.md).
+**Recommendation.** Root review draft. Freeze a single revision for Laravel PHP 13 and Laravel Rust 0.2.0. Both use PostgreSQL 18.7 and the canonical schema on separate databases and private file volumes. Both invoke the same observable commands through HTTP and the shared Inertia client. D-013 governs production framework eligibility. Source evidence and rationale are in [G design](../investigation/G-domain-model.md), [G invariants](../investigation/G-invariants.md), [G verification](../investigation/G-testing-strategy.md), the [requirements baseline](REQUIREMENTS.md) and [D-010–D-017](DECISIONS.md).
 
 ## 1. Shared schema
 
-**Recommendation.** Apply this SQL under a migration owner, then grant app roles only the required DML. Keep schema changes, seeds and replays reproducible. Event, line, allocation, ledger, audit, published review/receipt and historical evidence tables have SELECT/INSERT application privileges. Allow only the specified mutable transitions on master data, drafts, guards, projections, session and job state. No application DELETE on history, no cascade deletes. RLS is optional defense in depth and may not change API outcomes. Ordinary application sessions set database display timezone to UTC. Shared DDL owns the local constraints; the transactional service owns aggregate and cross-table validation listed below. [D-010, lines 44–49](DECISIONS.md), [PostgreSQL 18 constraints](https://www.postgresql.org/docs/18/ddl-constraints.html), [PostgreSQL 18 numeric types](https://www.postgresql.org/docs/18/datatype-numeric.html).
+**Recommendation.** Load [schema.sql](contract/schema.sql) as the migration owner with role administration and extension installation rights in a fresh UTF-8 database. [probes.sql](contract/probes.sql) exercises the canonical DDL directly. Runtime logins set `ROLE kufang_app` or `ROLE kufang_worker` and set `search_path = kufang, public` and `timezone = 'UTC'` on every connection. Grant them membership in their designated NOLOGIN role only. The migration owner provisions synthetic accounts, units, places, members and donors. Neither runtime role owns any relation. Use the SQL allowlists as the grant matrix (P2R-05). [D-010](DECISIONS.md), [PostgreSQL 18 GRANT](https://www.postgresql.org/docs/18/sql-grant.html).
 
-```sql
-CREATE EXTENSION IF NOT EXISTS btree_gist;
+| Role | Write boundary |
+| --- | --- |
+| **Recommendation.** Migration owner | Schema, grants and seeds. Run CLI factor reset with separate operator credentials. |
+| **Recommendation.** Application | Insert immutable event/input/scope/history/audit/receipt rows. PostgreSQL fills `event.record_tx` and the generated fields. Update only granted catalog/state/projection columns. Delete only sessions, replaced capability/conversion rows and derived serial intervals. Draft, approval and count guards protect published evidence. Count rows and scope can be inserted only while holding a pending parent. Use authorized attachment publication paths for staged bytes. |
+| **Recommendation.** Worker | Lease jobs and publish report manifests, blobs, associations, derivatives and effects. An account share lock is available via an UPDATE privilege on the ID column with an unconditional denial trigger. A queued draft calls the posting service through a separate application connection capable of fencing and publishing the worker transition via a worker-authorized login provisioned only for that service (see §3). |
 
-CREATE DOMAIN quantity AS numeric
-  CHECK (VALUE > -1000000000000000 AND VALUE < 1000000000000000
-         AND VALUE = trunc(VALUE, 6));
-CREATE DOMAIN multiplier AS numeric
-  CHECK (VALUE > 0 AND VALUE < 1000000000 AND VALUE = trunc(VALUE, 12));
-CREATE DOMAIN sha256 AS text CHECK (VALUE COLLATE "C" ~ '^[a-f0-9]{64}$');
-
-CREATE TABLE account (
-  id uuid PRIMARY KEY, login text UNIQUE NOT NULL,
-  password_hash text, agent_token_digest sha256 UNIQUE,
-  enabled boolean NOT NULL DEFAULT true,
-  totp_secret_ciphertext bytea,
-  auth_rev bigint NOT NULL DEFAULT 1 CHECK (auth_rev > 0),
-  CHECK ((password_hash IS NULL) <> (agent_token_digest IS NULL)),
-  CHECK (password_hash IS NOT NULL OR totp_secret_ciphertext IS NULL)
-);
-CREATE TABLE auth_session (
-  token_digest sha256 PRIMARY KEY, account_id uuid NOT NULL REFERENCES account,
-  auth_rev bigint NOT NULL, stage text NOT NULL CHECK (stage IN ('second_factor','full')),
-  csrf_digest sha256 NOT NULL, expires_at timestamptz NOT NULL
-);
-CREATE TABLE auth_challenge (
-  token_digest sha256 PRIMARY KEY, account_id uuid NOT NULL REFERENCES account,
-  kind text NOT NULL CHECK (kind IN ('password_reset','recovery_code')),
-  expires_at timestamptz NOT NULL, used_at timestamptz
-);
-CREATE TABLE auth_limit (
-  bucket text PRIMARY KEY, attempts integer NOT NULL CHECK (attempts > 0),
-  window_started timestamptz NOT NULL
-);
-CREATE TABLE totp_used_step (
-  account_id uuid REFERENCES account, step bigint, PRIMARY KEY (account_id, step)
-);
-
-CREATE TABLE place (
-  id uuid PRIMARY KEY, parent_id uuid REFERENCES place, room_id uuid REFERENCES place,
-  code text NOT NULL, label text NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('temple','area','room','shelf')),
-  storable boolean NOT NULL, retired boolean NOT NULL DEFAULT false,
-  phase text CHECK (phase IN ('commissioning','live')),
-  opened_at timestamptz, live_at timestamptz,
-  revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0),
-  UNIQUE NULLS NOT DISTINCT (parent_id, code),
-  CHECK ((parent_id IS NULL) = (kind = 'temple')),
-  CHECK (parent_id IS DISTINCT FROM id),
-  CHECK ((phase IS NOT NULL) = (kind = 'room')),
-  CHECK (room_id IS NOT NULL OR NOT storable),
-  CHECK ((kind = 'room') = (room_id IS NOT DISTINCT FROM id)),
-  CHECK (storable OR opened_at IS NULL),
-  CHECK ((phase IS NOT DISTINCT FROM 'live') = (live_at IS NOT NULL))
-);
-CREATE INDEX place_by_room ON place (room_id, id);
-CREATE TABLE capability (
-  account_id uuid NOT NULL REFERENCES account, name text NOT NULL,
-  place_id uuid REFERENCES place,
-  mode text NOT NULL CHECK (mode IN ('deny','direct','approval')),
-  UNIQUE NULLS NOT DISTINCT (account_id, name, place_id)
-);
-CREATE TABLE unit (
-  code text PRIMARY KEY, label text NOT NULL,
-  quantity_scale smallint NOT NULL CHECK (quantity_scale BETWEEN 0 AND 6)
-);
-CREATE TABLE item (
-  id uuid PRIMARY KEY, name text NOT NULL, description text NOT NULL DEFAULT '',
-  category text, variant text, base_unit text NOT NULL REFERENCES unit,
-  tracking text NOT NULL CHECK (tracking IN ('none','lot','serial')),
-  is_set boolean NOT NULL DEFAULT false, composition_note text,
-  retired boolean NOT NULL DEFAULT false,
-  revision bigint NOT NULL DEFAULT 1 CHECK (revision > 0)
-);
-CREATE TABLE item_code (
-  code text COLLATE "C" PRIMARY KEY, item_id uuid NOT NULL REFERENCES item,
-  canonical boolean NOT NULL, CHECK (code ~ '^[A-Z0-9][A-Z0-9._:/-]{0,95}$')
-);
-CREATE UNIQUE INDEX one_canonical_item_code ON item_code (item_id) WHERE canonical;
-CREATE INDEX item_by_name ON item (lower(name) COLLATE "C", id);
-CREATE TABLE conversion (
-  item_id uuid REFERENCES item, entry_unit text REFERENCES unit,
-  factor multiplier NOT NULL, PRIMARY KEY (item_id, entry_unit)
-);
-CREATE TABLE lot (
-  id uuid PRIMARY KEY, item_id uuid NOT NULL REFERENCES item, code text NOT NULL,
-  UNIQUE (item_id, code), UNIQUE (id, item_id)
-);
-CREATE TABLE lot_revision (
-  lot_id uuid REFERENCES lot, revision bigint CHECK (revision > 0),
-  manufactured_on date, expiry_first date, expiry_last date, source_note text,
-  precision text NOT NULL CHECK (precision IN ('day','month','range','unknown')),
-  PRIMARY KEY (lot_id, revision),
-  CHECK (
-    (precision = 'unknown' AND expiry_first IS NULL AND expiry_last IS NULL) OR
-    (precision <> 'unknown' AND expiry_first IS NOT NULL AND expiry_last IS NOT NULL
-      AND expiry_first <= expiry_last)
-  ),
-  CHECK (precision <> 'day' OR expiry_first = expiry_last),
-  CHECK (manufactured_on IS NULL OR expiry_last IS NULL OR manufactured_on <= expiry_last)
-);
-CREATE TABLE tracked_unit (
-  id uuid PRIMARY KEY, item_id uuid NOT NULL REFERENCES item,
-  asset_tag text NOT NULL UNIQUE, manufacturer_serial text,
-  UNIQUE (id, item_id)
-);
-CREATE INDEX tracked_unit_manufacturer ON tracked_unit (manufacturer_serial);
-CREATE TABLE member (
-  id uuid PRIMARY KEY, display_name text NOT NULL, active boolean NOT NULL DEFAULT true
-);
-CREATE TABLE donor (
-  id uuid PRIMARY KEY, display_name text NOT NULL, active boolean NOT NULL DEFAULT true
-);
-
-CREATE TABLE event (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  kind text NOT NULL CHECK (kind IN ('receipt','issue','transfer','checkout','settle',
-    'damage','repair','count','opening','reverse','correction','provenance')),
-  effective_at timestamptz NOT NULL, recorded_at timestamptz NOT NULL,
-  business_date date GENERATED ALWAYS AS
-    ((effective_at AT TIME ZONE 'America/New_York')::date) STORED,
-  record_tx xid8 NOT NULL DEFAULT pg_current_xact_id(),
-  actor_id uuid NOT NULL REFERENCES account, approver_id uuid REFERENCES account,
-  original_id bigint REFERENCES event, reason text, note text, context jsonb NOT NULL DEFAULT '{}',
-  donor_id uuid REFERENCES donor, declared_value quantity, currency text,
-  CHECK (isfinite(effective_at) AND isfinite(recorded_at) AND effective_at <= recorded_at),
-  CHECK (approver_id IS DISTINCT FROM actor_id),
-  CHECK ((kind IN ('reverse','correction','provenance')) = (original_id IS NOT NULL)),
-  CHECK (original_id IS NULL OR (original_id < id AND nullif(btrim(reason), '') IS NOT NULL)),
-  CHECK ((declared_value IS NULL) = (currency IS NULL)),
-  CHECK (declared_value IS NULL OR (declared_value >= 0 AND currency ~ '^[A-Z]{3}$')),
-  UNIQUE (id, effective_at)
-);
-CREATE UNIQUE INDEX one_compensating_event ON event (original_id)
-  WHERE kind IN ('reverse','correction');
-CREATE INDEX event_effective ON event (effective_at, id);
-CREATE TABLE event_place (
-  event_id bigint REFERENCES event, place_id uuid REFERENCES place,
-  path_at_post jsonb NOT NULL, PRIMARY KEY (event_id, place_id)
-);
-CREATE INDEX event_place_history ON event_place (place_id, event_id);
-CREATE TABLE event_line (
-  event_id bigint REFERENCES event, line_no integer CHECK (line_no > 0),
-  item_id uuid NOT NULL REFERENCES item, entry_unit text NOT NULL REFERENCES unit,
-  entered_qty quantity NOT NULL CHECK (entered_qty > 0),
-  factor multiplier NOT NULL, base_qty quantity NOT NULL CHECK (base_qty > 0),
-  purpose text NOT NULL, expiry_confirmed boolean NOT NULL DEFAULT false,
-  PRIMARY KEY (event_id, line_no),
-  UNIQUE (event_id, line_no, item_id),
-  CHECK (base_qty = entered_qty * factor)
-);
-CREATE TABLE allocation (
-  event_id bigint, line_no integer, allocation_no integer CHECK (allocation_no > 0),
-  item_id uuid NOT NULL, lot_id uuid, lot_revision bigint, tracked_unit_id uuid,
-  qty quantity NOT NULL CHECK (qty > 0),
-  PRIMARY KEY (event_id, line_no, allocation_no),
-  FOREIGN KEY (event_id, line_no, item_id) REFERENCES event_line (event_id, line_no, item_id),
-  FOREIGN KEY (lot_id, item_id) REFERENCES lot (id, item_id),
-  FOREIGN KEY (lot_id, lot_revision) REFERENCES lot_revision,
-  FOREIGN KEY (tracked_unit_id, item_id) REFERENCES tracked_unit (id, item_id),
-  CHECK (num_nonnulls(lot_id, tracked_unit_id) <= 1),
-  CHECK ((lot_id IS NULL) = (lot_revision IS NULL)),
-  CHECK (tracked_unit_id IS NULL OR qty = 1)
-);
-
-CREATE TABLE holding (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  item_id uuid NOT NULL REFERENCES item, place_id uuid NOT NULL REFERENCES place,
-  lot_id uuid, tracked_unit_id uuid,
-  condition text NOT NULL CHECK (condition IN ('fit','damaged')),
-  qty quantity NOT NULL DEFAULT 0 CHECK (qty >= 0),
-  UNIQUE NULLS NOT DISTINCT (item_id, place_id, lot_id, tracked_unit_id, condition),
-  FOREIGN KEY (lot_id, item_id) REFERENCES lot (id, item_id),
-  FOREIGN KEY (tracked_unit_id, item_id) REFERENCES tracked_unit (id, item_id),
-  CHECK (num_nonnulls(lot_id, tracked_unit_id) <= 1),
-  CHECK (tracked_unit_id IS NULL OR qty IN (0, 1))
-);
-CREATE INDEX holding_browse ON holding (place_id, item_id, id) WHERE qty > 0;
-CREATE UNIQUE INDEX one_current_physical_serial ON holding (tracked_unit_id)
-  WHERE tracked_unit_id IS NOT NULL AND qty > 0;
-
-CREATE TABLE stock_delta (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  event_id bigint NOT NULL, line_no integer NOT NULL, allocation_no integer NOT NULL,
-  effective_at timestamptz NOT NULL, holding_id bigint NOT NULL REFERENCES holding,
-  qty quantity NOT NULL CHECK (qty <> 0),
-  FOREIGN KEY (event_id, line_no, allocation_no) REFERENCES allocation,
-  FOREIGN KEY (event_id, effective_at) REFERENCES event (id, effective_at),
-  UNIQUE (event_id, line_no, allocation_no, holding_id)
-);
-CREATE INDEX stock_delta_replay ON stock_delta (holding_id, effective_at, event_id);
-CREATE TABLE damage_use (
-  debit_id bigint REFERENCES stock_delta, arrival_id bigint REFERENCES stock_delta,
-  qty quantity NOT NULL CHECK (qty <> 0),
-  PRIMARY KEY (debit_id, arrival_id)
-);
-
-CREATE TABLE loan (
-  checkout_id bigint PRIMARY KEY REFERENCES event,
-  member_id uuid NOT NULL REFERENCES member, due_on date
-);
-CREATE TABLE loan_allocation (
-  id uuid PRIMARY KEY, checkout_id bigint NOT NULL REFERENCES loan,
-  line_no integer NOT NULL, allocation_no integer NOT NULL,
-  source_place_id uuid NOT NULL REFERENCES place,
-  lent quantity NOT NULL CHECK (lent > 0),
-  remaining quantity NOT NULL CHECK (remaining >= 0 AND remaining <= lent),
-  FOREIGN KEY (checkout_id, line_no, allocation_no) REFERENCES allocation,
-  UNIQUE (checkout_id, line_no, allocation_no)
-);
-CREATE TABLE loan_delta (
-  event_id bigint, line_no integer, allocation_no integer,
-  loan_allocation_id uuid NOT NULL REFERENCES loan_allocation,
-  outcome text NOT NULL CHECK (outcome IN ('checkout','returned','damaged','lost','reverse')),
-  qty quantity NOT NULL CHECK (qty <> 0),
-  PRIMARY KEY (event_id, line_no, allocation_no),
-  FOREIGN KEY (event_id, line_no, allocation_no) REFERENCES allocation
-);
-CREATE INDEX loan_delta_replay ON loan_delta (loan_allocation_id, event_id);
-CREATE INDEX open_loan_by_place ON loan_allocation (source_place_id) WHERE remaining > 0;
-CREATE TABLE serial_presence (
-  tracked_unit_id uuid NOT NULL REFERENCES tracked_unit,
-  from_event_id bigint NOT NULL REFERENCES event, to_event_id bigint REFERENCES event,
-  ord_span numrange NOT NULL,
-  holding_id bigint REFERENCES holding, loan_allocation_id uuid REFERENCES loan_allocation,
-  PRIMARY KEY (tracked_unit_id, from_event_id),
-  CHECK (num_nonnulls(holding_id, loan_allocation_id) = 1),
-  CHECK (NOT isempty(ord_span) AND NOT lower_inf(ord_span) AND lower_inc(ord_span)
-    AND NOT upper_inc(ord_span) AND (upper_inf(ord_span) = (to_event_id IS NULL))),
-  EXCLUDE USING gist (tracked_unit_id WITH =, ord_span WITH &&)
-);
-
-CREATE TABLE draft (
-  id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES account,
-  kind text NOT NULL, version bigint NOT NULL CHECK (version > 0),
-  input jsonb NOT NULL, removed boolean NOT NULL DEFAULT false,
-  event_id bigint REFERENCES event,
-  CHECK (event_id IS NULL OR NOT removed)
-);
-CREATE TABLE count_session (
-  id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES account,
-  observed_at timestamptz NOT NULL, reviewed_at timestamptz NOT NULL,
-  review_snapshot pg_snapshot NOT NULL,
-  event_id bigint UNIQUE REFERENCES event, review_digest sha256 NOT NULL,
-  CHECK (observed_at <= reviewed_at)
-);
-CREATE TABLE count_scope (
-  count_id uuid REFERENCES count_session, place_id uuid REFERENCES place,
-  place_revision bigint NOT NULL, PRIMARY KEY (count_id, place_id)
-);
-CREATE TABLE count_row (
-  count_id uuid, place_id uuid, row_no integer CHECK (row_no > 0),
-  item_id uuid NOT NULL REFERENCES item, lot_id uuid, tracked_unit_id uuid,
-  condition text NOT NULL CHECK (condition IN ('fit','damaged')),
-  baseline quantity NOT NULL CHECK (baseline >= 0),
-  observed quantity CHECK (observed >= 0), reason text,
-  PRIMARY KEY (count_id, place_id, row_no),
-  FOREIGN KEY (count_id, place_id) REFERENCES count_scope,
-  FOREIGN KEY (lot_id, item_id) REFERENCES lot (id, item_id),
-  FOREIGN KEY (tracked_unit_id, item_id) REFERENCES tracked_unit (id, item_id),
-  UNIQUE NULLS NOT DISTINCT (count_id, place_id, item_id, lot_id, tracked_unit_id, condition),
-  CHECK (num_nonnulls(lot_id, tracked_unit_id) <= 1),
-  CHECK (tracked_unit_id IS NULL OR (baseline IN (0, 1) AND observed IN (0, 1)))
-);
-CREATE INDEX count_scope_boundary ON count_scope (place_id, count_id);
-CREATE TABLE opening_revision (
-  event_id bigint PRIMARY KEY REFERENCES event, room_id uuid NOT NULL REFERENCES place,
-  group_id uuid NOT NULL, basis_revision bigint NOT NULL, before_rows jsonb NOT NULL, target_rows jsonb NOT NULL
-);
-CREATE INDEX opening_history ON opening_revision (room_id, event_id);
-CREATE INDEX opening_by_group ON opening_revision (group_id, event_id);
-
-CREATE TABLE approval (
-  id uuid PRIMARY KEY, proposer_id uuid NOT NULL REFERENCES account,
-  reviewer_id uuid REFERENCES account, command text NOT NULL, input jsonb NOT NULL,
-  input_digest sha256 NOT NULL, basis jsonb NOT NULL,
-  basis_digest sha256 NOT NULL, event_id bigint UNIQUE REFERENCES event,
-  CHECK (reviewer_id IS DISTINCT FROM proposer_id),
-  CHECK ((reviewer_id IS NULL) = (event_id IS NULL))
-);
-CREATE TABLE import_plan (
-  id uuid PRIMARY KEY, source text NOT NULL, package text NOT NULL, version text NOT NULL,
-  agent_id uuid NOT NULL REFERENCES account, source_revision text NOT NULL,
-  payload jsonb NOT NULL, payload_digest sha256 NOT NULL, basis jsonb NOT NULL,
-  basis_digest sha256 NOT NULL, UNIQUE (source, package, version)
-);
-CREATE TABLE import_review (
-  plan_id uuid PRIMARY KEY REFERENCES import_plan, reviewer_id uuid NOT NULL REFERENCES account,
-  reviewed_at timestamptz NOT NULL
-);
-CREATE TABLE import_result (
-  plan_id uuid PRIMARY KEY REFERENCES import_review, agent_id uuid NOT NULL REFERENCES account,
-  result jsonb NOT NULL, committed_at timestamptz NOT NULL
-);
-CREATE TABLE import_event (
-  plan_id uuid REFERENCES import_result, event_id bigint UNIQUE REFERENCES event,
-  PRIMARY KEY (plan_id, event_id)
-);
-
-CREATE TABLE report (
-  id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES account, query jsonb NOT NULL,
-  scope uuid[] NOT NULL, snapshot pg_snapshot,
-  state text NOT NULL CHECK (state IN ('queued','ready','failed')),
-  CHECK (state <> 'ready' OR snapshot IS NOT NULL)
-);
-CREATE TABLE blob (
-  digest sha256 PRIMARY KEY, byte_length bigint NOT NULL CHECK (byte_length > 0),
-  media_type text NOT NULL, created_at timestamptz NOT NULL
-);
-CREATE TABLE staged_upload (
-  id uuid PRIMARY KEY, actor_id uuid NOT NULL REFERENCES account,
-  digest sha256 NOT NULL REFERENCES blob, expires_at timestamptz NOT NULL
-);
-CREATE TABLE attachment (
-  id uuid PRIMARY KEY, digest sha256 NOT NULL REFERENCES blob,
-  item_id uuid REFERENCES item, event_id bigint REFERENCES event,
-  report_id uuid REFERENCES report, place_id uuid REFERENCES place,
-  role text NOT NULL CHECK (role IN ('evidence','gallery','cover','report')),
-  required boolean NOT NULL, filename text NOT NULL, detached boolean NOT NULL DEFAULT false,
-  CHECK (num_nonnulls(item_id, event_id, report_id) = 1),
-  CHECK ((role = 'report') = (report_id IS NOT NULL)),
-  CHECK (NOT required OR NOT detached)
-);
-CREATE UNIQUE INDEX attachment_role_bytes ON attachment
-  (item_id, event_id, report_id, place_id, role, digest) NULLS NOT DISTINCT
-  WHERE NOT detached;
-CREATE UNIQUE INDEX one_item_cover ON attachment (item_id, place_id) NULLS NOT DISTINCT
-  WHERE role = 'cover' AND NOT detached;
-CREATE TABLE derivative (
-  original_digest sha256 REFERENCES blob, profile text, digest sha256 NOT NULL REFERENCES blob,
-  PRIMARY KEY (original_digest, profile)
-);
-CREATE TABLE audit (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  actor_id uuid REFERENCES account, at timestamptz NOT NULL,
-  object_type text NOT NULL, object_key text NOT NULL, action text NOT NULL,
-  event_id bigint REFERENCES event, evidence jsonb NOT NULL
-);
-CREATE UNIQUE INDEX audit_post_once ON audit (event_id) WHERE action = 'post';
-CREATE TABLE request_receipt (
-  actor_id uuid REFERENCES account, command text, request_key uuid,
-  digest sha256 NOT NULL, targets jsonb NOT NULL, response jsonb, http_status smallint,
-  PRIMARY KEY (actor_id, command, request_key),
-  CHECK ((response IS NULL) = (http_status IS NULL)),
-  CHECK (http_status IS NULL OR http_status IN (200,201,202))
-);
-CREATE TABLE outbox (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  topic text NOT NULL, schema_version smallint NOT NULL CHECK (schema_version > 0),
-  effect_key text NOT NULL, event_id bigint REFERENCES event, report_id uuid REFERENCES report,
-  actor_id uuid NOT NULL REFERENCES account, payload jsonb NOT NULL,
-  state text NOT NULL CHECK (state IN ('ready','leased','done','failed')),
-  tries integer NOT NULL DEFAULT 0 CHECK (tries >= 0), run_after timestamptz NOT NULL,
-  lease_token uuid, lease_until timestamptz,
-  UNIQUE (topic, effect_key),
-  CHECK ((state = 'leased') = (lease_token IS NOT NULL AND lease_until IS NOT NULL))
-);
-CREATE INDEX outbox_claim ON outbox (run_after, id) WHERE state IN ('ready','leased');
-CREATE TABLE outbox_effect (
-  outbox_id bigint PRIMARY KEY REFERENCES outbox,
-  completed_at timestamptz NOT NULL, outcome jsonb NOT NULL
-);
-```
-
-**Recommendation.** The exclusion range represents the half-open interval of effective serial custody, physical or on loan. Service derives its bounds from `extract(epoch FROM effective_at) * 1000000 * 10000000000000000000 + event_id` in exact numeric. A release/terminal event closes the range. Replace the affected serial's derived interval rows from the effective event fold under the serial lock, then insert non-overlapping intervals. Zero outgoing/current physical positions before inserting positive projections on the other side of a serial transfer. Holding identity columns stay immutable. `event.record_tx` supports snapshot-based forensic comparison within an instance using top-level transaction IDs. It is neither a backup watermark nor a portable ID. [G INV-03/10](../investigation/G-invariants.md), [PostgreSQL 18 snapshot functions](https://www.postgresql.org/docs/18/functions-info.html).
+**Recommendation.** SQL constrains references, local signs/precision/limits, unique keys, lease shape and overlap of supplied half-open serial intervals. The posting transaction owns configured scale, storable ancestry, allocation/holding and recovery identity, damage sources, current serial exclusivity across physical and borrower custody, full interval endpoints, and nonnegative effective prefixes (P2R-05/06/12). Rebuild a serial's intervals under its unit guard from the independent effective order. Encode bounds as `extract(epoch FROM effective_at) * 1000000 * 10000000000000000000 + event_id` in exact numeric. An exit closes the interval and a terminal state opens none. Zero outgoing/current physical positions before creating positive ones. The verifier must flag forged bounds, a wrong endpoint and simultaneous holding/loan presence. Use `record_tx` only for local recorded-snapshot tests. Recovery uses a physical WAL/media watermark. Identity deletion and place reparenting are release surfaces. A release that enables deletion must transactionally index retained draft JSON references, including hidden drafts, and prove an unused deletion succeeds and a referenced deletion is denied (P2R-12). [G INV-01–05/10/22](../investigation/G-invariants.md), [PostgreSQL 18 snapshot functions](https://www.postgresql.org/docs/18/functions-info.html).
 
 ## 2. Transaction and policy rules
 
-**Recommendation.** Inventory writes run at READ COMMITTED with explicit guards. Resolve IDs tentatively, then acquire resources in the global order in [G invariants](../investigation/G-invariants.md). Re-resolve authorized scope and inputs after locks. Where discovery finds additional resources, abort and restart with the entire ordered set. Reserve request receipt in the transaction, serialize competing claims on its PK and persist response before commit. Rollback cleans reservations. Validate and aggregate event changes per holding and loan allocation before writes, check current and all affected effective prefixes, then update the projections, history, audit and required outbox/apply receipts in that transaction. Validate gross outbound quantity from pre-event state as well as resulting net. For a multi-event import validate each constituent command against the prior commands in the same transaction. Whole commands retry on SQLSTATE 40001 or 40P01 up to two times while time remains, using the same canonical request and key. Map exhaustion or lock timeout to `RETRYABLE`. Never infer failure from loss of commit acknowledgement. [G-ADV ADV-01–06/26/28/30](../investigation/G-adversarial-catalogue.md), [PostgreSQL 18 explicit locking](https://www.postgresql.org/docs/18/explicit-locking.html).
+**Recommendation.** Use READ COMMITTED for writes and the [global guard order](../investigation/G-invariants.md#shared-write-order). Rediscover under locks and restart if more resources are required. Take a transaction advisory lock for the actor/command/key receipt identity. Read any receipt under that lock. Insert only the finished receipt and its immutable targets in the business transaction (P2R-05/07). Validate gross withdrawals against pre-event balances, then check net changes and every affected physical, loan and damage effective prefix. Group same-event effects for the folds and retain every signed leg for audit. Complete projections, history, audit and outbox atomically. Retry SQLSTATE 40001 or 40P01 up to twice as a whole command with the same key. Return `RETRYABLE` for exhausted retries or a lock timeout. On lost acknowledgement, replay the key. [G ADV-01–06/26/28/30](../investigation/G-adversarial-catalogue.md), [PostgreSQL 18 locking](https://www.postgresql.org/docs/18/explicit-locking.html).
 
-**Recommendation.** Every affected storage place supplies its active, storable ancestry, and live room for ordinary operations. Physical scopes also include loan origins and receiving places. Recheck stock, serials and open obligations under guards before retirement. Capabilities resolve by closest ancestor, with global default and missing grant denied. Check every endpoint. Any denied endpoint denies the command. Any approval-mode endpoint requires a proposal with all endpoints, an authorized distinct approver with direct approval grant, and unchanged reviewed basis. Record the original actor and the approving actor. Lock principal rows in share mode on execution; disabling or changing grants acquires update locks on those rows. Repeatable-read reports scope before aggregation, capture their exact authorized leaf set, and recheck that full set at delivery. Record visibility uses all endpoints. Return 404 for missing/hidden references and 403 for an action denied on visible references. [D-009/011, lines 40–42, 51–64](DECISIONS.md), [G-ADV ADV-18–21/27](../investigation/G-adversarial-catalogue.md).
+**Recommendation.** Resolve grants by closest ancestor followed by the global default, then deny. Require read scope for all references and capability across every affected endpoint, including loan origins and receiving places. A deny wins across scopes. An approval mode binds normalized input and basis to a distinct active approver with direct `approve` at every endpoint. Check both principals and the triggering session through commit. Signed count adjustments and stock corrections (including stock-changing inverses) use `adjust`, and disposal uses `dispose`, through the same approval transaction. An inverse also requires the underlying operation grants. A direct `correct` grant covers zero-effect provenance. Count confirmation always needs `count` but a matching count needs no `adjust`. Seed administrators with direct grants (P2R-03, D-017). Require all recorded endpoint scopes on document reads. [D-011/D-017](DECISIONS.md), [G ADV-18–21/27](../investigation/G-testing-strategy.md).
 
-**Recommendation.** For an ordinary event with `effectiveAt=null`, set the effective instant to server record time under the guards. Explicit earlier instants require direct `backdate` across all affected scopes. A stock event may never precede the latest confirmed count in effective order of any affected storable place, including a matching count. A tied instant with a later event ID sorts after the count. A count preview with server-assigned observation time can confirm without a second backdate grant if its bound scope/revisions are unchanged. An explicit historical observation requires the backdate grant. For a standard reversal, reject if the original event order precedes any later confirmed affected count. Link a separately authorized adjustment strictly after the count in effect order for an actual difference. Provenance-only correction links to the count/opening that already reflected a previously unrecorded receipt, with no quantity event for that receipt. Store full signed changes for physical and obligation effects. Exactly reverse frozen amounts, including settlement outcomes and damaged-source uses; check live dependents and prefixes. If a corrected posting is replaced, link the new command to the correction in event context and require normal validation. [D-011, lines 58–62](DECISIONS.md), [G-ADV ADV-07/08/23/28](../investigation/G-adversarial-catalogue.md).
+**Recommendation.** Sample server time once after acquiring the guards, truncated to microseconds. With null time, use that instant. Clamp a supplied instant in `(now, now + 5 minutes]` to `now`. Reject later values with `INVALID_TIME`. For example, with `now = 2026-10-15T16:00:00.000000Z`, `16:05:00.000000Z` becomes `16:00:00.000000Z` and `16:05:00.000001Z` fails. Keep the supplied normalized instant in the request digest and return the applied one. Earlier explicit instants require direct `backdate` at every affected place. Capture/clamp count observation time at preview and retain it at confirmation, where the transaction verifies time, scope and revisions again. A server-assigned or clamped preview needs no backdate grant on confirm. An explicit historical preview requires the grant on both paths (P2R-04, D-017). [D-010/D-016/D-017](DECISIONS.md), [G INV-10/14](../investigation/G-invariants.md).
 
-**Recommendation.** Physical fit stock supplies ordinary issues and loans. Disposal can use damaged or fit stock with `dispose`. A damage or repair event is a paired condition move. When consuming damaged stock name its original positive damaged delta IDs and exact portions. Retain consumption lineage and reverse it with opposite `damage_use.qty`. For a settlement verify member, loan allocation, optional explicit lot/unit supplied by the caller and chronological order, then decrement the original outstanding. A compensated checkout has no live allocation to settle. A replacement uses new allocation IDs. `returned` credits fit stock, `damaged` credits damaged stock and `lost` has no stock credit. A serial that returns to active stock after a terminal event does so via an authorized reversal or linked correction with a verified identity. A new stock position from a count is allowed for a previously unused serial; finding an already-active serial elsewhere calls for an authorized move and fresh count. [G-ADV ADV-08–12/26](../investigation/G-adversarial-catalogue.md), [P1R1-03/17](REVIEW_FINDINGS.md).
+**Recommendation.** A posting must sort after the greatest confirmed count in every affected place by `(effective_at,event_id)`. Equal instant and greater ID sorts after it. An exact inverse requires its own order after the original and every affected boundary, and the original must also sort after every later confirmed boundary that would otherwise be crossed. Confirmed counts cannot be inverted or amended. Use a fresh count or a dated, linked correction for a real difference. Use zero-effect provenance when a count/opening already reflected the goods. Exact inverses retain original unit, conversion, lot evidence and allocation identities, mirror every physical and loan effect, and obey dependency and effective prefix rules. Reject a second compensation of the same original. A replacement is a new normally validated command linked to the correction. Adjustments are confined to original scope. A physical relocation uses a transfer when stock exists and the custody recovery command when the serial is on loan or recorded lost (P2R-01/02/06). [D-011/D-016/D-017](DECISIONS.md), [G ADV-07/08/23/28](../investigation/G-testing-strategy.md).
 
-**Recommendation.** Keep complete observations and review data. For a count preview include all chosen storable places even when empty, per-place revisions, all nonzero baseline rows, and any explicit new rows. Observations identify exact holdings and serials; missing from input is blank. Resolve scope on confirm, reject changed coverage or revision and reject any historical prefix violation. Confirm with a zero-delta event if all observed rows match. Require at least one observed row, including explicit zero for an empty observed position. For openings, commission per room and lock the whole room. Retain per-leaf opening instants, assigning the supplied batch instant at the first nonempty opening. After the first opening, an empty target preserves that instant as evidence. Record one opening group and before/after rows per changed or explicitly reviewed room. Group deltas into one event per effective instant in the same transaction under one `opening_revision.group_id` with the same before/after review. An explicitly reviewed wholly empty room with no anchors can record zero effects at the supplied batch instant and gains no leaf anchor. Count events cover every selected leaf. Opening events include all leaves whose opening is being reviewed or posted at that event's instant. Refuse new replacements after go-live, even if the target equals current quantities. [D-011, lines 58–64](DECISIONS.md), Uploads `docs/package-format.md:91–98`, [P1R1-06/14](REVIEW_FINDINGS.md).
+**Recommendation.** Bind each damaged withdrawal to arrival portions on its exact allocation or adjustment row (P2R-06). For a damaged debit of `−q`, positive uses sum to `q`. Each names an earlier positive damaged arrival for the identical holding key, including condition, and never a bookkeeping restoration. This applies to damaged transfers, repair, disposal, and damaged count/correction debits. An ordinary positive damaged credit is a new arrival, including on the other side of a damaged transfer. An exact inverse of a debit restores physical stock and inserts the negative of each original use with `reverses_debit_id` referencing the original debit and arrival. Its positive delta is ineligible as a source itself. An exact inverse of an original damaged credit consumes that precise arrival, including when both original legs are reversed in one event. Require the running signed consumption per arrival to remain in `[0,arrival.qty]` at each effective prefix. Example: a repair of 3 consumes 2 from A and 1 from B. Reversing it adds 3 physical and uses −2 from A and −1 from B. A backdated repair predating B fails even if the holding contains enough from A. A transfer-credit inverse fails until its dependent repair has been reversed. [G INV-02/07/13](../investigation/G-invariants.md), [P2R-06](REVIEW_FINDINGS.md).
 
-**Recommendation.** Before publishing an attachment, stream to a private staging file, enforce type/size/digest, sync bytes, rename to the content-addressed path on the same filesystem and sync its directory. Store `blob` and actor-owned staging receipt after bytes are durable. Check staged ownership or named reviewed evidence and byte integrity before committing visible required associations and stock. Hash durable originals again in restore verification. Retries can leave an unassociated file after a crash. Collect only unreferenced files outside the approved backup/media retention horizon, using the same per-digest guard as association and publication. Default authorizers reject detached or inaccessible associations with no blob existence details. [D-014, lines 80–83](DECISIONS.md), [G-ADV ADV-15–20](../investigation/G-adversarial-catalogue.md), [H, lines 35–56](../investigation/H-infrastructure.md).
+**Recommendation.** Settlement requires exact active allocation, member and trace identity, and a strictly later effective order than checkout. Returned and damaged outcomes credit the actual place and condition. Loss reduces outstanding with zero physical credit. Custody recovery (P2R-01, D-017) is one dated event for one tagged unit, with a nonempty discovery reason, exact original custody event and loan allocation, receiving place and observed condition. Lock the unit/loan and validate the source is the latest applicable custody transition with no current physical holding. For an open loan require its checkout as source and remaining 1, post loan delta −1 with outcome `recovered_by_staff`, and credit one unit. After loss require the exact uncompensated lost settlement for that loan/serial, preserve its loss and zero remainder, and credit one unit. Require direct `recover_custody` over both origin and destination, live eligible places, normal dates and count boundaries. A recovered damaged credit creates a damage arrival. A changed key for the same source/unit must fail. The loss remains a separately reportable historical outcome. A count cannot resurrect a terminal or on-loan unit. A genuinely new serial may enter through the count. [D-017](DECISIONS.md), [G ADV-11/31/32](../investigation/G-testing-strategy.md).
 
-**Recommendation.** Outbox topics `thumbnail` and `holdings_csv` have versioned payloads and stable logical effect keys (`originalDigest:profile` and report ID). Claim eligible work by `FOR UPDATE SKIP LOCKED`, lease and commit before processing. Use a 60 s renewable lease and fence publication with the current lease token. Produce bytes before publishing metadata, then publish effect, artifact reference and terminal state atomically. A redelivery of a recorded effect republishes no effect. Transient errors retry with bounded backoff (1, 2, 4, 8 seconds, then failed with reason). Incompatible payloads remain durably failed or parked until a compatible worker or forward repair can handle them. Only an authorized report requester can see its status and download. Recheck the captured report scope at generation, in a fresh guarded transaction at publication, and at download. Discard an artifact before publication if the captured scope was revoked. Report CSV quotes cells and neutralizes formula-triggering staff text. [D-010, line 46](DECISIONS.md), [P1R1-13 and P1R2-04/08/09](REVIEW_FINDINGS.md).
+**Recommendation.** For live counts, preview preserves the exact selected storable places even when empty, recorded snapshot, per-place revisions, effective baseline rows (including historical positive/current zero), explicit new rows and observations. Blank leaves quantity unchanged. Require at least one explicit observation in the session, which may be zero in an empty place. Confirm under the same scope and revisions with a signed event or a zero-delta match. The P3 rule applies a place-wide boundary to every selected place, including blanks and selected empty places. A newer effective count supersedes the boundary and preserves both sessions. Revisions make even a zero-net intervening movement or same-time count stale. Keep the recheck without a dedicated stale-count UI (P2R-02, D-016). Root confirmation of the whole-place boundary for partial tallies is recorded as a freeze question in §7. [G INV-08/09/11](../investigation/G-invariants.md), [G ADV-06/07/22](../investigation/G-testing-strategy.md).
+
+**Recommendation.** For commissioning, `/openings/replace` is the only intake command in P3 (P2R-02/09, D-016). Lock one room and all active storable descendants (including the room if storable), match expected room revision, and require `commission` across the covered scope. The submitted list is a complete nonnegative target for that room. Omitted keys are zero. A replacement uses one server upload/record instant and one event, including for an unchanged or empty room. Keep immutable before and after rows (positive rows only) and the delta effects needed to rebuild the projection. No per-leaf anchors or user-controlled effective times. Reject any active stock/loan/count history in that room other than its commissioning replacements. For damaged commissioning targets use oldest-arrival-first consumption within each exact key when deriving a debit. A serial can move between shelves in the same replacement using one atomic leg pair, or be newly stocked if it has never been active. A serial removed by commissioning can be reintroduced in the same still-commissioning room if it has no subsequent custody history. Serialize go-live on the same room guard, require at least one complete reviewed replacement (possibly empty), and close the room permanently. Ordinary operations require live rooms. Both live and commissioning histories preserve audit evidence for their own operations. [D-011/D-016](DECISIONS.md), [G ADV-25](../investigation/G-testing-strategy.md).
+
+**Recommendation.** Before publishing an attachment, stream to a private staging file, enforce type/size/digest, sync bytes, rename to the content-addressed path on the same filesystem and sync its directory. Store `blob` and actor-owned staging receipt after bytes are durable. Check staged ownership and byte integrity before committing visible required associations and stock. Hash durable originals again in restore verification. Retries can leave an unassociated file after a crash. Collect only unreferenced files outside the approved backup/media retention horizon, using the same per-digest guard as association and publication. Default authorizers reject detached or inaccessible associations with no blob existence details. [D-014, lines 80–83](DECISIONS.md), [G-ADV ADV-15–20](../investigation/G-adversarial-catalogue.md), [H, lines 35–56](../investigation/H-infrastructure.md).
+
+**Recommendation.** Outbox topics `thumbnail` and `holdings_csv` have versioned payloads and stable logical effect keys (`originalDigest:profile` and report ID). Claim eligible work by `FOR UPDATE SKIP LOCKED`, lease and commit before processing. Use a 60 s renewable lease and fence publication with the current lease token. Produce bytes before publishing metadata, then publish effect, artifact reference and terminal state atomically. A redelivery of a recorded effect republishes no effect. Transient errors retry with bounded backoff (1, 2, 4, 8 seconds, then failed with reason). A worker skips unsupported versions without claiming them. A compatible worker or an audited forward repair must resolve parked work. Only an authorized report requester can see its status and download. Recheck the captured report scope at generation, in a fresh guarded transaction at publication, and at download. Discard an artifact before publication if the captured scope was revoked. Report CSV quotes cells and neutralizes formula-triggering staff text. [D-010, line 46](DECISIONS.md), [P1R1-13 and P1R2-04/08/09](REVIEW_FINDINGS.md).
 
 ## 3. HTTP interface
 
-**Recommendation.** Base path `/api/v1`. JSON envelopes are `{"data":T}` on success and `{"error":{"code":string,"field":string|null}}` on failure, with a JSON Pointer for a known invalid field. Content type is JSON except media bytes and generated CSV. Below, object properties are exactly the listed fields. `?` means optional, `|` a union and `[]` an array. Unknown properties and repeated JSON object keys fail validation. IDs are lowercase UUID strings, `E` is a positive bigint event ID encoded as a decimal string. Versions are positive int32 JSON integers on the wire. Quantity and factor are decimal strings, plain notation with at most six and twelve fractional digits respectively after dropping insignificant trailing zeros. Return minimal decimal text, including `"0"`. Limit transmitted instant precision to microseconds, normalize explicit RFC 3339 timestamps to UTC, and accept date-only fields as ISO calendar dates. An omitted or null effective instant means server time. UI site-time fields submit an RFC 3339 instant after the site zone/offset validation in G. Non-null times in the future fail. Return exact event ordering and business date. [D-010, line 47](DECISIONS.md), [P1R1-05/07/15 and P1R2-03](REVIEW_FINDINGS.md).
+**Recommendation.** Use `/api/v1` and JSON envelopes `{"data":T}` and `{"error":{"code":"CODE","field":null}}`. A field error has an escaped RFC 6901 pointer. `?` marks optional input, `|` a union and `[]` an array. Require UTF-8 and exact JSON property names. Reject repeated object members, unknown fields, wrong JSON types and unpaired Unicode surrogates. Text preserves code points and whitespace unless a rule explicitly normalizes it. Require canonical lowercase hyphenated UUID `ID`. `E` is a positive signed-bigint ID string matching `[1-9][0-9]*`, bounded by `9223372036854775807`. `integer` is a JSON integer in `[0,2147483647]`, strictly positive for document versions and nonnegative for place/room revisions. Reject overflow before a write; a subject at the last representable revision/version cannot be edited. [P2R-07](REVIEW_FINDINGS.md), [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html).
 
-**Recommendation.** Except authentication and import endpoints, mutations require UUID `Idempotency-Key`. Hash RFC 8785 canonical JSON over `{contractVersion:1,command,target,input}` after validation and normalization, including path IDs, expected versions, note, approvals and every other semantic field. Normalize documented default/nullable fields as equivalent, lowercase UUIDs, canonicalize decimal text and timestamps, and sort only declared unordered sets (place IDs, aliases, explicit scope maps) by byte order. Preserve ordered business rows. Omitted server time remains null in the digest. Retain successful receipts with their data. Replay exact original authorized status/body and set `Idempotency-Replayed: true`. Recheck read scope first so access to a prior result or its existence cannot be inferred from an error. A receipt with a different payload gives `KEY_CONFLICT`. Failed validations roll back and do not claim the key. No attempt telemetry or request audit on a successful import replay; HTTP access logging is external to business state. [P1R1-15](REVIEW_FINDINGS.md), [G-ADV ADV-01/02/15/21](../investigation/G-adversarial-catalogue.md), [RFC 8785](https://www.rfc-editor.org/info/rfc8785/).
+**Recommendation.** Decimal input matches `^-?(0|[1-9][0-9]*)([.][0-9]+)?$`, including the quotation marks required by JSON strings. Trim fractional trailing zeros, drop a trailing point and turn negative zero into `"0"`. Quantity magnitude is strictly less than 10^15 with at most six significant fractional places, and a factor is in `(0,10^9)` with at most twelve. Configured base scale applies after exact multiplication. Aggregate quantities use arbitrary precision for integer digits and at most six fractional places. No exponent or leading plus in output. For example `"2.0100" → "2.01"` and `"-0.000" → "0"`. Reject `"01"`, `"1e0"`, `".5"`, numeric `1.0` and quantity `"0.0000001"`. [P1R1-07/P2R-07](REVIEW_FINDINGS.md), [RN-02](../investigation/ROOT-NOTES.md).
 
-**Recommendation.** Error precedence after parse and auth is current visibility, key/version identity, permissions/approval, scope or phase and time, then business validation in listed line order. Where independent defects coexist, test one at a time unless precedence is the case under test. Errors and statuses are fixed below. Uncaught failures expose no private diagnostics. [G-ADV ADV-06/18/29](../investigation/G-adversarial-catalogue.md).
+**Recommendation.** Dates are valid Gregorian `YYYY-MM-DD` in years 0001–9999. Instant input requires uppercase `T` and `Z` or an explicit numeric offset (±00:00 through ±14:00, excluding `-00:00`), seconds 00–59 and one to six optional fractional digits. Require real dates and time components and a normalized year in the same range. Emit UTC as `YYYY-MM-DDTHH:MM:SS.ffffffZ`, always six digits. Example `2026-11-01T01:30:00-04:00 → 2026-11-01T05:30:00.000000Z`, while `-05:00` gives `06:30:00.000000Z`. At site-civil entry points validate local wall time and chosen offset against America/New_York and reject `2026-03-08 02:30` in either offset. API instants already naming an offset represent absolute instants. A past business day ends just before the next site midnight. Reject non-finite values at input. [P2R-04/07/12](REVIEW_FINDINGS.md), [D-010/D-017](DECISIONS.md).
+
+**Recommendation.** Every non-authentication mutation requires UUID `Idempotency-Key`. Compute SHA-256, lowercase hex, over RFC 8785 UTF-8 for `{contractVersion:1,command,target,input}`. The command is uppercase HTTP method, one space and the route template without `/api/v1`, for example `POST /counts/{id}/confirm`. The target is the path parameter object keyed as shown in the route, or `{}`. Input is the normalized object. For an upload use `{digest,mediaType}`, where the header must be lowercase SHA-256 and the media type is exactly `image/jpeg` or `image/png`. For optional fields the defaults are exactly `null` for nullable, `false` for `confirmExpired`, and `[]` for `evidence`, `adjustments` and `damageFrom`. Null is allowed only for fields declared nullable. Required fields, including `required` on evidence, have no default. The nullable omission rule applies recursively. Item codes and aliases satisfy the SQL uppercase format and are case-sensitive identities. [P2R-07](REVIEW_FINDINGS.md), [RFC 8785 §§3.1–3.2](https://www.rfc-editor.org/rfc/rfc8785.html#section-3).
+
+**Recommendation.** Sort unordered arrays as follows. Reject duplicate keys before sorting. Sort place IDs/aliases by bytes, conversions by `entryUnit`, grants by `(name,placeId)`, holding-key sets (observations, targets and adjustments) by `(placeId,itemId,condition,lotId,unitId)`, damage sources by numeric `deltaId`, and evidence by `uploadId`. Null sorts first. Preserve line/allocation/loan-ID positional order. Result ID sets sort by UUID byte order except `Posted.loanAllocationIds`, which follows corresponding event line/allocation order. Apply the same normalization to nested workflow inputs, default nested fields and preserve an omitted server time as null before hashing. Hash approval/count basis with SHA-256 over RFC 8785 using their explicit basis objects. [P2R-07](REVIEW_FINDINGS.md).
+
+**Recommendation.** Recheck read scope for submitted targets and independently for immutable stored targets before exposing either a retry or conflict. Resolve stored targets by retained stable ID, even when the submitted target differs. Submitted and stored private uploads require original staging ownership or successful association visibility, including an expired staging receipt for a successful retry. A hidden old target with visible new target, or the reverse, gives the same `404 NOT_FOUND`. After visibility, an exact replay returns the original status and structurally equal JSON (object ordering and serialization whitespace can differ), with `Idempotency-Replayed: true`. A viewer with read access can replay their own success. The same key with changed normalized input returns `KEY_CONFLICT`. A success or error replay check makes zero business writes. Failed commands leave the key unclaimed. [P2R-07](REVIEW_FINDINGS.md), [G ADV-01/02/15/21](../investigation/G-testing-strategy.md).
+
+**Recommendation.** Use the first applicable error stage: transport/media/size and JSON syntax; authentication/CSRF; wire shape and canonical scalar syntax; current visibility of submitted and stored references; key replay/conflict and identity/version (including review digest and bases); required action and approval; place/phase then time/backdate/count boundary; then business validation. Wire validation errors choose the first JSON Pointer in UTF-8 byte order, comparing path array indices numerically. Business validation checks, in order, conversion/allocation and trace identity, chronology/remainder, expiry confirmation, damage source validity, gross stock, effective prefixes, and required bytes. Within each check use input line/ordered row, then allocation order. Attribute gross overdraw to the line that first takes cumulative withdrawals at the key above the locked pre-event balance, excluding credits, and return its row pointer. For body-level and policy errors use null if no pointer is designated. Examples: invalid decimal syntax at `/lines/0/qty` plus a missing item gives 422 `INVALID_FIELD` at that pointer. Expired-plus-overdraw gives 409 `EXPIRED_CONFIRMATION_REQUIRED` at `/lines/0/confirmExpired`. A visible stale count/draft at approval gives 409 `STALE_VERSION` or `REVIEW_REQUIRED` before checking approval mode. [P2R-06/07](REVIEW_FINDINGS.md).
 
 | HTTP | Machine code |
 | --- | --- |
@@ -404,25 +61,27 @@ CREATE TABLE outbox_effect (
 
 ### Authentication and authorizers
 
-**Recommendation.** Authenticated browser requests use a server-side session and a Secure, HttpOnly, SameSite=Lax cookie. Login rotates the token; TOTP promotes a short-lived restricted session and rotates it again. Require current CSRF token on browser mutations except session creation, which requires same-origin Origin and JSON. Logout, reset or account disable invalidates the relevant sessions. Check current actor/account, grants and session revision on every request. Agent scoped bearer token has a stored digest and can only use upload, import and authorized verify reads. Rate limit login by login name and source network bucket, factor attempts by account, and password reset by both. Prototype limit is ten failures in a rolling minute, 429 with Retry-After when exhausted. TOTP uses 30-second steps with ±1 window and atomic step reuse rejection. Recovery codes are single-use and reset tokens are expiring with indistinguishable request results. Use an isolated mail capture and synthetic two-factor accounts. WebAuthn can use virtual authenticator evidence as an optional spike subject to the root decision in §7. [D-007 and D-013, lines 32–34, 75–78](DECISIONS.md), [P1R1-11 and P1R2-01/05](REVIEW_FINDINGS.md).
+**Recommendation.** Use server sessions and a Secure, HttpOnly, SameSite=Lax cookie. Require same-origin `Origin` and JSON on login, current CSRF token on all other cookie mutations. Login rotates the token. A five-minute restricted session can only use GET/DELETE session and submit TOTP. A successful factor rotates into an eight-hour full session. TOTP uses 30-second steps ±1, six ASCII digits and an atomic single-use step per account. If more than one step matches, try smallest step first and reject if it was already used. Logout, account disable and factor reset invalidate applicable sessions. An in-flight command must hold the appropriate account and session locks and recheck session existence, expiry, stage and authorization revision through commit. A revocation that obtains the guards first wins. If the command obtains them first, it commits before revocation, which blocks subsequent work (P2R-08, D-017). [D-007/D-017](DECISIONS.md), [G INV-25](../investigation/G-invariants.md).
+
+**Recommendation.** Use fixed UTC-aligned minute windows. Ten failures per login-name or source-network bucket (IPv4 /24, IPv6 /64) throttle subsequent attempts until the next window. The login key is the supplied login with ASCII lowercasing. Use the source address the server observes from its trusted ingress. Factor attempts use the account bucket with the same count. Increment each applicable bucket on a failed credential check, including unknown logins. Success leaves counts unchanged. In lock key order atomically verify the window, check all applicable limits and update failed counters. `429 THROTTLED` sets `Retry-After` to whole seconds rounded up to the next minute. [P2R-08](REVIEW_FINDINGS.md), [D-017](DECISIONS.md).
 
 | Endpoint | Request → response |
 | --- | --- |
 | POST /session | `{login,password}` → 200 `{stage:"full"\|"second_factor",csrfToken}` |
 | GET /session | → 200 `{stage,csrfToken}` for valid cookie |
-| POST /session/factor | `{totp}` or `{recoveryCode}` → 200 `{stage:"full",csrfToken}` |
+| POST /session/factor | `{totp}` → 200 `{stage:"full",csrfToken}` |
 | DELETE /session | → 200 `{signedOut:true}` |
-| POST /password/reset-request | `{login}` → 202 `{received:true}` |
-| POST /password/reset | `{token,password}` → 200 `{reset:true}`; require login and existing TOTP again |
 
-**Recommendation.** Test user/admin permissions by seed and a focused `PUT /admin/grants` endpoint using `{accountId,grants:[{name,placeId:ID|null,mode:"deny"|"direct"|"approval"}]}` → 200 `{accountId,grants}`. Replace the complete set under that account's authorization lock. `placeId=null` is global. Define `read,receipt,issue,dispose,transfer,lend,settle,damage,repair,count,correct,backdate,commission,retire_place,approve,report,attach,import_apply,import_review` as scoped grants. Authenticated actors also require `catalog_read` for catalog access and `catalog_write` for catalog changes. Use global-only `manage_grants` for the admin endpoint. Authorize referenced donor/member data only with its relevant read or operation grant. Return generic denied results for all other routes. [D-011, lines 55, 61–63 and D-012, line 72](DECISIONS.md), [P1R1-09](REVIEW_FINDINGS.md).
+**Recommendation.** Provide operator-only `kufang factor-reset --account <ID> --reason <text>`. Under the account update lock and its sessions' locks, clear TOTP, increment `auth_rev`, delete sessions and used TOTP steps, and append an operator audit record in the same transaction. Preserve the password hash. Next password login is full until a new factor is provisioned. Synthetic seeds supply TOTP enrollment for P3. WebAuthn is a separate optional spike. The P3 auth API comprises the session routes above (P2R-08, D-017). [D-007/D-016/D-017](DECISIONS.md).
+
+**Recommendation.** Seed test grants and provide `PUT /admin/grants` with `{accountId,grants:[{name,placeId:ID|null,mode:"deny"|"direct"|"approval"}]}` → 200 `{accountId,grants}`. Replace the whole set under the account update guard. Scoped grants are `read,receipt,issue,dispose,transfer,lend,settle,damage,repair,count,adjust,correct,recover_custody,backdate,commission,retire_place,approve,report,attach`. Global grants are `catalog_read,catalog_write,manage_grants`. Only `adjust` and `dispose` admit approval mode in P3. Donor/member access is limited to the authorized operation and related records. [D-011/D-017](DECISIONS.md).
 
 ### Inventory resources and commands
 
 **Recommendation.** Shared wire types follow. A route returning 201 `Posted` also exposes `GET /events/{E}` as 200 `Posted` subject to whole-document read scope. The test probes compare SQL independently for full ledger effects. Unless noted, nullable wire values may be omitted on input and are returned explicitly when part of a response schema. [G INV-01–17](../investigation/G-invariants.md).
 
 ```text
-Allocation = {lotId:ID|null, unitId:ID|null, qty:Decimal}
+DamageUse = {deltaId:E,qty:Decimal}\nAllocation = {lotId:ID|null, unitId:ID|null, qty:Decimal, damageFrom?:DamageUse[]}
 Line = {itemId:ID, entryUnit:string, qty:Decimal, allocations:Allocation[]}
 At = {effectiveAt:Instant|null, note?:string|null}
 Evidence = {uploadId:ID, filename:string, required:boolean}
@@ -430,17 +89,19 @@ Receipt = At + {donorId?:ID|null, declared?:{amount:Decimal,currency:string}|nul
                 lines:(Line+{to:ID})[], evidence?:Evidence[]}
 Issue = At + {purpose:"distribution"|"dispose"|"loss",
               lines:(Line+{from:ID,condition:"fit"|"damaged",
-                          confirmExpired?:boolean,damageFrom?:{deltaId:E,qty:Decimal}[]})[]}
+                          confirmExpired?:boolean})[]}
 Transfer = At + {lines:(Line+{from:ID,to:ID,condition:"fit"|"damaged",
                           damageFrom?:{deltaId:E,qty:Decimal}[]})[]}
 Checkout = At + {memberId:ID,dueOn?:Date|null,
-                 lines:(Line+{from:ID,confirmExpired?:boolean,loanAllocationIds:ID[]})[]}
+                 lines:(Line+{from:ID,loanAllocationIds:ID[]})[]}
 Settlement = At + {lines:{loanAllocationId:ID,memberId:ID,qty:Decimal,
                          lotId:ID|null,unitId:ID|null,
                          outcome:"returned"|"damaged"|"lost",to:ID|null}[]}
-ConditionMove = At + {lines:(Line+{from:ID,to:ID,damageFrom?:{deltaId:E,qty:Decimal}[]})[]}
+ConditionMove = At + {lines:(Line+{from:ID,to:ID})[]}
 Correction = At + {reason:string, mode:"reverse"|"adjust"|"provenance",
-                   adjustments?:{key:HoldingKey,delta:Decimal}[]}
+                   adjustments?:{key:HoldingKey,delta:Decimal,damageFrom?:DamageUse[]}[]}
+CustodyRecovery = At + {unitId:ID,sourceEventId:E,loanAllocationId:ID,fromState:"on_loan"|"lost",
+                        to:ID,condition:"fit"|"damaged",reason:string}
 HoldingKey = {placeId:ID,itemId:ID,lotId:ID|null,unitId:ID|null,
               condition:"fit"|"damaged"}
 Posted = {eventId:E, kind:string, effectiveAt:Instant, recordedAt:Instant,
@@ -455,12 +116,13 @@ Lot = {id:ID,itemId:ID,code:string,manufacturedOn:Date|null,
        sourceNote:string|null}
 Unit = {id:ID,itemId:ID,assetTag:string,manufacturerSerial:string|null}
 CountInput = {placeIds:ID[], observedAt:Instant|null,
-              observations:{key:HoldingKey,qty:Decimal,reason?:string|null}[]}
+              observations:{key:HoldingKey,qty:Decimal,reason?:string|null,damageFrom?:DamageUse[]}[]}
 CountReview = {id:ID,reviewDigest:string,observedAt:Instant,
-               rows:{key:HoldingKey,baseline:Decimal,observed:Decimal|null}[]}
+               rows:{key:HoldingKey,baseline:Decimal,observed:Decimal|null,reason:string|null,
+                     damageFrom:DamageUse[]}[]}
 Opening = {roomId:ID,expectedRevision:integer,firstEffectiveAt:Instant,
            observedAt?:Instant|null, targets:{key:HoldingKey,qty:Decimal}[]}
-OpeningResult = {roomId:ID, revision:integer,eventIds:E[]}
+OpeningResult = {roomId:ID,revision:integer,eventId:E,effectiveAt:Instant}
 PageRow = HoldingKey + {holdingId:E,qty:Decimal,baseUnit:string,itemCode:string,
                         itemName:string,expiry:"none"|"valid"|"expired"|"uncertain"|"unknown"}
 ```
@@ -479,18 +141,22 @@ PageRow = HoldingKey + {holdingId:E,qty:Decimal,baseUnit:string,itemCode:string,
 | POST /receipts, /issues, /transfers | `Receipt`, `Issue`, `Transfer` respectively → 201 `Posted` |
 | POST /loans, /settlements | `Checkout`, `Settlement` respectively → 201 `Posted` |
 | GET /loans/{E} | → 200 `{checkoutId:E,memberId:ID,dueOn:Date\|null,allocations:{id:ID,origin:ID,itemId:ID,lotId:ID\|null,unitId:ID\|null,lent:Decimal,remaining:Decimal}[]}` |
-| POST /damage, /repairs | `ConditionMove` → 201 `Posted` |
+| POST /custody-recoveries | `CustodyRecovery` → 201 `Posted`. The referenced source appears as `originalId`. |\n| POST /damage, /repairs | `ConditionMove` → 201 `Posted` |
 | POST /events/{E}/corrections | `Correction` → 201 `Posted`. `adjust` requires nonzero signed reviewed physical deltas; use `reverse` for exact inverse and `provenance` for no effect. |
 | POST /counts | `CountInput+{id:ID}` → 201 `CountReview` |
 | POST /counts/{id}/confirm | `{reviewDigest}` → 201 `Posted` |
 | POST /openings/replace | `Opening` → 201 `OpeningResult` |
 | POST /rooms/{id}/go-live | `{expectedRevision:integer}` → 200 `{id,revision,phase:"live",liveAt:Instant}` |
 | GET /balances?itemId=&placeId=&asOf= | `itemId,placeId` required, latter includes descendants; optional effective instant inclusive → 200 `{itemId,baseUnit,fit:Decimal,damaged:Decimal,onHand:Decimal,outstanding:Decimal,accounted:Decimal}` |
-| GET /holdings?... | Optional `placeId,itemId,lotId,unitId,condition,expiry,q,asOf,cursor,limit` → 200 `{rows:PageRow[],nextCursor:string\|null}` |
+| GET /fefo?itemId=&placeId=&asOf= | The same scope and time as balances → 200 `{rows:PageRow[]}` for positive fit lot holdings. |\n| GET /holdings?... | Optional `placeId,itemId,lotId,unitId,condition,expiry,q,asOf,cursor,limit` → 200 `{rows:PageRow[],nextCursor:string\|null}` |
 
-**Recommendation.** Checkout allocation IDs are generated by the caller, one per quantity allocation in the same order. No duplicate allocation identity within a line. Untracked lines have one null/null allocation, lot lines use lot only, serial lines use unit only. Movement lines use ordinary entry unit conversions. Settlement, count, correction adjustments and opening quantities are in base units. Scope `adjust` to the reference's affected places; use a normal authorized event and recorded investigation link for movements outside them. Use the contemporary lot revision at validation and persist it. On item edit add new aliases and demote a former canonical code to alias without reassignment; omitted existing aliases remain reserved. Return aliases byte-sorted. Retire a referenced Item only at zero physical and borrower quantity, and freeze its base unit and tracking upon first posting. On a lot edit add a new revision, with month precision requiring the first and last days of that month. Canonical scan lookup uses a stable item code or asset tag after scope filtering. The latest bound applies to expiry, inclusive, using effective site date. Reject distribution/checkout of known expired stock without confirmation, allow disposal and flag expired arrivals. Track lot and unit IDs through paired movements. Damage-origin lineage follows damaged-stock transfers across places by consuming the original arrival quantities and treating the destination credits as new arrivals. [D-011, lines 56–63](DECISIONS.md), [RN-02](../investigation/ROOT-NOTES.md), [G-ADV ADV-09–13/26–28](../investigation/G-adversarial-catalogue.md).
+**Recommendation.** Checkout allocation IDs are supplied one per quantity allocation in order. An untracked line uses one null/null allocation, a lot line only lot IDs, and a serial line only unit IDs, each distinct within the line. Use exact entry-unit conversion except for settlement, count, adjustments and openings, which use base units. An unused `damageFrom` list must be empty. Item edits preserve omitted existing aliases and demote the former canonical code to a reserved alias. Freeze base unit and tracking after first posting. Retire an item only at zero physical and borrower quantity. Lot edits append a revision. A lot's latest evidence at posting is frozen on its allocation. The SQL month constraint requires the first and last days of the same month (P2R-12). For the effective site date `d`, unknown is never expired, `d > last` is expired, `first < d <= last` with unequal bounds is uncertain, and the rest is valid. Use `expiry=unknown` for the unknown-expiry listing. Flag expired arrivals, permit transfer, lending and disposal of expired goods, and require confirmation for known expired distribution only. FEFO suggests fit non-expired lots ordered by `expiry_last NULLS LAST, expiry_first NULLS LAST, lotId, placeId, holdingId`. Accept authorized alternate selections (P2R-04, D-016). [D-011/D-016](DECISIONS.md), [RN-02](../investigation/ROOT-NOTES.md).
 
-**Recommendation.** Maximum 1,000 command lines and 5,000 allocations per event, 16 MiB JSON body and 16 MiB per image and 50 megapixels after decoding. Canonical upload input is the declared digest and validated media type, with the digest verified against the streamed bytes before publishing any new mapping. Target/observation sets must have distinct holding keys. Query names are case-sensitive; text search `q` matches item name or code case-insensitively as a literal substring. Browse yields positive physical rows scoped before filtering. Order by place UUID, item UUID, condition (byte order), nulls-first lot then unit UUID, and holding ID. Cursor stores the last full tuple and the normalized filter digest. Validate against current filters and actor. Default limit 50, range 1–200. Each page is a fresh coherent snapshot. `asOf` uses the effective fold, including loan effects in balance queries. Use one repeatable-read snapshot for reports, their row totals and artifacts. Capture the count preview baseline and its PostgreSQL snapshot in the same repeatable-read transaction and record that snapshot with the reviewed rows. Keep filters, scope and snapshot in report metadata. [B requirements, lines 87–97](../investigation/B-requirements.md), [D-009](DECISIONS.md), [G-ADV ADV-14/20/23/30](../investigation/G-adversarial-catalogue.md).
+**Recommendation.** Maximum 1,000 command lines/target/observation rows, 5,000 allocations per event, 16 MiB JSON body or image, and 50 megapixels decoded. Scope before filtering, pagination, aggregation or totals. `HoldingsFilter` includes `placeId,itemId,lotId,unitId,condition,expiry,q,asOf`, each explicit null when omitted. Matching place includes descendants. `q` matches a literal substring in the item name or any canonical or alias code using ASCII case folding. Escape `\`, `%` and `_` in SQL LIKE and bind the escaped pattern. Use the same folds/index expressions `lower(name COLLATE "C")` and `lower(code)` as the canonical schema (P2R-11). Filter by current authorized storable place set, optional indexed lot/item lookup or candidate text item IDs, then by other holding/expiry fields and keyset. Positive current rows come from `holding`. Positive historical rows come from the scoped fold including retained current-zero keys. Capture plans with actual ACL, real row widths, selective lot/text/expiry cases, mid-page keyset, and scoped/full-area history at depth (P2R-11). [G INV-11/15](../investigation/G-invariants.md), [P2R-11](REVIEW_FINDINGS.md).
+
+**Recommendation.** Order rows by tuple `[placeId,itemId,condition,lotId,unitId,holdingId]`, condition byte order, lot/unit null first, and holding ID numeric. Default limit 50, inclusive range 1–200. Return `nextCursor=null` unless a lookahead row exists. Cursor payload is RFC 8785 UTF-8 for `{"actor":ID,"filter":SHA256(canonical HoldingsFilter),"key":tuple,"v":1}`. Encode as unpadded base64url payload, a literal dot, and unpadded base64url HMAC-SHA256 of the payload bytes using an injected 32-byte server key. Verify MAC, canonical payload shape, version, normalized filter digest, actor and tuple types before seeking strictly after the tuple. Invalid or mismatched cursor gives 422 `INVALID_FIELD` at `/cursor`. Page limit is outside the filter digest. Do not require the cursor row to still exist. Each page is one fresh coherent authorized snapshot; intervening updates may add or remove rows or move them across a cursor (P2R-07). [G ADV-18/20/23](../investigation/G-testing-strategy.md).
+
+**Recommendation.** `asOf` includes effects with `effective_at <= asOf` using currently committed events, including current corrections at their own effective orders and loan deltas in balances. Expiry for a historical read uses the latest visible lot revision evaluated at the cutoff's site date. Catalog labels, aliases, topology and authorization use current values in the read snapshot. Current reads use the same snapshot policy with server cutoff. Export workers freeze generation snapshot, filter, scope and actual effective cutoff, and store a manifest (§3 below). ADV-23 reconstructs the earlier recorded view with an independent saved snapshot or by capturing the prior result. Public history has a single effective cutoff (P2R-10, D-017). [G INV-10/11/16](../investigation/G-invariants.md).
 
 ### Drafts, approval and release of background work
 

@@ -111,3 +111,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **History (P2R-10):** reports show effective history including current corrections; every export stores a snapshot manifest (query, as-of, row count, digest).
 - **P3 phasing:** P3a inventory engine + oracle; P3b security and operational seam (+ shared Inertia client); P3c paired benchmarks and decisive recovery experiment. Agent import API excluded (D-016).
 - **Approved by:** root (technical, within owner decisions).
+
+## D-018: Password-only login; no 2FA or passkeys for now (2026-12-04)
+- Supersedes D-007 and the authentication parts of D-016/D-017. Login is username + password only, with the basics kept: password hashing, failed-login throttling, secure/expiring sessions, session revocation, CSRF. No TOTP, no recovery codes, no passkeys/WebAuthn, and no passkey spike. Password reset for the owner is via the server command line.
+- Rationale: no current need; Laravel Rust lacks first-party 2FA, so dropping it also keeps the stack comparison fair.
+- **Approved by:** owner.
