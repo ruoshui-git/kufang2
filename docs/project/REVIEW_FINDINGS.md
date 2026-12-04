@@ -86,3 +86,15 @@ Root check: read model traces and all High findings; P3 phasing accepted. Root d
 | R1-9 | Major | Missing controls (opening targets digest, confirm-time custody, terminal scan positive, hidden-origin recovery, multi-line overdraw, physical-loss credit, legacy tie-break) | Accepted | Oracle extension |
 | R1-10 | Minor | Integrated per-case reports are not committed | Accepted | Commit reports under `prototypes/results/` |
 | R1-11 | Minor | Shared oracle's psycopg LGPL disposition | Accepted | D-024 extended to test tooling (`9f8a902`) |
+
+## Review P3A-R2: integration/p3a at `382bd24`
+
+**Reviewer:** codex_ws1 / gpt-6.2-sol high, task `2cefea35`, 2026-12-04. Read-only. It ran 22 offline shared tests and 7 Django wire tests, rebuilt the forged-resurrection history (now rejected), and ran mocked Django scope checks. **Verdict:** exit gate NOT met. Of the R1 findings, R1-1..6 and R1-9..11 are fixed and R1-7 and R1-8 are partially fixed. The published totals reconcile with the committed JSON. The test-harness commits keep their acceptance conditions.
+
+| ID | Sev | Finding (short) | Disposition | Resolution |
+|---|---|---|---|---|
+| R2-1 | Blocker | Django rediscovery after a reversed recovery uses B instead of A for authorization, count boundary, locks and `event_place` | Accepted | Engine fix in all engines (3.6) plus an independent oracle case (3.5) |
+| R2-2 | Major | D-033 precedence: retirement is checked before conversion, with divergent retired-item codes | Accepted | D-034 (contract 1.0.13), plus engine fixes and oracle cases |
+| R2-3 | Major | ADV-24 lacks per-step effective-prefix comparison (rest of R1-7) | Accepted | Oracle (3.5) |
+| R2-4 | Major | No real DB-detected deadlock; the termination case accepts any 5xx (rest of R1-8) | Accepted | D-034 requires typed 503 `RETRYABLE`; oracle and engines |
+| R2-5 | Minor | Gate logs do not retain the probe, test and timing totals that the results summary claims | Accepted | Gate log retention plus a wording fix (3.6) |

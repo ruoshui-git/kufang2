@@ -24,4 +24,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.1 | P3a integration finisher: merge S1/S2, final integrated gate on all engines, P3A-RESULTS.md | existing integration worktree | codex_ws5 / gpt-6.2-sol high | `07ead4ed` | `integration/p3a` | Done (6b0fb18; review R1 found gate not met) |
 | 3.2 | P3a independent review R1 (read-only) | shared | codex_ws1 / gpt-6.2-sol high | `44cc37d6` | — | Done: 2 blockers, 7 major, 2 minor → P3A-R1 |
 | 3.3 | P3a fix round R1: independent oracle worker + engine fixes + re-gate | integration worktree | codex_ws5 orchestrator (thread 07ead4ed) | `ed793638` | `integration/p3a` | Done in part: ws5 out of credits after D-032/D-033 fixes at 9212c8d; root ran the remaining gates (47/0/3 on all engines) and pushed 382bd24 |
-| 3.4 | P3a independent re-review R2 (read-only) | shared | codex_ws1 / gpt-6.2-sol high | `2cefea35` | — | Running |
+| 3.4 | P3a independent re-review R2 (read-only) | shared | codex_ws1 / gpt-6.2-sol high | `2cefea35` | — | Done: 1 blocker, 3 major, 1 minor (R1: 9 fixed, 2 partial) → P3A-R2 |
+| 3.5 | P3a R2 independent oracle cases (no engine code) | worktree `t3/p3a-r2-oracle` | codex / gpt-6.2-sol high | `3262fed3` | `t3/p3a-r2-oracle` | Running |
+| 3.6 | P3a R2 engine fixes + merge oracle + full gate | integration worktree | codex_ws4 / gpt-6.2-sol high | `f787c7cb` | `integration/p3a` | Running |
