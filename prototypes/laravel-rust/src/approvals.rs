@@ -72,6 +72,13 @@ impl<'a> Operation<'a> {
         self.target.opt_uuid("id")
     }
 
+    async fn check_count_owner(&self, db: &mut PgConnection, proposer: Uuid) -> Result<()> {
+        if let Some(count) = self.count() {
+            workflows::require_count_owner(db, count, proposer).await?;
+        }
+        Ok(())
+    }
+
     async fn discover(&self, db: &mut PgConnection, acl: &Acl, actor: Uuid) -> Result<Discovery> {
         let resources = Discovery::collect(db, acl, self.route, self.input, &self.target).await?;
         resources.scope.check(db, acl, actor).await?;
@@ -155,6 +162,9 @@ async fn visible(
     proposal: &Approval,
 ) -> Result<Discovery> {
     let operation = Operation::from_proposal(&proposal.command, &proposal.input);
+    operation
+        .check_count_owner(db, proposal.proposer_id)
+        .await?;
     let resources = operation.discover(db, acl, actor).await?;
     if actor != proposal.proposer_id && acl.require("approve", &resources.business).is_err() {
         return Err(Error::code("NOT_FOUND"));
@@ -227,6 +237,7 @@ pub async fn mutate(
     let input = &workflow.input["input"];
     let operation = Operation::from_proposal(command, input);
     guard(db, id, operation.count()).await?;
+    operation.check_count_owner(db, actor).await?;
     let resources = operation.discover(db, acl, actor).await?;
     if let Some(replay) = workflow.replay(db, acl).await? {
         return Ok(replay);

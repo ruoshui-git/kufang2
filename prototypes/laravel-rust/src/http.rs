@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     approvals, auth, catalog, corrections,
-    db::{self, Acl, Credentials, Hooks, Scope},
+    db::{self, Acl, Credentials, Hooks, Resource, Scope},
     discovery::Discovery,
     drafts,
     error::{Error, Result},
@@ -558,6 +558,9 @@ impl Mutation {
             let id = input.opt_uuid("id").unwrap_or_else(|| target.uuid("id"));
             db::advisory(&mut tx, "count", &id.to_string(), true).await?;
         }
+        if self.command == "POST /counts/{id}/confirm" {
+            workflows::require_count_owner(&mut tx, target.uuid("id"), actor).await?;
+        }
         let mut resources =
             Discovery::collect(&mut tx, &acl, self.command, &input, &target).await?;
         resources.scope.check(&mut tx, &acl, actor).await?;
@@ -574,6 +577,22 @@ impl Mutation {
             };
             if let Some(place) = stable_place {
                 acl.visible_place(place)?;
+            }
+            if self.command == "POST /counts/{id}/confirm"
+                && !receipt.targets.resources.iter().any(|r| r.kind == "count")
+            {
+                // Receipts written before ownership was enforced identify the
+                // original count through its confirmation event.
+                let owned: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM count_session WHERE event_id=$1 AND actor_id=$2)",
+                )
+                .bind(receipt.response["data"].event("eventId"))
+                .bind(actor)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !owned {
+                    return Err(Error::code("NOT_FOUND"));
+                }
             }
             if self.command == "POST /events/{E}/corrections" {
                 let event = receipt.response["data"].event("eventId");
@@ -638,6 +657,18 @@ impl Mutation {
         };
         if self.command == "POST /items" {
             resources.scope.item_ids.insert(input.uuid("id"));
+        }
+        let count = match self.command {
+            "POST /counts" => Some(input.uuid("id")),
+            "POST /counts/{id}/confirm" => Some(target.uuid("id")),
+            _ => None,
+        };
+        if let Some(id) = count {
+            resources.scope.resources.insert(Resource {
+                kind: "count".to_owned(),
+                id,
+                owner_id: actor,
+            });
         }
         resources.scope.attachment_ids.extend(
             value

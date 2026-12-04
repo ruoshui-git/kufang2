@@ -597,6 +597,96 @@ def publication_failure(db):
     )
 
 
+def count_ownership(db):
+    owner = 12
+    for place in (1, 2):
+        grant(db, owner, "count", place)
+        grant(db, owner, "adjust", place)
+    body = {
+        "id": uid(530),
+        "placeIds": [uid(1), uid(2)],
+        "observations": [{"key": key(2), "qty": "2"}],
+    }
+    preview_key, confirmation_key = str(uuid4()), str(uuid4())
+    review = allow(call("/counts", body, actor=owner, key=preview_key))
+    path = f"/counts/{review['id']}"
+    confirm_path = path + "/confirm"
+    confirmation = {"reviewDigest": review["reviewDigest"]}
+    eq(allow(call(path, actor=owner), 200), review)
+    deny(call(path), 404, "NOT_FOUND")
+    deny(call(confirm_path, {"reviewDigest": "a" * 64}), 404, "NOT_FOUND")
+    deny(call(confirm_path, confirmation, key=confirmation_key), 404, "NOT_FOUND")
+    deny(
+        call(
+            "/approvals",
+            {
+                "id": uid(531),
+                "command": "count_confirm",
+                "input": {"countId": review["id"]} | confirmation,
+            },
+        ),
+        404,
+        "NOT_FOUND",
+    )
+
+    posted = allow(call(confirm_path, confirmation, actor=owner, key=confirmation_key))
+    replay = call(confirm_path, confirmation, actor=owner, key=confirmation_key)
+    eq(allow(replay), posted)
+    eq(replay[2]["Idempotency-Replayed"], "true")
+    for request_key in (preview_key, confirmation_key):
+        (resources,) = query(
+            db,
+            "SELECT (targets->'resources')::text FROM request_receipt WHERE actor_id=%s AND request_key=%s",
+            [uid(owner), request_key],
+        )
+        eq(
+            json.loads(resources),
+            [{"type": "count", "id": review["id"], "ownerId": uid(owner)}],
+        )
+    deny(call(path), 404, "NOT_FOUND")
+    deny(call(confirm_path, confirmation, key=confirmation_key), 404, "NOT_FOUND")
+
+    grant_scope = [uid(owner), uid(1)]
+    query(
+        db,
+        "UPDATE capability SET mode='deny' WHERE account_id=%s AND name='read' AND place_id=%s",
+        grant_scope,
+    )
+    try:
+        deny(call(path, actor=owner), 404, "NOT_FOUND")
+        deny(call("/counts", body, actor=owner, key=preview_key), 404, "NOT_FOUND")
+        deny(
+            call(confirm_path, confirmation, actor=owner, key=confirmation_key),
+            404,
+            "NOT_FOUND",
+        )
+    finally:
+        query(
+            db,
+            "UPDATE capability SET mode='direct' WHERE account_id=%s AND name='read' AND place_id=%s",
+            grant_scope,
+        )
+
+    # Simulate a pre-D-041 confirmation receipt keyed by a non-owner.
+    query(
+        db,
+        """INSERT INTO request_receipt (actor_id,command,request_key,digest,targets,response,http_status)
+                SELECT %s,command,request_key,digest,targets-'resources',response,http_status
+                FROM request_receipt WHERE actor_id=%s AND request_key=%s""",
+        [uid(10), uid(owner), confirmation_key],
+    )
+    own = allow(call("/counts", body | {"id": uid(532)}))
+    deny(
+        call(
+            f"/counts/{own['id']}/confirm",
+            {"reviewDigest": own["reviewDigest"]},
+            key=confirmation_key,
+        ),
+        404,
+        "NOT_FOUND",
+    )
+
+
 def approvals(db):
     grant(db, 11, "approve", 1)
     allow(call("/receipts", receipt("10")))
@@ -653,7 +743,9 @@ def approvals(db):
             {"basisDigest": proposal["basisDigest"]},
         )
 
-    _, _, path, basis = propose_count(510)
+    count_path, _, path, basis = propose_count(510)
+    deny(call(count_path.removesuffix("/confirm"), actor=11), 404, "NOT_FOUND")
+    allow(call(path.removesuffix("/approve"), actor=11), 200)
     allow(call(path, basis, actor=11))
     count_path, confirm, path, basis = propose_count(512)
     allow(call(count_path, confirm))
@@ -751,6 +843,7 @@ def main():
                 draft_opacity,
                 upload_admission,
                 duplicate_evidence,
+                count_ownership,
                 operator_revocation,
                 report_replay,
                 evidence_guard_order,
