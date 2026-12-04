@@ -16,6 +16,7 @@ def discover(access: Access, route: str, target: dict, body: dict) -> Scope:
     if route == "POST /counts":
         scope.places.update(body["placeIds"])
         lots, units = inventory.references(body, scope)
+        inventory.damage_scope(scope, inventory.damage_source_ids(body))
         inventory.trace_visibility(access, scope, lots, units)
     elif route == "POST /counts/{id}/confirm":
         scope, _, _ = workflows.count_scope(access, target["id"])
@@ -57,9 +58,12 @@ def execute(
     checkpoint: Callable[[str], None],
     *,
     submitted_indices: tuple[int, ...],
+    damage_fields: dict[str, dict[int, str]],
 ) -> dict:
     if route in inventory.MOVEMENTS:
-        return movement(access, route, target, body, scope, clock, checkpoint, submitted_indices)
+        return movement(
+            access, route, target, body, scope, clock, checkpoint, submitted_indices, damage_fields
+        )
     identity = target.get("id", body.get("id", ""))
     if route in {"POST /items", "PUT /items/{id}"}:
         catalog.item_guards(identity, body)
@@ -136,6 +140,7 @@ def movement(
     clock: Clock,
     checkpoint: Callable[[str], None],
     submitted_indices: tuple[int, ...],
+    damage_fields: dict[str, dict[int, str]],
 ) -> dict:
     kind = inventory.MOVEMENTS[route]
     affected = Scope()
@@ -153,7 +158,7 @@ def movement(
     for upload in sorted(scope.uploads):
         db.advisory("upload", upload)
     checkpoint("After-Guards")
-    post = inventory.prepare(access, scope, kind, target, body, clock(), submitted_indices)
+    post = inventory.prepare(access, scope, kind, target, body, clock(), submitted_indices, damage_fields)
     identity = ledger.post_event(access, post)
     if body.get("evidence"):
         # Staged byte publication is a P3b surface. Roll back the whole ledger command

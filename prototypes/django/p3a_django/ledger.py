@@ -50,6 +50,7 @@ class Portion:
     arrival: int
     qty: Decimal
     undo: int | None = None
+    field: str | None = None
 
 
 @dataclass
@@ -180,8 +181,13 @@ def trace(
     raise Error("ALLOCATION_MISMATCH", path)
 
 
-def portions(values: list[dict]) -> list[Portion]:
-    return [Portion(int(value["deltaId"]), Decimal(value["qty"])) for value in values]
+def portions(values: list[dict], fields: dict[int, str] | None = None) -> list[Portion]:
+    result = []
+    fields = fields or {}
+    for value in values:
+        arrival = int(value["deltaId"])
+        result.append(Portion(arrival, Decimal(value["qty"]), field=fields.get(arrival)))
+    return result
 
 
 def stock_at(places: set[str], at: datetime | None = None) -> dict[Key, Decimal]:
@@ -276,10 +282,12 @@ def _validate_damage(post: Posting, event: int) -> set[int]:
         for portion in leg.damage:
             source = db.one(
                 """
-                SELECT d.*, EXISTS (SELECT 1 FROM damage_use x WHERE x.effect_id = d.id AND x.qty < 0) AS restoration
+                SELECT d.*, EXISTS (SELECT 1 FROM damage_use x WHERE x.effect_id = d.id AND x.qty < 0) AS restoration,
+                  (SELECT coalesce(sum(u.qty),0) FROM damage_use u JOIN stock_delta e ON e.id = u.effect_id
+                   WHERE u.arrival_id = d.id AND (e.effective_at,e.event_id) < (%s,%s)) AS prior_use
                 FROM stock_delta d WHERE d.id = %s
                 """,
-                (portion.arrival,),
+                (post.effective, event, portion.arrival),
             )
             if (
                 source is None
@@ -290,7 +298,9 @@ def _validate_damage(post: Posting, event: int) -> set[int]:
                 or portion.qty == 0
                 or (portion.qty < 0) != (portion.undo is not None)
             ):
-                raise Error("DEPENDENCY", None if post.kind == "reverse" else field)
+                raise Error("DEPENDENCY", portion.field)
+            if portion.qty > 0 and source["prior_use"] + used[portion.arrival] + portion.qty > source["qty"]:
+                raise Error("DEPENDENCY", portion.field)
             used[portion.arrival] += portion.qty
             arrivals.add(portion.arrival)
     return arrivals

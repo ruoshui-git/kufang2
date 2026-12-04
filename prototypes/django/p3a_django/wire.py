@@ -333,6 +333,23 @@ def submitted_row_indices(route: str, raw: dict) -> tuple[int, ...]:
     return tuple(sorted(range(len(rows)), key=lambda index: order(rows[index])))
 
 
+def submitted_damage_fields(raw: dict) -> dict[str, dict[int, str]]:
+    allocations = [
+        (f"/lines/{line}/allocations/{index}", allocation)
+        for line, row in enumerate(raw.get("lines", []))
+        for index, allocation in enumerate(row.get("allocations", []))
+    ]
+    adjustments = [(f"/adjustments/{index}", row) for index, row in enumerate(raw.get("adjustments", []))]
+    return {
+        base: {
+            int(source["deltaId"]): f"{base}/damageFrom/{index}"
+            for index, source in enumerate(row["damageFrom"])
+        }
+        for base, row in allocations + adjustments
+        if row.get("damageFrom")
+    }
+
+
 ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 ID = scalar(lambda v: match(v, UUID_PATTERN))
 E = scalar(event_id)

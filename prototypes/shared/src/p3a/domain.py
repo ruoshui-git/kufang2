@@ -52,11 +52,12 @@ def damage_and_loans(case):
     fit = f.stock_key(item, lot=lot)
     damaged = f.stock_key(item, lot=lot, condition="damaged")
     case.posted(posted, kind="settle", effects=effects((fit, "2"), (damaged, "1")))
-    case.mutate("/settlements", settle(first, f.members[0], f.a, "2", lot=lot), status=409, code="LOAN_REMAINDER")
+    case.mutate("/settlements", settle(first, f.members[0], f.a, "2", lot=lot), status=409,
+                code="LOAN_REMAINDER", field="/lines/0")
     case.mutate("/settlements", settle(first, f.members[0], f.a, lot=wrong_lot),
-                status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+                status=409, code="DEPENDENCY", field="/lines/0")
     case.mutate("/settlements", settle(second, f.members[0], f.a, lot=lot),
-                status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+                status=409, code="DEPENDENCY", field="/lines/0")
     case.mutate("/settlements", at(settle(first, f.members[0], f.a, lot=lot)["lines"]
                                   + settle(second, f.members[1], f.a, lot=lot)["lines"]))
     loan = case.get(f"/loans/{second_post['eventId']}")
@@ -69,7 +70,11 @@ def damage_and_loans(case):
     # Repair's wire line lacks a condition. Transfer's wire condition is retained.
     for row in invalid["lines"]:
         del row["condition"]
-    case.mutate("/repairs", invalid, status=409, code=("DEPENDENCY", "INSUFFICIENT_STOCK"))
+    case.mutate("/repairs", invalid, status=422, code="ALLOCATION_MISMATCH",
+                field="/lines/0/allocations/0/damageFrom")
+    wrong_source = condition_move(item, f.b, f.b, lot=lot, uses=[{"deltaId": arrival_a, "qty": "1"}])
+    case.mutate("/repairs", wrong_source, status=409, code="DEPENDENCY",
+                field="/lines/0/allocations/0/damageFrom/0")
     transfer = case.mutate("/transfers", move(item, f.a, f.b, "3", lot=lot, condition="damaged", uses=sources))
     arrival_c = str(next(row["id"] for row in case.db.effect(transfer["eventId"]) if row["qty"] > 0))
     repair = move(item, f.b, f.b, "1", lot=lot, uses=[{"deltaId": arrival_c, "qty": "1"}])

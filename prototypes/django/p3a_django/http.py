@@ -194,6 +194,7 @@ def _write(
         harness.clock,
         harness.checkpoint,
         submitted_indices=wire.submitted_row_indices(route, raw),
+        damage_fields=wire.submitted_damage_fields(raw),
     )
     status = 201 if route in CREATED else 200
     response = {"data": result}

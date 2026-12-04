@@ -350,7 +350,7 @@ def settlement_race(case):
         if mode == "split":
             case.expect(b, 201)
         else:
-            case.expect(b, 409, code="LOAN_REMAINDER")
+            case.expect(b, 409, code="LOAN_REMAINDER", field="/lines/0")
         expect_balance(case, item, f.a, {"return": "2", "loss": "0", "split": "1"}[mode])
         rows = case.get("/losses", placeId=f.a)["rows"]
         case.equal(sum(int(row["qty"]) for row in rows), {"return": 0, "loss": 2, "split": 1}[mode],
@@ -415,6 +415,7 @@ def recovery_race(case):
         returned = request(case, "/settlements", settle(loan, f.members[0], f.a, unit=unit))
         a, b = ordered(case, *((returned, recover) if return_first else (recover, returned)))
         case.expect(a, 201)
-        case.expect(b, 409, code="DEPENDENCY" if return_first else "LOAN_REMAINDER")
+        case.expect(b, 409, code="DEPENDENCY" if return_first else "LOAN_REMAINDER",
+                    field=None if return_first else "/lines/0")
         expect_balance(case, item, f.a, "1" if return_first else "0")
         expect_balance(case, item, f.b, "0" if return_first else "1")

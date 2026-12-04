@@ -352,9 +352,20 @@ class InventoryHTTPTests(unittest.TestCase):
         arrival = self.scalar(
             "SELECT id FROM stock_delta WHERE event_id = %s AND qty > 0", (damage["eventId"],)
         )
+        wrong_arrival = self.scalar(
+            "SELECT id FROM stock_delta WHERE event_id = %s AND qty < 0", (damage["eventId"],)
+        )
         repair = self.line("2", **{"from": self.a}, to=self.a)
+        for source, qty, status, code, field in (
+            (arrival, "1", 422, "ALLOCATION_MISMATCH", "/lines/0/allocations/0/damageFrom"),
+            (wrong_arrival, "2", 409, "DEPENDENCY", "/lines/0/allocations/0/damageFrom/0"),
+            (9223372036854775807, "2", 404, "NOT_FOUND", None),
+        ):
+            repair["allocations"][0]["damageFrom"] = [{"deltaId": str(source), "qty": qty}]
+            self.denied(code, status, "/repairs", {"lines": [repair]}, field)
         repair["allocations"][0]["damageFrom"] = [{"deltaId": str(arrival), "qty": "2"}]
         repaired = self.allowed(201, "/repairs", {"lines": [repair]})
+        self.denied("DEPENDENCY", 409, "/repairs", {"lines": [repair]}, "/lines/0/allocations/0/damageFrom/0")
         undo = {"reason": "Synthetic reversal", "mode": "reverse"}
         self.denied("DEPENDENCY", 409, f"/events/{damage['eventId']}/corrections", undo)
         reverse = self.allowed(201, f"/events/{repaired['eventId']}/corrections", undo)
@@ -553,6 +564,8 @@ class InventoryHTTPTests(unittest.TestCase):
             "condition": "damaged",
             "reason": "Synthetic finding",
         }
+        self.denied("NOT_FOUND", 404, "/custody-recoveries", body | {"sourceEventId": "9223372036854775807"})
+        self.denied("DEPENDENCY", 409, "/custody-recoveries", body | {"sourceEventId": checkout["eventId"]})
         recovery = self.allowed(201, "/custody-recoveries", body)
         self.assertEqual(recovery["originalId"], lost["eventId"])
         self.denied("DEPENDENCY", 409, "/custody-recoveries", body)
@@ -699,10 +712,14 @@ class InventoryHTTPTests(unittest.TestCase):
             for member, allocation in order
         ]
         wrong = entries[1] | {"memberId": order[0][0]}
-        self.denied("ALLOCATION_MISMATCH", 422, "/settlements", {"lines": [entries[0], wrong]}, "/lines/1")
+        self.denied("DEPENDENCY", 409, "/settlements", {"lines": [entries[0], wrong]}, "/lines/1")
+        self.denied(
+            "LOAN_CHRONOLOGY", 409, "/settlements", {"lines": entries, "effectiveAt": EARLIER}, "/lines/0"
+        )
         self.assertEqual(self.balance(self.a)["outstanding"], "2")
         result = self.allowed(201, "/settlements", {"lines": entries})
         self.assertEqual(result["loanAllocationIds"], [allocation for _, allocation in order])
+        self.denied("LOAN_REMAINDER", 409, "/settlements", {"lines": entries}, "/lines/0")
         self.assertEqual((self.balance(self.a)["outstanding"], self.balance(self.b)["fit"]), ("0", "2"))
 
     def test_two_writers_wait_then_see_committed_stock(self):

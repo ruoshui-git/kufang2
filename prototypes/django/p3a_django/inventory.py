@@ -64,6 +64,26 @@ def trace_visibility(access: Access, scope: Scope, lots: set[str], units: set[st
     access.check_scope(scope)
 
 
+def damage_source_ids(body: dict) -> set[int]:
+    rows = [*body.get("observations", []), *body.get("adjustments", [])]
+    rows.extend(allocation for line in body.get("lines", []) for allocation in line.get("allocations", []))
+    return {int(source["deltaId"]) for row in rows for source in row.get("damageFrom", [])}
+
+
+def damage_scope(scope: Scope, sources: set[int]) -> None:
+    if not sources:
+        return
+    positions = db.rows(
+        "SELECT h.place_id,h.item_id FROM stock_delta d JOIN holding h ON h.id = d.holding_id "
+        "WHERE d.id = ANY(%s::bigint[])",
+        (sorted(sources),),
+    )
+    if len(positions) != len(sources):
+        raise Error("NOT_FOUND")
+    scope.places.update(row["place_id"] for row in positions)
+    scope.items.update(row["item_id"] for row in positions)
+
+
 def inherit_event(scope: Scope, event: str | int) -> None:
     ledger.event_row(event)
     scope.places.update(event_places(event))
@@ -75,6 +95,7 @@ def inherit_event(scope: Scope, event: str | int) -> None:
 def scope_for(access: Access, kind: str, target: dict, body: dict) -> Scope:
     scope = Scope()
     lots, units = references(body, scope)
+    damage_scope(scope, damage_source_ids(body))
     scope.uploads.update(row["uploadId"] for row in body.get("evidence", []))
     if body.get("donorId") and not db.value("SELECT id FROM donor WHERE id = %s", (body["donorId"],)):
         raise Error("NOT_FOUND")
@@ -181,7 +202,7 @@ def _iso_order(row: db.Row) -> tuple:
     return row["effective_at"], row["id"]
 
 
-def _normal_lines(kind: str, body: dict, post: Posting) -> None:
+def _normal_lines(kind: str, body: dict, post: Posting, damage_fields: dict[str, dict[int, str]]) -> None:
     expiry_errors = []
     pending_damage = []
     ids: set[str] = set()
@@ -233,7 +254,7 @@ def _normal_lines(kind: str, body: dict, post: Posting) -> None:
             allocation = Allocation(qty, lot, latest["revision"] if latest else None, unit, field)
             condition = raw.get("condition", "damaged" if kind == "repair" else "fit")
             received = {"repair": "fit", "damage": "damaged"}.get(kind, condition)
-            damage = ledger.portions(source["damageFrom"])
+            damage = ledger.portions(source["damageFrom"], damage_fields.get(field))
             if "from" in raw:
                 allocation.legs.append(Leg(Key(raw["from"], item["id"], condition, lot, unit), -qty, damage))
             elif damage:
@@ -274,7 +295,7 @@ def _settlement_lines(body: dict, post: Posting) -> None:
             loan["lot_id"],
             loan["tracked_unit_id"],
         ):
-            raise Error("ALLOCATION_MISMATCH", path)
+            raise Error("DEPENDENCY", path)
         lost = raw["outcome"] == "lost"
         if lost != (raw["to"] is None):
             raise Error("ALLOCATION_MISMATCH", path + "/to")
@@ -455,6 +476,7 @@ def prepare(
     body: dict,
     now: datetime,
     submitted_indices: tuple[int, ...],
+    damage_fields: dict[str, dict[int, str]],
 ) -> Posting:
     original = ledger.event_row(target["E"]) if kind == "correction" else None
     actual_places = Scope()
@@ -533,15 +555,16 @@ def prepare(
                 raise Error("INVALID_FIELD", "/adjustments")
             for i, row in zip(submitted_indices, body["adjustments"], strict=True):
                 key = Key.wire(row["key"])
+                path = f"/adjustments/{i}"
                 if key.place not in original_places:
-                    raise Error("DEPENDENCY", f"/adjustments/{i}")
+                    raise Error("DEPENDENCY", path)
                 post.lines.append(
                     ledger.adjustment_line(
                         key,
                         Decimal(row["delta"]),
                         "correction",
-                        f"/adjustments/{i}",
-                        ledger.portions(row["damageFrom"]),
+                        path,
+                        ledger.portions(row["damageFrom"], damage_fields.get(path)),
                     )
                 )
     elif kind == "settle":
@@ -556,5 +579,5 @@ def prepare(
                 raise Error("INVALID_FIELD", "/declared/amount")
         if kind == "checkout":
             post.checkout = body
-        _normal_lines(kind, body, post)
+        _normal_lines(kind, body, post, damage_fields)
     return post

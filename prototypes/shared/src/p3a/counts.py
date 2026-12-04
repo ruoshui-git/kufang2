@@ -97,10 +97,13 @@ def recovery_body(unit, source, to, *, state="on_loan", loan=None, condition="fi
 def recovery(case, *, lost):
     f = case.fixture()
     item = f.item(tracking="serial")
-    x, y = [f.unit(item, i) for i in range(2)]
+    x, y, z = [f.unit(item, i) for i in range(3)]
     loan = f.id("loan", 0)
-    case.mutate("/receipts", receipt(item, f.a, when=time_at(-15), unit=x))
+    received = case.mutate("/receipts", receipt(item, f.a, when=time_at(-15), unit=x))
     checked = case.mutate("/loans", checkout(item, f.a, f.members[0], loan, unit=x, when=time_at(-14)))
+    wrong_loan = f.id("loan", 1)
+    case.mutate("/receipts", receipt(item, f.c, when=time_at(-15), unit=z))
+    case.mutate("/loans", checkout(item, f.c, f.members[0], wrong_loan, unit=z, when=time_at(-14)))
     if lost:
         source = case.mutate("/settlements", settle(loan, f.members[0], unit=x, outcome="lost",
                                                   when=time_at(-13)))["eventId"]
@@ -118,8 +121,11 @@ def recovery(case, *, lost):
     body = recovery_body(x, source, f.b, state="lost" if lost else "on_loan", loan=loan,
                          condition="damaged" if lost else "fit")
     route = "/custody-recoveries"
-    for changes in ({"unitId": y}, {"loanAllocationId": f.id("loan", 1)}, {"sourceEventId": "42"}):
+    for changes in ({"unitId": y}, {"loanAllocationId": wrong_loan}, {"sourceEventId": received["eventId"]}):
         case.mutate(route, body | changes, status=409, code="DEPENDENCY")
+    for changes in ({"unitId": f.id("unit", 99)}, {"loanAllocationId": f.id("loan", 99)},
+                    {"sourceEventId": "9223372036854775807"}):
+        case.mutate(route, body | changes, status=404, code="NOT_FOUND")
     case.mutate(route, body, actor="a-operator", status=404, code="NOT_FOUND")
     case.mutate(route, body | {"to": f.c}, actor="no-recovery", status=403, code="FORBIDDEN")
     for when in (time_at(-11), time_at(-10)):

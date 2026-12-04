@@ -167,6 +167,11 @@ def count_scope(access: Access, count_id: str) -> tuple[Scope, db.Row, list[db.R
     records = db.rows("SELECT *, damage_from::text AS uses FROM count_row WHERE count_id = %s", (count_id,))
     scope.items.update(row["item_id"] for row in records)
     access.check_scope(scope)
+    source_scope = Scope()
+    inventory.damage_scope(
+        source_scope, {int(use["deltaId"]) for row in records for use in json.loads(row["uses"])}
+    )
+    access.check_scope(source_scope)
     return scope, count, records
 
 
