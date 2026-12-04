@@ -30,9 +30,9 @@ volumes=$(docker volume ls --format '{{.Name}}')
 for engine in "${engines[@]}"; do
     case "$engine" in
         php) prefix=kufang2-p3b-s1 ;;
-        rust) prefix=kufang2-p3b-s2 ;;
+        rust) prefix='(kufang2-p3b-s2|buildx_buildkit_kufang2-p3b-s2[0-9]+)' ;;
     esac
-    if [[ "$containers $volumes" =~ (^|[[:space:]])$prefix([-_]|$) ]]; then
+    if [[ "$containers $volumes" =~ (^|[[:space:]])$prefix([-_[:space:]]|$) ]]; then
         printf 'Docker resources for the selected %s stack already exist.\n' "$engine" >&2
         exit 1
     fi
