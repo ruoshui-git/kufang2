@@ -671,7 +671,7 @@ def count_ownership(db):
     query(
         db,
         """INSERT INTO request_receipt (actor_id,command,request_key,digest,targets,response,http_status)
-                SELECT %s,command,request_key,digest,targets-'resources',response,http_status
+                SELECT %s,command,request_key,digest,targets || '{"resources":[]}'::jsonb,response,http_status
                 FROM request_receipt WHERE actor_id=%s AND request_key=%s""",
         [uid(10), uid(owner), confirmation_key],
     )
