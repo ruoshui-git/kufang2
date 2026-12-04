@@ -3,7 +3,7 @@ import { Head } from '@inertiajs/vue3'
 import { nextTick, ref } from 'vue'
 import Shell from '../Shell.vue'
 import { ApiError, api, errorMessage } from '../api'
-import { rememberLogin } from '../privacy'
+import { forgetLogin, rememberLogin } from '../privacy'
 import type { LoginResult } from '../wire'
 
 const login = ref('')
@@ -11,6 +11,8 @@ const password = ref('')
 const busy = ref(false)
 const error = ref<ApiError>()
 const errorSummary = ref<HTMLElement>()
+
+forgetLogin()
 
 async function signIn() {
   if (busy.value) return

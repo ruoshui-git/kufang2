@@ -2,10 +2,22 @@ import { router } from '@inertiajs/vue3'
 import type { LoginResult, Session } from './wire'
 
 const csrfKey = 'kufang.p3b.csrf'
+const deniedKey = 'kufang.p3b.access-denied'
 let leaving = false
 
 export function rememberLogin(login: LoginResult) {
   sessionStorage.setItem(csrfKey, JSON.stringify(login))
+}
+
+export function forgetLogin() {
+  sessionStorage.removeItem(csrfKey)
+  sessionStorage.removeItem(deniedKey)
+}
+
+export function takeAccessDenial() {
+  const denied = sessionStorage.getItem(deniedKey) === 'yes'
+  sessionStorage.removeItem(deniedKey)
+  return denied
 }
 
 export function csrfToken(session: Session) {
@@ -31,9 +43,10 @@ function conceal() {
   router.clearHistory()
 }
 
-export function refreshScope() {
+export function refreshScope(accessDenied = false) {
   if (leaving) return
   leaving = true
+  if (accessDenied) sessionStorage.setItem(deniedKey, 'yes')
   conceal()
   window.location.reload()
 }
@@ -41,12 +54,17 @@ export function refreshScope() {
 export function requireLogin() {
   if (leaving) return
   leaving = true
-  sessionStorage.removeItem(csrfKey)
+  forgetLogin()
   conceal()
   window.location.replace('/login')
 }
 
 export function installNavigationGuards() {
+  // A newly fetched document already contains fresh props. Avoid Inertia's initial
+  // back/forward restoration from that history entry.
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (navigation?.type === 'back_forward') window.history.replaceState(null, '')
+
   // Register before Inertia installs its own popstate handler and restores page props.
   window.addEventListener('popstate', event => {
     event.stopImmediatePropagation()
@@ -57,6 +75,10 @@ export function installNavigationGuards() {
     if (event.persisted) {
       window.location.reload()
     }
+  })
+
+  router.on('beforeUpdate', event => {
+    event.detail.page.encryptHistory = true
   })
 
   router.on('invalid', event => {

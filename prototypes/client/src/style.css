@@ -54,6 +54,10 @@ dd {
   margin: 0 0 0.5rem;
 }
 
+.verbatim {
+  white-space: pre-wrap;
+}
+
 .table-scroll {
   overflow: auto;
   max-width: 100%;

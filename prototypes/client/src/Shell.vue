@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import { ApiError, api } from './api'
-import { csrfToken, requireLogin } from './privacy'
+import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
 import type { Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
 const busy = ref(false)
 const logoutError = ref<HTMLElement>()
 const failed = ref(false)
+const accessDenied = takeAccessDenial()
+
+function focusContent() {
+  document.getElementById('main')?.focus()
+}
 
 async function signOut() {
   if (!session || busy.value) return
@@ -36,7 +41,7 @@ async function signOut() {
 </script>
 
 <template>
-  <a class="skip" href="#main">Skip to content</a>
+  <a class="skip" href="#main" @click.prevent="focusContent">Skip to content</a>
   <header v-if="session">
     <nav aria-label="Main navigation">
       <a href="/holdings">Holdings</a>
@@ -49,6 +54,7 @@ async function signOut() {
     </p>
   </header>
   <main id="main" tabindex="-1">
+    <p v-if="accessDenied" role="alert">Your account does not have permission for this action.</p>
     <slot />
   </main>
 </template>

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import Shell from '../Shell.vue'
 import { errorMessage, useCommand } from '../api'
 import type { Count, Posted, Session } from '../wire'
 
 const { data, session } = defineProps<{ data: Count; session: Session }>()
 const { busy, error, submit } = useCommand(() => session)
+const hasDifference = computed(() => data.rows.some(row => row.observed !== null && row.observed !== row.baseline))
 const approvalId = ref('')
 let proposalId: string | undefined
 
@@ -56,7 +57,7 @@ async function requestApproval() {
             <td>{{ row.key.lotId ?? row.key.unitId ?? '—' }}</td>
             <td>{{ row.baseline }}</td>
             <td>{{ row.observed ?? 'Uncounted' }}</td>
-            <td>{{ row.reason ?? '—' }}</td>
+            <td class="verbatim">{{ row.reason ?? '—' }}</td>
             <td>
               <ul v-if="row.damageFrom.length">
                 <li v-for="source in row.damageFrom" :key="source.deltaId">
@@ -74,7 +75,7 @@ async function requestApproval() {
     <p v-if="approvalId" role="status">Approval requested. Reference {{ approvalId }}.</p>
     <div v-else class="actions">
       <button type="button" :disabled="busy" @click="confirm">Confirm count</button>
-      <button type="button" :disabled="busy" @click="requestApproval">Request approval</button>
+      <button v-if="hasDifference" type="button" :disabled="busy" @click="requestApproval">Request approval</button>
     </div>
   </Shell>
 </template>

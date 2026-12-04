@@ -108,7 +108,7 @@ export function useCommand(session: () => Session) {
         requireLogin()
       } else if (problem.status === 404 || problem.code === 'FORBIDDEN') {
         // The session can survive grant replacement. Re-read the page under current scope.
-        refreshScope()
+        refreshScope(problem.code === 'FORBIDDEN')
       } else {
         error.value = problem
         await nextTick()

@@ -6,11 +6,12 @@ export default defineConfig({
   plugins: [vue()],
   build: {
     cssCodeSplit: false,
-    lib: {
-      entry: 'src/main.ts',
-      formats: ['es'],
-      fileName: () => 'p3b.js',
-      cssFileName: 'p3b',
+    rolldownOptions: {
+      input: 'src/main.ts',
+      output: {
+        entryFileNames: 'p3b.js',
+        assetFileNames: 'p3b[extname]',
+      },
     },
   },
 })

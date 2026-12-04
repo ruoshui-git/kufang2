@@ -23,7 +23,7 @@ async function confirm() {
       <dt>Version</dt><dd>{{ data.version }}</dd>
       <dt>Status</dt><dd>{{ data.status }}</dd>
       <dt>Effective time</dt><dd>{{ data.input.effectiveAt ?? 'When posted' }}</dd>
-      <template v-if="data.input.note"><dt>Note</dt><dd>{{ data.input.note }}</dd></template>
+      <template v-if="data.input.note"><dt>Note</dt><dd class="verbatim">{{ data.input.note }}</dd></template>
       <template v-if="data.input.replacesCorrectionId">
         <dt>Replaces correction</dt><dd>{{ data.input.replacesCorrectionId }}</dd>
       </template>
