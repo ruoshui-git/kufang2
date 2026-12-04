@@ -2,13 +2,14 @@
 
 import base64
 import re
+import unicodedata
 from datetime import timedelta
 from http.cookies import SimpleCookie
 
 from .commands import receipt, time_at
+from .db import connect
 from .p3b_support import FIXTURE_PASSWORD, FIXTURE_PHC, account, grant, row, rows, set_grants, sha256
 from .runner import Gates
-from .setup import principal
 from .wire import CLOCK, instant, instant_text
 
 RESET_PASSWORD = "  Synthetic reset ö password  "
@@ -81,6 +82,8 @@ def login_and_logout(case):
     case.equal(bad[0].body, bad[2].body, "disabled user has identical credential denial")
     case.expect(request_login(case, login, FIXTURE_PASSWORD,
                               headers={"Origin": "http://fixture.invalid"}).json(), 403, code="CSRF")
+    case.expect(request_login(case, login, FIXTURE_PASSWORD,
+                              headers={"Origin": ""}).json(), 403, code="CSRF")
     case.equal(case.db.state_hash(), start, "failed authentication did not change fixture business or session rows")
     first = sign_in(case, identity, login.upper())
     session(case, identity, first)
@@ -103,6 +106,28 @@ def login_and_logout(case):
     session(case, identity, rotated, valid=False)
 
 
+def reset_password_limits(case):
+    identity, login = account(case, "p3b-reset-limits")
+    auth = sign_in(case, identity, login)
+    before = case.db.state_hash()
+    for invalid in ("é" * 11, "a" * 129):
+        try:
+            case.adapter.reset(identity, "Synthetic invalid length", invalid)
+        except RuntimeError:
+            case.check(True, "CLI rejected an out-of-range scalar length")
+        else:
+            raise AssertionError("CLI accepted an out-of-range password")
+        case.equal(case.db.state_hash(), before, "invalid reset leaves password, audit and session unchanged")
+    session(case, identity, auth)
+    for valid in ("é" * 12, "æ" * 128):
+        case.adapter.reset(identity, "Synthetic valid length", valid)
+        session(case, identity, auth, valid=False)
+        auth = sign_in(case, identity, login, password=valid)
+        decomposed = unicodedata.normalize("NFD", valid)
+        if decomposed != valid:
+            case.expect(request_login(case, login, decomposed).json(), 401, code="UNAUTHENTICATED")
+
+
 def throttle(case):
     identity, login = account(case, "p3b-throttle")
     _, new_login = account(case, "p3b-throttle-peer")
@@ -117,8 +142,25 @@ def throttle(case):
     counters = rows(case, "SELECT * FROM auth_limit ORDER BY bucket")
     sign_in(case, identity, login, clock=start)
     case.equal(rows(case, "SELECT * FROM auth_limit ORDER BY bucket"), counters, "successful login leaves counters")
-    with Gates(case.controller_dsn, case) as gates:
-        futures = [gates.parallel(request_login, case, login, wrong, clock=fractional) for _ in range(2)]
+    with connect(case.controller_dsn) as hold, Gates(case.controller_dsn, case) as gates:
+        with hold.transaction():
+            held = hold.execute("""
+                SELECT bucket FROM kufang.auth_limit WHERE window_started=%s ORDER BY bucket FOR UPDATE
+            """, (start,)).fetchall()
+            case.equal(len(held), 2, "controller holds both existing fixed-window counters")
+            pid = hold.info.backend_pid
+            first = gates.parallel(request_login, case, login, wrong, clock=fractional)
+            first_pid = gates.blocked_by(pid)
+            second = gates.parallel(request_login, case, login, wrong, clock=fractional)
+            second_pid = gates.wait_for(lambda: gates.conn.execute("""
+                SELECT a.pid FROM pg_stat_activity a WHERE a.datname=current_database()
+                AND a.pid<>%s
+                AND (%s=ANY(pg_blocking_pids(a.pid)) OR %s=ANY(pg_blocking_pids(a.pid)))
+                ORDER BY a.pid LIMIT 1
+            """, (first_pid, first_pid, pid)).fetchone(), "second login contends on the same fixed-window update")
+            case.check(second_pid[0] != pid, "distinct concurrent login attempts")
+            case.check(not first.done() and not second.done(), "both login attempts await PostgreSQL release")
+        futures = (first, second)
         results = sorted((future.result() for future in futures), key=lambda result: result.status)
     case.expect(results[0].json(), 401, code="UNAUTHENTICATED")
     case.expect(results[1].json(), 429, code="THROTTLED")
@@ -142,7 +184,7 @@ def authorize_fixture(case, suffix):
     return fixture, identity, login
 
 
-def audit_reset(case, identity, original_rev):
+def audit_reset(case, identity, original_rev, operator):
     saved = row(case, "SELECT auth_rev,password_hash FROM account WHERE id=%s", identity)
     case.equal(saved["auth_rev"], original_rev + 1, "CLI reset increments the authorization revision exactly once")
     phc = saved["password_hash"]
@@ -154,9 +196,7 @@ def audit_reset(case, identity, original_rev):
     evidence = [entry for entry in entries if RESET_REASON in str(entry["evidence"])]
     case.equal(len(evidence), 1, "one operator audit entry for target account and reason")
     payload = str(evidence[0]["evidence"])
-    operator = case.seed.execute("SELECT session_user").fetchone()[0]
-    case.check(operator in payload or (isinstance(evidence[0]["evidence"], dict)
-               and any("operator" in name.lower() and value for name, value in evidence[0]["evidence"].items())),
+    case.check(operator in payload,
                "reset audit distinguishes database operator identity from the target")
     case.check(all(secret not in payload for secret in (FIXTURE_PASSWORD, RESET_PASSWORD, phc, FIXTURE_PHC)),
                "reset audit excludes password and hash")
@@ -195,14 +235,18 @@ def revocation_orders(case, operation):
             first = post() if command_first else revoke()
             blocker = gates.arrived(held)
             second = revoke() if command_first else post()
-            gates.blocked_by(blocker)
+            peer = gates.blocked_by(blocker)
+            if operation == "reset":
+                reset_pid = peer if command_first else blocker
+                operator = gates.conn.execute("SELECT usename FROM pg_stat_activity WHERE pid=%s",
+                                              (reset_pid,)).fetchone()[0]
             case.equal(case.db.item_rows(f.a, item), [], "in-flight work remains uncommitted")
             gates.release(held)
             posted, revoked = (first.result(), second.result()) if command_first else (second.result(), first.result())
         if operation != "reset":
             case.expect(revoked, 200)
         else:
-            audit_reset(case, identity, saved_rev)
+            audit_reset(case, identity, saved_rev, operator)
             case.expect(request_login(case, login, FIXTURE_PASSWORD).json(), 401, code="UNAUTHENTICATED")
             case.expect(request_login(case, login, RESET_PASSWORD.strip()).json(), 401, code="UNAUTHENTICATED")
             sign_in(case, identity, login, password=RESET_PASSWORD)

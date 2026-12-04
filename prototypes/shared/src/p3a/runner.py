@@ -16,7 +16,7 @@ from .seeds import ident
 from .setup import Fixture, principal
 from .wire import CLOCK, SITE, instant
 
-INV = (*[f"INV-{i:02}" for i in range(1, 16)], "INV-18", "INV-20", "INV-21", "INV-22")
+INV = (*[f"INV-{i:02}" for i in range(1, 16)], "INV-18", "INV-19", "INV-20", "INV-21", "INV-22")
 ADV = tuple(f"ADV-{i:02}" for i in (*range(1, 16), 18, *range(22, 29), 30, 31, 32))
 GATE_CLASS = 1345536257
 

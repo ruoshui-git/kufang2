@@ -1,5 +1,7 @@
 """Optimistic drafts, approval bases and queued posting against independent fixtures."""
 
+from uuid import UUID
+
 from .commands import confirm, correction, count_preview, effects, expect_balance, issue, observation, receipt, time_at
 from .p3b_auth import sign_in, token_bytes
 from .p3b_support import account, grant, row, set_grants, sha256, verify_receipt, worker_invariants
@@ -215,8 +217,10 @@ def approvals(case):
         case.mutate(target + "/approve", reviewed, actor=None, headers=auth, status=403, code="FORBIDDEN")
         case.mutate(target + "/approve", reviewed, actor="a-viewer", status=404, code="NOT_FOUND")
         key = case.request_key()
-        result = case.mutate(target + "/approve", reviewed, actor="approver", request_key=key)
-        event = case.posted(result, kind=kind, original=original, places=(f.a,), effects=effects((k, "-2")))
+        result = case.mutate(target + "/approve", reviewed, actor="approver", request_key=key,
+                             headers={"X-P3A-Clock": time_at(1)})
+        event = case.posted(result, kind=kind, original=original, places=(f.a,), effects=effects((k, "-2")),
+                            effective=CLOCK, recorded=time_at(1))
         saved = row(case, """SELECT e.actor_id,e.approver_id,a.proposer_id,a.reviewer_id,a.event_id
             FROM approval a JOIN event e ON a.event_id=e.id WHERE a.id=%s""", target.rsplit("/", 1)[-1])
         reviewer = principal("approver").id
@@ -247,16 +251,15 @@ def approvals(case):
         case.equal(row(case, "SELECT approver_id FROM event WHERE id=%s", event)["approver_id"], None,
                    "direct administrator path needs no second approver")
 
-    for cause in ("stale", "revoked"):
-        f, item, _, target, basis, grants, _, _, _, _, _ = prepare_proposal(case, "dispose-" + cause, actor, auth)
-        if cause == "stale":
-            case.mutate("/receipts", receipt(item, f.a))
-            case.mutate(target + "/approve", basis, actor="approver", status=409, code="REVIEW_REQUIRED")
-            expect_balance(case, item, f.a, "9")
-        else:
-            set_grants(case, actor, grants)
-            case.mutate(target + "/approve", basis, actor="approver", status=403, code="FORBIDDEN")
-            expect_balance(case, item, f.a, "8")
+    for name in ("dispose", "loss", "count", "correction"):
+        f, item, _, target, basis, _, _, _, _, _, _ = prepare_proposal(case, name + "-stale", actor, auth)
+        case.mutate("/receipts", receipt(item, f.a))
+        case.mutate(target + "/approve", basis, actor="approver", status=409, code="REVIEW_REQUIRED")
+        expect_balance(case, item, f.a, "9")
+        f, item, _, target, basis, grants, _, _, _, _, _ = prepare_proposal(case, name + "-revoked", actor, auth)
+        set_grants(case, actor, grants)
+        case.mutate(target + "/approve", basis, actor="approver", status=403, code="FORBIDDEN")
+        expect_balance(case, item, f.a, "8")
     f = case.fixture("matching")
     item = f.item()
     prior_receipt(case.seed, f.a, item, 5, time_at(-3))
@@ -290,7 +293,9 @@ def queued_drafts(case):
         session_digest = sha256(token_bytes(auth["Cookie"].split("=", 1)[1]))
         case.equal((saved["topic"], saved["effect_key"], str(saved["actor_id"]), saved["state"]),
                    ("draft_post", draft["id"] + ":1", identity, "ready"), "durable queued draft identity")
-        case.equal(saved["payload"], {"draftId": draft["id"], "expectedVersion": 1, "requestKey": key,
+        posting_key = saved["payload"]["requestKey"]
+        case.equal(str(UUID(posting_key)), posting_key, "queued posting key is a canonical UUID")
+        case.equal(saved["payload"], {"draftId": draft["id"], "expectedVersion": 1, "requestKey": posting_key,
                                       "sessionDigest": session_digest}, "captured input and initiating session digest")
         case.get("/jobs/" + job, status=404, code="NOT_FOUND")
         case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
@@ -320,6 +325,10 @@ def queued_drafts(case):
             event = got["eventId"]
             case.effects(event, effects((f.stock_key(item), "2")))
             case.equal(case.db.event_counts(event)["audit"], 1, "one atomic worker post audit")
+            internal = row(case, """SELECT count(*) AS n FROM request_receipt
+                WHERE actor_id=%s AND request_key=%s AND http_status=201 AND response #>> '{data,eventId}'=%s""",
+                           identity, posting_key, event)
+            case.equal(internal["n"], 1, "queued job committed one internal receipt for the captured posting key")
             case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
                        {"id": job, "status": "done", "eventId": event, "errorCode": None}, "job exposes own event")
             state = case.db.state_hash()

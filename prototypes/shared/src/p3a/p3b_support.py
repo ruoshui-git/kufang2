@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .setup import principal
+from .wire import request_digest
 
 # Published Argon2id test vector for the synthetic input below, with a 16-byte salt.
 FIXTURE_PASSWORD = "P3b synthetic pass phrase"
@@ -39,9 +40,18 @@ def grant(name, place=None, mode="direct"):
     return {"name": name, "placeId": place, "mode": mode}
 
 
-def set_grants(case, account_id, grants, **options):
-    return case.mutate("/admin/grants", {"accountId": account_id, "grants": grants},
-                       method="PUT", status=200, **options)
+def set_grants(case, account_id, grants):
+    key = case.request_key()
+    body = {"accountId": account_id, "grants": grants}
+    result = case.mutate("/admin/grants", body, request_key=key, method="PUT", status=200)
+    expected = sorted(grants, key=lambda entry: (entry["name"], entry["placeId"] or ""))
+    case.equal(result, body | {"grants": expected}, "canonical complete grant replacement response")
+    verify_receipt(case, principal("admin").id, key, "PUT /admin/grants", 200, result,
+                   request_digest("PUT /admin/grants", body | {"grants": expected}))
+    actual = rows(case, """SELECT name,place_id::text AS "placeId", mode FROM capability
+                WHERE account_id=%s ORDER BY name COLLATE "C", place_id NULLS FIRST""", account_id)
+    case.equal(actual, expected, "grant replacement persisted exactly and retained no old grants")
+    return result
 
 
 def row(case, query, *args):
@@ -83,20 +93,25 @@ class Adapter:
         self.executable = path
 
     def run(self, *argv, env=None, input_=None):
-        result = subprocess.run(
-            [self.executable, *argv], env=os.environ | (env or {}),
-            input=input_, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False,
-        )
+        try:
+            result = subprocess.run(
+                [self.executable, *argv], env=os.environ | (env or {}),
+                input=input_, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise TimeoutError(f"{argv[0]} exceeded the control timeout") from error
         if result.returncode:
             raise RuntimeError(f"{argv[0]} exited {result.returncode}")
         return result.stdout
 
-    def worker(self, job, *, clock, before=None, after=None):
+    def worker(self, job, *, clock, before=None, after=None, fault=None):
         assert re.fullmatch(r"[1-9][0-9]*", job)
         env = {"P3B_WORKER_CLOCK": clock}
         for key, gate in (("BEFORE_PUBLISH", before), ("AFTER_COMMIT", after)):
             if gate is not None:
                 env[f"P3B_WORKER_GATE_{key}"] = str(gate)
+        if fault is not None:
+            env["P3B_WORKER_FAULT"] = fault
         self.run("worker-once", job, env=env)
 
     def media(self, action, digest, data=None):

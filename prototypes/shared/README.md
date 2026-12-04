@@ -48,3 +48,54 @@ uv run --locked --project prototypes/shared python -m unittest discover -s proto
 **Verified.** The stock plans make 2,341 historical holdings reads across 1,024 commands, up from 1,811. That includes final probes for any stock cutoff the history did not encounter. The custody/count plans make 1,216 historical reads across 136 commands, up from 288. The updated case makes 424 holdings and 792 balance reads. Both cases record elapsed seconds in the live JSON and Markdown reports. [Generated cases](src/p3a/generated.py), [reporting](src/p3a/runner.py).
 
 **Assumption.** At 5–20 ms per read, the updated historical reads take about 12–47 seconds for stock and 6–24 seconds for custody/counts, excluding mutations and SQL reconciliation. This is a latency estimate derived from the read counts.
+
+## P3b security and operational gate
+
+**Verified.** `contract --phase p3b` runs the full retained registry followed by the
+[P3b cases](src/p3a/__main__.py). The reports include functional wall time per case,
+allowed and denied HTTP outcomes, observed retry counts, reconciliation failures, and
+the remaining P3c deferrals. The runtime compares against frozen contract v1.0.15 and
+the canonical PostgreSQL 18.7 schema. [P3b gate](../../docs/project/CONTRACTS.md#p3b--security-and-operational-seam).
+
+```sh
+uv run --locked --project prototypes/shared python -m p3a contract \
+  --phase p3b --engine-run "$P3B_ENGINE_RUN" \
+  --base-url "$P3A_BASE_URL" --read-dsn "$P3A_READ_DSN" --seed-dsn "$P3A_SEED_DSN" \
+  --report-dir prototypes/shared/reports
+```
+
+**Recommendation.** Run through each engine's disposable contract entry point on a
+fresh canonical fixture database with automatic background delivery paused. The P3a
+reader and controller credentials have the same roles as above. Allow the reader to
+inspect the P3b tables and the controller to observe PostgreSQL blockers and terminate
+the fixture backend blocked at its gate. Use the same `kufang_session` cookie,
+`X-CSRF-Token`, and `X-P3A-Clock` conventions for login, expiry and staged uploads.
+Support `X-P3A-Gate-Before-Commit` on logout and grant replacement, and the
+`X-P3A-Gate-After-Commit` barrier outside the transaction and before the HTTP response.
+These seams are available only for the disposable test profile.
+[Transport](src/p3a/runner.py), [authentication schedules](src/p3a/p3b_auth.py).
+
+**Recommendation.** Set `P3B_ENGINE_RUN` to the absolute path of an executable shared
+with the engine's contract entry point. Use the following wrapper operations in the
+hooks-enabled profile. [Adapter](src/p3a/p3b_support.py).
+
+| Invocation | Test behavior |
+| --- | --- |
+| `worker-once JOB_ID` | Run one normal claim/publish attempt for this numeric job ID, including eligibility, version, current authorization, and fencing. Accept `P3B_WORKER_CLOCK` (UTC instant), `P3B_WORKER_GATE_BEFORE_PUBLISH` (durable bytes, before guarded publication), `P3B_WORKER_GATE_AFTER_COMMIT` (after commit, before reply), and `P3B_WORKER_FAULT=transient-before-publish`. |
+| `password-reset --account ID --reason TEXT` | Read the synthetic password twice from a hidden terminal, using the real admin reset path. Accept `P3B_RESET_GATE_BEFORE_COMMIT` after staging the reset and locking the account and sessions. |
+| `test-media read\|remove\|restore DIGEST` | On the disposable private volume only, address one known synthetic file by lowercase digest. Read emits raw bytes to stdout and restore reads raw bytes from stdin. |
+
+**Verified.** The HTTP recovery case checks a database interruption before a required
+evidence receipt commits, a disconnected HTTP client after commit, replay, private
+delivery, worker interruption, and missing-original detection and repair. The
+standalone command below exercises PostgreSQL's physical named WAL cutoff and a
+paired media archive with synthetic canonical records. Each mode supplies separate
+evidence. [Recovery case](src/p3a/p3b_delivery.py), [PITR smoke script](p3b-pitr-smoke.sh).
+
+```sh
+prototypes/shared/p3b-pitr-smoke.sh
+```
+
+**Recommendation.** Run the live gate for both profiles of each Laravel prototype.
+S4 supplies browser evidence. The timed workload and full release transition and
+recovery experiment are tracked in P3c. [P3b brief](../../docs/project/briefs/P3b-orchestrator.md#exit-gate).

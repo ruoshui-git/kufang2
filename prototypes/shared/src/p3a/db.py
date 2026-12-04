@@ -15,7 +15,7 @@ from .oracle import MICRO, Event, Interval, Key, Loan, Obligation, Recovery, Sto
 from .wire import SITE
 
 BUSINESS = (
-    "account", "auth_session", "member", "donor", "place", "capability", "item", "item_code", "conversion", "lot",
+    "account", "auth_session", "member", "donor", "place", "capability", "unit", "item", "item_code", "conversion", "lot",
     "lot_revision", "tracked_unit", "event", "event_place", "event_line", "allocation", "holding",
     "stock_delta", "damage_use", "loan", "loan_allocation", "loan_delta", "custody_recovery",
     "serial_presence", "count_session", "count_scope", "count_row", "opening_revision", "audit",

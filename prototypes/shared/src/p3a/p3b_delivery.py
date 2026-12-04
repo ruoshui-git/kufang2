@@ -3,10 +3,10 @@
 import re
 import select
 import socket
-from datetime import timedelta
-from uuid import UUID
 import struct
 import zlib
+from datetime import timedelta
+from uuid import UUID
 
 from .commands import at, effects, expect_balance, issue, line, move, receipt, time_at
 from .p3b_auth import sign_in
@@ -54,7 +54,10 @@ def png_size(data):
             channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color)
             if not channels or not (0 < width <= 256 and 0 < height <= 256):
                 raise AssertionError("invalid thumbnail dimensions or pixel format")
-            scanlines = zlib.decompress(compressed)
+            pixel_data = zlib.decompressobj()
+            scanlines = pixel_data.decompress(compressed, 1024 * 1024)
+            if not pixel_data.eof or pixel_data.unused_data:
+                raise AssertionError("invalid or oversized PNG compressed data")
             if not scanlines or (not interlace and len(scanlines) != height * (1 + (width * channels * depth + 7) // 8)):
                 raise AssertionError("invalid decoded thumbnail data")
             if not interlace and any(scanlines[j] > 4 for j in range(0, len(scanlines), len(scanlines) // height)):
@@ -115,8 +118,8 @@ def download(case, aid, *, variant="original", actor="admin", headers=None, stat
     case.equal(response.status, 200, "authorized private byte delivery status")
     case.check(bool(response.content), "authorized delivery includes complete bytes")
     cache = {part.strip().lower() for part in (response.header("Cache-Control") or "").split(",")}
-    case.check("public" not in cache and ("private" in cache or "no-store" in cache),
-               "private bytes cannot enter a shared cache")
+    case.check("no-store" in cache or ("public" not in cache and all(not p.startswith("s-maxage=") for p in cache)),
+               "private delivery does not expressly authorize shared caching")
     case.result.allowed += 1
     return response.content
 
@@ -317,7 +320,8 @@ def reports(case):
     case.mutate("/reports", {"filters": {"placeId": f.a}}, actor=None, headers=auth_a,
                 status=403, code="FORBIDDEN")
     case.mutate("/reports", {"filters": {}}, actor=None, headers=auth_a, status=403, code="FORBIDDEN")
-    set_grants(case, a_reader, a_only)
+    set_grants(case, a_reader, [grant("read", f.temple_a), grant("report", f.temple_a),
+                               grant("report", f.c, "deny"), grant("catalog_read")])
     query = {"itemId": item, "asOf": time_at(-15)}
     a3 = csv_record(f.a, item, code, name, "3")
     a6 = csv_record(f.a, item, code, name, "6")
@@ -325,6 +329,8 @@ def reports(case):
     a_report, a_job = enqueue_report(case, a_reader, auth_a, query, (f.a,))
     case.adapter.worker(a_job, clock=CLOCK)
     ready_report(case, a_report, auth_a, query, query["asOf"], [a3])
+    case.mutate("/reports", {"filters": {"placeId": f.c}}, actor=None, headers=auth_a,
+                status=403, code="FORBIDDEN")
     before_id, before_job = enqueue_report(case, both, auth_both, query, (f.a, f.b))
     case.adapter.worker(before_job, clock=CLOCK)
     report, saved_snapshot = ready_report(case, before_id, auth_both, query, query["asOf"], [a3, b7])
@@ -368,6 +374,22 @@ def reports(case):
         set_grants(case, both, full)
         case.equal(case.get(f"/reports/{rid}", actor=None, headers=auth_both),
                    {"id": rid, "status": "failed", "attachmentId": None, "manifest": None}, "terminal report status")
+
+    lot_name, lot_code = "Synthetic expiry history", "SYN-P3B-CSV-LOT"
+    lot_item = f.item(1, tracking="lot", name=lot_name, code=lot_code)
+    lot = f.lot(lot_item, 0, precision="day", first="2026-10-16", last="2026-10-16")
+    case.mutate("/receipts", receipt(lot_item, f.a, "2", lot=lot, when=time_at(-25)))
+    lot_query = {"placeId": f.a, "itemId": lot_item, "asOf": query["asOf"]}
+    lot_record = csv_record(f.a, lot_item, lot_code, lot_name, "2") | {"lotId": lot, "expiry": "valid"}
+    prior, prior_job = enqueue_report(case, a_reader, auth_a, lot_query, (f.a,))
+    case.adapter.worker(prior_job, clock=CLOCK)
+    ready_report(case, prior, auth_a, lot_query, lot_query["asOf"], [lot_record])
+    case.mutate(f"/lots/{lot}", {"expectedVersion": 1, "first": "2026-10-14",
+                                "last": "2026-10-14", "precision": "day"}, method="PUT", status=200)
+    revised, revised_job = enqueue_report(case, a_reader, auth_a, lot_query, (f.a,))
+    case.adapter.worker(revised_job, clock=CLOCK)
+    ready_report(case, revised, auth_a, lot_query, lot_query["asOf"], [lot_record | {"expiry": "expired"}])
+    ready_report(case, prior, auth_a, lot_query, lot_query["asOf"], [lot_record])
     worker_invariants(case)
     case.reconcile()
 
@@ -552,3 +574,45 @@ def report_write_overlap(case):
         ready_report(case, final, auth, {}, CLOCK, expected(True, True))
         worker_invariants(case)
         case.reconcile()
+
+
+def transient_worker(case):
+    for terminal in (False, True):
+        f = case.fixture("exhaustion" if terminal else "recovery")
+        item = f.item()
+        original = png(609 if terminal else 608)
+        uid = staged(case, original)
+        posted = case.mutate("/receipts", bearing(item, f.a, uid))
+        aid, job = attachment(case, posted, sha256(original))
+        business_before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
+        seconds = 0
+        for delay in (1, 2, 4, 8) if terminal else (1, 2):
+            case.adapter.worker(job, clock=time_at(microseconds=seconds * 10**6), fault="transient-before-publish")
+            seconds += delay
+            job_state = row(case, "SELECT state,run_after,lease_token,lease_until FROM outbox WHERE id=%s", job)
+            case.equal(job_state, {"state": "ready", "run_after": instant(time_at(microseconds=seconds * 10**6)),
+                                   "lease_token": None, "lease_until": None}, "exact bounded backoff and cleared lease")
+            case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
+                       "transient failure publishes no business state")
+            worker_invariants(case)
+            early = time_at(microseconds=seconds * 10**6 - 1)
+            before = case.db.state_hash()
+            case.adapter.worker(job, clock=early)
+            case.equal(case.db.state_hash(), before, "work is ineligible one microsecond before retry")
+            case.result.retries += 1
+        deadline = time_at(microseconds=seconds * 10**6)
+        if terminal:
+            case.adapter.worker(job, clock=deadline, fault="transient-before-publish")
+            state = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
+            case.check(state["state"] == "failed" and state["error_code"], "exhausted retries publish terminal reason")
+            case.equal(download(case, aid), original, "exhausted thumbnail work preserves the original")
+            case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), business_before,
+                       "exhausted retries publish no derivative or other business state")
+        else:
+            case.adapter.worker(job, clock=deadline)
+            thumbnail(case, aid, sha256(original), (1, 1))
+        finished = case.db.state_hash()
+        case.adapter.worker(job, clock=time_at(2))
+        case.equal(case.db.state_hash(), finished, "terminal work is never run again")
+        worker_invariants(case)
+    case.reconcile()

@@ -64,11 +64,11 @@ CASES = (
     ("fixed-model-trace", ids(24, 1, 2, 4, 6, 8, 9), generated.smoke),
     ("seeded-model-histories", ids(24, 1, 2, 4, 10, 11, 12), generated.run),
     ("seeded-custody-and-count-histories", ids(24, 1, 3, 7, 8, 9, 10, 11, 13), generated.custody_workflows),
-    ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
-    ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
+    ("commissioning-complete-target", (*ids(25, 3, 4, 6, 19, 21), "ADV-15"), counts.open_replacement),
+    ("commissioning-active-history", ids(25, 5, 19, 21), counts.active_opening_history),
     ("empty-opening-provenance-scope", ids(25, 7, 15, 21), counts.empty_opening_provenance),
     ("nonstorable-opening-provenance-scope", ids(25, 7, 15, 21), counts.nonstorable_opening_provenance),
-    ("commissioning-closure-race", ids(25, 4, 5, 6, 20, 21), schedules.opening_race),
+    ("commissioning-closure-race", ids(25, 4, 5, 6, 19, 20, 21), schedules.opening_race),
     ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
     ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),
     ("bulk-and-transfer-overlap", ids(30, 4, 6, 20), schedules.concurrent_batch),
@@ -93,6 +93,7 @@ DEFERRED = (
 
 P3B_CASES = (
     ("password-cookie-csrf-and-expiry", tagged(15, 25), p3b_auth.login_and_logout),
+    ("cli-password-length-and-normalization", tagged(25), p3b_auth.reset_password_limits),
     ("fixed-window-concurrent-tenth", tagged(20, 25), p3b_auth.throttle),
     ("logout-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
      lambda case: p3b_auth.revocation_orders(case, "logout")),
@@ -107,6 +108,7 @@ P3B_CASES = (
     ("upload-validation-expiry-and-bytes", ids(16, 6, 15, 16, 17), p3b_delivery.upload_validation),
     ("shared-digest-private-media-and-worker-fence", ids(19, 15, 16, 20, 24), p3b_delivery.media_and_fencing),
     ("unsupported-worker-payload", tagged(16, 24), p3b_delivery.incompatible_worker),
+    ("worker-bounded-transient-backoff", tagged(16, 24), p3b_delivery.transient_worker),
     ("saved-csv-snapshots-and-revocation", ("ADV-20", "ADV-23", *tagged(15, 16, 24, 26)), p3b_delivery.reports),
     ("csv-and-concurrent-bulk-posting", ids(30, 15, 16, 17, 20, 24), p3b_delivery.report_write_overlap),
     ("evidence-post-and-worker-recovery-smoke", ("ADV-02", "ADV-15", "ADV-16", *tagged(6, 16, 17, 18, 24)),
@@ -115,6 +117,12 @@ P3B_CASES = (
 P3B_REQUIREMENTS = (
     *tagged(*range(1, 27)),
     *(f"ADV-{n:02}" for n in range(1, 33) if n != 17),
+)
+P3B_CONTRACT_NOTES = (
+    "CONTRACT ISSUE (CONTRACTS §3, queued drafts). The derivation and command namespace of the internal "
+    "receipt key are unspecified. The verifier checks the captured UUID and its one successful posting receipt.",
+    "CONTRACT ISSUE (CONTRACTS §2 and §3, thumbnails). The thumbnail HTTP outcome after permanent job "
+    "failure is unspecified. The verifier checks the terminal reason, original access and zero derivative effects.",
 )
 P3B_DEFERRED = (
     ("paired-capped-load", ("INV-06", "INV-10", "INV-11", "INV-15", "INV-20", "INV-24"),
@@ -136,7 +144,9 @@ def contract(args):
     p3b = args.phase == "p3b"
     catalog = (*CASES, *P3B_CASES) if p3b else CASES
     requirements = P3B_REQUIREMENTS if p3b else (*INV, *ADV)
-    report = Report(engine=args.engine, phase=args.phase, requirements=requirements)
+    report = Report(engine=args.engine, phase=args.phase,
+                    requirements=(*requirements, "ADV-17") if p3b else requirements,
+                    contract_issues=P3B_CONTRACT_NOTES if p3b else ())
     reader = seed = None
     try:
         adapter = Adapter(args.engine_run or "") if p3b else None
