@@ -554,13 +554,13 @@ impl Mutation {
                 }
             };
         }
+        if self.command == "POST /counts/{id}/confirm" {
+            workflows::require_count_owner(&mut tx, target.uuid("id"), actor).await?;
+        }
         if matches!(self.command, "POST /counts" | "POST /counts/{id}/confirm") && receipt.is_none()
         {
             let id = input.opt_uuid("id").unwrap_or_else(|| target.uuid("id"));
             db::advisory(&mut tx, "count", &id.to_string(), true).await?;
-        }
-        if self.command == "POST /counts/{id}/confirm" {
-            workflows::require_count_owner(&mut tx, target.uuid("id"), actor).await?;
         }
         let mut resources =
             Discovery::collect(&mut tx, &acl, self.command, &input, &target).await?;

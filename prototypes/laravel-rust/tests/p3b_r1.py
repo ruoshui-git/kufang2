@@ -615,7 +615,12 @@ def count_ownership(db):
     eq(allow(call(path, actor=owner), 200), review)
     deny(call(path), 404, "NOT_FOUND")
     deny(call(confirm_path, {"reviewDigest": "a" * 64}), 404, "NOT_FOUND")
-    deny(call(confirm_path, confirmation, key=confirmation_key), 404, "NOT_FOUND")
+    lock_key = "kufang:count:" + review["id"]
+    query(db, "SELECT pg_advisory_lock(hashtextextended(%s,0))", [lock_key])
+    try:
+        deny(call(confirm_path, confirmation, key=confirmation_key), 404, "NOT_FOUND")
+    finally:
+        query(db, "SELECT pg_advisory_unlock(hashtextextended(%s,0))", [lock_key])
     deny(
         call(
             "/approvals",

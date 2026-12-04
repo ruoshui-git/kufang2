@@ -236,8 +236,8 @@ pub async fn mutate(
     let command = workflow.input.text("command");
     let input = &workflow.input["input"];
     let operation = Operation::from_proposal(command, input);
-    guard(db, id, operation.count()).await?;
     operation.check_count_owner(db, actor).await?;
+    guard(db, id, operation.count()).await?;
     let resources = operation.discover(db, acl, actor).await?;
     if let Some(replay) = workflow.replay(db, acl).await? {
         return Ok(replay);
