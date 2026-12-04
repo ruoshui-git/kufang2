@@ -1,0 +1,202 @@
+"""Count scope, chronology, tagged custody, and correction cases."""
+
+from .commands import (checkout, confirm, correction, count_preview, effects, expect_balance, issue, move,
+                       observation, receipt, settle, time_at)
+from .setup import prior_receipt
+
+
+def tally(case):
+    f = case.fixture()
+    blank, zero, match, outside = [f.item(i) for i in range(4)]
+    for item, place, qty in ((blank, f.a, "5"), (zero, f.a, "4"), (match, f.a, "3"), (outside, f.b, "2")):
+        case.mutate("/receipts", receipt(item, place, qty, when=time_at(-20)))
+    z, w = f.stock_key(zero), f.stock_key(match)
+    rows = [observation(z, "0"), observation(w, "3")]
+    case.mutate("/counts", {"id": f.id("count", 0), "observations": [], "placeIds": [f.a]},
+                status=422, code="INVALID_FIELD", field="/observations")
+    review = count_preview(case, f.id("count", 1), [f.c, f.a], rows, when=time_at(-10))
+    request_key = case.request_key()
+    event = confirm(case, review, request_key=request_key)
+    id_ = case.posted(event, kind="count", effective=time_at(-10), places=(f.a, f.c),
+                      effects=effects((z, "-4")))
+    case.equal(confirm(case, review, request_key=request_key, replay=True), event, "confirmed count replay")
+    for item, place, expected in ((blank, f.a, "5"), (zero, f.a, "0"), (match, f.a, "3"), (outside, f.b, "2")):
+        expect_balance(case, item, place, expected)
+    for place in (f.a, f.c):
+        case.mutate("/receipts", receipt(blank, place, when=time_at(-11)), status=409, code="COUNT_BOUNDARY")
+    case.mutate("/receipts", receipt(outside, f.b, when=time_at(-11)))
+    case.mutate("/receipts", receipt(blank, f.a, when=time_at(-10)))
+    denied = {"id": f.id("count", 2), "placeIds": [f.a], "observations": [observation(f.stock_key(
+        outside, place=f.b), "1")]}
+    case.mutate("/counts", denied, status=422, code="INVALID_FIELD", field="/observations/0/key/placeId")
+    second = count_preview(case, f.id("count", 3), [f.a], [observation(w, "3")])
+    case.posted(confirm(case, second), kind="count", places=(f.a,), effects=())
+    case.mutate(f"/events/{id_}/corrections", correction("reverse"), status=409,
+                code=("COUNT_BOUNDARY", "DEPENDENCY"))
+    expect_balance(case, zero, f.a, "0")
+
+
+def boundary(case):
+    f = case.fixture()
+    item = f.item()
+    opened = case.mutate("/receipts", receipt(item, f.a, "10", when=time_at(-50)))
+    k = f.stock_key(item)
+    review = count_preview(case, f.id("count", 0), [f.a], [observation(k, "14")], when=time_at(-40))
+    case.posted(confirm(case, review), kind="count", effects=effects((k, "4")), effective=time_at(-40))
+    case.mutate("/receipts", receipt(item, f.a, "4", when=time_at(-45)), status=409, code="COUNT_BOUNDARY")
+    path = f"/events/{opened['eventId']}/corrections"
+    case.mutate(path, correction("reverse"), status=409, code="COUNT_BOUNDARY")
+    case.posted(case.mutate(path, correction("provenance")), kind="provenance", original=opened["eventId"], effects=())
+    case.mutate("/receipts", receipt(item, f.a, "2", when=time_at(-35)))
+    case.posted(case.mutate(path, correction("adjust", adjustments=[{"key": k, "delta": "-1"}])),
+                kind="correction", original=opened["eventId"], effects=effects((k, "-1")))
+    expect_balance(case, item, f.a, "15")
+
+
+def serial_count(case):
+    f = case.fixture()
+    item = f.item(tracking="serial")
+    x, y, new = [f.unit(item, i) for i in range(3)]
+    case.mutate("/receipts", receipt(item, f.a, unit=x))
+    case.mutate("/receipts", receipt(item, f.c, unit=y))
+    case.mutate("/receipts", receipt(item, f.b, unit=x), status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    b = f.stock_key(item, place=f.b, unit=x)
+    review = count_preview(case, f.id("count", 0), [f.b], [observation(b, "1")])
+    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    case.mutate("/transfers", move(item, f.a, f.b, unit=x))
+    review = count_preview(case, f.id("count", 1), [f.b], [observation(b, "1")])
+    case.posted(confirm(case, review), kind="count", effects=(), places=(f.b,))
+    bad = f.stock_key(item, place=f.b, unit=y)
+    review = count_preview(case, f.id("count", 2), [f.b], [observation(b, "0"), observation(bad, "1")])
+    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    new_key = f.stock_key(item, place=f.b, unit=new)
+    review = count_preview(case, f.id("count", 3), [f.b], [observation(new_key, "1")])
+    case.posted(confirm(case, review), kind="count", effects=effects((new_key, "1")))
+    expect_balance(case, item, f.b, "2")
+
+
+def recovery_body(unit, source, to, *, state="on_loan", loan=None, condition="fit", when=None):
+    return {"unitId": unit, "sourceEventId": source, "loanAllocationId": loan, "fromState": state,
+            "to": to, "condition": condition, "reason": "Synthetic custody discovery", "effectiveAt": when}
+
+
+def recovery(case, *, lost):
+    f = case.fixture()
+    item = f.item(tracking="serial")
+    x, y = [f.unit(item, i) for i in range(2)]
+    loan = f.id("loan", 0)
+    case.mutate("/receipts", receipt(item, f.a, when=time_at(-15), unit=x))
+    checked = case.mutate("/loans", checkout(item, f.a, f.members[0], loan, unit=x, when=time_at(-14)))
+    if lost:
+        source = case.mutate("/settlements", settle(loan, f.members[0], unit=x, outcome="lost",
+                                                  when=time_at(-13)))["eventId"]
+    else:
+        source = checked["eventId"]
+    other = f.item(1)
+    for index, place in enumerate((f.a, f.b)):
+        review = count_preview(case, f.id("count", index), [place],
+                               [observation(f.stock_key(other, place=place), "0")], when=time_at(-10 + index))
+        confirm(case, review)
+    tracked = f.stock_key(item, unit=x, place=f.b)
+    review = count_preview(case, f.id("count", 2), [f.b], [observation(tracked, "1")])
+    confirm(case, review, status=409, code=("IDENTITY_CONFLICT", "DEPENDENCY"))
+    body = recovery_body(x, source, f.b, state="lost" if lost else "on_loan", loan=loan,
+                         condition="damaged" if lost else "fit")
+    route = "/custody-recoveries"
+    for changes in ({"unitId": y}, {"loanAllocationId": f.id("loan", 1)}, {"sourceEventId": "42"}):
+        case.mutate(route, body | changes, status=409, code="DEPENDENCY")
+    case.mutate(route, body, actor="a-operator", status=404, code="NOT_FOUND")
+    case.mutate(route, body | {"to": f.c}, actor="no-recovery", status=403, code="FORBIDDEN")
+    for when in (time_at(-11), time_at(-10)):
+        case.mutate(route, body | {"effectiveAt": when}, status=409, code="COUNT_BOUNDARY")
+    if lost:
+        before_losses = case.get("/losses", placeId=f.a)
+        case.equal(len(before_losses["rows"]), 1, "one loss prior to discovery")
+    expect_balance(case, item, f.a, "0", outstanding="0" if lost else "1")
+    expect_balance(case, item, f.b, "0")
+    request_key = case.request_key()
+    result = case.mutate(route, body, request_key=request_key)
+    condition = body["condition"]
+    id_ = case.posted(result, kind="custody_recovery", original=source, places=(f.a, f.b),
+                      effects=effects((tracked | {"condition": condition}, "1")))
+    with case.db.snapshot():
+        custody = case.db.one("SELECT * FROM custody_recovery WHERE event_id=%s", (id_,))
+        legs = case.db.rows("SELECT outcome,qty FROM loan_delta WHERE event_id=%s", (id_,))
+    case.equal((str(custody["tracked_unit_id"]), str(custody["loan_allocation_id"]),
+                str(custody["origin_id"]), str(custody["destination_id"]), custody["from_state"]),
+               (x, loan, f.a, f.b, body["fromState"]), "exact recovery source and receiving custody")
+    case.equal(legs, [] if lost else [{"outcome": "recovered_by_staff", "qty": -1}], "exact recovery loan effect")
+    case.equal(case.mutate(route, body, request_key=request_key, replay=True), result, "authorized recovery replay")
+    case.mutate(route, body, status=409, code="DEPENDENCY")
+    expect_balance(case, item, f.a, "0")
+    expect_balance(case, item, f.b, "0" if lost else "1", damaged="1" if lost else "0")
+    if lost:
+        case.equal(case.get("/losses", placeId=f.a), before_losses, "discovery preserves exact loss row")
+        case.equal(case.get(f"/events/{source}")["eventId"], source, "loss event retained")
+        case.mutate("/receipts", receipt(item, f.a, unit=y))
+        loss = case.mutate("/issues", issue(item, f.a, unit=y, purpose="loss"))["eventId"]
+        case.mutate(route, recovery_body(y, loss, f.b, state="lost"))
+        rows = case.get("/losses", placeId=f.a)["rows"]
+        case.equal([(row["kind"], row["unitId"]) for row in rows], [("loan", x), ("physical", y)],
+                   "physical and loan losses retain trace")
+    else:
+        inverse = case.mutate(f"/events/{id_}/corrections", correction("reverse"))
+        expect_balance(case, item, f.a, "0", outstanding="1")
+        case.mutate(route, body | {"sourceEventId": inverse["eventId"]})
+        expect_balance(case, item, f.b, "1")
+
+
+def open_replacement(case):
+    f = case.fixture(live=False, same_room=True)
+    item = f.item(tracking="serial")
+    x = f.unit(item, 0)
+    old_key, new_key = [f.stock_key(item, unit=x, place=place) for place in (f.a, f.b)]
+    case.mutate(f"/rooms/{f.room_a}/go-live", {"expectedRevision": 0}, status=409,
+                code=("ROOM_PHASE", "DEPENDENCY"))
+    case.mutate("/receipts", receipt(item, f.a, unit=x), status=409, code="ROOM_PHASE")
+    case.mutate("/openings/replace", {"roomId": f.room_a, "expectedRevision": 2, "targets": []},
+                status=409, code="STALE_VERSION")
+    first = {"roomId": f.room_a, "expectedRevision": 0, "targets": [{"key": old_key, "qty": "1"}]}
+    opening = case.mutate("/openings/replace", first)
+    case.effects(opening["eventId"], effects((old_key, "1")))
+    second = {"roomId": f.room_a, "expectedRevision": 1, "targets": [{"key": new_key, "qty": "1"}]}
+    next_opening = case.mutate("/openings/replace", second)
+    case.effects(next_opening["eventId"], effects((old_key, "-1"), (new_key, "1")))
+    with case.db.snapshot():
+        room = case.db.one("SELECT * FROM opening_revision WHERE event_id=%s", (next_opening["eventId"],))
+    case.equal(room["basis_revision"], 1, "immutable opening basis revision")
+    case.check(room["before_rows"] != room["target_rows"], "relocated serial changed room evidence")
+    empty = {"roomId": f.room_a, "expectedRevision": 2, "targets": []}
+    removed = case.mutate("/openings/replace", empty)
+    case.effects(removed["eventId"], effects((new_key, "-1")))
+    restored = case.mutate("/openings/replace", second | {"expectedRevision": 3})
+    case.effects(restored["eventId"], effects((new_key, "1")))
+    live = case.mutate(f"/rooms/{f.room_a}/go-live", {"expectedRevision": 4}, status=200)
+    case.equal(live["phase"], "live", "room closed permanently")
+    case.mutate("/openings/replace", empty | {"expectedRevision": live["revision"]}, status=409, code="ROOM_PHASE")
+    expect_balance(case, item, f.b, "1")
+
+
+def active_opening_history(case):
+    f = case.fixture(live=False)
+    item = f.item()
+    prior_receipt(case.seed, f.a, item, 4, time_at(-30))
+    case.mutate("/openings/replace", {"roomId": f.a, "expectedRevision": 0, "targets": []},
+                status=409, code=("ROOM_PHASE", "DEPENDENCY", "REFERENCE_IN_USE"))
+    case.equal([row["qty"] for row in case.db.item_rows(f.a, item)], [4],
+               "commissioning replacement leaves legacy active history intact")
+
+
+def count_clock(case):
+    f = case.fixture()
+    item = f.item()
+    k = f.stock_key(item)
+    # The server-assigned observation is historical by confirmation, but was not explicitly backdated.
+    actor = "a-operator"
+    case.mutate("/receipts", receipt(item, f.a, "1"))
+    body = {"id": f.id("count", 0), "placeIds": [f.a], "observedAt": time_at(-1),
+            "observations": [observation(k, "1")]}
+    case.mutate("/counts", body, actor=actor, status=403, code="FORBIDDEN")
+    clamped = count_preview(case, f.id("count", 1), [f.a], [observation(k, "1")], when=time_at(5), actor=actor)
+    posted = confirm(case, clamped, actor=actor, headers={"X-P3A-Clock": time_at(1)})
+    case.posted(posted, kind="count", effective=time_at(), recorded=time_at(1), effects=(), places=(f.a,))

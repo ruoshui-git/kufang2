@@ -1,0 +1,69 @@
+{
+  "clock": "2026-10-15T16:00:00.000000Z",
+  "counts": {
+    "accounts": 7,
+    "arena.holdings": 25,
+    "arena.items": 5,
+    "arena.lots": 4,
+    "arena.members": 4,
+    "arena.mix": 100,
+    "arena.receiptPoolItems": 2000,
+    "arena.receiptPools": 2,
+    "arena.rooms": 8,
+    "arena.units": 2,
+    "core.attachments": 299200,
+    "core.fractionalHoldings": 600,
+    "core.groupingPlaces": 6100,
+    "core.holdings": 73300,
+    "core.items": 55900,
+    "core.lotItems": 400,
+    "core.lots": 600,
+    "core.openingLines": 65500,
+    "core.openings": 5100,
+    "core.places": 11200,
+    "core.positiveHoldings": 65500,
+    "core.storablePlaces": 5100,
+    "core.wholeHoldings": 64900,
+    "core.zeroHoldings": 7800,
+    "history.events": 2000000,
+    "history.stockDeltas": 4000000
+  },
+  "fixtureSha256": "2e11b681d328ff46d71f84c7b17343f8b85a241633657fe0b7ba4e4a8f793c57",
+  "generatorSha256": "b0fa025bb7aab8ae2ba859827633ac740d1218fe8ccedc9c643c57c8f8c0d564",
+  "images": {
+    "dedupRatio": {
+      "associations": 299200,
+      "blobs": 6
+    },
+    "digests": {
+      "3dac3ba9bc4fe525ad6ff752004c7c776a5f97046b00b6f5c027c50a89521701": {
+        "associations": 55900,
+        "bytes": 72
+      },
+      "4d44c07cf62f61efdc4fe0ea126031bc958585f934e0ef8c1c7d2baca829aeae": {
+        "associations": 55900,
+        "bytes": 72
+      },
+      "8c3032e4ed44b92ec890661636d0307b37cf5a8f7903bfbe66b890b4f3e7393e": {
+        "associations": 55900,
+        "bytes": 72
+      },
+      "97d242fbb2112e6e426e0f9d0a02933506037a397fc507bfd6921b40413bffec": {
+        "associations": 19700,
+        "bytes": 72
+      },
+      "9b3c446e7522075be1bc2a19b706ebbaf549e6ce3b2b77baf72ed0a62159592d": {
+        "associations": 55900,
+        "bytes": 72
+      },
+      "a0bfeab71f3bebd5b1197ffdb3f70dccd2bb065c94ed5420476dc69b3b328c81": {
+        "associations": 55900,
+        "bytes": 72
+      }
+    }
+  },
+  "scale": 100,
+  "schemaSha256": "32fbe095c2113f67017bf2ebf3df7561d400700bedbcab589bb5d5d449b5070b",
+  "seed": 101,
+  "version": 1
+}
