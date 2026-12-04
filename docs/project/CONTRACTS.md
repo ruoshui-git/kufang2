@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.6 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027)
+# Kufang v2 · P3 prototype contract · Version 1.0.7 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -187,6 +187,22 @@ PageRow = HoldingKey + {holdingId:E,qty:Decimal,baseUnit:string,itemCode:string,
 | GET /fefo?itemId=&placeId=&asOf= | The same scope and time as balances → 200 `{rows:PageRow[]}` for positive fit non-expired lot holdings. |
 | GET /losses?placeId=&asOf= | Required place with authorized descendants, optional inclusive cutoff → 200 `{rows:{eventId:E,lineNo:integer,allocationNo:integer,origin:ID,itemId:ID,lotId:ID\|null,unitId:ID\|null,qty:Decimal,kind:"loan"\|"physical"}[]}` in effective/event/line/allocation order. Count a recorded loss through the cutoff unless exactly reversed by that cutoff. Custody recovery leaves its original loss row visible. |
 | GET /holdings?... | Optional `placeId,itemId,lotId,unitId,condition,expiry,q,asOf,cursor,limit` → 200 `{rows:PageRow[],nextCursor:string\|null}` |
+
+**Normative (1.0.7, D-028, CONTRACT ISSUE P3A-08).** `GET /scan` visibility. The scan resolves an exact code to the set of candidate matches (item codes and aliases, and unit `assetTag`/`manufacturerSerial`), then drops every candidate the actor may not see.
+- **Plain item:** visible exactly when the actor holds an effective, non-denied global `catalog_read`. The item's stock and placement never matter. The catalog belongs to one organization (D-011) and the response discloses no placement.
+- **Tracked unit:** visibility follows custody, and `catalog_read` has no effect on it.
+  - In physical custody: requires `read` at the unit's current place.
+  - On loan: requires `read` at the loan allocation's origin place.
+  - Recorded lost, or otherwise terminal: requires `read` at the place of its last physical custody.
+  - Never stocked (no custody history): treated like a plain item, so it requires `catalog_read`.
+  - Deny wins, as in the closest-ancestor rule.
+- **Outcome:**
+  - No visible candidate: 404 `NOT_FOUND`, identical to an unknown code.
+  - Exactly one visible candidate: 200.
+  - Two or more visible candidates: 409 `IDENTITY_CONFLICT`.
+  - Hidden candidates never cause a conflict and are never counted.
+- **ADV-18:** the denied scan uses a tagged unit in B custody, scanned by an A-only actor, and returns 404. Separate plain-item cases cover an A-only actor scanning an item stocked only at B: with `catalog_read` it gets 200, and without it gets 404.
+
 
 **Recommendation.** Checkout allocation IDs are supplied one per quantity allocation in order. An untracked line uses one null/null allocation, a lot line only lot IDs, and a serial line only unit IDs, each distinct within the line. Use exact entry-unit conversion except for settlement, count, adjustments and openings, which use base units. An unused `damageFrom` list must be empty. Item edits preserve omitted existing aliases and demote the former canonical code to a reserved alias. Freeze base unit and tracking after first posting. Retire an item only at zero physical and borrower quantity. Lot edits append a revision. A lot's latest evidence at posting is frozen on its allocation. The SQL month constraint requires the first and last days of the same month (P2R-12). For the effective site date `d`, an explicitly unknown lot stays unknown, `d > last` is expired, `first < d <= last` with unequal bounds is uncertain, and the rest is valid. Use `expiry=unknown` for the unknown-expiry listing. Mark expired receipt lots in `Posted.expiredLotIds` and posting evidence. Permit transfer, lending and disposal of expired goods, and require confirmation for known expired distribution only. FEFO suggests fit non-expired lots ordered by `expiry_last NULLS LAST, expiry_first NULLS LAST, lotId, placeId, holdingId`. Accept authorized alternate selections (P2R-04, D-016). [D-011/D-016](DECISIONS.md), [RN-02](../investigation/ROOT-NOTES.md).
 
@@ -387,6 +403,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.7 (root amendment, D-028):** P3A-08: `/scan` shows a plain item by `catalog_read` and a tracked unit by its custody scope. A code with no visible match returns 404, one returns 200, and more than one returns `IDENTITY_CONFLICT`. No vectors change.
 - **1.0.6 (root amendment, D-027):** P3A-07: a positive serial observation that conflicts with custody is denied at count preview with 409 `DEPENDENCY` at `/observations/{n}`, and is rechecked at confirm with field null. No vectors change.
 - **1.0.5 (root amendment, D-026):** P3A-06: confirmed that stage 5 (`STALE_VERSION`) comes before stage 7 (`ROOM_PHASE`). The fresh-key opening example now uses the current revision 2, and a `ROOM_PHASE` request vector was added.
 - **1.0.4 (root amendment, D-025):** P3A-05: defined the canonical JSONB layout of `opening_revision.before_rows`/`target_rows`: positive `{key,qty}` rows with a full key, decimal strings, holding-key order, and `[]` when empty. No vectors change.
