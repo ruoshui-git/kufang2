@@ -1,0 +1,6 @@
+/vendor
+/storage
+/bootstrap/cache
+/.phpunit.cache
+/.env*
+*.local.md

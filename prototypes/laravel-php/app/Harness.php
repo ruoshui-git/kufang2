@@ -1,0 +1,68 @@
+<?php
+
+namespace App;
+
+use DateTimeImmutable;
+use DateTimeZone;
+use Illuminate\Http\Request;
+
+final class Harness
+{
+    public const CLOCK = '2026-10-15T16:00:00.000000Z';
+
+    public function __construct(private readonly Store $store, private readonly Request $request) {}
+
+    public function now(bool $authenticated = true): string
+    {
+        if (config('kufang.test_hooks')) {
+            $input = $authenticated ? $this->request->header('X-P3A-Clock') : null;
+            if ($input === null) {
+                return self::CLOCK;
+            }
+            $normalized = Wire::normalize($input, 'instant');
+            ApiError::require($normalized === $input, 'INVALID_FIELD');
+
+            return $normalized;
+        }
+
+        return (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format(Wire::INSTANT);
+    }
+
+    public function gate(string $checkpoint): void
+    {
+        if (! config('kufang.test_hooks')) {
+            return;
+        }
+        $key = $this->request->header('X-P3A-Gate-'.$checkpoint);
+        if ($key === null) {
+            return;
+        }
+        ApiError::require(preg_match('/\A[1-9][0-9]{0,9}\z/', $key) === 1
+            && (int) $key <= 2147483647, 'INVALID_FIELD');
+        if ($checkpoint === 'After-Commit') {
+            $this->store->db->transaction(fn () => $this->wait((int) $key));
+
+            return;
+        }
+        $this->wait((int) $key);
+    }
+
+    private function wait(int $key): void
+    {
+        $this->store->db->statement("SET LOCAL lock_timeout = '8s'");
+        $this->store->db->select('SELECT pg_advisory_xact_lock(1345536257, ?::integer)', [$key]);
+        $this->store->db->statement("SET LOCAL lock_timeout = '10s'");
+    }
+
+    public function fault(int $attempt): void
+    {
+        if (! config('kufang.test_hooks')) {
+            return;
+        }
+        $value = $this->request->header('X-P3A-Fault');
+        ApiError::require($value !== 'rollback-before-commit', 'RETRYABLE');
+        if ($value === 'serialization-once-before-commit' && $attempt === 0) {
+            $this->store->db->unprepared("DO \$\$ BEGIN RAISE EXCEPTION 'test serialization' USING ERRCODE = '40001'; END \$\$");
+        }
+    }
+}

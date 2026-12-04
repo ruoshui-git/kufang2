@@ -1,0 +1,30 @@
+{
+    "name": "kufang/p3a-laravel-php",
+    "description": "Disposable Kufang P3a inventory comparison",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4.1",
+        "ext-pdo_pgsql": "*",
+        "brick/math": "^1.0",
+        "laravel/framework": "~13.45.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "3.15.0",
+        "laravel/pint": "1.32.3",
+        "pestphp/pest": "5.3.7",
+        "phpstan/phpstan": "2.4.0",
+        "phpunit/phpunit": "13.4.7"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    }
+}

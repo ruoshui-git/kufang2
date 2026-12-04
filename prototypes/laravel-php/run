@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+
+build() {
+    DOCKER_BUILDKIT=0 /usr/bin/time -f 'docker-build wall=%e sec' \
+        docker build --memory=768m --memory-swap=768m --cpu-quota=100000 \
+        "$@" -t kufang2-p3a-s1-app .
+}
+
+target=${1:-}
+if [[ $# -gt 0 ]]; then
+    shift
+fi
+case "$target" in
+    build)
+        build "$@"
+        ;;
+    up)
+        build
+        docker compose up --wait --no-build
+        ;;
+    test)
+        docker compose exec -T app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
+            vendor/bin/pest "$@"
+        ;;
+    probes)
+        docker compose exec -T db sh -eu -c '
+            probe_db="kufang_probe_$$"
+            createdb -U fixture_owner --template=template0 "$probe_db"
+            trap "dropdb -U fixture_owner --if-exists $probe_db" EXIT
+            psql -U fixture_owner -d "$probe_db" -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/01-schema.sql
+            psql -U fixture_owner -d "$probe_db" -f /probes.sql
+        '
+        ;;
+    contract)
+        cd ../..
+        uv run --locked --project prototypes/shared python -m p3a contract \
+            --base-url "${BASE_URL:-http://127.0.0.1:8310}" \
+            --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:8311/kufang}" \
+            --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:8311/kufang}" "$@"
+        ;;
+    down)
+        docker compose down --volumes --remove-orphans
+        ;;
+    lint)
+        docker compose exec -T app find app bootstrap config public routes tests -name '*.php' -print0 \
+            | docker compose exec -T app xargs -0 -n1 php -l
+        ;;
+    static)
+        docker compose exec -T app vendor/bin/phpstan analyse --memory-limit=512M --no-progress
+        ;;
+    format)
+        docker compose exec -T app vendor/bin/pint --test
+        ;;
+    audit)
+        docker compose exec -T app composer validate --strict
+        docker compose exec -T app composer check-platform-reqs
+        docker compose exec -T app composer audit --locked
+        ;;
+    *)
+        echo "Usage: $0 {build|up|test|probes|contract|down|lint|static|format|audit}" >&2
+        exit 2
+        ;;
+esac
