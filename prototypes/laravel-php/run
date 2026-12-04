@@ -93,6 +93,7 @@ case "$target" in
         "${compose[@]}" exec -T app composer validate --strict
         "${compose[@]}" exec -T app composer check-platform-reqs
         "${compose[@]}" exec -T app composer audit --locked
+        "${compose[@]}" exec -T app composer licenses --locked --format=summary
         ;;
     *)
         echo "Usage: $0 {build|up|test|probes|contract|reset|down|check|lint|static|format|audit|password-reset|worker-once|test-media}" >&2

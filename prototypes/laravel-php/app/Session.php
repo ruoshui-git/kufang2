@@ -42,7 +42,7 @@ final class Session
 
     private function limitBuckets(string $login, Request $request): array
     {
-        $buckets = ['login:'.$login];
+        $buckets = ['login:'.hash('sha256', $login)];
         $packed = inet_pton((string) $request->server('REMOTE_ADDR'));
         if ($packed !== false) {
             if (strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\0", 10)."\xff\xff") {

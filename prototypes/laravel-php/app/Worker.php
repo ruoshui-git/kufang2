@@ -286,7 +286,7 @@ final class Worker
             $access->assertSessionAt($now);
             // Posting obtains upload and digest guards too. This transaction is
             // rolled back in full if the leased token has stopped owning the job.
-            $result = $drafts->change('POST /drafts/{id}/confirm', $id, $input, $draft, $locks, $places, $now, $payload['requestKey'], null);
+            $result = $drafts->change('POST /drafts/{id}/confirm', $id, $input, $draft, $locks, $places, $now);
             $fresh = $hooks->now();
             $access->assertSessionAt($fresh);
             if (! self::fence($store, $job, $fresh)) {

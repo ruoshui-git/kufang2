@@ -198,8 +198,13 @@ final class Media
         $digest = $attachment->digest;
         if ($thumbnail) {
             ApiError::require($attachment->report_id === null, 'NOT_FOUND');
-            $digest = $this->store->table('derivative')->where('original_digest', $digest)->where('profile', self::PROFILE)->value('digest');
-            ApiError::require($digest !== null, 'FILE_PENDING');
+            $derivative = $this->store->table('derivative')->where('original_digest', $digest)->where('profile', self::PROFILE)->value('digest');
+            if ($derivative === null) {
+                $state = $this->store->table('outbox')->where('topic', 'thumbnail')
+                    ->where('effect_key', $digest.':'.self::PROFILE)->value('state');
+                throw new ApiError($state === 'failed' ? 'NOT_FOUND' : 'FILE_PENDING');
+            }
+            $digest = $derivative;
         }
         $blob = $this->store->table('blob')->where('digest', $digest)->first();
         $bytes = self::read($digest);

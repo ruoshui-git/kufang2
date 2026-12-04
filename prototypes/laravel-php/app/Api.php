@@ -395,7 +395,7 @@ final class Api
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);
         $inventory = new InventoryRead($store, $access, $now);
         $result = match ($command) {
-            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $key, $session),
+            'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $session),
             'POST /approvals' => $approvals->propose($input, $places, $locks, $now),
             'POST /approvals/{id}/approve' => $approvals->approve($approval, $input['basisDigest'], $places, $locks, $now),
             'POST /uploads' => (new Media($store))->stage($input['digest'], $input['mediaType'], $upload, $access, $now),

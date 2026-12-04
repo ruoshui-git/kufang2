@@ -2,6 +2,7 @@
 
 namespace App;
 
+use Illuminate\Support\Str;
 use stdClass;
 
 final class Drafts
@@ -47,7 +48,7 @@ final class Drafts
         ];
     }
 
-    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, string $key, ?string $session): array
+    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, ?string $session = null): array
     {
         $new = $command === 'POST /drafts';
         if ($new) {
@@ -83,10 +84,11 @@ final class Drafts
         }
         $posting = new Posting($this->store, $this->access, $locks, $now);
         if ($command === 'POST /drafts/{id}/queue') {
+            ApiError::require($session !== null, 'UNAUTHENTICATED');
             $this->store->preview(fn () => $posting->basic($kind, self::input($draft), $places));
             $version = $draft->version;
             $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [
-                'draftId' => $id, 'expectedVersion' => $version, 'requestKey' => $key, 'sessionDigest' => $session,
+                'draftId' => $id, 'expectedVersion' => $version, 'requestKey' => (string) Str::uuid(), 'sessionDigest' => $session,
             ]);
 
             return ['jobId' => $job, 'status' => 'queued'];

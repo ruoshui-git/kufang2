@@ -1224,11 +1224,16 @@ test('P3b current grant replacement preserves the session and controls draft vis
     $changed = data(send('PUT', $draft, ['expectedVersion' => 1, 'input' => $body], $actor), 200);
     expect($changed['version'])->toBe(2);
     assertError(send('POST', $draft.'/confirm', ['expectedVersion' => 1], $actor), 409, 'STALE_VERSION');
-    $queued = data(send('POST', $draft.'/queue', ['expectedVersion' => 2], $actor), 202);
+    $queueKey = ['Idempotency-Key' => uid(486)];
+    $queued = data(send('POST', $draft.'/queue', ['expectedVersion' => 2], $actor, $queueKey), 202);
     expect($queued['status'])->toBe('queued');
     workerOnce($queued['jobId']);
     $posted = data(send('GET', $draft, actor: $actor), 200);
     expect($posted['status'])->toBe('posted');
+    $statement = $db->prepare("SELECT command, request_key FROM kufang.request_receipt WHERE actor_id = ? AND command IN ('POST /drafts/{id}/queue', 'draft_post') ORDER BY command");
+    $statement->execute([uid($actor)]);
+    [$external, $internal] = $statement->fetchAll(PDO::FETCH_ASSOC);
+    expect($external['request_key'])->toBe(uid(486))->and($internal['request_key'])->not->toBe($external['request_key']);
     expect(data(send('GET', '/jobs/'.$queued['jobId'], actor: $actor), 200)['eventId'])->toBe($posted['eventId']);
     assertError(send('DELETE', $draft, ['expectedVersion' => 2], $actor), 409, 'STALE_VERSION');
     data(send('PUT', '/admin/grants', ['accountId' => uid($actor), 'grants' => []]), 200);
@@ -1292,6 +1297,35 @@ test('P3b required evidence is durable, actor-bound and retried without duplicat
     expect($status)->toBe(200)->and(array_slice(getimagesizefromstring($thumbnail), 0, 2))->toBe([256, 128]);
     $db->prepare("UPDATE kufang.staged_upload SET expires_at = '2026-10-15Z' WHERE id = ?")->execute([$upload['uploadId']]);
     expect(data(send('POST', '/receipts', $body, headers: $key)))->toEqual($posted);
+});
+
+test('P3b a permanently failed thumbnail retains only the authorized original', function (): void {
+    $image = imagecreatetruecolor(12, 6);
+    ob_start();
+    imagepng($image);
+    $bytes = ob_get_clean();
+    $digest = hash('sha256', $bytes);
+    $headers = ['Content-Type' => 'image/png', 'X-Content-Sha256' => $digest];
+    $upload = data(send('POST', '/uploads', $bytes, headers: $headers));
+    $posted = data(send('POST', '/receipts', [
+        'lines' => [line(['to' => uid(161)])],
+        'evidence' => [['uploadId' => $upload['uploadId'], 'filename' => 'synthetic.png', 'required' => true]],
+    ]));
+    $path = '/attachments/'.$posted['attachmentIds'][0];
+    $db = fixtureDb();
+    $statement = $db->prepare("SELECT id FROM kufang.outbox WHERE topic = 'thumbnail' AND effect_key = ?");
+    $statement->execute([$digest.':'.Media::PROFILE]);
+    $id = (string) $statement->fetchColumn();
+    foreach (['00', '01', '03', '07', '15'] as $second) {
+        workerOnce($id, [
+            'P3B_WORKER_CLOCK' => '2026-10-15T16:00:'.$second.'.000000Z',
+            'P3B_WORKER_FAULT' => 'transient-before-publish',
+        ]);
+    }
+    expect(data(send('GET', '/jobs/'.$id), 200))->toBe(['id' => $id, 'status' => 'failed', 'eventId' => null, 'errorCode' => 'RETRYABLE']);
+    assertError(send('GET', $path.'/thumbnail'), 404, 'NOT_FOUND');
+    assertError(send('GET', $path.'/thumbnail', actor: 82), 404, 'NOT_FOUND');
+    expect(sendRaw('GET', '/api/v1'.$path.'/original')[1])->toBe($bytes);
 });
 
 test('P3b report worker makes a frozen manifest, repairs a transient attempt and restricts delivery', function (): void {

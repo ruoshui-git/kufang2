@@ -90,7 +90,7 @@ final class Pages
     public function asset(string $file): Response
     {
         // The shared build publishes its entry points and relative chunks in this directory.
-        ApiError::require(preg_match('/\A[a-zA-Z0-9_\/-][a-zA-Z0-9_.\/-]*\z/', $file) === 1 && ! str_contains($file, '..'), 'NOT_FOUND');
+        abort_unless(preg_match('/\A[a-zA-Z0-9_\/-][a-zA-Z0-9_.\/-]*\z/', $file) === 1 && ! str_contains($file, '..'), 404);
         $path = public_path('build/'.$file);
         $type = match (pathinfo($file, PATHINFO_EXTENSION)) {
             'js' => 'text/javascript',
