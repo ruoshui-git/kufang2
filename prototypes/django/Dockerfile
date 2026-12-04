@@ -10,4 +10,4 @@ COPY p3a_django p3a_django/
 COPY tests tests/
 USER 65532:65532
 EXPOSE 8330
-CMD ["gunicorn", "--bind", "0.0.0.0:8330", "--workers", "2", "--threads", "4", "--timeout", "45", "p3a_django.wsgi:application"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8330", "--workers", "2", "--threads", "4", "--timeout", "45", "--no-control-socket", "p3a_django.wsgi:application"]

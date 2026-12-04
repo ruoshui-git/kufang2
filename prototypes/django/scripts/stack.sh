@@ -73,9 +73,11 @@ case "${1:?specify up, test, contract, probes, reconcile, versions, measure, or 
         ./scripts/build.sh --measure
         compose up --no-build --wait
         ./scripts/stack.sh versions
+        ./scripts/stack.sh probes
         for phase in cold warm; do
             python3 scripts/measure.py "results/test-$phase.json" kufang2-p3a-s3-app kufang2-p3a-s3-db -- ./scripts/stack.sh test
         done
+        ./scripts/stack.sh reconcile
         ;;
     down)
         if [[ -f "$credentials" ]]; then

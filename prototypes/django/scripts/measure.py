@@ -16,12 +16,10 @@ def measure(output: Path, containers: list[str], command: list[str]) -> int:
         while process.poll() is None:
             for name in containers:
                 sample = subprocess.run(
-                    ["docker", "top", name, "-eo", "rss"], capture_output=True, text=True, check=False
+                    ["docker", "top", name, "-eo", "pid,rss"], capture_output=True, text=True, check=False
                 )
                 if sample.returncode == 0:
-                    rss = sum(
-                        int(line.strip()) for line in sample.stdout.splitlines()[1:] if line.strip().isdigit()
-                    )
+                    rss = sum(int(line.split()[1]) for line in sample.stdout.splitlines()[1:] if line.strip())
                     peak_rss[name] = max(peak_rss[name], rss)
                     samples[name] += 1
             time.sleep(0.2)

@@ -17,6 +17,8 @@ INSTANT_PATTERN = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
     r"(?:Z|[+-](?:(?:0[0-9]|1[0-3]):[0-5][0-9]|14:00))"
 )
+MIN_SITE_INSTANT = datetime(1, 1, 1, 4, 56, 2, tzinfo=UTC)
+MAX_SITE_INSTANT = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
 STATUS = {
     "BAD_JSON": 400,
     "LIMIT": 413,
@@ -55,9 +57,21 @@ def path_order(parts: tuple[str | int, ...]) -> tuple:
     )
 
 
+type FieldPath = tuple[str | int, ...]
+type FieldViolation = tuple[FieldPath, str]
+
+
+def invalid_field(path: FieldPath) -> FieldViolation:
+    return (path, "INVALID_FIELD")
+
+
 class Invalid(ValueError):
-    def __init__(self, paths: list[tuple[str | int, ...]]):
-        self.paths = paths
+    def __init__(self, violations: list[FieldViolation]):
+        self.violations = violations
+
+
+class InvalidSiteTime(ValueError):
+    pass
 
 
 type Validator = Callable[[Any, tuple[str | int, ...]], Any]
@@ -67,8 +81,10 @@ def scalar(fn: Callable[[Any], Any]) -> Validator:
     def validate(value: Any, path: tuple) -> Any:
         try:
             return fn(value)
+        except InvalidSiteTime:
+            raise Invalid([(path, "INVALID_TIME")]) from None
         except (ValueError, OverflowError, TypeError):
-            raise Invalid([path]) from None
+            raise Invalid([invalid_field(path)]) from None
 
     return validate
 
@@ -88,15 +104,16 @@ def nul_paths(raw: Any, path: tuple[str | int, ...] = ()):
 
 
 def normalized(schema: Validator, raw: Any, extra: list[tuple[str | int, ...]] | None = None) -> Any:
-    errors = list(nul_paths(raw))
-    errors.extend(extra or [])
+    errors = [invalid_field(path) for path in nul_paths(raw)]
+    errors.extend(invalid_field(path) for path in extra or [])
     result = None
     try:
         result = schema(raw, ())
     except Invalid as exc:
-        errors.extend(exc.paths)
+        errors.extend(exc.violations)
     if errors:
-        raise Error("INVALID_FIELD", pointer(min(errors, key=path_order)))
+        path, code = min(errors, key=lambda issue: (path_order(issue[0]), issue[1]))
+        raise Error(code, pointer(path))
     return result
 
 
@@ -117,6 +134,8 @@ def parse_instant(value: str) -> datetime:
         raise ValueError
     parsed = datetime.fromisoformat(value).astimezone(UTC)
     # fromisoformat rejects invalid Gregorian dates, leap seconds, and 24:00.
+    if not MIN_SITE_INSTANT <= parsed <= MAX_SITE_INSTANT:
+        raise InvalidSiteTime
     return parsed
 
 
@@ -206,21 +225,21 @@ def nullable(validator: Validator) -> Optional:
 def obj(**fields: Validator | Optional) -> Validator:
     def validate(value: Any, path: tuple) -> dict:
         if not isinstance(value, dict):
-            raise Invalid([path])
-        errors = [(*path, name) for name in value.keys() - fields.keys()]
+            raise Invalid([invalid_field(path)])
+        errors = [invalid_field((*path, name)) for name in value.keys() - fields.keys()]
         result = {}
         for name, field in fields.items():
             if name not in value:
                 if isinstance(field, Optional):
                     result[name] = field.default
                 else:
-                    errors.append((*path, name))
+                    errors.append(invalid_field((*path, name)))
                 continue
             try:
                 validator = field.validator if isinstance(field, Optional) else field
                 result[name] = validator(value[name], (*path, name))
             except Invalid as exc:
-                errors.extend(exc.paths)
+                errors.extend(exc.violations)
         if errors:
             raise Invalid(errors)
         return result
@@ -237,7 +256,7 @@ def array(
 ) -> Validator:
     def validate(value: Any, path: tuple) -> list:
         if not isinstance(value, list) or len(value) < minimum:
-            raise Invalid([path])
+            raise Invalid([invalid_field(path)])
         if maximum is not None and len(value) > maximum:
             raise Error("LIMIT")
         results = []
@@ -249,11 +268,11 @@ def array(
                 if order:
                     key = order(parsed)
                     if key in seen:
-                        errors.append((*path, index))
+                        errors.append(invalid_field((*path, index)))
                     seen.add(key)
                 results.append(parsed)
             except Invalid as exc:
-                errors.extend(exc.paths)
+                errors.extend(exc.violations)
         if errors:
             raise Invalid(errors)
         return sorted(results, key=order) if order else results
@@ -350,11 +369,11 @@ def transfer_line(value: Any, path: tuple[str | int, ...]) -> dict:
     if isinstance(value, dict) and isinstance(value.get("from"), str):
         origin = value["from"]
         if origin == value.get("to") and UUID_PATTERN.fullmatch(origin):
-            errors.append((*path, "to"))
+            errors.append(invalid_field((*path, "to")))
     try:
         result = TRANSFER_LINE(value, path)
     except Invalid as exc:
-        raise Invalid(errors + exc.paths) from None
+        raise Invalid(errors + exc.violations) from None
     if errors:
         raise Invalid(errors)
     return result

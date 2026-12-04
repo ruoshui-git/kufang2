@@ -131,3 +131,20 @@ class WireTests(unittest.TestCase):
         with self.assertRaises(wire.Error) as caught:
             wire.applied_time("2026-10-15T16:05:00.000001Z", now)
         self.assertEqual(caught.exception.code, "INVALID_TIME")
+
+    def test_d023_site_date_bounds_and_error_order(self):
+        schema = wire.obj(effectiveAt=wire.INSTANT, note=wire.TEXT)
+        floor = "0001-01-01T04:56:02.000000Z"
+        ceiling = "9999-12-31T23:59:59.999999Z"
+        for value in (floor, ceiling):
+            self.assertEqual(
+                wire.normalized(schema, {"effectiveAt": value, "note": ""})["effectiveAt"], value
+            )
+        for value, code in (
+            ("0001-01-01T04:56:01.999999Z", "INVALID_TIME"),
+            ("0001-01-01T00:00:00-04:56", "INVALID_TIME"),
+            ("0001-01-01T00:00:00+01:00", "INVALID_FIELD"),
+        ):
+            with self.subTest(value=value), self.assertRaises(wire.Error) as caught:
+                wire.normalized(schema, {"effectiveAt": value, "note": 42})
+            self.assertEqual((caught.exception.code, caught.exception.field), (code, "/effectiveAt"))

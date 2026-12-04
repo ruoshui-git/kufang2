@@ -173,6 +173,32 @@ class InventoryHTTPTests(unittest.TestCase):
     def balance(self, place: str, **filters):
         return self.allowed(200, "/balances?" + urlencode({"itemId": self.item, "placeId": place} | filters))
 
+    def test_d023_site_date_floor(self):
+        floor = "0001-01-01T04:56:02.000000Z"
+        below_floor = "0001-01-01T04:56:01.999999Z"
+        key = uid()
+        for at in (below_floor, "0001-01-01T00:00:00-04:56"):
+            self.denied(
+                "INVALID_TIME",
+                422,
+                "/receipts",
+                self.receipt(self.a) | {"effectiveAt": at},
+                field="/effectiveAt",
+                key=key,
+            )
+        posted = self.allowed(201, "/receipts", self.receipt(self.a) | {"effectiveAt": floor}, key=key)
+        self.assertEqual((posted["effectiveAt"], posted["businessDate"]), (floor, "0001-01-01"))
+        self.assertEqual(self.balance(self.a, asOf=floor)["fit"], "1")
+        self.denied("INVALID_TIME", 422, "/holdings?" + urlencode({"asOf": below_floor}), field="/asOf")
+        count = {
+            "id": uid(),
+            "placeIds": [self.a],
+            "observations": [{"key": self.holding(self.a), "qty": "1"}],
+        }
+        self.denied("INVALID_TIME", 422, "/counts", count | {"observedAt": below_floor}, field="/observedAt")
+        review = self.allowed(201, "/counts", count | {"observedAt": floor})
+        self.assertEqual((review["observedAt"], review["rows"][0]["baseline"]), (floor, "1"))
+
     def test_d021_count_preview_http_golden_and_two_place_boundary(self):
         a, b, item, count = map(golden_id, (1, 2, 3, 7))
         self.room(a)

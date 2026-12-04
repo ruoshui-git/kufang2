@@ -149,12 +149,7 @@ def lot_latest(lot: str) -> db.Row:
 
 
 def site_date(at: datetime) -> date:
-    try:
-        return at.astimezone(SITE).date()
-    except OverflowError:
-        # The instant can be valid UTC while its generated New York date has no Date wire value.
-        # Leave the affected operation uncommitted pending the contract decision.
-        raise Error("RETRYABLE") from None
+    return at.astimezone(SITE).date()
 
 
 def expiry(lot: db.Row | None, when: date) -> str:
