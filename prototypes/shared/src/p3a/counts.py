@@ -18,8 +18,7 @@ def tally(case):
     review = count_preview(case, f.id("count", 1), [f.c, f.a], rows, when=time_at(-10))
     request_key = case.request_key()
     event = confirm(case, review, request_key=request_key)
-    id_ = case.posted(event, kind="count", effective=time_at(-10), places=(f.a, f.c),
-                      effects=effects((z, "-4")))
+    case.posted(event, kind="count", effective=time_at(-10), places=(f.a, f.c), effects=effects((z, "-4")))
     case.equal(confirm(case, review, request_key=request_key, replay=True), event, "confirmed count replay")
     for item, place, expected in ((blank, f.a, "5"), (zero, f.a, "0"), (match, f.a, "3"), (outside, f.b, "2")):
         expect_balance(case, item, place, expected)
@@ -37,8 +36,6 @@ def tally(case):
                 status=422, code="INVALID_FIELD", field="/observations/0/key/placeId")
     second = count_preview(case, f.id("count", 3), [f.a], [observation(w, "3")])
     case.posted(confirm(case, second), kind="count", places=(f.a,), effects=())
-    case.mutate(f"/events/{id_}/corrections", correction("reverse"), status=409,
-                code=("COUNT_BOUNDARY", "DEPENDENCY"))
     expect_balance(case, zero, f.a, "0")
 
 
@@ -57,6 +54,43 @@ def boundary(case):
     case.posted(case.mutate(path, correction("adjust", adjustments=[{"key": k, "delta": "-1"}])),
                 kind="correction", original=opened["eventId"], effects=effects((k, "-1")))
     expect_balance(case, item, f.a, "15")
+
+
+def count_correction_immutability(case):
+    f = case.fixture()
+    item = f.item()
+    position = f.stock_key(item)
+    case.mutate("/receipts", receipt(item, f.a, "2"))
+    review = count_preview(case, f.id("count", 0), [f.a, f.b], [observation(position, "1")])
+    count = case.posted(confirm(case, review), kind="count", places=(f.a, f.b), effects=effects((position, "-1")))
+    path = f"/events/{count}/corrections"
+    modes = (
+        (correction("reverse"), "reverse", effects((position, "-1"))),
+        (correction("adjust", adjustments=[{"key": position, "delta": "1"}]), "correction",
+         effects((position, "1"))),
+        (correction("provenance"), "provenance", ()),
+    )
+    for body, _, _ in modes:
+        case.mutate(path, body, status=409, code="DEPENDENCY", field=None)
+
+    actor = "ab-operator"
+    actor_id = principal(actor).id
+    for grant, status, code in (("read", 404, "NOT_FOUND"), ("correct", 403, "FORBIDDEN"),
+                                ("count", 403, "FORBIDDEN")):
+        case.seed.execute("INSERT INTO kufang.capability VALUES (%s,%s,%s,'deny')", (actor_id, grant, f.b))
+        try:
+            for body, _, _ in modes:
+                case.mutate(path, body, actor=actor, status=status, code=code, field=None)
+        finally:
+            case.seed.execute("DELETE FROM kufang.capability WHERE account_id=%s AND name=%s AND place_id=%s",
+                              (actor_id, grant, f.b))
+
+    for body, kind, signed_legs in modes:
+        received = case.mutate("/receipts", receipt(item, f.a))["eventId"]
+        case.posted(case.mutate(f"/events/{received}/corrections", body, actor=actor),
+                    kind=kind, original=received, places=(f.a,), effects=signed_legs)
+    expect_balance(case, item, f.a, "4")
+    case.reconcile()
 
 
 def serial_count(case):

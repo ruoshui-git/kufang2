@@ -47,17 +47,49 @@ def trace(seed, cohort, subjects, depth=8):
         yield event, source, target, str(amount), when
 
 
-def affected_cutoffs(seen, when):
+def observed_cutoffs(seen, when):
     seen.add(when)
-    return sorted(cutoff for cutoff in seen if cutoff >= when)
+    return sorted(seen)
 
 
-def check_stock_prefix(case, item, keys, model, when):
-    projection = fold(model.events, as_of=instant(when))
-    expected = {key: projection.stock[key] for key in keys if projection.stock[key]}
-    rows = case.get("/holdings", itemId=item, asOf=when)["rows"]
-    case.equal(Counter((Key.wire(row), minor(row["qty"])) for row in rows), Counter(expected.items()),
-               f"stock prefix at {when}")
+def check_stock_prefix(case, item, projection, when):
+    expected = Counter((key, qty) for key, qty in projection.stock.items() if qty)
+    page = case.get("/holdings", itemId=item, asOf=when)
+    case.equal(page["nextCursor"], None, f"complete stock prefix at {when}")
+    actual = Counter((Key.wire(row), minor(row["qty"])) for row in page["rows"])
+    case.equal(actual, expected, f"stock prefix at {when}")
+
+
+def stock_history(case, seed, cohort, keys):
+    item = keys[0].item
+    model = StockModel()
+    cutoffs = {CLOCK}
+    for event, source, target, qty, when in trace(seed, cohort, keys):
+        model, expected = model.post(event)
+        if event.kind == "receipt":
+            body, route = receipt(item, source.place, qty, when=when), "/receipts"
+        elif event.kind == "issue":
+            body, route = issue(item, source.place, qty, when=when), "/issues"
+        else:
+            body, route = move(item, source.place, target.place, qty, when=when), "/transfers"
+        try:
+            if expected is None:
+                response = case.mutate(route, body)
+                case.posted(response, kind=event.kind,
+                            effects=tuple((leg.key, leg.qty) for leg in event.stock), effective=when)
+            else:
+                case.mutate(route, body, status=409, code=expected,
+                            field="/lines/0" if expected == "INSUFFICIENT_STOCK" else None)
+            projection = fold(model.events)
+            for key in keys:
+                actual = sum(minor(row["qty"]) for row in case.db.item_rows(key.place, item))
+                case.equal(actual, projection.stock[key], "state matches reference transition")
+            for cutoff in observed_cutoffs(cutoffs, when):
+                check_stock_prefix(case, item, fold(model.events, as_of=instant(cutoff)), cutoff)
+        except (AssertionError, ValueError) as error:
+            raise AssertionError(f"seed={seed}, history={cohort}, step={event.id}: {error}") from error
+    for cutoff in sorted(set(STOCK_CUTOFFS) - cutoffs):
+        check_stock_prefix(case, item, fold(model.events, as_of=instant(cutoff)), cutoff)
 
 
 def run(case):
@@ -65,36 +97,7 @@ def run(case):
     for seed in SEEDS:
         for cohort in range(32):
             item = f.item(seed * 100 + cohort)
-            keys = (Key(f.a, item), Key(f.b, item))
-            model = StockModel()
-            cutoffs = {CLOCK}
-            for event, source, target, qty, when in trace(seed, cohort, keys):
-                model, expected = model.post(event)
-                if event.kind == "receipt":
-                    body, route = receipt(item, source.place, qty, when=when), "/receipts"
-                elif event.kind == "issue":
-                    body, route = issue(item, source.place, qty, when=when), "/issues"
-                else:
-                    body, route = move(item, source.place, target.place, qty, when=when), "/transfers"
-                try:
-                    if expected is None:
-                        response = case.mutate(route, body)
-                        case.posted(response, kind=event.kind,
-                                    effects=tuple((leg.key, leg.qty) for leg in event.stock), effective=when)
-                    else:
-                        case.mutate(route, body, status=409, code=expected,
-                                    field="/lines/0" if expected == "INSUFFICIENT_STOCK" else None)
-                    projection = fold(model.events)
-                    for key in keys:
-                        actual = sum(minor(row["qty"]) for row in case.db.item_rows(key.place, item))
-                        case.equal(actual, projection.stock[key], "state matches reference transition")
-                    checked = affected_cutoffs(cutoffs, when)
-                    for cutoff in checked:
-                        check_stock_prefix(case, item, keys, model, cutoff)
-                except (AssertionError, ValueError) as error:
-                    raise AssertionError(f"seed={seed}, history={cohort}, step={event.id}: {error}") from error
-            for cutoff in sorted(set(STOCK_CUTOFFS).difference(checked)):
-                check_stock_prefix(case, item, keys, model, cutoff)
+            stock_history(case, seed, cohort, (Key(f.a, item), Key(f.b, item)))
     case.reconcile()
 
 
@@ -123,6 +126,7 @@ class CustodyHistory:
         self.events = []
         self.event_ids = {}
         self.cutoffs = {CLOCK}
+        self.places = set()
 
     def posted(self, posted, kind, places, physical=(), *, when=CLOCK, original=None, loan_change=None):
         event_id = self.case.posted(posted, kind=kind, effects=physical, effective=when, original=original,
@@ -152,19 +156,20 @@ class CustodyHistory:
         return event_id
 
     def check_after(self, when, places):
-        for cutoff in affected_cutoffs(self.cutoffs, when):
-            self.check_prefix(cutoff, places)
-
-    def check_prefix(self, cutoff, places):
-        model = fold(self.events, (self.loan,), as_of=instant(cutoff))
-        for place in places:
+        self.places.update(places)
+        for cutoff in observed_cutoffs(self.cutoffs, when):
+            model = fold(self.events, (self.loan,), as_of=instant(cutoff))
+            check_stock_prefix(self.case, self.loan.key.item, model, cutoff)
             amounts = Counter()
             for key, qty in model.stock.items():
-                if key.place == place:
-                    amounts[key.condition] += qty
-            outstanding = model.loans[self.loan.id] if place == self.loan.key.place else 0
-            expect_balance(self.case, self.loan.key.item, place, quantity(amounts["fit"]), asOf=cutoff,
-                           damaged=quantity(amounts["damaged"]), outstanding=quantity(outstanding))
+                amounts[key.place, key.condition] += qty
+            for place in sorted(self.places):
+                outstanding = model.loans[self.loan.id] if place == self.loan.key.place else 0
+                try:
+                    expect_balance(self.case, self.loan.key.item, place, quantity(amounts[place, "fit"]), asOf=cutoff,
+                                   damaged=quantity(amounts[place, "damaged"]), outstanding=quantity(outstanding))
+                except AssertionError as error:
+                    raise AssertionError(f"balance prefix at {cutoff} in {place}: {error}") from error
 
 
 def fungible_workflow(case, f, plan):
@@ -193,7 +198,6 @@ def fungible_workflow(case, f, plan):
     history.posted(case.mutate(f"/events/{settled}/corrections", correction("reverse", time_at(-17))),
                    "reverse", both, effects((returned, -plan.partial)), when=time_at(-17), original=settled,
                    loan_change=(plan.partial, "reverse"))
-    history.check_prefix(time_at(-18), (f.b,))
 
     # Record the damage late so it rewrites the already-observed checkout and settlement prefixes.
     damaged_at = time_at(-20, microseconds=1)
@@ -210,7 +214,6 @@ def fungible_workflow(case, f, plan):
     history.check_after(CLOCK, origin)
     delta = effects((fit, plan.count_difference)) if plan.count_difference else ()
     history.posted(confirm(case, review), "count", origin, delta)
-    history.check_prefix(time_at(-15), origin)
 
 
 def serial_workflow(case, f, plan):
