@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.21 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041, 1.0.19 by D-042, 1.0.20 by D-043, 1.0.21 by D-047)
+# Kufang v2 · P3 prototype contract · Version 1.0.22 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041, 1.0.19 by D-042, 1.0.20 by D-043, 1.0.21 by D-047, 1.0.22 by D-049)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -397,7 +397,7 @@ b441d140a796dafeb97b799d93b635512fa7519305d2696d47e1cdf2860945e1|{"effectiveAt":
 **Normative (1.0.21, D-047).** These rules close the P3B-R3 contract questions and hold for the production `/api/v1` baseline:
 - **Replay scope (R3-04).** An idempotent replay of draft create or queue returns the original result only if the actor can currently read the scope recorded with the original receipt. The scope of the replayed body is ignored; the body must still match the canonical input, otherwise `IDEMPOTENCY_CONFLICT`.
 - **JSON media type (R3-05).** A JSON body requires `Content-Type: application/json` (case-insensitive type and subtype), with at most one parameter, `charset=utf-8` (case-insensitive, optionally quoted, optional whitespace around `;`). Any other parameter, charset or `+json` suffix returns `415`.
-- **Count failure precedence (R3-06).** A stale revision and a wrong digest in the same submission return `STALE_VERSION`, pointing at the first stale revision in line order.
+- **Count failure precedence (R3-06; corrected by 1.0.22, D-049).** Stage 5 of direct count confirmation, and of the `count_confirm` approval, checks in order: (1) not pending → `STALE_VERSION`, field `null`; (2) scope revision changed since preview → `REVIEW_REQUIRED`, field `null`; (3) digest mismatch → `REVIEW_REQUIRED` at `/reviewDigest`. The first match wins.
 - **Worker outcome precedence (R3-07).** Each attempt applies, in order: (1) deleted or superseded source → terminal `STALE_VERSION`; (2) lost current authorization, including a hidden scope for a queued draft and a report after revocation (even following a transient error) → terminal `FORBIDDEN`, no effect; (3) exhausted retry budget → terminal failure; (4) transient error → retry.
 - **Unit visibility in filters (R3-08).** A serial or unit filter, and the units listed by holdings browse, require the unit's current position or its open loan's origin to be readable by the actor, or global `catalog_read`. A retained zero-quantity holding row never grants visibility.
 - **Scope of item visibility (R3-09).** The 1.0.20 predicate applies only to read and browse surfaces. Posting and draft references are governed by each operation's own scope and source rules.
@@ -537,6 +537,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.22 (root amendment under D-046, D-049):** M1-01: count-confirm stage-5 order is not-pending, then changed revision (field null), then digest mismatch (`/reviewDigest`). Replaces 1.0.21's R3-06 wording. No vectors change.
 - **1.0.21 (root amendment under D-046, D-047):** P3B-R3: replay scope, JSON media-type grammar, count failure precedence, worker outcome precedence, unit visibility in filters, and item visibility limited to read surfaces. No vectors change.
 - **1.0.20 (root amendment, D-043):** Item visibility for `GET /items/{id}` and explicit filter `itemId`: global `catalog_read`, or `read` where it is held or lent. No vectors change.
 - **1.0.19 (root amendment, D-042):** P3B-R2: header syntax precedes draft visibility; upload media-type form and stage-1 precedence; direct count-confirm stale codes; deleted queued draft job outcome and a unified five-attempt retry budget. No vectors change.

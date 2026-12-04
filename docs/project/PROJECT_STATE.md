@@ -23,6 +23,7 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
+**Running:** M1 orchestrator (ledger 5.1, codex_ws2, thread task `152caf99`), brief `docs/project/briefs/M1-orchestrator.md`.
 **Laravel PHP is the production stack (D-045). The owner delegated the implementation plan and the R1 build to root (D-046); owner gates remain for any server write, production, and the uploads/capture repos.**
 1. **P3c dropped** (D-045); its checks move to the release milestone on the real app.
 2. **P4 (root):** `docs/investigation/16-implementation-plan.md` (architecture, milestones M1…, gates), `15-risks.md`, `00-executive-summary.md`, the D-044 contract decisions.
