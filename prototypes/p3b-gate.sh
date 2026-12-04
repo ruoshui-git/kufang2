@@ -60,6 +60,7 @@ failed=0
 run pnpm --dir "$client" install --frozen-lockfile
 run pnpm --dir "$client" run check || failed=1
 run pnpm --dir "$client" run audit || failed=1
+run pnpm --dir "$client" run licenses --json || failed=1
 timed client-build pnpm --dir "$client" run build
 run pnpm --dir "$client" exec playwright install chromium
 run sha256sum "$client/pnpm-lock.yaml" "$client/dist/version.txt" \
@@ -135,5 +136,7 @@ for engine in "${engines[@]}"; do
         run_engine "$engine" "$profile" || failed=1
     done
 done
+log=$reports/recovery.log
+timed physical-recovery-smoke prototypes/shared/p3b-pitr-smoke.sh || failed=1
 printf 'Gate reports are in %s\n' "$reports"
 exit "$failed"
