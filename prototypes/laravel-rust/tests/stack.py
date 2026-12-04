@@ -1231,6 +1231,14 @@ def empty_opening_scope(db):
     eq(state(db), before)
     grants["grants"].append(room_correct)
     allow(call("/admin/grants", grants, method="PUT"), 200)
+    deny(
+        call(correction_path, provenance, actor=12, key=request_key), 409, "ROOM_PHASE"
+    )
+    live = allow(
+        call(f"/rooms/{uid(17)}/go-live", {"expectedRevision": opening["revision"]}),
+        200,
+    )
+    eq(live["phase"], "live")
     saved = allow(call(correction_path, provenance, actor=12, key=request_key))
     eq(saved["originalId"], opening["eventId"])
     eq(saved["placeIds"], [uid(17)])
