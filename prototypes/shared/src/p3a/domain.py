@@ -3,6 +3,7 @@
 from .commands import (at, checkout, condition_move, correction, effects, expect_balance, from_line,
                        issue, line, move, receipt, settle, time_at)
 from .oracle import Key, LegacyRow, legacy_balance, minor
+from .setup import principal
 from .wire import CLOCK, FILTER, cursor, instant
 
 
@@ -33,6 +34,47 @@ def reversals(case):
     case.mutate("/settlements", settle(loan, f.members[0], f.a, "2"))
     case.mutate(f"/events/{lent}/corrections", reverse, status=409, code="DEPENDENCY")
     expect_balance(case, item, f.a, "3", outstanding="2")
+
+
+def loan_only_inverse_authorization(case):
+    f = case.fixture()
+    item, stock_item = f.item(), f.item(1)
+    loan = f.id("loan", 0)
+    member = f.members[0]
+    case.mutate("/receipts", receipt(item, f.a, "3"))
+    checkout_id = case.mutate("/loans", checkout(item, f.a, member, loan, "2"))["eventId"]
+    settlement = case.posted(case.mutate("/settlements", settle(loan, member, qty="2", outcome="lost")),
+                             kind="settle", places=(f.a,), effects=())
+    expect_balance(case, item, f.a, "1", outstanding="0")
+
+    actor = "a-viewer"
+    actor_id = principal(actor).id
+
+    def grant(name):
+        case.seed.execute("INSERT INTO kufang.capability VALUES (%s,%s,%s,'direct')", (actor_id, name, f.a))
+
+    grant("correct")
+    reverse = correction("reverse")
+    path = f"/events/{settlement}/corrections"
+    case.mutate(path, reverse, actor=actor, status=403, code="FORBIDDEN", field=None)
+    grant("settle")
+    event = case.posted(case.mutate(path, reverse, actor=actor), kind="reverse",
+                        original=settlement, places=(f.a,), effects=())
+    expect_balance(case, item, f.a, "1", outstanding="2")
+    allocation, = case.get(f"/loans/{checkout_id}")["allocations"]
+    case.equal((allocation["id"], allocation["remaining"]), (loan, "2"), "lost inverse restores the original loan")
+    with case.db.snapshot():
+        deltas = case.db.rows("SELECT loan_allocation_id::text AS id,qty,outcome FROM loan_delta WHERE event_id=%s",
+                              (event,))
+    case.equal(deltas, [{"id": loan, "qty": 2, "outcome": "reverse"}], "exact loan-only inverse leg")
+
+    grant("receipt")
+    received = case.mutate("/receipts", receipt(stock_item, f.a))["eventId"]
+    path = f"/events/{received}/corrections"
+    case.mutate(path, reverse, actor=actor, status=403, code="FORBIDDEN", field=None)
+    case.posted(case.mutate(path, reverse), kind="reverse", original=received, places=(f.a,),
+                effects=effects((f.stock_key(stock_item), "-1")))
+    case.reconcile()
 
 
 def damage_and_loans(case):
@@ -359,6 +401,28 @@ def time_and_history(case):
     case.posted(posted, kind="receipt", effective=CLOCK)
     case.mutate("/receipts", receipt(item, f.a, when=time_at(5, microseconds=1)), status=422,
                 code="INVALID_TIME")
+
+
+def current_read_cutoff(case):
+    f = case.fixture()
+    item = f.item()
+    position = f.stock_key(item)
+    case.mutate("/receipts", receipt(item, f.a))
+    recorded = time_at(2)
+    posted = case.mutate("/receipts", receipt(item, f.a, "2"), headers={"X-P3A-Clock": recorded})
+    case.posted(posted, kind="receipt", recorded=recorded, effective=recorded, effects=effects((position, "2")))
+
+    for cutoff, qty in ((time_at(1), "1"), (recorded, "3")):
+        headers = {"X-P3A-Clock": cutoff}
+        implicit = case.get("/holdings", itemId=item, placeId=f.a, headers=headers)
+        explicit = case.get("/holdings", itemId=item, placeId=f.a, asOf=cutoff, headers=headers)
+        case.equal(implicit, explicit, f"current holdings use the server cutoff {cutoff}")
+        case.equal([(Key.wire(row), row["qty"]) for row in implicit["rows"]],
+                   [(Key.wire(position), qty)], f"exact holdings at server cutoff {cutoff}")
+        case.equal(implicit["nextCursor"], None, "complete holdings at the server cutoff")
+        current = expect_balance(case, item, f.a, qty, headers=headers)
+        historical = expect_balance(case, item, f.a, qty, asOf=cutoff, headers=headers)
+        case.equal(current, historical, f"current balance uses the server cutoff {cutoff}")
 
 
 def prefixes(case):

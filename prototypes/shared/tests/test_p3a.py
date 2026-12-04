@@ -5,15 +5,18 @@ import tempfile
 import unittest
 from dataclasses import replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from p3a import __main__ as cli, goldens
 from p3a.__main__ import CASES
 from p3a.commands import time_at
 from p3a.counts import opening_evidence
 from p3a.db import validate_url
-from p3a.generated import STOCK_CUTOFFS, CustodyHistory, SEEDS, WORKFLOW_COHORTS, affected_cutoffs, trace, workflow
+from p3a.generated import (STOCK_CUTOFFS, CustodyHistory, SEEDS, WORKFLOW_COHORTS, observed_cutoffs,
+                           stock_history, trace, workflow)
 from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Recovery, Stock, StockModel, Use,
                         Violation, converted, fold, legacy_balance, minor, ordinal, quantity)
 from p3a.runner import ADV, INV, Case, CaseReport, Client, Report, Response
@@ -328,7 +331,7 @@ class OracleTests(Checks):
                 model = StockModel()
                 seen = {CLOCK}
                 for event, _, _, _, when in events:
-                    checked = affected_cutoffs(seen, when)
+                    checked = observed_cutoffs(seen, when)
                     prefix_reads += len(checked)
                     prior = model
                     model, result = model.post(event)
@@ -338,30 +341,101 @@ class OracleTests(Checks):
                     else:
                         self.assertEqual(fold(model.events).stock, fold(reversed(model.events)).stock)
                         allowed += 1
-                prefix_reads += len(set(STOCK_CUTOFFS).difference(checked))
+                prefix_reads += len(set(STOCK_CUTOFFS) - seen)
         self.assertEqual(allowed + denied, 1024)
-        self.assertEqual(prefix_reads, 1811)
+        self.assertEqual(prefix_reads, 2341)
         self.assertGreater(allowed, 0)
         self.assertGreater(denied, 0)
 
-    def test_custody_prefixes_include_prior_cutoffs_affected_by_a_late_command(self):
-        case = MagicMock()
-        case.posted.side_effect = ["41", "44", "49"]
-        key = {"placeId": "A", "itemId": "item", "condition": "fit"}
-        history = CustodyHistory(case, key, "loan", 2)
-        a = Key.wire(key)
-        with patch("p3a.generated.expect_balance") as read:
-            history.posted({}, "receipt", ("A",), ((a, minor(5)),), when=time_at(-10))
-            history.posted({}, "checkout", ("A",), ((a, minor(-2)),), when=time_at(-5),
-                           loan_change=(2, "checkout"))
-            read.reset_mock()
-            history.posted({}, "damage", ("A",), ((a, minor(-1)), (a._replace(condition="damaged"), minor(1))),
-                           when=time_at(-7))
-            self.assertEqual(read.call_args_list, [
-                call(case, "item", "A", "4", asOf=time_at(-7), damaged="1", outstanding="0"),
-                call(case, "item", "A", "2", asOf=time_at(-5), damaged="1", outstanding="2"),
-                call(case, "item", "A", "2", asOf=CLOCK, damaged="1", outstanding="2"),
-            ])
+    def test_stock_history_rechecks_1550_after_seed_101_cohort_0_step_2(self):
+        first_cutoff = time_at(-10)
+        b = key("B", "item") | {"qty": "1"}
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt):
+                client, db = MagicMock(), MagicMock()
+                case = Case(CaseReport("seeded-model-histories", ()), client, db, None, None)
+                db.item_rows.side_effect = lambda place, item: [b] if place == "B" else []
+                step = 0
+
+                def respond(method, path, *_args, **_options):
+                    nonlocal step
+                    if method == "POST":
+                        step += 1
+                        if path == "/receipts":
+                            return Response(201, {"data": {"eventId": "42"}}, False)
+                        return Response(409, {"error": {"code": "INSUFFICIENT_STOCK", "field": "/lines/0"}}, False)
+                    url = urlsplit(path)
+                    self.assertEqual(url.path, "/holdings")
+                    cutoff, = parse_qs(url.query)["asOf"]
+                    rows = [b | {"qty": "2"}] if corrupt and (step, cutoff) == (2, first_cutoff) else [b]
+                    return Response(200, {"data": {"rows": rows, "nextCursor": None}}, False)
+
+                client.send.side_effect = respond
+                with patch.object(case, "posted"), patch("p3a.generated.trace", partial(trace, depth=2)):
+                    if corrupt:
+                        with self.assertRaisesRegex(AssertionError, r"seed=101, history=0, step=2: .*15:50:00"):
+                            stock_history(case, 101, 0, (self.a, self.b))
+                    else:
+                        stock_history(case, 101, 0, (self.a, self.b))
+
+    def test_custody_history_rechecks_b_settlement_prefix_after_late_damage_at_a(self):
+        receipt_at, checkout_at, settlement_at = [time_at(offset) for offset in (-20, -19, -18)]
+        damage_at = time_at(-20, microseconds=1)
+        a = key("A", "item")
+        damaged = a | {"condition": "damaged"}
+        b = key("B", "item")
+        for corrupt in (False, True):
+            with self.subTest(corrupt=corrupt):
+                client, db = MagicMock(), MagicMock()
+                case = Case(CaseReport("seeded-custody-and-count-histories", ()), client, db, None, None)
+                history = CustodyHistory(case, a, "loan", 2)
+
+                def respond(method, path, **_options):
+                    self.assertEqual(method, "GET")
+                    url = urlsplit(path)
+                    query = parse_qs(url.query)
+                    cutoff, = query["asOf"]
+                    step = len(history.events)
+                    lent = step >= 2 and cutoff >= checkout_at
+                    returned = step >= 3 and cutoff >= settlement_at
+                    damage = int(step == 4 and cutoff >= damage_at)
+                    fit_a = 5 - 2 * lent - damage
+                    fit_b = int(returned)
+                    if url.path == "/holdings":
+                        rows = [position | {"qty": str(qty)}
+                                for position, qty in ((a, fit_a), (damaged, damage), (b, fit_b)) if qty]
+                        return Response(200, {"data": {"rows": rows, "nextCursor": None}}, False)
+                    self.assertEqual(url.path, "/balances")
+                    place, = query["placeId"]
+                    if place == "A":
+                        fit, damaged_qty, outstanding = fit_a, damage, 2 * lent - returned
+                    else:
+                        self.assertEqual(place, "B")
+                        wrong = corrupt and step == 4 and cutoff == settlement_at
+                        fit, damaged_qty, outstanding = fit_b + wrong, 0, 0
+                    balance = {"itemId": "item", "baseUnit": "ea", "fit": str(fit), "damaged": str(damaged_qty),
+                               "onHand": str(fit + damaged_qty), "outstanding": str(outstanding),
+                               "accounted": str(fit + damaged_qty + outstanding)}
+                    return Response(200, {"data": balance}, False)
+
+                def post_damage():
+                    history.posted({}, "damage", ("A",), ((Key.wire(a), minor(-1)), (Key.wire(damaged), minor(1))),
+                                   when=damage_at)
+
+                client.send.side_effect = respond
+                with patch.object(case, "posted", side_effect=["42", "43", "44", "45"]):
+                    history.posted({}, "receipt", ("A",), ((Key.wire(a), minor(5)),), when=receipt_at)
+                    db.rows.return_value = [{"id": "loan", "qty": 2, "outcome": "checkout"}]
+                    history.posted({}, "checkout", ("A",), ((Key.wire(a), minor(-2)),),
+                                   when=checkout_at, loan_change=(2, "checkout"))
+                    db.rows.return_value = [{"id": "loan", "qty": -1, "outcome": "returned"}]
+                    history.posted({}, "settle", ("A", "B"), ((Key.wire(b), minor(1)),),
+                                   when=settlement_at, loan_change=(-1, "returned"))
+                    if corrupt:
+                        with self.assertRaisesRegex(AssertionError, r"balance prefix at .*15:42:00.* in B"):
+                            post_damage()
+                    else:
+                        post_damage()
 
     def test_generated_workflows_are_bounded_and_cover_both_settlement_conditions(self):
         plans = [workflow(seed, cohort) for seed in SEEDS for cohort in range(WORKFLOW_COHORTS)]
@@ -426,11 +500,20 @@ class RunnerTests(Checks):
             conn.getresponse.return_value.read.return_value = b'{"data":{"eventId":"42"}}'
             response = Client("http://127.0.0.1:8301").send(
                 "POST", "/receipts", {"note": "a\x00b"}, request_key="key")
-        self.assertEqual(response, Response(201, {"data": {"eventId": "42"}}, True))
-        method, path, body, headers = conn.request.call_args.args
-        self.assertEqual((method, path, json.loads(body)), ("POST", "/api/v1/receipts", {"note": "a\x00b"}))
-        self.assertIn("kufang_session=", headers["Cookie"])
-        self.assertIn("X-CSRF-Token", headers)
-        self.assertEqual(headers["Idempotency-Key"], "key")
+            self.assertEqual(response, Response(201, {"data": {"eventId": "42"}}, True))
+            method, path, body, headers = conn.request.call_args.args
+            self.assertEqual((method, path, json.loads(body)), ("POST", "/api/v1/receipts", {"note": "a\x00b"}))
+            self.assertIn("kufang_session=", headers["Cookie"])
+            self.assertIn("X-CSRF-Token", headers)
+            self.assertEqual(headers["Idempotency-Key"], "key")
+
+            conn.getresponse.return_value.status = 200
+            conn.getresponse.return_value.getheader.return_value = None
+            conn.getresponse.return_value.read.return_value = b'{"data":{"rows":[],"nextCursor":null}}'
+            case = Case(CaseReport("clocked-read", ()), Client("http://127.0.0.1:8301"), None, None, None)
+            case.get("/holdings", headers={"X-P3A-Clock": time_at(1)}, itemId="item")
+            method, path, body, headers = conn.request.call_args.args
+            self.assertEqual((method, path, body), ("GET", "/api/v1/holdings?itemId=item", None))
+            self.assertEqual(headers["X-P3A-Clock"], time_at(1))
         with self.assertRaises(ValueError):
             validate_url("https://example.com")

@@ -202,13 +202,13 @@ class Case:
         self.result.allowed += 1
         return response.body["data"]
 
-    def get(self, path, *, actor="admin", status=200, code=None, field=None, **query):
+    def get(self, path, *, actor="admin", status=200, code=None, field=None, headers=None, **query):
         if "code_query" in query:
             query["code"] = query.pop("code_query")
         if query:
             path += "?" + urlencode(query)
         try:
-            return self.expect(self.client.send("GET", path, actor=actor), status, code=code, field=field)
+            return self.expect(self.client.send("GET", path, actor=actor, headers=headers), status, code=code, field=field)
         except AssertionError as error:
             raise AssertionError(f"GET {path.partition('?')[0]}: {error}") from error
 
