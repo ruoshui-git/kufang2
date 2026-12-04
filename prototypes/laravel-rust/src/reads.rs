@@ -9,7 +9,7 @@ use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 use crate::{
-    catalog, corrections,
+    catalog,
     db::Acl,
     error::{Error, Result},
     ledger::{self, Key},
@@ -123,19 +123,10 @@ fn parse_required_id(params: &Params, name: &str) -> Result<Uuid> {
     parse_id(params, name)?.ok_or_else(|| Error::invalid(format!("/{name}")))
 }
 
-async fn event_scope(db: &mut PgConnection, acl: &Acl, id: i64) -> Result<()> {
-    let places = corrections::event_places(db, id).await?;
+pub async fn event_scope(db: &mut PgConnection, acl: &Acl, id: i64) -> Result<()> {
+    let places = db::event_scope_places(db, &[id]).await?;
     if places.iter().any(|place| !acl.can_read(*place)) {
         return Err(Error::code("NOT_FOUND"));
-    }
-    if places.is_empty()
-        && let Some(room) =
-            sqlx::query_scalar("SELECT room_id FROM opening_revision WHERE event_id=$1")
-                .bind(id)
-                .fetch_optional(db)
-                .await?
-    {
-        acl.visible_place(room)?;
     }
     Ok(())
 }

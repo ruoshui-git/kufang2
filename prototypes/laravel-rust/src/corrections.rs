@@ -11,17 +11,6 @@ use crate::{
     wire::{self, Input, Instant, Qty},
 };
 
-pub async fn event_places(db: &mut PgConnection, event: i64) -> Result<BTreeSet<Uuid>> {
-    Ok(
-        sqlx::query_scalar("SELECT place_id FROM event_place WHERE event_id=$1")
-            .bind(event)
-            .fetch_all(db)
-            .await?
-            .into_iter()
-            .collect(),
-    )
-}
-
 async fn correction_identity(
     db: &mut PgConnection,
     original: i64,
@@ -55,7 +44,7 @@ pub async fn correction(
     let original = plan.original.expect("correction target");
     let mode = input.text("mode");
     let (old_time, old_kind) = correction_identity(db, original, mode).await?;
-    let old_places = event_places(db, original).await?;
+    let old_places = db::event_scope_places(db, &[original]).await?;
     acl.require("correct", &old_places)?;
     match mode {
         "reverse" => {
@@ -89,7 +78,12 @@ pub async fn correction(
     )?;
     plan.effective = at;
     if explicit {
-        acl.require("backdate", &plan.places)?;
+        let places = if plan.places.is_empty() {
+            &old_places
+        } else {
+            &plan.places
+        };
+        acl.require("backdate", places)?;
     }
     db::check_boundary(
         db,

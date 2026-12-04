@@ -679,16 +679,16 @@ pub fn normalize(command: &'static str, mut parsed: Parsed) -> Result<Value> {
     if command == "POST /counts"
         && let Some(places) = parsed.value["placeIds"].as_array()
     {
-        let selected: Option<BTreeSet<_>> =
-            places.iter().map(|place| id(place.as_str()?)).collect();
-        if let Some(selected) = selected {
-            for (index, row) in parsed.value.array("observations").iter().enumerate() {
-                if row["key"]
-                    .opt_uuid("placeId")
-                    .is_some_and(|place| !selected.contains(&place))
-                {
-                    invalid_field(&mut errors, format!("/observations/{index}/key/placeId"));
-                }
+        let selected: BTreeSet<_> = places
+            .iter()
+            .filter_map(|place| id(place.as_str()?))
+            .collect();
+        for (index, row) in parsed.value.array("observations").iter().enumerate() {
+            if row["key"]
+                .opt_uuid("placeId")
+                .is_some_and(|place| !selected.contains(&place))
+            {
+                invalid_field(&mut errors, format!("/observations/{index}/key/placeId"));
             }
         }
     }

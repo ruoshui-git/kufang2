@@ -3,6 +3,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+import hashlib
 import http.client
 import json
 import os
@@ -14,7 +15,6 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from pg8000 import dbapi
-
 
 URL = os.environ["KUFANG_TEST_URL"] + "/api/v1"
 DSN = os.environ["KUFANG_TEST_DSN"]
@@ -359,6 +359,31 @@ def count_wire_scope(db):
         "INVALID_FIELD",
         "/observations/1/key/placeId",
     )
+    mixed = {
+        **selected,
+        "placeIds": [uid(1), "malformed"],
+        "observations": [{"key": key(2), "qty": "2"}, {"key": key(1), "qty": "4"}],
+    }
+    deny(
+        call("/counts", mixed, actor=11, key=request_key),
+        422,
+        "INVALID_FIELD",
+        "/observations/0/key/placeId",
+    )
+    mixed["observations"].reverse()
+    deny(
+        call("/counts", mixed, actor=11, key=request_key),
+        422,
+        "INVALID_FIELD",
+        "/observations/1/key/placeId",
+    )
+    mixed["observations"].pop()
+    deny(
+        call("/counts", mixed, actor=11, key=request_key),
+        422,
+        "INVALID_FIELD",
+        "/placeIds/1",
+    )
     selected["placeIds"] = [uid(1), uid(2)]
     selected["observations"][1]["key"]["placeId"] = uid(2)
     deny(call("/counts", selected, actor=11, key=request_key), 404, "NOT_FOUND")
@@ -568,6 +593,17 @@ def damage_and_expiry(db):
     )
     expired = allow(call("/receipts", receipt("2", item=5, lot=26)))
     eq(expired["expiredLotIds"], [uid(26)])
+    before = state(db)
+    deny(
+        call(
+            "/issues",
+            issue("1", item=5, lot=26, sources=[{"deltaId": str(origin), "qty": "1"}]),
+        ),
+        422,
+        "ALLOCATION_MISMATCH",
+        "/lines/0/allocations/0/damageFrom",
+    )
+    eq(state(db), before)
     deny(
         call("/issues", issue("3", item=5, lot=26)),
         409,
@@ -585,6 +621,29 @@ def damage_and_expiry(db):
     fractional = receipt("2.000000", item=6, entry="box", base="2.500000")
     allow(call("/receipts", fractional))
     eq(balance(1, 6)["fit"], "2.5")
+
+
+def entry_unit_scale(db):
+    request_key = str(uuid4())
+    before = state(db)
+    deny(
+        call("/receipts", receipt("1.5", 2, entry="box", base="3"), key=request_key),
+        422,
+        "UNREPRESENTABLE_QTY",
+        "/lines/0/qty",
+    )
+    eq(state(db), before)
+    received = allow(
+        call("/receipts", receipt("2.000", 2, entry="box", base="4"), key=request_key)
+    )
+    eq(
+        query(
+            db,
+            "SELECT entry_unit,entered_qty,factor,base_qty FROM event_line WHERE event_id=%s",
+            [received["eventId"]],
+        ),
+        ("box", 2, 2, 4),
+    )
 
 
 def damage_source_fields(db):
@@ -875,7 +934,18 @@ def prefixes_and_more_custody(db):
         condition="fit",
         reason="Synthetic physical recovery",
     )
-    allow(call("/custody-recoveries", discovery))
+    recovered = allow(call("/custody-recoveries", discovery))
+    eq(recovered["placeIds"], [uid(1), uid(16)])
+    eq(
+        query(
+            db,
+            """SELECT h.place_id::text,h.tracked_unit_id::text,h.condition,d.qty
+            FROM stock_delta d JOIN holding h ON h.id=d.holding_id
+            WHERE d.event_id=%s""",
+            [recovered["eventId"]],
+        ),
+        (uid(1), uid(25), "fit", 1),
+    )
     losses = allow(call(as_of("/losses", placeId=uid(16))), 200)["rows"]
     eq(
         [(row["eventId"], row["kind"]) for row in losses],
@@ -926,6 +996,20 @@ def serial_count_custody(db):
     before = state(db)
     deny(call("/counts", body, key=request_key), 409, "DEPENDENCY", "/observations/2")
     eq(state(db), before)
+    condition_mismatch = {
+        **body,
+        "observations": [
+            {"key": key(1, item=4, unit=28), "qty": "0"},
+            {"key": key(1, item=4, condition="damaged", unit=28), "qty": "1"},
+        ],
+    }
+    deny(
+        call("/counts", condition_mismatch, key=request_key),
+        409,
+        "DEPENDENCY",
+        "/observations/1",
+    )
+    eq(state(db), before)
     body["observations"] = [
         {"key": key(1, item=4, unit=27), "qty": "0"},
         {"key": key(1, item=4, unit=28), "qty": "1"},
@@ -975,6 +1059,32 @@ def serial_count_custody(db):
     eq(state(db), before)
     eq(query(db, "SELECT event_id FROM count_session WHERE id=%s", [uid(52)]), (None,))
 
+    matched = {
+        "id": uid(53),
+        "placeIds": [uid(1)],
+        "observations": [{"key": key(1, item=4, unit=28), "qty": "1"}],
+    }
+    pending = allow(call("/counts", matched))
+    path = "/counts/" + uid(53) + "/confirm"
+    confirm = {"reviewDigest": pending["reviewDigest"]}
+    confirm_key = str(uuid4())
+    before = state(db)
+    flip_condition = (
+        "UPDATE holding SET condition=%s WHERE tracked_unit_id=%s AND qty=1"
+    )
+    # Simulate a current-key mismatch that the selected-place revision cannot catch.
+    query(db, flip_condition, ["damaged", uid(28)])
+    try:
+        deny(call(path, confirm, key=confirm_key), 409, "DEPENDENCY")
+        eq(state(db), before)
+        eq(
+            query(db, "SELECT event_id FROM count_session WHERE id=%s", [uid(53)]),
+            (None,),
+        )
+    finally:
+        query(db, flip_condition, ["fit", uid(28)])
+    eq(allow(call(path, confirm, key=confirm_key))["lineCount"], 0)
+
 
 def opening_and_catalog(db):
     opened = {
@@ -1008,18 +1118,41 @@ def opening_and_catalog(db):
         "roomId": uid(13),
         "expectedRevision": 1,
         "targets": [
-            {"key": key(15, item=6), "qty": "0.000"},
+            {"key": key(15, item=6, condition="damaged"), "qty": "1.2500"},
+            {"key": key(14, item=6), "qty": "0.000"},
             {"key": key(15), "qty": "3.000"},
         ],
     }
-    second = allow(call("/openings/replace", replacement))
+    replacement_key = str(uuid4())
+    second = allow(call("/openings/replace", replacement, key=replacement_key))
     eq(second["revision"], 2)
+    replay = call(
+        "/openings/replace",
+        {**replacement, "targets": list(reversed(replacement["targets"]))},
+        key=replacement_key,
+    )
+    eq(allow(replay), second)
+    eq(replay[2]["Idempotency-Replayed"], "true")
     evidence = query(
         db,
         "SELECT before_rows,target_rows FROM opening_revision WHERE event_id=%s",
         [second["eventId"]],
     )
-    eq(evidence, ([{"key": key(14), "qty": "7"}], [{"key": key(15), "qty": "3"}]))
+    eq(
+        evidence,
+        (
+            [{"key": key(14), "qty": "7"}],
+            [
+                {"key": key(15), "qty": "3"},
+                {"key": key(15, item=6, condition="damaged"), "qty": "1.25"},
+            ],
+        ),
+    )
+    target_json = json.dumps(evidence[1], sort_keys=True, separators=(",", ":"))
+    eq(
+        hashlib.sha256(target_json.encode()).hexdigest(),
+        "38bd1de84b5ea263f5da2d289114b3624dc977dcad5037a67400dd981c05c1d2",
+    )
     go = allow(call("/rooms/" + uid(13) + "/go-live", {"expectedRevision": 2}), 200)
     eq(go["phase"], "live")
     eq(balance(14)["fit"], "0")
@@ -1060,12 +1193,75 @@ def opening_and_catalog(db):
     deny(call("/items/" + uid(33), update, method="PUT"), 409, "STALE_VERSION")
 
 
-def scan_custody(_db):
+def empty_opening_scope(db):
+    opening = allow(
+        call(
+            "/openings/replace",
+            {"roomId": uid(17), "expectedRevision": 0, "targets": []},
+        )
+    )
+    original_path = "/events/" + opening["eventId"]
+    correction_path = original_path + "/corrections"
+    provenance = at(mode="provenance", reason="Synthetic empty opening evidence")
+    eq(
+        query(
+            db,
+            "SELECT count(*) FROM event_place WHERE event_id=%s",
+            [opening["eventId"]],
+        ),
+        (0,),
+    )
+    eq(allow(call(original_path), 200)["placeIds"], [])
+    deny(call(original_path, actor=11), 404, "NOT_FOUND")
+    deny(call(correction_path, provenance, actor=11), 404, "NOT_FOUND")
+
+    room_read = {"name": "read", "placeId": uid(17), "mode": "direct"}
+    room_correct = {"name": "correct", "placeId": uid(17), "mode": "direct"}
+    global_deny = {"name": "correct", "placeId": None, "mode": "deny"}
+    visible = [
+        {"name": "read", "placeId": uid(1), "mode": "direct"},
+        {"name": "read", "placeId": uid(2), "mode": "direct"},
+    ]
+    grants = {"accountId": uid(12), "grants": [*visible, room_read, global_deny]}
+    allow(call("/admin/grants", grants, method="PUT"), 200)
+    eq(allow(call(original_path, actor=12), 200)["eventId"], opening["eventId"])
+    request_key = str(uuid4())
+    before = state(db)
+    deny(call(correction_path, provenance, actor=12, key=request_key), 403, "FORBIDDEN")
+    eq(state(db), before)
+    grants["grants"].append(room_correct)
+    allow(call("/admin/grants", grants, method="PUT"), 200)
+    saved = allow(call(correction_path, provenance, actor=12, key=request_key))
+    eq(saved["originalId"], opening["eventId"])
+    provenance_path = "/events/" + saved["eventId"]
+    eq(allow(call(provenance_path, actor=12), 200), saved)
+    deny(call(provenance_path, actor=11), 404, "NOT_FOUND")
+
+    replacement = receipt() | {"replacesCorrectionId": saved["eventId"]}
+    grants["grants"].append({"name": "receipt", "placeId": uid(1), "mode": "direct"})
+    allow(call("/admin/grants", grants, method="PUT"), 200)
+    deny(call("/receipts", replacement, actor=12), 409, "DEPENDENCY")
+    grants["grants"].remove(room_read)
+    allow(call("/admin/grants", grants, method="PUT"), 200)
+    before = state(db)
+    deny(call(provenance_path, actor=12), 404, "NOT_FOUND")
+    deny(call(provenance_path + "/corrections", provenance, actor=12), 404, "NOT_FOUND")
+    deny(call("/receipts", replacement, actor=12), 404, "NOT_FOUND")
+    deny(
+        call("/events/1/corrections", provenance, actor=12, key=request_key),
+        404,
+        "NOT_FOUND",
+    )
+    eq(state(db), before)
+
+
+def scan_custody(db):
     grants = {
         "accountId": uid(12),
         "grants": [
             {"name": "read", "placeId": uid(1), "mode": "direct"},
             {"name": "catalog_read", "placeId": None, "mode": "direct"},
+            {"name": "recover_custody", "placeId": None, "mode": "direct"},
         ],
     }
     allow(call("/admin/grants", grants, method="PUT"), 200)
@@ -1130,20 +1326,27 @@ def scan_custody(_db):
         )
     )
     deny(call("/scan?code=SYN-SCAN-56", actor=12), 404, "NOT_FOUND")
-    allow(
-        call(
-            "/custody-recoveries",
-            at(
-                unitId=uid(56),
-                sourceEventId=lost["eventId"],
-                loanAllocationId=loan_id,
-                fromState="lost",
-                to=uid(1),
-                condition="fit",
-                reason="Synthetic recovery",
-            ),
-        )
+    discovery = at(
+        unitId=uid(56),
+        sourceEventId=lost["eventId"],
+        loanAllocationId=loan_id,
+        fromState="lost",
+        to=uid(1),
+        condition="fit",
+        reason="Synthetic recovery",
     )
+    before = state(db)
+    request_key = str(uuid4())
+    deny(
+        call("/custody-recoveries", discovery, actor=12, key=request_key),
+        404,
+        "NOT_FOUND",
+    )
+    eq(state(db), before)
+    grants["grants"].append({"name": "read", "placeId": uid(2), "mode": "direct"})
+    allow(call("/admin/grants", grants, method="PUT"), 200)
+    eq(allow(call("/scan?code=SYN-SCAN-56", actor=12), 200)["id"], uid(56))
+    allow(call("/custody-recoveries", discovery, actor=12, key=request_key))
     eq(allow(call("/scan?code=SYN-SCAN-56", actor=11), 200)["id"], uid(56))
 
 
@@ -1328,6 +1531,55 @@ def failures_and_concurrency(db):
         eq(balance(16)["fit"], "2")
 
 
+def retry_and_read_snapshot(db):
+    request = receipt(place=16)
+    request_key = str(uuid4())
+    before = state(db)
+    seq = query(db, "SELECT last_value FROM event_id_seq")[0]
+    deny(
+        call(
+            "/receipts",
+            request,
+            key=request_key,
+            extra={"X-P3A-Fault": "serialization-always-before-commit"},
+        ),
+        503,
+        "RETRYABLE",
+    )
+    eq(state(db), before)
+    eq(query(db, "SELECT last_value FROM event_id_seq"), (seq + 3,))
+    saved = allow(
+        call(
+            "/receipts",
+            request,
+            key=request_key,
+            extra={"X-P3A-Fault": "deadlock-once-before-commit"},
+        )
+    )
+    eq(query(db, "SELECT last_value FROM event_id_seq"), (seq + 5,))
+    after = state(db)
+    eq((after[0] - before[0], after[1] - before[1], after[2] - before[2]), (1, 1, 1))
+    replay = call("/receipts", request, key=request_key)
+    eq(allow(replay), saved)
+    eq(replay[2]["Idempotency-Replayed"], "true")
+    eq(state(db), after)
+
+    path = as_of("/holdings", placeId=uid(16), itemId=uid(3))
+    original = allow(call(path), 200)
+    with ThreadPoolExecutor(max_workers=1) as readers:
+        with gate(db, 832003):
+            frozen = readers.submit(
+                call, path, extra={"X-P3A-Gate-Read-Snapshot": "832003"}
+            )
+            eventually(lambda: waiting_pid(db, 832003))
+            eq(frozen.done(), False)
+            allow(call("/receipts", request))
+            current = allow(call(path), 200)
+            eq(original["rows"][0]["qty"], "3")
+            eq(current["rows"][0]["qty"], "4")
+        eq(allow(frozen.result(), 200), original)
+
+
 def main():
     dsn = urlsplit(DSN)
     with closing(
@@ -1348,15 +1600,18 @@ def main():
             site_date_floor,
             holdings_and_permissions,
             damage_and_expiry,
+            entry_unit_scale,
             damage_source_fields,
             custody,
             prefixes_and_more_custody,
             serial_count_custody,
             opening_and_catalog,
+            empty_opening_scope,
             scan_custody,
             borrowers_and_donors,
             line_limits,
             failures_and_concurrency,
+            retry_and_read_snapshot,
         ):
             check(db)
             print(check.__name__, "passed", COUNTS, flush=True)

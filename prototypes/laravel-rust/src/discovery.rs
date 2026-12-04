@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use sqlx::{PgConnection, Row};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -227,36 +227,33 @@ impl Discovery {
                 d.units.extend(unit);
             }
         }
-        let original_places = d.originals.iter().copied().collect::<Vec<_>>();
-        if !original_places.is_empty() {
+        if !d.originals.is_empty() {
             let mut events = vec![];
-            for event in &original_places {
-                let row = sqlx::query("SELECT original_id,kind FROM event WHERE id=$1")
-                    .bind(event)
-                    .fetch_optional(&mut *db)
-                    .await?;
-                let Some(row) = row else {
-                    return Err(Error::code("NOT_FOUND"));
-                };
+            let replacement = input
+                .opt_text("replacesCorrectionId")
+                .and_then(wire::event_id);
+            for event in &d.originals {
+                let original: Option<i64> =
+                    sqlx::query_scalar("SELECT original_id FROM event WHERE id=$1")
+                        .bind(event)
+                        .fetch_optional(&mut *db)
+                        .await?
+                        .ok_or_else(|| Error::code("NOT_FOUND"))?;
                 events.push(*event);
-                if input
-                    .opt_text("replacesCorrectionId")
-                    .and_then(wire::event_id)
-                    == Some(*event)
-                    && let Some(id) = row.try_get::<Option<i64>, _>("original_id")?
-                {
-                    events.push(id);
+                if replacement == Some(*event) {
+                    events.extend(original);
                 }
             }
-            let places: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT DISTINCT place_id FROM event_place WHERE event_id=ANY($1)",
-            )
-            .bind(&events)
-            .fetch_all(&mut *db)
-            .await?;
+            let places = db::event_scope_places(db, &events).await?;
             d.scope.place_ids.extend(places.iter().copied());
             if command == "POST /events/{E}/corrections" {
-                d.business.extend(places);
+                d.guards.extend(places);
+                d.business.extend(
+                    sqlx::query_scalar::<_, Uuid>("SELECT place_id FROM event_place WHERE event_id=$1")
+                        .bind(target.event("E"))
+                        .fetch_all(&mut *db)
+                        .await?,
+                );
             }
             let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
                 "SELECT item_id, lot_id, tracked_unit_id FROM allocation WHERE event_id=ANY($1)",

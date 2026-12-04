@@ -31,18 +31,43 @@ pub async fn pool(url: &str) -> Result<PgPool> {
         .await?)
 }
 
+pub async fn event_scope_places(db: &mut PgConnection, events: &[i64]) -> Result<BTreeSet<Uuid>> {
+    // An opening without covered holdings still belongs to its room. A
+    // scope-less provenance link inherits the scope of the event it documents.
+    Ok(sqlx::query_scalar(
+        "WITH RECURSIVE scoped_events AS (
+            SELECT id,original_id FROM event WHERE id=ANY($1)
+            UNION
+            SELECT original.id,original.original_id FROM scoped_events e
+            JOIN event original ON original.id=e.original_id
+            WHERE NOT EXISTS(SELECT 1 FROM event_place WHERE event_id=e.id)
+        )
+        SELECT p.place_id FROM event_place p JOIN scoped_events e ON e.id=p.event_id
+        UNION
+        SELECT r.room_id FROM opening_revision r JOIN scoped_events e ON e.id=r.event_id
+        WHERE NOT EXISTS(SELECT 1 FROM event_place WHERE event_id=e.id)",
+    )
+    .bind(events)
+    .fetch_all(db)
+    .await?
+    .into_iter()
+    .collect())
+}
+
 #[derive(Clone, Default)]
 pub struct Hooks {
     pub enabled: bool,
     clock: Option<Instant>,
-    gates: [Option<i32>; 4],
+    gates: [Option<i32>; 5],
     fault: Option<Fault>,
 }
 
 #[derive(Clone, Copy)]
 enum Fault {
     Rollback,
-    Serialization,
+    SerializationOnce,
+    DeadlockOnce,
+    SerializationAlways,
 }
 
 impl Hooks {
@@ -59,12 +84,13 @@ impl Hooks {
                     .ok_or_else(|| Error::invalid("/X-P3A-Clock"))
             })
             .transpose()?;
-        let mut gates = [None; 4];
+        let mut gates = [None; 5];
         for (index, name) in [
             "X-P3A-Gate-After-Claim",
             "X-P3A-Gate-After-Guards",
             "X-P3A-Gate-Before-Commit",
             "X-P3A-Gate-After-Commit",
+            "X-P3A-Gate-Read-Snapshot",
         ]
         .into_iter()
         .enumerate()
@@ -86,7 +112,9 @@ impl Hooks {
         let fault = match headers.get("X-P3A-Fault").map(|value| value.as_bytes()) {
             None => None,
             Some(b"rollback-before-commit") => Some(Fault::Rollback),
-            Some(b"serialization-once-before-commit") => Some(Fault::Serialization),
+            Some(b"serialization-once-before-commit") => Some(Fault::SerializationOnce),
+            Some(b"deadlock-once-before-commit") => Some(Fault::DeadlockOnce),
+            Some(b"serialization-always-before-commit") => Some(Fault::SerializationAlways),
             _ => return Err(Error::invalid("/X-P3A-Fault")),
         };
         Ok(Self {
@@ -120,17 +148,29 @@ impl Hooks {
         self.gates[3].is_some()
     }
 
+    pub async fn read_snapshot(&self, db: &mut PgConnection) -> Result<()> {
+        if self.gates[4].is_some() {
+            sqlx::query("SET LOCAL lock_timeout='15s'")
+                .execute(&mut *db)
+                .await?;
+        }
+        self.gate(db, 4).await
+    }
+
     pub async fn before_commit(&self, db: &mut PgConnection, attempt: usize) -> Result<()> {
         self.gate(db, 2).await?;
-        match self.fault {
-            Some(Fault::Rollback) => Err(Error::code("RETRYABLE")),
-            Some(Fault::Serialization) if attempt == 0 => {
-                sqlx::query("DO $$ BEGIN RAISE serialization_failure USING MESSAGE = 'P3a injected retry'; END $$")
-                    .execute(db).await?;
-                Ok(())
+        let sql = match (self.fault, attempt) {
+            (Some(Fault::Rollback), _) => return Err(Error::code("RETRYABLE")),
+            (Some(Fault::SerializationOnce), 0) | (Some(Fault::SerializationAlways), _) => {
+                "DO $$ BEGIN RAISE SQLSTATE '40001' USING MESSAGE = 'P3a injected serialization failure'; END; $$"
             }
-            _ => Ok(()),
-        }
+            (Some(Fault::DeadlockOnce), 0) => {
+                "DO $$ BEGIN RAISE SQLSTATE '40P01' USING MESSAGE = 'P3a injected deadlock'; END; $$"
+            }
+            _ => return Ok(()),
+        };
+        sqlx::query(sql).execute(db).await?;
+        Ok(())
     }
 }
 
