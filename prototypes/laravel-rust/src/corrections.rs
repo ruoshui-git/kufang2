@@ -32,13 +32,14 @@ async fn correction_identity(
     Ok(row)
 }
 
-pub async fn correction(
+pub async fn correction_plan(
     db: &mut PgConnection,
     acl: &Acl,
     mut plan: Plan,
     input: &Value,
     submitted: &Value,
-) -> Result<Value> {
+    pinned: Option<(Instant, bool)>,
+) -> Result<Plan> {
     let original = plan.original.expect("correction target");
     let mode = input.text("mode");
     let (old_time, old_kind) = correction_identity(db, original, mode).await?;
@@ -79,10 +80,16 @@ pub async fn correction(
     } else {
         acl.eligible(&plan.places, "live")?;
     }
-    let (at, explicit) = db::effective(
-        plan.recorded,
-        input.opt_text("effectiveAt").and_then(wire::instant),
-    )?;
+    let (at, explicit) = match pinned {
+        Some(value) => value,
+        None => db::effective(
+            plan.recorded,
+            input.opt_text("effectiveAt").and_then(wire::instant),
+        )?,
+    };
+    if at > plan.recorded {
+        return Err(Error::code("INVALID_TIME"));
+    }
     plan.effective = at;
     if explicit {
         acl.require("backdate", &plan.places)?;
@@ -131,7 +138,7 @@ pub async fn correction(
         }
         _ => return Err(Error::invalid("/adjustments")),
     }
-    plan.post(db, acl).await
+    Ok(plan)
 }
 
 #[derive(FromRow)]

@@ -206,6 +206,7 @@ enum Kind {
     Digest,
     Enum(&'static [&'static str]),
     Object(&'static str),
+    Document,
     Array(&'static str, usize, Sort),
 }
 
@@ -433,6 +434,55 @@ fn fields(shape: &str) -> Vec<Rule> {
             ("assetTag", Text, Required),
             ("manufacturerSerial", Text, Null),
         ],
+        "POST /drafts" => &[
+            ("id", Id, Required),
+            ("kind", Enum(&["receipt", "issue", "transfer"]), Required),
+            ("input", Document, Required),
+        ],
+        "PUT /drafts/{id}" => &[
+            ("expectedVersion", Version, Required),
+            ("input", Document, Required),
+        ],
+        "DELETE /drafts/{id}" | "POST /drafts/{id}/confirm" | "POST /drafts/{id}/queue" => {
+            &[("expectedVersion", Version, Required)]
+        }
+        "POST /approvals" => &[
+            ("id", Id, Required),
+            (
+                "command",
+                Enum(&["dispose", "stock_loss", "count_confirm", "correction"]),
+                Required,
+            ),
+            ("input", Document, Required),
+        ],
+        "POST /approvals/{id}/approve" => &[("basisDigest", Digest, Required)],
+        "approval count" => &[
+            ("countId", Id, Required),
+            ("reviewDigest", Digest, Required),
+        ],
+        "approval correction" => &[
+            ("originalId", Event, Required),
+            ("correction", Document, Required),
+        ],
+        "POST /uploads" => &[
+            ("digest", Digest, Required),
+            ("mediaType", Enum(&["image/jpeg", "image/png"]), Required),
+        ],
+        "POST /reports" => &[("filters", Object("holdings filter"), Required)],
+        "holdings filter" => &[
+            ("placeId", Id, Null),
+            ("itemId", Id, Null),
+            ("lotId", Id, Null),
+            ("unitId", Id, Null),
+            ("condition", CONDITION, Null),
+            (
+                "expiry",
+                Enum(&["none", "valid", "expired", "uncertain", "unknown"]),
+                Null,
+            ),
+            ("q", Text, Null),
+            ("asOf", Instant, Null),
+        ],
         "PUT /admin/grants" => &[
             ("accountId", Id, Required),
             ("grants", Array("grant", 5000, Grant), Required),
@@ -590,6 +640,7 @@ fn normalize_value(
                 false
             }
         }
+        Document => value.is_object(),
         Bool => value.is_boolean(),
         Int | Version => value
             .as_u64()
@@ -674,7 +725,24 @@ fn nul_values(value: &Value, path: &str, errors: &mut Violations) {
     }
 }
 
-pub fn normalize(command: &'static str, mut parsed: Parsed) -> Result<Value> {
+pub fn normalize(command: &'static str, parsed: Parsed) -> Result<Value> {
+    normalize_nested(command, parsed, None)
+}
+
+pub fn draft_command(kind: &str) -> Option<&'static str> {
+    match kind {
+        "receipt" => Some("POST /receipts"),
+        "issue" => Some("POST /issues"),
+        "transfer" => Some("POST /transfers"),
+        _ => None,
+    }
+}
+
+pub fn normalize_nested(
+    command: &'static str,
+    mut parsed: Parsed,
+    draft: Option<&str>,
+) -> Result<Value> {
     let mut errors: Violations = vec![];
     if command == "POST /counts"
         && let Some(places) = parsed.value["placeIds"].as_array()
@@ -725,6 +793,68 @@ pub fn normalize(command: &'static str, mut parsed: Parsed) -> Result<Value> {
     }
     nul_values(&parsed.value, "", &mut errors);
     normalize_value(&mut parsed.value, Object(command), "", &mut errors)?;
+    let nested = match command {
+        "POST /drafts" => parsed
+            .value
+            .opt_text("kind")
+            .and_then(draft_command)
+            .map(|shape| ("input", shape)),
+        "PUT /drafts/{id}" => draft.and_then(draft_command).map(|shape| ("input", shape)),
+        "POST /approvals" => match parsed.value.opt_text("command") {
+            Some("dispose" | "stock_loss") => Some(("input", "POST /issues")),
+            Some("count_confirm") => Some(("input", "approval count")),
+            Some("correction") => Some(("input", "approval correction")),
+            _ => None,
+        },
+        "approval correction" => Some(("correction", "POST /events/{E}/corrections")),
+        _ => None,
+    };
+    if let Some((field, shape)) = nested
+        && let Some(value) = parsed.value.get_mut(field).filter(|v| v.is_object())
+    {
+        match normalize(
+            shape,
+            Parsed {
+                value: value.clone(),
+            },
+        ) {
+            Ok(normalized) => *value = normalized,
+            Err(Error::Wire(code, path)) if code != "LIMIT" => {
+                errors.push((format!("/{field}{}", path.unwrap_or_default()), code));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if command == "POST /approvals" {
+        match parsed.value.opt_text("command") {
+            Some("dispose")
+                if parsed.value["input"]["purpose"].is_string()
+                    && parsed.value["input"]["purpose"] != "dispose" =>
+            {
+                invalid_field(&mut errors, "/input/purpose".to_owned())
+            }
+            Some("stock_loss")
+                if parsed.value["input"]["purpose"].is_string()
+                    && parsed.value["input"]["purpose"] != "loss" =>
+            {
+                invalid_field(&mut errors, "/input/purpose".to_owned())
+            }
+            _ => (),
+        }
+    }
+    if command == "approval correction" && parsed.value["correction"]["mode"] == "provenance" {
+        invalid_field(&mut errors, "/correction/mode".to_owned());
+    }
+    if command == "POST /reports"
+        && let Some(q) = parsed.value["filters"].get_mut("q")
+        && let Some(text) = q.as_str()
+    {
+        if text.is_empty() {
+            invalid_field(&mut errors, "/filters/q".to_owned());
+        } else {
+            *q = json!(text.to_ascii_lowercase());
+        }
+    }
     if command == "POST /transfers" {
         for (index, line) in parsed.value.array("lines").iter().enumerate() {
             if let (Some(from), Some(to)) = (line.opt_uuid("from"), line.opt_uuid("to"))
@@ -840,6 +970,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn approval_correction_requires_signed_effects() {
+        let input = json!({
+            "id": "00000000-0000-4000-8000-000000000007",
+            "command": "correction",
+            "input": {
+                "originalId": "9",
+                "correction": {"mode": "provenance", "reason": "Synthetic note"}
+            }
+        });
+        assert!(matches!(
+            normalize("POST /approvals", Parsed { value: input }),
+            Err(Error::Wire("INVALID_FIELD", Some(path))) if path == "/input/correction/mode"
+        ));
+    }
+
+    #[test]
     fn request_goldens() {
         let path = std::env::var("KUFANG_CONTRACT_MD")
             .unwrap_or_else(|_| "../../docs/project/CONTRACTS.md".to_owned());
@@ -857,11 +1003,15 @@ mod tests {
             }
             let request: Value = serde_json::from_str(bytes).unwrap();
             let command = request["command"].as_str().unwrap();
-            let Some(command) = crate::http::MUTATIONS.iter().find(|name| **name == command) else {
+            let Some(command) = crate::http::MUTATIONS
+                .iter()
+                .chain([&"POST /uploads"])
+                .find(|name| **name == command)
+            else {
                 continue;
             };
             let parsed = parse(&canonical(&request["input"])).unwrap();
-            let normalized = normalize(command, parsed).unwrap();
+            let normalized = normalize_nested(command, parsed, Some("receipt")).unwrap();
             assert_eq!(normalized, request["input"], "{command}");
             assert_eq!(
                 request_digest(command, &request["target"], &normalized),
@@ -870,7 +1020,7 @@ mod tests {
             );
             checked += 1;
         }
-        assert_eq!(checked, 25);
+        assert_eq!(checked, 37);
         let current_revision = json!({
             "expectedRevision": 2,
             "roomId": "00000000-0000-4000-8000-000000000001",

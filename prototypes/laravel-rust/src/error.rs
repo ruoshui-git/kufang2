@@ -87,6 +87,7 @@ impl IntoResponse for Error {
             "LIMIT" => 413,
             "UNSUPPORTED_MEDIA" => 415,
             "INVALID_FIELD" | "INVALID_TIME" | "ALLOCATION_MISMATCH" | "UNREPRESENTABLE_QTY" => 422,
+            "THROTTLED" => 429,
             "RETRYABLE" => 503,
             "INTERNAL" => 500,
             _ => 409,

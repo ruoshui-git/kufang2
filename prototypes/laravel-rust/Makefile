@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := up
 .NOTPARALLEL:
 
-TASKS := build up unit stack test lint format audit timings probes contract down
+TASKS := build up unit stack test check lint format audit timings probes contract reset down
 .PHONY: $(TASKS)
 
 $(filter-out contract,$(TASKS)):

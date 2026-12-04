@@ -392,6 +392,10 @@ pub async fn replace_grants(db: &mut PgConnection, acl: &Acl, input: &Value) -> 
             .execute(&mut *db)
             .await?;
     }
+    sqlx::query("UPDATE account SET auth_rev=auth_rev+1 WHERE id=$1")
+        .bind(id)
+        .execute(db)
+        .await?;
     Ok(input.clone())
 }
 

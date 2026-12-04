@@ -1,0 +1,4 @@
+services:
+  app:
+    volumes:
+      - "${P3B_CLIENT_DIST:?set P3B_CLIENT_DIST}:/client:ro"
