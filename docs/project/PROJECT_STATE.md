@@ -18,7 +18,7 @@ Docs, frozen contract v1.0.14, and the P3a prototypes under `prototypes/` (share
 ## Open
 - **Waiting on the owner:** nothing blocking. Django stops after P3a and an LGPL driver is acceptable (D-036).
   - Before any write to the staging/sample server, root confirms the concrete plan with the owner (D-014).
-- **Accounts (2026-12-04 afternoon):** codex_ws2, ws3 and ws4 have credits again (owner). ws1 and ws5 are out; personal codex is limited until ~3:12 PM local.
+- **Accounts (2026-12-04 15:00):** codex_ws2 and ws3 are in use. ws1, ws4 and ws5 are out of credits. The personal codex account is limited until about 3:12 PM.
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
