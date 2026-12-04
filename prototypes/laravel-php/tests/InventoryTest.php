@@ -210,7 +210,7 @@ test('transport order, exact time clamp, keyed replay and conflicts', function (
     $replay = data($result);
     expect($replay == $event)->toBeTrue()->and($result[2])->toContain('Idempotency-Replayed: true');
     assertError(send('POST', '/receipts', $input + ['note' => 'changed'], headers: $key), 409, 'KEY_CONFLICT');
-    assertError(send('POST', '/receipts', array_replace($input, ['effectiveAt' => '2026-10-15T16:05:00.000001Z'])), 422, 'INVALID_TIME', '/effectiveAt');
+    assertError(send('POST', '/receipts', array_replace($input, ['effectiveAt' => '2026-10-15T16:05:00.000001Z'])), 422, 'INVALID_TIME');
     data(send('POST', '/receipts', [
         'effectiveAt' => '2026-11-01T01:30:00-04:00', 'lines' => [line(['to' => uid(24)])],
     ], headers: ['X-P3A-Clock' => '2026-11-01T06:30:00.000000Z']));

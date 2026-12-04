@@ -41,13 +41,13 @@ final class Posting
         return true;
     }
 
-    public function time(?string $supplied, array $places, string $field = '/effectiveAt'): array
+    public function time(?string $supplied, array $places): array
     {
         if ($supplied === null) {
             return [$this->now, false];
         }
         $max = (new DateTimeImmutable($this->now))->modify('+5 minutes')->format(Wire::INSTANT);
-        ApiError::require($supplied <= $max, 'INVALID_TIME', $field);
+        ApiError::require($supplied <= $max, 'INVALID_TIME');
         $backdate = $supplied < $this->now;
         if ($backdate) {
             $this->access->action('backdate', $places);

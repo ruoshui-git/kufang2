@@ -24,7 +24,7 @@ final class Workflows
         ApiError::require(! $this->store->table('count_session')->where('id', $input['id'])->exists(), 'IDENTITY_CONFLICT');
         $this->access->action('count', $places);
         $this->posting->live($places);
-        [$observedAt, $explicit] = $this->posting->time($input['observedAt'], $places, '/observedAt');
+        [$observedAt, $explicit] = $this->posting->time($input['observedAt'], $places);
         ApiError::require($places !== [] && $input['observations'] !== [], 'INVALID_FIELD', '/observations');
         $rows = $this->baseline($places, $observedAt);
         foreach ($input['observations'] as $observation) {
