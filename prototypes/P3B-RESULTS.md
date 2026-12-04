@@ -1,49 +1,161 @@
-# P3b · Laravel PHP and Laravel Rust
+# P3b · Laravel PHP and Laravel Rust: security and operational seam
 
-**Verified.** The integration branch starts from P3a and D-037 at `dcca71c` and incorporates root's amendments at `8758460` and `392236a`. Contract v1.0.15 resolves P3B-01–04 for drafts, approvals, grant replacement, report access and upload failures. Contract v1.0.16 resolves P3B-05–06 for queued draft receipts and a failed thumbnail request. Both amendments preserve the canonical schema and probes. [Contract](../docs/project/CONTRACTS.md), [D-038](../docs/project/DECISIONS.md#d-038-p3b-contract-gaps-p3b-0104-contract-1015-2026-12-04), [D-039](../docs/project/DECISIONS.md#d-039-p3b-contract-gaps-p3b-0506-contract-1016-2026-12-04).
+P3b compared Laravel PHP 13 (PHP 8.5) with Laravel Rust 0.2.0 (Rust 1.100.1). Each engine implemented contract v1.0.20's P3b scope:
 
-## Reproduce
+- password login with Argon2id;
+- operator password reset and account disable/enable;
+- throttling;
+- sessions, CSRF and revocation;
+- both approval modes;
+- optimistic drafts with a queued draft post;
+- private originals with a thumbnail;
+- a scoped queued CSV report with its manifest;
+- one shared Vue 3 + TypeScript Inertia client.
 
-**Verified.** The gate driver accepts `php` or `rust` and `dev` or `production`. With no arguments it runs the four combinations sequentially. It builds the shared client once, uses a fresh disposable database and media volume for each integrated suite, and runs the standalone physical recovery smoke once. It writes logs, contract results and browser traces under the run directory it prints. `P3B_GATE_REPORTS` sets the parent directory. [Gate driver](p3b-gate.sh).
+Both engines were checked against one independent black-box runner, written without reading engine code. Django stopped after P3a (D-036). These are disposable investigation prototypes (D-002), not the product.
+
+## Final gate (root-verified)
+
+**Verified.** Root ran `prototypes/p3b-gate.sh all all` on `integration/p3b` @ `311edd3`. The run used contract 1.0.20 and the S0 runner at `7a3e984`, with a fresh PostgreSQL 18.7 database and media volume per run.
+
+| Engine · profile | Runner cases (pass / fail / deferred) | Allowed / denied | Assertions | Retries | Reconciliation failures | Browser (desktop + mobile) | Native tests | Probes |
+|---|---|---|---|---|---|---|---|---|
+| PHP · dev | 84 / 0 / 3 | 5,146 / 1,073 | 39,747 | 14 | 0 | 8 / 8 | Pest 65 (1,010 assertions) | 87 / 87 |
+| PHP · production-test | 84 / 0 / 3 | 5,146 / 1,073 | 39,747 | 14 | 0 | 8 / 8 | Pest 65 | 87 / 87 |
+| Rust · dev | 84 / 0 / 3 | 5,146 / 1,073 | 39,747 | 14 | 0 | 8 / 8 | 11 unit + 40 HTTP groups | 87 / 87 |
+| Rust · production-test | 84 / 0 / 3 | 5,146 / 1,073 | 39,747 | 14 | 0 | 8 / 8 | 11 unit + 40 HTTP groups | 87 / 87 |
+
+- **Verified, shared runner.** 45 / 45 shared runner tests passed on PostgreSQL in every run.
+- **Verified, production (hooks off), both engines.** The launcher refuses to start when `KUFANG_P3A_TEST_HOOKS` is set. It exits nonzero, prints `production refuses KUFANG_P3A_TEST_HOOKS` and leaves no containers. With hooks off, the HTTP smoke shows that clock, fault and source-IP test headers are ignored and that expired sessions stay expired.
+  - R3-10 tightened the refusal probe to require the exact diagnostic, in `9c88254`. Root reran it against both launchers and it passed.
+- **Verified, physical WAL recovery smoke.** It passed at the synthetic WAL cutoff `0/408AC70`. The receipt before the cutoff and its exact stock were retained, the later receipt was excluded, and a missing original was detected and then repaired.
+- **Verified, deferrals.** The 3 deferred runner cases are P3c by design: paired capped load, the timed mixed peak, and the full release and recovery experiment (§6).
+
+**Profiles (D-037, D-040):**
+
+| Profile | PHP | Rust |
+|---|---|---|
+| `dev` | CLI server | debug build |
+| `production-test` | PHP-FPM + OPcache | the `--release` binary |
+| `production` | same artifacts as `production-test`, with test hooks refused | same artifacts as `production-test`, with test hooks refused |
+
+`production-test` uses the production artifacts with test hooks on, so the deterministic runner can drive them. P3c benchmarks use only `production`.
+
+Reproduce with:
 
 ```bash
-prototypes/p3b-gate.sh
-prototypes/p3b-gate.sh php dev
-prototypes/p3b-gate.sh php production
-prototypes/p3b-gate.sh rust dev
-prototypes/p3b-gate.sh rust production
+prototypes/p3b-gate.sh all all                    # both engines, dev + production-test + production, then the recovery smoke
+prototypes/p3b-gate.sh php production-test        # one engine and profile
 ```
 
-**Verified.** `bash -n prototypes/p3b-gate.sh` passed. A synthetic shell harness with command doubles exercised all four engine/profile selections, loopback fixture settings, failure propagation, continued independent checks, and cleanup. The four real engine/profile runs await worker branch integration.
+## Review history
 
-## Canonical database baseline
+| Round | Scope | PHP findings | Rust findings | Runner findings | Contract issues | Outcome |
+|---|---|---|---|---|---|---|
+| Orchestrator and workers | build | — | — | 3 fixture defects | P3B-01..06 | D-038, D-039 |
+| R1 (`a13ce21`) | full | 8 | 8 | 1 | 4 | Not met. D-040 / 1.0.17 |
+| Fix round | — | 1 contract gap (count ownership) | — | — | 1 | D-041 / 1.0.18 |
+| R2 (`df34394`) | full | 4 | 3 | 1 | 4 | Not met. D-042 / 1.0.19 |
+| Fix round | — | item visibility gap | 2 item-visibility gaps; schema trigger rejected by root | — | 1 | D-043 / 1.0.20 |
+| R3 (`311edd3`) | narrow | 6 (2 PHP-only) | 7 (3 Rust-only) | 1 | 1 | Not met. The owner accepted with deferrals (D-044) |
 
-**Verified.** PostgreSQL `18.7 (Debian 18.7-1.pgdg12+5)` on WSL2 loaded `schema.sql` and ran `probes.sql` using migration-owner `psql -X -v ON_ERROR_STOP=1`. The result was **87 passed, 0 failed** with 24 allow probes, 56 deny probes and 7 assertion probes. `uv run --locked --project prototypes/shared python -m unittest discover -s prototypes/shared/tests -v` with the disposable owner and read-only DSNs passed **32 tests, 0 skipped**, in 1.981 s at `8758460`. These baseline commands ran before integrating the P3b engine and runner changes. [Schema](../docs/project/contract/schema.sql), [probes](../docs/project/contract/probes.sql), [shared tests](shared/tests/).
+Findings that affect both engines are counted once for each engine. Details and dispositions are in [REVIEW_FINDINGS](../docs/project/REVIEW_FINDINGS.md) (sections P3B-R1..R3).
 
-## Independent runner and recovery smoke
+**Deferred under D-044:**
+- **Release requirements:**
+  - Operator isolation: a separate non-root operator process, SCRAM database authentication, and the canonical `UPDATE(enabled)` grant moved off the app role.
+  - Client identity for upload admission behind a proxy.
+- **P4 contract decisions:**
+  - retained-scope replay for draft create and queue;
+  - the JSON `Content-Type` grammar;
+  - the field for a combined count stage-5 failure;
+  - worker outcome precedence;
+  - unit visibility for filters;
+  - whether D-043 extends to business references.
 
-**Verified.** Runner checkpoint `37a35c8` registers 53 P3a cases, 17 P3b cases and three named P3c deferrals. The S0 worker reported 39/39 shared tests in 2.405 s and 87/87 SQL probes on PostgreSQL 18.7. Integration commit `e52fa88` reproduced 39/39 in 2.060 s and 87/87. The worker's `prototypes/shared/p3b-pitr-smoke.sh` passed in 10.403 s at named WAL cutoff `0/408AC70`. It restored an earlier receipt and its exact stock, excluded the later receipt, and detected and repaired a missing original. [Runner registry](shared/src/p3a/__main__.py), [shared instructions](shared/README.md), [PITR smoke](shared/p3b-pitr-smoke.sh).
+## Implementation size
 
-**Verified.** At `47b713e`, S0 added D-039 checks for a stable queued draft payload across leases, exactly one internal receipt and post, client receipt isolation and opaque thumbnail denial after worker failure. The worker reported 41/41 shared tests in 2.450 s and 87/87 probes. Integration reproduced 41/41 in 2.443 s and 87/87, and reran the physical recovery smoke in 12.31 s at the same synthetic WAL cutoff. [Queued-draft checks](shared/src/p3a/p3b_workflows.py), [thumbnail and recovery checks](shared/src/p3a/p3b_delivery.py).
+**Verified.** These are `git diff --numstat` counts from P3a's merge `b5ab201` to `311edd3`. Lock files, READMEs and RESULTS files are excluded. Rust's `src/` includes some inline unit tests.
 
-**Verified.** The first Rust dev run exposed two fixture setup errors. Runner commit `084c3c3` seeds the unsupported ready job through the canonical insert guard and gives the transfer item a distinct ID and code in the 1,000-item overlap fixture. Integration reproduced 42/42 shared tests in 2.047 s and 87/87 probes on PostgreSQL 18.7. [Delivery fixtures](shared/src/p3a/p3b_delivery.py), [PostgreSQL tests](shared/tests/test_postgres.py).
+| | Laravel PHP | Laravel Rust | Rust ÷ PHP |
+|---|---|---|---|
+| P3b application code added / removed | +2,236 / −88 | +4,361 / −288 | ≈2.0× |
+| P3b test code added | +1,006 | +1,669 | ≈1.7× |
+| Application size now (`app/` vs `src/`) | 4,915 lines | 9,434 lines | ≈1.9× |
+| Test size now (`tests/`) | 2,140 lines | 3,672 lines | ≈1.7× |
 
-**Assumption.** S0 initial implementation took approximately 15 minutes, the D-039 follow-up took approximately 2 minutes 45 seconds, and the fixture correction took approximately 1 minute 35 seconds, from the worker's handoffs. S0 used `codex_ws1 / gpt-6.2-sol` with high reasoning effort and priority service. The provider supplied no measured token count.
+The shared client added 1,073 application lines and 638 test lines, and the S0 runner added 2,500 runner lines and 232 test lines. Both are common to the two engines.
 
-## Framework evidence
+## Framework-provided vs application-owned work
 
-**Verified.** Laravel PHP 13 provides configurable Argon2id hashing. Laravel Rust 0.2.0 documents bcrypt in `laravel::hash` and provides an Inertia adapter through the default `inertia` feature. Worker results will identify which framework paths meet the contract and which require application-owned logic. [Laravel PHP 13 hashing](https://laravel.com/php/docs/13.x/hashing), [Laravel Rust 0.2.0 crate features](https://docs.rs/laravel-rust/0.2.0/laravel/).
+**Verified.** Details are in [laravel-php/RESULTS.md](laravel-php/RESULTS.md) and [laravel-rust/RESULTS.md](laravel-rust/RESULTS.md).
 
-**Verified.** Against the PHP dev checkpoint `1e259fb`, S4 reported HTTP 500 on login with Laravel's bootstrap cache owned by root, JSON 401 on guest document navigation after correcting cache ownership in the disposable container, a 404 for the mounted client script, and a report worker permission error on `account`. Its PHP dev run at `ff97420` verified the fixes. [PHP checkpoint](https://github.com/ruoshui-git/kufang2/commit/1e259fb9bb8df2a452b2317f158a135f4b53f570).
+| Area | Laravel PHP | Laravel Rust |
+|---|---|---|
+| Password hashing | Framework (Argon2id hasher, configured to contract parameters) | RustCrypto `argon2` crate. The framework documents bcrypt only |
+| Sessions, CSRF, revocation, throttle buckets | Application-owned SQL. Contract locking and revocation races exceeded the framework defaults | Application-owned SQL |
+| Inertia protocol | Application-owned responses | `inertia-laravel-rust` 0.1.1 adapter, plus an application-owned page shell and authorization middleware |
+| Outbox, leases, fencing, retry budget | Application-owned (PostgreSQL claim, lease, fence) | Application-owned. The framework queue worker was not used |
+| Private media and thumbnail | Application-owned, with ingress bounds in nginx (Lua deadline) | Application-owned admission semaphore and staging budget |
+| Operator CLI | Artisan commands under a dedicated operator DB login | Separate binary path and container under an operator role |
 
-## Shared browser checkpoint
+Each engine has a Composer, Cargo and pnpm lock. Composer audit reports 0 advisories. Cargo audit's PostgreSQL graph passes with 3 maintenance warnings. The full lockfile scan reports one advisory, in the SQLite graph, which is not compiled. Licenses are in each engine's RESULTS.
 
-**Verified.** Client commit `94abadd` covers seven pages and has desktop and narrow mobile Chromium coverage. On PHP dev `ff97420`, S4 reported six cases passed, zero failed or skipped, 418 assertion calls and 13.5 s wall time. Integration retained the six traces and 18 screenshots locally. The separate protocol fixture passed six cases with 416 assertion calls in 14.7 s. [Client instructions](client/README.md), [browser cases](client/tests/browser.spec.ts).
+## Effort
 
-**Verified.** S4 reported that `pnpm install --frozen-lockfile`, `pnpm run check`, two `pnpm run build` invocations, `pnpm run audit`, `pnpm run licenses --json` and `pnpm licenses list --prod --json` passed. Integration reproduced the locked install, types, audit, license inventory and two builds on Node 26.13.0 and pnpm 12.18.0. Both builds produced asset version `b1fccd44c53a24754be90f305df1be3edf1f984e8602b5aa5f0e21a8415074bb`. The first integration build took 2.08 s and peaked at 240,832 KiB RSS. The audit reported zero known vulnerabilities. [Client scripts](client/package.json), [pnpm lock](client/pnpm-lock.yaml).
+**Assumption.** These are agent wall times from worker handoffs. No provider reported token counts. All work used `gpt-6.2-sol`, high effort, priority tier.
 
-**Assumption.** S4 took approximately 16 minutes, from the worker's handoff. S4 used `codex_ws4 / gpt-6.2-sol`, high reasoning effort and priority service, and reported two local browser-driven fixes and zero independent review rounds. The provider supplied no measured token count.
+| Work | PHP | Rust |
+|---|---|---|
+| Initial implementation | ≈28 min (ws4, stopped: out of credits) plus finisher time (ws1, stopped: out of credits) | ≈48 min (ws1) |
+| R1 fix round | ≈60 min (ws3; the first attempt on ws4 failed at start) | ≈52 min (ws2) |
+| R2 fix round | ≈64 min (ws3) | ≈33 min plus a ≈19 min fix-up for the rejected schema trigger (ws2) |
 
-## P3c deferrals
+**Shared work:**
+- orchestrator: ≈50 min (ws4, ran out of credits);
+- S0 runner: ≈15 min initial plus follow-ups of 1–7 min each across 5 rounds (ws1, ws3);
+- S4 client: ≈16 min (ws4);
+- reviews: 2–5 min each.
 
-**Verified.** The paired capped-load runs, timed mixed peak, ERPNext comparator, UI library comparison and full release/recovery experiment are P3c work. This report records local functional-runner wall times for reproducibility and includes a P3b recovery smoke. [P3b brief](../docs/project/briefs/P3b-orchestrator.md), [Contract §5–6](../docs/project/CONTRACTS.md#5-p3-phase-gates-and-deliverables), [D-037](../docs/project/DECISIONS.md#d-037-lean-laravel-php-p3b-on-both-laravel-stacks-p3c-benchmarks-in-production-mode-2026-12-04).
+Root gates and the timing pass are not agent time.
+
+## Dev-loop cost
+
+**Verified.** Figures are from each engine's RESULTS.
+
+| | PHP | Rust |
+|---|---|---|
+| Cold build | 53 s Docker build (P3a) | 144 s debug; 506–598 s release, at ≈0.93–0.96 GB peak RSS |
+| Warm build | 1.07 s | 0.25–0.74 s |
+| Stack up in the root gate (dev / production-test) | 32 s / 10 s | 177 s / 423 s, including compile |
+| Native tests in the root gate (dev / production-test) | 80 s / 49 s | 29 s / 31 s |
+
+## Functional-runner wall time (not a benchmark)
+
+**Verified.** These are root gate timings at `311edd3` for the full 84-case runner run. The host was shared: another project's Hyper-V and Laravel workload may have overlapped these runs.
+
+| Engine | dev | production-test |
+|---|---|---|
+| PHP | 815 s | 417 s |
+| Rust | 347 s | 279 s |
+
+**Verified, quiet-machine rerun.** On 2026-12-04, root reran the gate on `production-test` at `9c88254` four times in the order PHP, Rust, Rust, PHP. Nothing else was running, and the load average stayed between 1.0 and 2.5. Every run reported 84 / 0 / 3, 39,747 assertions, 0 reconciliation failures, 8 / 8 browser and a passing recovery smoke.
+
+| Run | Engine | Stack up | Native tests | Functional runner |
+|---|---|---|---|---|
+| 1 | PHP | 9.5 s | 47.9 s | 418.1 s |
+| 2 | Rust | 458.9 s (release compile) | 32.4 s | 289.0 s |
+| 3 | Rust | 428.6 s (release compile) | 33.1 s | 279.7 s |
+| 4 | PHP | 10.2 s | 47.8 s | 408.1 s |
+
+The quiet runs are within about 4% of the earlier shared-host timings, so host contention did not change the comparison. For this serial suite, Rust's runner time is about 0.69× PHP's (284 s vs 413 s on average). Reproduce it with `for e in php rust rust php; do prototypes/p3b-gate.sh "$e" production-test; done`.
+
+These are serial black-box functional timings with test hooks, barriers and reconciliation queries. They are not capped load benchmarks. P3c measures throughput and latency under the 2 vCPU / 3 GiB and 1.5 GiB caps using the hooks-off `production` profile.
+
+## Not verified
+
+- **Capped load, latency percentiles, the timed peak and the §6 release and recovery experiment.** These are P3c.
+- **Upload admission behind a real reverse proxy** (R3-03, release).
+- **Physical phone image picker** (release, P2R-14).
+- **The D-044 deferrals**, listed above.
+- **Token usage.** No provider reported it.
