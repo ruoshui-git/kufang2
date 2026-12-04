@@ -1,0 +1,40 @@
+# Shared P3a contract verifier
+
+**Verified.** The shared Python package implements the [P3a harness](../P3A-HARNESS.md) using the public HTTP interface, the frozen PostgreSQL schema and an independent in-memory fold. Python provides exact integers and rational arithmetic, UTC and civil-time handling, and a small locked dependency set for PostgreSQL and RFC 8785. The verifier imports no engine modules.
+
+## Run against a disposable engine
+
+**Recommendation.** Start the engine against a fresh PostgreSQL 18.7 database with the canonical schema. Enable the hooks and use the zero-filled cursor fixture key described in [P3A-HARNESS.md](../P3A-HARNESS.md). Provision a separate read-only login with schema `USAGE` and `SELECT` on the canonical tables. The migration-owner login provisions synthetic fixtures and a separate connection holds advisory barriers. The application uses its own `kufang_app` role. Export the two local DSNs through your shell or the engine's contract entry point.
+
+```sh
+uv run --locked --project prototypes/shared python -m p3a contract \
+  --base-url "$P3A_BASE_URL" \
+  --read-dsn "$P3A_READ_DSN" \
+  --seed-dsn "$P3A_SEED_DSN" \
+  --report-dir prototypes/shared/reports
+```
+
+**Verified.** The command accepts loopback-only origins and PostgreSQL DSNs. The seed step checks for an empty canonical database and matches the reader and seed database identities before provisioning. Reconciliation uses fresh repeatable-read, read-only transactions. Every sequential mutation denial and successful replay checks for zero changes to committed business tables. Concurrent schedules wait for PostgreSQL evidence of gate arrival or blocking, then check receipts, exact signed effects and coherent reader snapshots. JSON and Markdown reports include case failures, traced gates, request outcomes, assertions, retries, coverage and skips. [Runner](src/p3a/runner.py), [database reads](src/p3a/db.py), [case registry](src/p3a/__main__.py).
+
+**Verified.** D-021 has an HTTP fixture with two revision-zero places. The matching count must produce the frozen digest and create zero-delta boundaries in both places. D-022 tests decoded NUL, member-name pointers, first-pointer precedence, a query NUL, other C0 controls, and same-place transfer rejection. Same-place damage and zero-net transfers between distinct places are positive controls. [HTTP goldens](src/p3a/goldens.py), [wire cases](src/p3a/wire_cases.py), [decision log](../../docs/project/DECISIONS.md).
+
+## Generate deterministic volume fixtures
+
+```sh
+mkdir -p prototypes/shared/reports
+uv run --locked --project prototypes/shared python -m p3a generate --scale 10 \
+  --data prototypes/shared/reports/10x.ndjson \
+  --manifest prototypes/shared/reports/10x.json
+```
+
+**Verified.** The generator emits canonical newline-delimited JSON for the core cohorts, standalone arena and synthetic identities. Each core opening supplies a room, upload clock and complete positive targets for a revision-zero replacement followed by go-live. Retained zeros appear separately in the holding list. The manifests record exact counts, the generator and schema hashes, fixture-stream hash and image digest/byte histogram. Image indices resolve to deterministic PNG bytes via `p3a.seeds.png`. Add `--history` for 20,000 paired movements per cohort. The live contract suite provisions minimal scenario fixtures independently of these volume streams. [Generator](src/p3a/seeds.py), [core 1×](manifests/core-1x.json), [core 10×](manifests/core-10x.json), [core 100×](manifests/core-100x.json).
+
+## Verify the shared verifier
+
+```sh
+uv run --locked --project prototypes/shared python -m unittest discover -s prototypes/shared/tests -v
+```
+
+**Verified.** Set `P3A_TEST_READ_DSN` and `P3A_TEST_SEED_DSN` to run the PostgreSQL checks against a separate freshly migrated disposable database. These checks cover reader restrictions, advisory gates and writer blocking, cross-table privilege denial, projection forgery, recorded count snapshots and exact serial interval bounds. Run the canonical `probes.sql` separately as the migration owner. Engine HTTP runs validate the hooks and application outcomes. [Oracle tests](tests/test_p3a.py), [PostgreSQL tests](tests/test_postgres.py), [canonical probes](../../docs/project/contract/probes.sql).
+
+**Verified.** CONTRACT ISSUE for root disposition. The frozen opening rule specifies retained positive before/after evidence, and the schema exposes `opening_revision.before_rows` and `target_rows` as JSONB without a shared row encoding. The runner compares the opening basis revision and independent signed effects and reports the cross-engine JSON evidence comparison as skipped until the encoding is settled. [Commissioning rule](../../docs/project/CONTRACTS.md#2-transaction-and-policy-rules), [canonical SQL](../../docs/project/contract/schema.sql).

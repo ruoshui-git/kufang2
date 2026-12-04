@@ -1,0 +1,162 @@
+"""Entry points for the common P3a gate and deterministic volume fixtures."""
+
+import argparse
+import hashlib
+import http.client
+import json
+import sys
+from pathlib import Path
+
+import psycopg
+
+from . import counts, domain, generated, goldens, schedules, wire_cases
+from .db import Reader, connect
+from .oracle import Violation, require
+from .runner import ADV, INV, Case, CaseReport, Client, Report, tagged
+from .seeds import manifest
+from .setup import prepare
+from .wire import ROOT
+
+
+def ids(adv, *invariants):
+    return (f"ADV-{adv:02}", *tagged(*invariants))
+
+
+CASES = (
+    ("frozen-digests", tagged(6, 8, 15), goldens.offline),
+    ("wire-goldens", ids(15, 6, 8, 9, 11, 15, 21), goldens.runtime),
+    ("transport-and-bindings", tagged(6, 10, 12, 15), wire_cases.requests),
+    ("nul-and-same-place-wire", tagged(4, 5, 6, 12, 15), wire_cases.nul_and_same_place),
+    ("receipt-identity", ids(1, 4, 6, 15, 20), schedules.replay),
+    ("interrupted-ledger-effect", ids(2, 4, 6, 18, 20), schedules.lost_response_and_fault),
+    ("split-lot-concurrent-issue", ids(3, 1, 2, 14, 20), schedules.gross_race),
+    ("retirement-and-rollback", ids(4, 4, 5, 20, 22), schedules.retirement_race),
+    ("opposite-transfer", ids(5, 1, 4, 6, 20), schedules.opposite),
+    ("count-with-movement", ids(6, 8, 10, 11, 20), schedules.count_race),
+    ("count-boundary-and-provenance", ids(7, 7, 8, 10, 11), counts.boundary),
+    ("reversal-dependencies", ids(8, 2, 6, 7, 13), domain.reversals),
+    ("multi-borrower-and-damage", ids(9, 4, 7, 13, 14), domain.damage_and_loans),
+    ("serial-checkout-race", ids(10, 3, 4, 13, 20), schedules.serial_race),
+    ("serial-count-identity", ids(11, 3, 8, 9, 22), counts.serial_count),
+    ("expiry-and-fefo", ids(12, 10, 14), domain.expiry),
+    ("catalog-lot-and-serial-wire", tagged(10, 14, 15, 22), domain.catalog_resources),
+    ("conversion-and-aliases", ids(13, 7, 12, 15, 22), domain.conversion_and_catalog),
+    ("atomic-thousand-line-receipt", ids(14, 4, 5, 6, 20), schedules.batch),
+    ("scope-and-cross-temple-traces", (*ids(18, 5, 13, 15, 22), "ADV-27"), domain.scoped),
+    ("closest-grant-and-global-fallback", tagged(15), domain.closest_grant),
+    ("count-clock-clamp", tagged(8, 10, 11), counts.count_clock),
+    ("matched-blank-and-zero-counts", ids(22, 1, 8, 9, 11), counts.tally),
+    ("effective-and-recorded-history", ids(23, 1, 10, 11, 14), domain.time_and_history),
+    ("fixed-model-trace", ids(24, 1, 2, 4, 6, 8, 9), generated.smoke),
+    ("seeded-model-histories", ids(24, 1, 2, 4, 10, 12), generated.run),
+    ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
+    ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
+    ("commissioning-closure-race", ids(25, 4, 5, 6, 20, 21), schedules.opening_race),
+    ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
+    ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),
+    ("bulk-and-transfer-overlap", ids(30, 4, 6, 20), schedules.concurrent_batch),
+    ("open-loan-recovery", ids(31, 3, 6, 11, 13, 15), lambda case: counts.recovery(case, lost=False)),
+    ("concurrent-return-recovery", ids(31, 3, 13, 20), schedules.recovery_race),
+    ("recorded-loss-recovery", ids(32, 3, 6, 11, 13, 15), lambda case: counts.recovery(case, lost=True)),
+    ("legacy-running-balance", tagged(21), domain.legacy),
+    ("projection-rebuild", tagged(1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14), lambda case: case.reconcile()),
+)
+
+DEFERRED = (
+    ("durable-media-and-WAL-restore", ("INV-18", "ADV-02", "ADV-15"),
+     "P3b/P3c publish required evidence and verify physical WAL/media cutoffs. P3a covers the ledger checkpoints."),
+    ("draft-report-and-private-file-branches", ("ADV-18", "ADV-23", "ADV-30"),
+     "P3b owns draft authorization, saved reports, and private files. P3c owns the timed backup/receipt peak."),
+    ("opening-evidence-row-shape", ("INV-21", "ADV-25"),
+     "CONTRACT ISSUE: the SQL JSON fields have no specified row encoding. The P3a cases validate independent signed effects, revision and room state."),
+    ("approval-upload-draft-report-http-vectors", (),
+     "P3b HTTP scope. P3a hashes the frozen request and basis vectors offline."),
+)
+
+
+def server_identity(conn):
+    return conn.execute("""
+        SELECT current_database(), inet_server_addr(), inet_server_port(), pg_postmaster_start_time()
+    """).fetchone()
+
+
+def contract(args):
+    report = Report(engine=args.engine)
+    reader = seed = None
+    try:
+        client = Client(args.base_url)
+        reader = Reader(args.read_dsn)
+        report.postgres = reader.version
+        seed = connect(args.seed_dsn)
+        with reader.snapshot():
+            read_identity = tuple(reader.one("""
+                SELECT current_database(),inet_server_addr(),inet_server_port(),pg_postmaster_start_time()
+            """).values())
+        require(read_identity == server_identity(seed), "read and seed DSNs must target the same fixture database")
+        prepare(seed)
+        for name, requirements, action in CASES:
+            entry = CaseReport(name, requirements)
+            report.cases.append(entry)
+            try:
+                action(Case(entry, client, reader, seed, args.seed_dsn))
+            except (AssertionError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, OSError, http.client.HTTPException, psycopg.Error) as error:
+                entry.failure = f"{type(error).__name__}: {error}"
+            print(f"{'FAIL' if entry.failure else 'PASS'} {name}", file=sys.stderr, flush=True)
+        for name, requirements, reason in DEFERRED:
+            report.cases.append(CaseReport(name, requirements, skip=reason))
+    except (ValueError, OSError, psycopg.Error) as error:
+        # Deliberately keep DSNs, credentials and command inputs out of setup error reports.
+        detail = str(error) if isinstance(error, (ValueError, Violation)) else type(error).__name__
+        report.cases.append(CaseReport("fixture-setup", (), failure=detail))
+    finally:
+        if seed is not None:
+            seed.close()
+        if reader is not None:
+            reader.conn.close()
+    missing = set((*INV, *ADV)) - {item for case in report.cases if not case.skip for item in case.coverage}
+    if missing:
+        report.cases.append(CaseReport("coverage", (), failure="Unexecuted IDs: " + ", ".join(sorted(missing))))
+    report.write(args.report_dir)
+    results = report.results()
+    counts = ("passed", "failed", "skipped", "allowed", "denied", "assertions", "retries", "reconciliationFailures")
+    print(json.dumps({key: results[key] for key in counts}))
+    return int(bool(results["failed"]))
+
+
+def generate(args):
+    if args.data is None:
+        results = manifest(args.scale, args.history)
+    else:
+        with args.data.open("wb") as stream:
+            results = manifest(args.scale, args.history, stream=stream)
+    results["schemaSha256"] = hashlib.sha256((ROOT / "docs/project/contract/schema.sql").read_bytes()).hexdigest()
+    output = json.dumps(results, indent=2, sort_keys=True) + "\n"
+    if args.manifest:
+        args.manifest.write_text(output, encoding="utf-8")
+    else:
+        print(output, end="")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="python -m p3a")
+    commands = parser.add_subparsers(dest="command", required=True)
+    gate = commands.add_parser("contract", help="run against a disposable engine and fresh canonical database")
+    gate.add_argument("--base-url", required=True)
+    gate.add_argument("--read-dsn", required=True)
+    gate.add_argument("--seed-dsn", required=True)
+    gate.add_argument("--report-dir", type=Path, default=ROOT / "prototypes/shared/reports")
+    gate.add_argument("--engine", help="engine name and version recorded as supplied")
+    gate.set_defaults(run=contract)
+    seed = commands.add_parser("generate", help="generate a deterministic exact manifest and optional NDJSON")
+    seed.add_argument("--scale", choices=(1, 10, 100), type=int, required=True)
+    seed.add_argument("--history", action="store_true")
+    seed.add_argument("--data", type=Path)
+    seed.add_argument("--manifest", type=Path)
+    seed.set_defaults(run=generate)
+    args = parser.parse_args(argv)
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
