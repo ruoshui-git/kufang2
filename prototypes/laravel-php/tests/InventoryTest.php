@@ -425,7 +425,8 @@ function sendPending(string $path, ?array $body, array $headers, string $method 
     stream_set_timeout($stream, 15);
     $bytes = $body === null ? '' : Wire::canonical($body);
     $options = httpOptions($method, $bytes, 80, $headers)['http'];
-    fwrite($stream, "$method /api/v1$path HTTP/1.1\r\nHost: 127.0.0.1:8310\r\n".$options['header']
+    // A close-delimited response keeps this barrier client independent of chunk framing.
+    fwrite($stream, "$method /api/v1$path HTTP/1.0\r\nHost: 127.0.0.1:8310\r\n".$options['header']
         ."\r\nContent-Length: ".strlen($bytes)."\r\n\r\n".$bytes);
 
     return $stream;
@@ -1163,7 +1164,7 @@ test('P3b login rotates and logout revokes tokens; login failures share a source
     expect(password_get_info($hash)['options'])->toBe(['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]);
     $db->prepare('INSERT INTO kufang.account (id,login,password_hash) VALUES (?,?,?)')->execute([uid(480), 'p3b-login', $hash]);
     $attempt = ['login' => 'P3B-LOGIN', 'password' => $password];
-    $origin = ['Origin' => 'http://127.0.0.1:8310'];
+    $origin = ['Origin' => getenv('KUFANG_PUBLIC_ORIGIN') ?: 'http://127.0.0.1:8310'];
     assertError(send('POST', '/session', $attempt, 180, ['Origin' => 'https://synthetic.invalid']), 403, 'CSRF');
     $first = send('POST', '/session', $attempt, 180, $origin);
     $cookie = static function (array $response): string {

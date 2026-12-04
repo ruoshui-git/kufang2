@@ -61,7 +61,11 @@ final class Session
 
     public function login(Request $request, mixed $body): JsonResponse
     {
-        ApiError::require($request->header('Origin') === $request->getSchemeAndHttpHost(), 'CSRF');
+        // The public port can differ from the container's FastCGI listener port.
+        $origin = (string) config('kufang.public_origin');
+        ApiError::require($request->header('Origin') === $origin
+            && $request->getHost() === parse_url($origin, PHP_URL_HOST)
+            && $request->getScheme() === parse_url($origin, PHP_URL_SCHEME), 'CSRF');
         $input = Wire::normalize($body, ['login' => 'text', 'password' => 'text']);
         $login = strtolower($input['login']);
         $prior = self::tokenDigest($request);

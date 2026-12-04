@@ -34,7 +34,7 @@ case "$target" in
         "${compose[@]}" up --wait --no-build
         ;;
     test)
-        "${compose[@]}" exec -T app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
+        "${compose[@]}" exec -T -u www-data app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
             php -d sys_temp_dir=/app/storage vendor/bin/pest "$@"
         ;;
     probes)
