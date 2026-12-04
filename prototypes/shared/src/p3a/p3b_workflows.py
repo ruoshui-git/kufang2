@@ -4,7 +4,7 @@ from .commands import confirm, correction, count_preview, effects, expect_balanc
 from .p3b_auth import sign_in, token_bytes
 from .p3b_support import account, grant, row, set_grants, sha256, verify_receipt, worker_invariants
 from .runner import Gates
-from .setup import principal, prior_receipt, token_digest
+from .setup import principal, prior_receipt
 from .wire import CLOCK, digest, request_digest
 
 

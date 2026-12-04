@@ -2,7 +2,6 @@
 
 import base64
 import re
-import socket
 from datetime import timedelta
 from http.cookies import SimpleCookie
 
@@ -10,7 +9,7 @@ from .commands import receipt, time_at
 from .p3b_support import FIXTURE_PASSWORD, FIXTURE_PHC, account, grant, row, rows, set_grants, sha256
 from .runner import Gates
 from .setup import principal
-from .wire import CLOCK, instant, instant_text, request_digest
+from .wire import CLOCK, instant, instant_text
 
 RESET_PASSWORD = "  Synthetic reset ö password  "
 RESET_REASON = "Synthetic P3b reset control"
@@ -216,8 +215,8 @@ def revocation_orders(case, operation):
             case.expect(posted, 403 if operation == "grants" else 401,
                         code="FORBIDDEN" if operation == "grants" else "UNAUTHENTICATED")
             case.equal(case.db.receipt(identity, request_key, "POST /receipts"), None, "revoked request owns no key")
-        case.equal([str(row_["qty"]) for row_ in case.db.item_rows(f.a, item)],
-                   ["1"] if command_first else [], "write/revocation schedule exact durable stock")
+        case.equal([row_["qty"] for row_ in case.db.item_rows(f.a, item)],
+                   [1] if command_first else [], "write/revocation schedule exact durable stock")
         session(case, identity, auth, valid=operation == "grants")
         case.mutate("/receipts", body, actor=None, headers=auth, status=403 if operation == "grants" else 401,
                     code="FORBIDDEN" if operation == "grants" else "UNAUTHENTICATED")

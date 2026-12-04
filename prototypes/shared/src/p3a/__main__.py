@@ -112,7 +112,10 @@ P3B_CASES = (
     ("evidence-post-and-worker-recovery-smoke", ("ADV-02", "ADV-15", "ADV-16", *tagged(6, 16, 17, 18, 24)),
      p3b_delivery.recovery_smoke),
 )
-P3B_REQUIREMENTS = tuple(sorted({item for _, coverage, _ in (*CASES, *P3B_CASES) for item in coverage}))
+P3B_REQUIREMENTS = (
+    *tagged(*range(1, 27)),
+    *(f"ADV-{n:02}" for n in range(1, 33) if n != 17),
+)
 P3B_DEFERRED = (
     ("paired-capped-load", ("INV-06", "INV-10", "INV-11", "INV-15", "INV-20", "INV-24"),
      "P3c runs the paired primary and stress resource caps with comparative measurements and plans at depth."),

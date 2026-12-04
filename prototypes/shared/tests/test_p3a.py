@@ -508,7 +508,7 @@ class RunnerTests(Checks):
             self.assertEqual(headers["Idempotency-Key"], "key")
 
             conn.getresponse.return_value.status = 200
-            conn.getresponse.return_value.getheader.return_value = None
+            conn.getresponse.return_value.getheaders.return_value = []
             conn.getresponse.return_value.read.return_value = b'{"data":{"rows":[],"nextCursor":null}}'
             case = Case(CaseReport("clocked-read", ()), Client("http://127.0.0.1:8301"), None, None, None)
             case.get("/holdings", headers={"X-P3A-Clock": time_at(1)}, itemId="item")
