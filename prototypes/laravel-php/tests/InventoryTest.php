@@ -1,0 +1,899 @@
+<?php
+
+use App\Harness;
+use App\Wire;
+
+function uid(int $number): string
+{
+    return sprintf('00000000-0000-4000-8000-%012d', $number);
+}
+
+function fixtureDb(): PDO
+{
+    return new PDO('pgsql:host=db;dbname=kufang', 'fixture_owner', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+}
+
+function tokens(int $actor): array
+{
+    return [str_repeat(chr($actor), 32), str_repeat(chr($actor + 1), 32)];
+}
+
+function httpOptions(string $method, ?string $body, int $actor, array $headers): array
+{
+    [$session, $csrf] = tokens($actor);
+    $base = [
+        'Cookie' => 'kufang_session='.Wire::base64url($session),
+        'X-CSRF-Token' => Wire::base64url($csrf),
+        'Content-Type' => 'application/json',
+        'Idempotency-Key' => sprintf('a0000000-0000-4000-8000-%012x', random_int(1, 0xFFFFFFFFFFFF)),
+        'Connection' => 'close',
+    ];
+
+    return ['http' => [
+        'method' => $method, 'ignore_errors' => true, 'timeout' => 18,
+        'header' => implode("\r\n", array_map(static fn ($k, $v) => "$k: $v", array_keys($headers + $base), $headers + $base)),
+        'content' => $body ?? '',
+    ]];
+}
+
+function send(string $method, string $path, array|string|null $body = null, int $actor = 80, array $headers = []): array
+{
+    $bytes = is_array($body) ? Wire::canonical((object) $body) : $body;
+    $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers));
+    $stream = fopen('http://127.0.0.1:8310/api/v1'.$path, 'r', false, $context);
+    $response = stream_get_contents($stream);
+    $metadata = stream_get_meta_data($stream);
+    fclose($stream);
+    $status = (int) explode(' ', $metadata['wrapper_data'][0], 3)[1];
+
+    try {
+        $json = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $exception) {
+        throw new RuntimeException($response, previous: $exception);
+    }
+
+    return [$status, $json, $metadata['wrapper_data']];
+}
+
+function assertError(array $result, int $status, string $code, ?string $pointer = null): void
+{
+    expect($result[0])->toBe($status)->and($result[1])->toBe(['error' => ['code' => $code, 'field' => $pointer]]);
+}
+
+function data(array $result, int $status = 201): array
+{
+    expect($result[0])->toBe($status, json_encode($result[1]));
+
+    return $result[1]['data'];
+}
+
+function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
+{
+    return [
+        'placeId' => uid($place), 'itemId' => uid($item), 'lotId' => $lot === null ? null : uid($lot),
+        'unitId' => $unit === null ? null : uid($unit), 'condition' => $condition,
+    ];
+}
+
+function line(array $endpoints, string $qty = '1', int $item = 3, ?int $lot = null, ?int $unit = null, array $damage = [], string $entry = 'ea', ?string $base = null): array
+{
+    return $endpoints + [
+        'itemId' => uid($item), 'entryUnit' => $entry, 'qty' => $qty,
+        'allocations' => [[
+            'lotId' => $lot === null ? null : uid($lot), 'unitId' => $unit === null ? null : uid($unit),
+            'qty' => $base ?? $qty, 'damageFrom' => $damage,
+        ]],
+    ];
+}
+
+function receive(int $place, string $qty = '1', int $item = 3, ?int $lot = null, ?int $unit = null, array $headers = []): array
+{
+    return send('POST', '/receipts', ['lines' => [line(['to' => uid($place)], $qty, $item, $lot, $unit)]], headers: $headers);
+}
+
+function counts(): array
+{
+    return fixtureDb()->query('SELECT (SELECT count(*) FROM kufang.event), (SELECT count(*) FROM kufang.stock_delta),
+        (SELECT count(*) FROM kufang.audit), (SELECT count(*) FROM kufang.request_receipt)')->fetch(PDO::FETCH_NUM);
+}
+
+beforeAll(function (): void {
+    $db = fixtureDb();
+    $db->exec('SET search_path = kufang, public');
+    $db->exec(<<<'SQL'
+    TRUNCATE account, place, unit, item, member, donor, auth_limit, blob, event, holding, audit, outbox RESTART IDENTITY CASCADE;
+    INSERT INTO unit VALUES ('ea','Each',0), ('lb','Pound',6), ('bag','Bag',3);
+    SQL);
+    $insert = $db->prepare("INSERT INTO account (id,login,password_hash) VALUES (?,?,'unused fixture')");
+    $session = $db->prepare("INSERT INTO auth_session VALUES (?,?,1,?,'2027-01-01Z')");
+    $grant = $db->prepare('INSERT INTO capability VALUES (?,?,?,?)');
+    foreach ([80, 82, 84, 86] as $actor) {
+        $insert->execute([uid($actor), 'fixture-'.$actor]);
+        [$token, $csrf] = tokens($actor);
+        $session->execute([hash('sha256', $token), uid($actor), hash('sha256', $csrf)]);
+    }
+    foreach ([...Wire::GLOBAL_GRANTS, ...Wire::SCOPED_GRANTS] as $name) {
+        $grant->execute([uid(80), $name, null, 'direct']);
+    }
+    $insert = $db->prepare('INSERT INTO place (id,parent_id,room_id,code,label,kind,storable,phase,live_at) VALUES (?,?,?,?,?,?,?,?,?)');
+    $insert->execute([uid(90), null, null, 'SYNTH', 'Fixture temple', 'temple', 'false', null, null]);
+    foreach ([1, 2, ...range(20, 41), 57] as $room) {
+        $live = ! in_array($room, [30, 57], true);
+        $insert->execute([uid($room), uid(90), uid($room), "R$room", "Room $room", 'room', 'true', $live ? 'live' : 'commissioning', $live ? '2026-09-01Z' : null]);
+    }
+    $insert->execute([uid(42), uid(30), uid(30), 'S42', 'Fixture shelf', 'shelf', 'true', null, null]);
+    $grant->execute([uid(82), 'read', uid(20), 'direct']);
+    $grant->execute([uid(84), 'read', uid(22), 'direct']);
+    $grant->execute([uid(84), 'receipt', uid(22), 'direct']);
+    $grant->execute([uid(84), 'catalog_read', null, 'direct']);
+    $grant->execute([uid(86), 'read', uid(20), 'direct']);
+    $grant->execute([uid(86), 'catalog_read', null, 'direct']);
+    $item = $db->prepare('INSERT INTO item (id,name,base_unit,tracking) VALUES (?,?,?,?)');
+    $code = $db->prepare('INSERT INTO item_code VALUES (?,?,true)');
+    foreach ([3 => ['ea', 'none'], 4 => ['ea', 'lot'], 5 => ['ea', 'serial'], 6 => ['lb', 'none'], 8 => ['ea', 'none'], 9 => ['ea', 'serial']] as $id => [$unit, $tracking]) {
+        $item->execute([uid($id), 'Fixture '.$id.' %_', $unit, $tracking]);
+        $code->execute(['FIXTURE-'.$id, uid($id)]);
+    }
+    $db->prepare("INSERT INTO conversion VALUES (?,'bag',1.005)")->execute([uid(6)]);
+    $db->prepare("INSERT INTO lot VALUES (?,?,'LOT-A')")->execute([uid(44), uid(4)]);
+    $db->prepare("INSERT INTO lot_revision (lot_id,revision,expiry_first,expiry_last,precision) VALUES (?,1,'2026-09-30','2026-09-30','day')")->execute([uid(44)]);
+    foreach ([45 => 5, 46 => 9] as $id => $itemid) {
+        $db->prepare('INSERT INTO tracked_unit (id,item_id,asset_tag) VALUES (?,?,?)')->execute([uid($id), uid($itemid), 'TAG-'.$id]);
+    }
+    foreach ([47, 48] as $member) {
+        $db->prepare("INSERT INTO member VALUES (?,'Fixture member',true)")->execute([uid($member)]);
+    }
+    // The D-021 fixture deliberately seeds the baseline with leaf revisions at zero.
+    $db->prepare("INSERT INTO event (kind,effective_at,recorded_at,actor_id) VALUES ('receipt','2026-09-01T12:00Z','2026-09-01T12:00Z',?)")->execute([uid(80)]);
+    $db->prepare("INSERT INTO event_place VALUES (1,?,'[]')")->execute([uid(2)]);
+    $db->prepare("INSERT INTO event_line VALUES (1,1,?,'ea',2,1,2,'receipt',false)")->execute([uid(3)]);
+    $db->prepare('INSERT INTO allocation (event_id,line_no,allocation_no,item_id,qty) VALUES (1,1,1,?,2)')->execute([uid(3)]);
+    $db->prepare("INSERT INTO holding (place_id,item_id,condition,qty) VALUES (?,?,'fit',2)")->execute([uid(2), uid(3)]);
+    $db->exec("INSERT INTO stock_delta (event_id,line_no,allocation_no,effective_at,holding_id,qty) VALUES (1,1,1,'2026-09-01T12:00Z',1,2)");
+});
+
+test('D-021 count preview matches the HTTP golden and closes both selected places', function (): void {
+    $input = ['id' => uid(7), 'observedAt' => '2026-10-15T12:00:00-04:00', 'placeIds' => [uid(2), uid(1)],
+        'observations' => [
+            ['key' => holdingKey(2), 'qty' => '2.00', 'reason' => 'Found'],
+            ['key' => holdingKey(1), 'qty' => '-0.000'],
+        ]];
+    $key = ['Idempotency-Key' => uid(91)];
+    $review = data(send('POST', '/counts', $input, headers: $key));
+    expect($review['reviewDigest'])->toBe('30ca1e34774c376007778ec590efb48ba49a63b5a0e8774605e8193ecaf642ec')
+        ->and($review['observedAt'])->toBe(Harness::CLOCK)
+        ->and(array_column($review['rows'], 'baseline'))->toBe(['0', '2'])
+        ->and(array_column($review['rows'], 'observed'))->toBe(['0', '2']);
+    $digest = fixtureDb()->query("SELECT digest FROM kufang.request_receipt WHERE command = 'POST /counts'")->fetchColumn();
+    expect($digest)->toBe('7ae7a83e657dbdbdf2b0baa4cd3eeda36b74b9e4f22b296bf60d8e8241ccf205');
+    $posted = data(send('POST', '/counts/'.uid(7).'/confirm', ['reviewDigest' => $review['reviewDigest']]));
+    expect($posted['placeIds'])->toBe([uid(1), uid(2)])->and($posted['lineCount'])->toBe(0);
+    assertError(send('POST', '/receipts', [
+        'effectiveAt' => '2026-10-15T15:59:59.999999Z', 'lines' => [line(['to' => uid(1)])],
+    ]), 409, 'COUNT_BOUNDARY');
+    expect(data(receive(1))['effectiveAt'])->toBe(Harness::CLOCK);
+});
+
+test('D-022 rejects decoded nulls and self transfer before visibility and keeps same-place damage', function (): void {
+    $key = ['Idempotency-Key' => uid(92)];
+    $receipt = ['lines' => [line(['to' => uid(23)], '2')]];
+    $before = counts();
+    assertError(send('POST', '/receipts', $receipt + ['note' => "note\0value"], headers: $key), 422, 'INVALID_FIELD', '/note');
+    $nested = $receipt;
+    $nested['lines'][0]['entryUnit'] = "ea\0";
+    assertError(send('POST', '/receipts', $nested + ['note' => "\0"], headers: $key), 422, 'INVALID_FIELD', '/lines/0/entryUnit');
+    assertError(send('POST', '/receipts', $receipt + ["\0~/" => 1], headers: $key), 422, 'INVALID_FIELD', "/\0~0~1");
+    $transfer = ['lines' => [line(['from' => uid(89), 'to' => uid(89), 'condition' => 'fit'])]];
+    assertError(send('POST', '/transfers', $transfer, headers: $key), 422, 'INVALID_FIELD', '/lines/0/to');
+    assertError(send('GET', '/holdings?q=hello%00world'), 422, 'INVALID_FIELD', '/q');
+    expect(counts())->toBe($before);
+    $event = data(send('POST', '/receipts', $receipt + ['note' => " before\t\u{0001}\n "], headers: $key));
+    $note = fixtureDb()->query('SELECT note FROM kufang.event WHERE id = '.(int) $event['eventId'])->fetchColumn();
+    expect($note)->toBe(" before\t\u{0001}\n ");
+    $damage = data(send('POST', '/damage', ['lines' => [line(['from' => uid(23), 'to' => uid(23)])]]));
+    expect($damage['placeIds'])->toBe([uid(23)]);
+    $rows = data(send('GET', '/holdings?placeId='.uid(23)), 200)['rows'];
+    expect(array_column($rows, 'condition'))->toBe(['damaged', 'fit'])->and(array_column($rows, 'qty'))->toBe(['1', '1']);
+});
+
+test('transport order, exact time clamp, keyed replay and conflicts', function (): void {
+    [$response] = send('GET', '/holdings', actor: 83);
+    expect($response)->toBe(401);
+    assertError(send('POST', '/receipts', '{"note":1,"\\u006eote":2}', actor: 83), 400, 'BAD_JSON');
+    assertError(send('POST', '/receipts', '{}', headers: ['Content-Type' => 'text/plain']), 415, 'UNSUPPORTED_MEDIA');
+    assertError(send('POST', '/receipts', '{}', headers: ['X-CSRF-Token' => '*']), 403, 'CSRF');
+    $key = ['Idempotency-Key' => uid(93)];
+    $input = ['effectiveAt' => '2026-10-15T12:05:00-04:00', 'lines' => [line(['to' => uid(24)], '2.000')]];
+    $event = data(send('POST', '/receipts', $input, headers: $key));
+    expect($event['effectiveAt'])->toBe(Harness::CLOCK);
+    $result = send('POST', '/receipts', array_replace($input, ['effectiveAt' => '2026-10-15T16:05:00Z']), headers: $key);
+    $replay = data($result);
+    expect($replay == $event)->toBeTrue()->and($result[2])->toContain('Idempotency-Replayed: true');
+    assertError(send('POST', '/receipts', $input + ['note' => 'changed'], headers: $key), 409, 'KEY_CONFLICT');
+    assertError(send('POST', '/receipts', array_replace($input, ['effectiveAt' => '2026-10-15T16:05:00.000001Z'])), 422, 'INVALID_TIME', '/effectiveAt');
+    data(send('POST', '/receipts', [
+        'effectiveAt' => '2026-11-01T01:30:00-04:00', 'lines' => [line(['to' => uid(24)])],
+    ], headers: ['X-P3A-Clock' => '2026-11-01T06:30:00.000000Z']));
+    $later = data(send('POST', '/receipts', [
+        'effectiveAt' => '2026-11-01T01:30:00-05:00', 'lines' => [line(['to' => uid(24)])],
+    ], headers: ['X-P3A-Clock' => '2026-11-01T06:30:00.000000Z']));
+    expect($later['effectiveAt'])->toBe('2026-11-01T06:30:00.000000Z');
+});
+
+test('decimal conversions remain exact, expiry wins before stock, and FEFO excludes expired rows', function (): void {
+    $line = line(['to' => uid(25)], '2', 6, entry: 'bag', base: '2.0100');
+    $event = data(send('POST', '/receipts', ['lines' => [$line]]));
+    $db = fixtureDb();
+    $row = $db->query('SELECT factor,base_qty FROM kufang.event_line WHERE event_id = '.(int) $event['eventId'])->fetch(PDO::FETCH_ASSOC);
+    expect(Wire::decimal($row['factor']))->toBe('1.005')->and(Wire::decimal($row['base_qty']))->toBe('2.01');
+    assertError(send('POST', '/receipts', ['lines' => [array_replace($line, ['qty' => '2e0', 'itemId' => uid(88)])]]), 422, 'INVALID_FIELD', '/lines/0/qty');
+    $lot = data(receive(25, '2', 4, 44));
+    expect($lot['expiredLotIds'])->toBe([uid(44)]);
+    $issue = ['purpose' => 'distribution', 'lines' => [line(['from' => uid(25), 'condition' => 'fit'], '3', 4, 44)]];
+    assertError(send('POST', '/issues', $issue), 409, 'EXPIRED_CONFIRMATION_REQUIRED', '/lines/0/confirmExpired');
+    $issue['lines'][0]['confirmExpired'] = true;
+    assertError(send('POST', '/issues', $issue), 409, 'INSUFFICIENT_STOCK', '/lines/0');
+    $query = '?itemId='.uid(4).'&placeId='.uid(25);
+    expect(data(send('GET', '/fefo'.$query), 200)['rows'])->toBe([])
+        ->and(data(send('GET', '/balances'.$query), 200)['onHand'])->toBe('2');
+});
+
+test('whole-document scope, stored receipt policy and scoped cursor', function (): void {
+    data(receive(20, '4'));
+    $key = ['Idempotency-Key' => uid(94)];
+    $body = ['lines' => [line(['to' => uid(22)], '2', 8)]];
+    $hidden = data(send('POST', '/receipts', $body, actor: 84, headers: $key));
+    assertError(send('GET', '/events/'.$hidden['eventId'], actor: 82), 404, 'NOT_FOUND');
+    assertError(send('GET', '/balances?itemId='.uid(3).'&placeId='.uid(22), actor: 82), 404, 'NOT_FOUND');
+    $single = data(send('GET', '/holdings?q=%25_&limit=1', actor: 82), 200);
+    expect(array_column($single['rows'], 'placeId'))->toBe([uid(20)])->and($single['nextCursor'])->toBeNull();
+    $page = data(send('GET', '/holdings?itemId='.uid(3).'&limit=1'), 200);
+    expect($page['nextCursor'])->toBeString();
+    $next = data(send('GET', '/holdings?itemId='.uid(3).'&limit=2&cursor='.$page['nextCursor']), 200);
+    expect($next['rows'][0]['holdingId'])->not->toBe($page['rows'][0]['holdingId']);
+    assertError(send('GET', '/holdings?cursor='.$page['nextCursor']), 422, 'INVALID_FIELD', '/cursor');
+    data(send('PUT', '/admin/grants', ['accountId' => uid(84), 'grants' => [
+        ['name' => 'read', 'placeId' => uid(20), 'mode' => 'direct'],
+        ['name' => 'receipt', 'placeId' => uid(20), 'mode' => 'direct'],
+        ['name' => 'catalog_read', 'mode' => 'direct'],
+    ]]), 200);
+    assertError(send('POST', '/receipts', $body, actor: 84, headers: $key), 404, 'NOT_FOUND');
+    $newPlace = ['lines' => [line(['to' => uid(20)], '2', 8)]];
+    assertError(send('POST', '/receipts', $newPlace, actor: 84, headers: $key), 404, 'NOT_FOUND');
+    expect(data(send('POST', '/receipts', $newPlace, actor: 84))['placeIds'])->toBe([uid(20)]);
+});
+
+test('settlement loss stays visible after recovery and later discovery names the reversal', function (): void {
+    data(receive(26, '1', 5, null, 45));
+    $loan = data(send('POST', '/loans', [
+        'memberId' => uid(47), 'dueOn' => '2028-02-29',
+        'lines' => [line(['from' => uid(26), 'loanAllocationIds' => [uid(49)]], '1', 5, null, 45)],
+    ]));
+    expect($loan['loanAllocationIds'])->toBe([uid(49)]);
+    expect(data(send('GET', '/loans/'.$loan['eventId']), 200)['dueOn'])->toBe('2028-02-29');
+    $settle = ['lines' => [[
+        'loanAllocationId' => uid(49), 'memberId' => uid(47), 'unitId' => uid(45),
+        'qty' => '1', 'outcome' => 'lost',
+    ]]];
+    $lost = data(send('POST', '/settlements', $settle));
+    assertError(send('POST', '/settlements', $settle), 409, 'LOAN_REMAINDER', '/lines/0');
+    assertError(send('POST', '/counts', [
+        'id' => uid(119), 'placeIds' => [uid(27)],
+        'observations' => [['key' => holdingKey(27, 5, unit: 45), 'qty' => '1']],
+    ]), 409, 'DEPENDENCY', '/observations/0');
+    $body = [
+        'unitId' => uid(45), 'loanAllocationId' => uid(49), 'sourceEventId' => $lost['eventId'],
+        'fromState' => 'lost', 'to' => uid(27), 'condition' => 'damaged', 'reason' => 'Synthetic discovery',
+    ];
+    $recovery = data(send('POST', '/custody-recoveries', $body));
+    assertError(send('POST', '/custody-recoveries', $body), 409, 'DEPENDENCY');
+    expect(data(send('GET', '/losses?placeId='.uid(26)), 200)['rows'][0]['eventId'])->toBe($lost['eventId']);
+    $reverse = data(send('POST', '/events/'.$recovery['eventId'].'/corrections', ['mode' => 'reverse', 'reason' => 'Wrong place']));
+    $body['sourceEventId'] = $reverse['eventId'];
+    expect(data(send('POST', '/custody-recoveries', $body))['originalId'])->toBe($reverse['eventId']);
+    $db = fixtureDb();
+    $bad = $db->query(
+        'SELECT count(*) FROM kufang.serial_presence s JOIN kufang.event e ON e.id = s.from_event_id
+         WHERE lower(s.ord_span) <> extract(epoch FROM e.effective_at) * 1000000 * 10000000000000000000 + e.id',
+    )->fetchColumn();
+    expect((int) $bad)->toBe(0);
+});
+
+test('damage consumption and inverse remain linked to their exact arrival', function (): void {
+    $receipt = data(receive(28, '4'));
+    $event = data(send('POST', '/damage', ['lines' => [line(['from' => uid(28), 'to' => uid(28)], '3')]]));
+    $db = fixtureDb();
+    $arrival = (string) $db->query('SELECT id FROM kufang.stock_delta WHERE qty > 0 AND event_id = '.(int) $event['eventId'])->fetchColumn();
+    $fit = (string) $db->query('SELECT id FROM kufang.stock_delta WHERE qty > 0 AND event_id = '.(int) $receipt['eventId'])->fetchColumn();
+    $before = counts();
+    $repairRequest = static fn (array $uses) => ['lines' => [line(['from' => uid(28), 'to' => uid(28)], '2', damage: $uses)]];
+    assertError(send('POST', '/repairs', $repairRequest([['deltaId' => $arrival, 'qty' => '1']])),
+        422, 'ALLOCATION_MISMATCH', '/lines/0/allocations/0/damageFrom');
+    assertError(send('POST', '/repairs', $repairRequest([['deltaId' => '9223372036854775807', 'qty' => '2']])), 404, 'NOT_FOUND');
+    assertError(send('POST', '/repairs', $repairRequest([['deltaId' => $arrival, 'qty' => '1'], ['deltaId' => $fit, 'qty' => '1']])),
+        409, 'DEPENDENCY', '/lines/0/allocations/0/damageFrom/1');
+    expect(counts())->toBe($before);
+    $repair = data(send('POST', '/repairs', ['lines' => [line(
+        ['from' => uid(28), 'to' => uid(28)], '2', damage: [['deltaId' => $arrival, 'qty' => '2']],
+    )]]));
+    assertError(send('POST', '/repairs', $repairRequest([['deltaId' => $arrival, 'qty' => '2']])),
+        409, 'DEPENDENCY', '/lines/0/allocations/0/damageFrom/0');
+    assertError(send('POST', '/events/'.$event['eventId'].'/corrections', ['mode' => 'reverse', 'reason' => 'Cannot remove consumed arrival']), 409, 'DEPENDENCY');
+    data(send('POST', '/events/'.$repair['eventId'].'/corrections', ['mode' => 'reverse', 'reason' => 'Undo repair']));
+    data(send('POST', '/events/'.$event['eventId'].'/corrections', ['mode' => 'reverse', 'reason' => 'Undo damage']));
+    $uses = $db->query('SELECT qty FROM kufang.damage_use WHERE arrival_id = '.(int) $arrival.' ORDER BY effect_id')->fetchAll(PDO::FETCH_COLUMN);
+    expect(array_map(Wire::decimal(...), $uses))->toBe(['2', '-2', '3']);
+});
+
+test('commissioning replacement is complete, supports shelf movement, and closes permanently', function (): void {
+    $request = ['roomId' => uid(30), 'expectedRevision' => 0, 'targets' => [
+        ['key' => holdingKey(42, 9, unit: 46), 'qty' => '1.000'],
+        ['key' => holdingKey(42), 'qty' => '-0.000'],
+        ['key' => holdingKey(30), 'qty' => '10.00'],
+    ]];
+    assertError(receive(30), 409, 'ROOM_PHASE');
+    $first = data(send('POST', '/openings/replace', $request));
+    expect($first['revision'])->toBe(1);
+    $key = ['Idempotency-Key' => uid(97)];
+    $replacement = ['roomId' => uid(30), 'expectedRevision' => 1, 'targets' => [
+        ['key' => holdingKey(30, 9, unit: 46), 'qty' => '1'],
+    ]];
+    $second = data(send('POST', '/openings/replace', $replacement, headers: $key));
+    expect($second['revision'])->toBe(2);
+    $db = fixtureDb();
+    $evidence = $db->prepare('SELECT before_rows, target_rows FROM kufang.opening_revision WHERE event_id = ?');
+    $firstBefore = [
+        ['key' => holdingKey(30), 'qty' => '10'],
+        ['key' => holdingKey(42, 9, unit: 46), 'qty' => '1'],
+    ];
+    $evidence->execute([$first['eventId']]);
+    [$before, $target] = $evidence->fetch(PDO::FETCH_NUM);
+    expect(json_decode($before, true))->toBe([])
+        ->and(Wire::canonical(json_decode($target)))->toBe(Wire::canonical($firstBefore));
+    $evidence->execute([$second['eventId']]);
+    [$before, $target] = $evidence->fetch(PDO::FETCH_NUM);
+    expect(Wire::digest(json_decode($before)))->toBe(Wire::digest($firstBefore))
+        ->and(Wire::canonical(json_decode($target)))->toBe(Wire::canonical($replacement['targets']));
+
+    $rows = data(send('GET', '/holdings?placeId='.uid(30)), 200)['rows'];
+    expect(array_column($rows, 'qty'))->toBe(['1'])->and($rows[0]['unitId'])->toBe(uid(46));
+    expect(data(send('POST', '/rooms/'.uid(30).'/go-live', ['expectedRevision' => 2]), 200)['phase'])->toBe('live');
+    expect(data(send('POST', '/openings/replace', $replacement, headers: $key)) == $second)->toBeTrue();
+    assertError(send('POST', '/openings/replace', $replacement), 409, 'STALE_VERSION');
+    assertError(send('POST', '/openings/replace', array_replace($replacement, ['expectedRevision' => 3])), 409, 'ROOM_PHASE');
+    assertError(send('POST', '/places/'.uid(30).'/retire', ['expectedRevision' => 3]), 409, 'REFERENCE_IN_USE');
+});
+
+test('rollback and serialization retry keep each projection and receipt atomic', function (): void {
+    $key = ['Idempotency-Key' => uid(98)];
+    $before = counts();
+    assertError(receive(31, '2', headers: $key + ['X-P3A-Fault' => 'rollback-before-commit']), 503, 'RETRYABLE');
+    expect(counts())->toBe($before);
+    data(receive(31, '2', headers: $key + ['X-P3A-Fault' => 'serialization-once-before-commit']));
+    expect(counts())->toBe(array_map(static fn ($count) => $count + 1, $before));
+    data(receive(31, '2', headers: $key));
+    expect(counts())->toBe(array_map(static fn ($count) => $count + 1, $before));
+});
+
+test('backdated posting with enough current stock cannot make the historical fold negative', function (): void {
+    data(receive(32, '2', headers: ['X-P3A-Clock' => '2026-10-10T01:00:00.000000Z']));
+    $input = ['purpose' => 'distribution', 'effectiveAt' => '2026-10-09T01:00:00Z',
+        'lines' => [line(['from' => uid(32), 'condition' => 'fit'])]];
+    $before = counts();
+    assertError(send('POST', '/issues', $input), 409, 'NEGATIVE_PREFIX');
+    expect(counts())->toBe($before);
+    $now = data(send('GET', '/balances?itemId='.uid(3).'&placeId='.uid(32)), 200);
+    $past = data(send('GET', '/balances?itemId='.uid(3).'&placeId='.uid(32).'&asOf=2026-10-09T01:00:00Z'), 200);
+    expect($now['fit'])->toBe('2')->and($past['fit'])->toBe('0');
+});
+
+test('opposing transfer legs keep a zero-net effective event and stale a count review', function (): void {
+    data(receive(34, '2'));
+    data(receive(35, '2'));
+    $review = data(send('POST', '/counts', [
+        'id' => uid(96), 'placeIds' => [uid(34), uid(35)], 'observations' => [['key' => holdingKey(34), 'qty' => '2']],
+    ]));
+    $result = data(send('POST', '/transfers', ['lines' => [
+        line(['from' => uid(34), 'to' => uid(35), 'condition' => 'fit']),
+        line(['from' => uid(35), 'to' => uid(34), 'condition' => 'fit']),
+    ]]));
+    expect((int) fixtureDb()->query('SELECT count(*) FROM kufang.stock_delta WHERE event_id = '.(int) $result['eventId'])->fetchColumn())->toBe(4);
+    assertError(send('POST', '/counts/'.uid(96).'/confirm', ['reviewDigest' => $review['reviewDigest']]), 409, 'REVIEW_REQUIRED');
+});
+
+test('runtime role has no schema ownership and cannot modify posted ledger', function (): void {
+    $db = new PDO('pgsql:host=db;dbname=kufang', 'php_runtime');
+    $db->exec('SET ROLE kufang_app; SET search_path TO kufang, public');
+    expect($db->query('SELECT current_user')->fetchColumn())->toBe('kufang_app')
+        ->and($db->query("SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'event'::regclass")->fetchColumn())->toBe('fixture_owner');
+    expect(fn () => $db->exec("UPDATE event SET note = 'denied'"))->toThrow(PDOException::class, '42501');
+    $fold = $db->query('SELECT count(*) FROM holding h WHERE h.qty <> (SELECT COALESCE(sum(d.qty),0) FROM stock_delta d WHERE d.holding_id=h.id)')->fetchColumn();
+    expect((int) $fold)->toBe(0);
+});
+
+function sendPending(string $path, array $body, array $headers)
+{
+    $stream = stream_socket_client('tcp://127.0.0.1:8310');
+    stream_set_timeout($stream, 15);
+    $bytes = Wire::canonical($body);
+    $options = httpOptions('POST', $bytes, 80, $headers)['http'];
+    fwrite($stream, "POST /api/v1$path HTTP/1.1\r\nHost: 127.0.0.1:8310\r\n".$options['header']
+        ."\r\nContent-Length: ".strlen($bytes)."\r\n\r\n".$bytes);
+
+    return $stream;
+}
+
+function pendingResponse($stream): array
+{
+    $response = stream_get_contents($stream);
+    fclose($stream);
+    [$headers, $payload] = explode("\r\n\r\n", $response, 2);
+
+    return [(int) explode(' ', $headers, 3)[1], json_decode($payload, true, 512, JSON_THROW_ON_ERROR), explode("\r\n", $headers)];
+}
+
+function observeWait(PDO $db, string $sql, int $value): int
+{
+    $query = $db->prepare($sql);
+    $until = hrtime(true) + 3_000_000_000;
+    do {
+        $query->execute([$value]);
+        $pid = $query->fetchColumn();
+        if ($pid !== false) {
+            return (int) $pid;
+        }
+        usleep(10000);
+    } while (hrtime(true) < $until);
+    throw new RuntimeException('Writer did not reach the PostgreSQL wait checkpoint');
+}
+
+function gatePid(PDO $db, int $gate): int
+{
+    return observeWait($db, "SELECT pid FROM pg_locks WHERE locktype='advisory' AND classid=1345536257 AND objid=? AND NOT granted", $gate);
+}
+
+function writerBlockedBy(PDO $db, int $pid): int
+{
+    return observeWait($db, 'SELECT pid FROM pg_stat_activity WHERE ?::integer = ANY(pg_blocking_pids(pid))', $pid);
+}
+
+test('business guards serialize two real writers while an independent reader sees no pending effects', function (): void {
+    data(receive(36, '2'));
+    $before = counts();
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $gate = 4647;
+    $ctl->exec("SELECT pg_advisory_lock(1345536257, $gate)");
+    $body = ['purpose' => 'distribution', 'lines' => [line(['from' => uid(36), 'condition' => 'fit'], '2')]];
+    try {
+        $first = sendPending('/issues', $body, ['X-P3A-Gate-After-Guards' => (string) $gate]);
+        $pid = gatePid($reader, $gate);
+        $second = sendPending('/issues', $body, []);
+        expect(writerBlockedBy($reader, $pid))->not->toBe($pid);
+        expect(counts())->toBe($before);
+    } finally {
+        $ctl->exec("SELECT pg_advisory_unlock(1345536257, $gate)");
+    }
+    data(pendingResponse($first));
+    assertError(pendingResponse($second), 409, 'INSUFFICIENT_STOCK', '/lines/0');
+    expect(counts())->toBe(array_map(static fn ($v) => $v + 1, $before));
+});
+
+test('same key waits after claim and replays while the commit acknowledgement is held', function (): void {
+    $before = counts();
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $claim = 4648;
+    $ack = 4649;
+    $ctl->exec("SELECT pg_advisory_lock(1345536257, $claim), pg_advisory_lock(1345536257, $ack)");
+    $body = ['lines' => [line(['to' => uid(37)], '2')]];
+    $key = ['Idempotency-Key' => uid(99)];
+    try {
+        $first = sendPending('/receipts', $body, $key + [
+            'X-P3A-Gate-After-Claim' => (string) $claim, 'X-P3A-Gate-After-Commit' => (string) $ack,
+        ]);
+        $pid = gatePid($reader, $claim);
+        $second = sendPending('/receipts', $body, $key);
+        expect(writerBlockedBy($reader, $pid))->not->toBe($pid);
+        expect(counts())->toBe($before);
+        $ctl->exec("SELECT pg_advisory_unlock(1345536257, $claim)");
+        expect(gatePid($reader, $ack))->toBe($pid);
+        expect(counts())->toBe(array_map(static fn ($v) => $v + 1, $before));
+        $replayed = pendingResponse($second);
+        expect($replayed[2])->toContain('Idempotency-Replayed: true');
+    } finally {
+        $ctl->exec('SELECT pg_advisory_unlock_all()');
+    }
+    expect(data($replayed) == data(pendingResponse($first)))->toBeTrue();
+});
+
+test('catalog aliases resolve to the original identity and retain tracked evidence', function (): void {
+    $item = [
+        'id' => uid(11), 'code' => 'NEW-CODE', 'aliases' => ['RESERVED', 'ALPHA'],
+        'name' => 'Fixture catalog', 'description' => '', 'baseUnit' => 'ea', 'tracking' => 'none',
+        'isSet' => false, 'conversions' => [],
+    ];
+    expect(data(send('POST', '/items', $item))['aliases'])->toBe(['ALPHA', 'RESERVED']);
+    data(receive(38, '1', 11));
+    $edit = array_diff_key($item, ['id' => 0, 'aliases' => 0]);
+    $edit['code'] = 'REVISED';
+    $edit['expectedVersion'] = 1;
+    $edit['retired'] = false;
+    expect(data(send('PUT', '/items/'.uid(11), $edit), 200)['aliases'])->toBe(['ALPHA', 'NEW-CODE', 'RESERVED']);
+    expect(data(send('GET', '/scan?code=NEW-CODE'), 200)['itemId'])->toBe(uid(11));
+    assertError(send('PUT', '/items/'.uid(11), $edit), 409, 'STALE_VERSION');
+    $edit['expectedVersion'] = 2;
+    $edit['tracking'] = 'serial';
+    assertError(send('PUT', '/items/'.uid(11), $edit), 409, 'REFERENCE_IN_USE');
+});
+
+test('lot edits keep posting-time revision and project current evidence into historical reads', function (): void {
+    $create = [
+        'id' => uid(50), 'itemId' => uid(4), 'code' => 'KNOWN-LATER', 'precision' => 'unknown',
+    ];
+    expect(data(send('POST', '/lots', $create))['precision'])->toBe('unknown');
+    $receipt = data(receive(39, '2', 4, 50));
+    expect($receipt['expiredLotIds'])->toBe([]);
+    $update = ['precision' => 'month', 'first' => '2028-02-01', 'last' => '2028-02-29', 'expectedVersion' => 1];
+    expect(data(send('PUT', '/lots/'.uid(50), $update), 200)['version'])->toBe(2);
+    assertError(send('PUT', '/lots/'.uid(50), $update), 409, 'STALE_VERSION');
+    $lotRevision = fixtureDb()->query('SELECT lot_revision FROM kufang.allocation WHERE event_id='.(int) $receipt['eventId'])->fetchColumn();
+    expect((int) $lotRevision)->toBe(1);
+    $page = data(send('GET', '/holdings?lotId='.uid(50).'&asOf='.Harness::CLOCK), 200);
+    expect($page['rows'][0]['expiry'])->toBe('valid');
+});
+
+test('signed count observes zero while a blank row preserves the reviewed quantity', function (): void {
+    data(receive(40, '3'));
+    data(receive(40, '2', 4, 44));
+    $review = data(send('POST', '/counts', [
+        'id' => uid(95), 'placeIds' => [uid(40)],
+        'observations' => [['key' => holdingKey(40), 'qty' => '0']],
+    ]));
+    expect(array_column($review['rows'], 'observed'))->toBe(['0', null]);
+    $confirmed = data(send('POST', '/counts/'.uid(95).'/confirm', ['reviewDigest' => $review['reviewDigest']]));
+    expect($confirmed['lineCount'])->toBe(1);
+    expect(array_column(data(send('GET', '/holdings?placeId='.uid(40)), 200)['rows'], 'qty'))->toBe(['2']);
+    $nextReview = data(send('POST', '/counts', [
+        'id' => uid(114), 'placeIds' => [uid(40)],
+        'observations' => [['key' => holdingKey(40, 4, 44), 'qty' => '2']],
+    ]));
+    expect(array_column($nextReview['rows'], 'baseline'))->toBe(['0', '2'])
+        ->and(array_column($nextReview['rows'], 'observed'))->toBe([null, '2']);
+});
+
+test('a 1000-line command remains atomic across a late line failure and before commit', function (): void {
+    $line = line(['to' => uid(41)]);
+    $input = ['lines' => array_fill(0, 1000, $line)];
+    $tooLong = ['lines' => [...$input['lines'], $line]];
+    $bad = $input;
+    $bad['lines'][999]['allocations'][0]['qty'] = '2';
+    $before = counts();
+    assertError(send('POST', '/receipts', $tooLong), 413, 'LIMIT');
+    assertError(send('POST', '/receipts', $bad), 422, 'ALLOCATION_MISMATCH', '/lines/999/allocations');
+    expect(counts())->toBe($before);
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $gate = 4650;
+    $ctl->exec("SELECT pg_advisory_lock(1345536257, $gate)");
+    $key = ['Idempotency-Key' => uid(110)];
+    try {
+        $pending = sendPending('/receipts', $input, $key + ['X-P3A-Gate-Before-Commit' => (string) $gate]);
+        expect(gatePid($reader, $gate))->toBeGreaterThan(0);
+        expect(counts())->toBe($before);
+    } finally {
+        $ctl->exec('SELECT pg_advisory_unlock_all()');
+    }
+    expect(data(pendingResponse($pending))['lineCount'])->toBe(1000);
+    $posted = counts();
+    expect($posted)->toBe([$before[0] + 1, $before[1] + 1000, $before[2] + 1, $before[3] + 1]);
+    expect(data(send('POST', '/receipts', $input, headers: $key))['lineCount'])->toBe(1000);
+    expect(counts())->toBe($posted);
+});
+
+test('invalid auth revision or expired session cannot post and approval mode denies a new disposal', function (): void {
+    $db = fixtureDb();
+    $db->prepare('UPDATE kufang.account SET auth_rev=2 WHERE id=?')->execute([uid(84)]);
+    assertError(send('GET', '/holdings', actor: 84), 401, 'UNAUTHENTICATED');
+    assertError(send('GET', '/holdings', headers: ['X-P3A-Clock' => '2027-01-01T00:00:00.000000Z']), 401, 'UNAUTHENTICATED');
+    $db->prepare("UPDATE kufang.capability SET mode='approval' WHERE name='dispose' AND account_id=?")->execute([uid(80)]);
+    try {
+        $before = counts();
+        assertError(send('POST', '/issues', [
+            'purpose' => 'dispose', 'lines' => [line(['from' => uid(41), 'condition' => 'fit'])],
+        ]), 409, 'APPROVAL_REQUIRED');
+        expect(counts())->toBe($before);
+    } finally {
+        $db->prepare("UPDATE kufang.capability SET mode='direct' WHERE name='dispose' AND account_id=?")->execute([uid(80)]);
+    }
+    data(send('POST', '/issues', [
+        'purpose' => 'dispose', 'lines' => [line(['from' => uid(41), 'condition' => 'fit'])],
+    ]));
+});
+
+test('multi-member settlement binds each allocation and respects each remainder independently', function (): void {
+    data(receive(33, '5', 4, 44));
+    foreach ([47 => 52, 48 => 53] as $member => $loan) {
+        data(send('POST', '/loans', [
+            'memberId' => uid($member),
+            'lines' => [line(['from' => uid(33), 'loanAllocationIds' => [uid($loan)]], '2', 4, 44)],
+        ]));
+    }
+    $entry = ['loanAllocationId' => uid(52), 'memberId' => uid(47), 'qty' => '1', 'lotId' => uid(44), 'outcome' => 'returned', 'to' => uid(21)];
+    $other = ['loanAllocationId' => uid(53), 'memberId' => uid(48), 'qty' => '1', 'lotId' => uid(44), 'outcome' => 'damaged', 'to' => uid(21)];
+    assertError(send('POST', '/settlements', ['lines' => [$entry, array_replace($other, ['memberId' => uid(47)])]]), 409, 'DEPENDENCY', '/lines/1');
+    $result = data(send('POST', '/settlements', ['lines' => [$entry, $other, array_replace($other, ['outcome' => 'lost', 'to' => null])]]));
+    expect($result['loanAllocationIds'])->toBe([uid(52), uid(53), uid(53)]);
+    $at = '?placeId='.uid(33).'&itemId='.uid(4);
+    expect(data(send('GET', '/balances'.$at), 200)['outstanding'])->toBe('1');
+    expect(count(data(send('GET', '/losses?placeId='.uid(33)), 200)['rows']))->toBe(1);
+});
+
+test('on-loan recovery posts the staff outcome and physical-loss recovery preserves the loss', function (): void {
+    data(send('POST', '/units/tracked', ['id' => uid(54), 'itemId' => uid(5), 'assetTag' => 'FOUND-ON-LOAN']));
+    data(send('POST', '/units/tracked', ['id' => uid(55), 'itemId' => uid(5), 'assetTag' => 'FOUND-LOST']));
+    data(receive(31, '1', 5, unit: 54));
+    data(receive(31, '1', 5, unit: 55));
+    $loan = data(send('POST', '/loans', [
+        'memberId' => uid(47), 'lines' => [line(['from' => uid(31), 'loanAllocationIds' => [uid(56)]], '1', 5, unit: 54)],
+    ]));
+    $before = counts();
+    assertError(send('POST', '/counts', [
+        'id' => uid(115), 'placeIds' => [uid(32)],
+        'observations' => [['key' => holdingKey(32, 5, unit: 54), 'qty' => '1']],
+    ]), 409, 'DEPENDENCY', '/observations/0');
+    expect(counts())->toBe($before);
+    expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(115)."'")->fetchColumn())->toBe(0);
+    $recovery = ['unitId' => uid(54), 'sourceEventId' => $loan['eventId'], 'loanAllocationId' => uid(56),
+        'fromState' => 'on_loan', 'to' => uid(32), 'condition' => 'fit', 'reason' => 'Fixture discovery'];
+    assertError(send('POST', '/settlements', [
+        'effectiveAt' => '2026-10-15T15:59:59.999999Z',
+        'lines' => [['loanAllocationId' => uid(56), 'memberId' => uid(47), 'unitId' => uid(54), 'qty' => '1', 'outcome' => 'lost']],
+    ]), 409, 'LOAN_CHRONOLOGY', '/lines/0');
+    assertError(send('POST', '/custody-recoveries', array_replace($recovery, ['unitId' => uid(55)])), 409, 'DEPENDENCY');
+    assertError(send('POST', '/custody-recoveries', array_replace($recovery, ['sourceEventId' => '9223372036854775807'])), 404, 'NOT_FOUND');
+    assertError(send('POST', '/custody-recoveries', array_replace($recovery, ['loanAllocationId' => uid(128)])), 404, 'NOT_FOUND');
+    $posted = data(send('POST', '/custody-recoveries', $recovery));
+    $outcome = fixtureDb()->query('SELECT outcome FROM kufang.loan_delta WHERE event_id='.(int) $posted['eventId'])->fetchColumn();
+    expect($outcome)->toBe('recovered_by_staff')
+        ->and(data(send('GET', '/loans/'.$loan['eventId']), 200)['allocations'][0]['remaining'])->toBe('0');
+    $loss = data(send('POST', '/issues', [
+        'purpose' => 'loss', 'lines' => [line(['from' => uid(31), 'condition' => 'fit'], '1', 5, unit: 55)],
+    ]));
+    $prior = data(send('GET', '/losses?placeId='.uid(31)), 200);
+    expect($prior['rows'][0]['kind'])->toBe('physical');
+    data(send('POST', '/custody-recoveries', array_replace($recovery, [
+        'unitId' => uid(55), 'sourceEventId' => $loss['eventId'], 'loanAllocationId' => null, 'fromState' => 'lost',
+    ])));
+    expect(data(send('GET', '/losses?placeId='.uid(31)), 200))->toBe($prior);
+});
+
+test('D-023 site-date floor applies to effective time, observations and historical cutoffs', function (): void {
+    $floor = '0001-01-01T04:56:02.000000Z';
+    $early = '0001-01-01T04:56:01.999999Z';
+    $offset = '0001-01-01T00:00:00-04:56';
+    $key = ['Idempotency-Key' => uid(112)];
+    $receipt = ['lines' => [line(['to' => uid(38)])]];
+    $count = ['id' => uid(113), 'placeIds' => [uid(38)], 'observations' => [['key' => holdingKey(38), 'qty' => '1']]];
+    $query = '?itemId='.uid(3).'&placeId='.uid(38).'&asOf=';
+    $before = counts();
+    assertError(send('POST', '/receipts', $receipt + ['effectiveAt' => $early], headers: $key), 422, 'INVALID_TIME', '/effectiveAt');
+    assertError(send('POST', '/receipts', $receipt + ['effectiveAt' => $offset], headers: $key), 422, 'INVALID_TIME', '/effectiveAt');
+    assertError(send('POST', '/receipts', $receipt + ['effectiveAt' => '0001-01-01T00:00:00+01:00'], headers: $key), 422, 'INVALID_FIELD', '/effectiveAt');
+    assertError(send('POST', '/counts', $count + ['observedAt' => $early], headers: $key), 422, 'INVALID_TIME', '/observedAt');
+    assertError(send('GET', '/balances'.$query.rawurlencode($early)), 422, 'INVALID_TIME', '/asOf');
+    assertError(send('GET', '/holdings?asOf='.rawurlencode($early).'&q=%00'), 422, 'INVALID_TIME', '/asOf');
+    expect(counts())->toBe($before);
+    expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(113)."'")->fetchColumn())->toBe(0);
+
+    $posted = data(send('POST', '/receipts', $receipt + ['effectiveAt' => $floor], headers: $key));
+    expect($posted['effectiveAt'])->toBe($floor)->and($posted['businessDate'])->toBe('0001-01-01');
+    $review = data(send('POST', '/counts', $count + ['observedAt' => $floor], headers: $key));
+    expect($review['observedAt'])->toBe($floor)->and($review['rows'][0]['baseline'])->toBe('1');
+    expect(data(send('GET', '/balances'.$query.rawurlencode($floor)), 200)['onHand'])->toBe('1');
+    expect(data(send('GET', '/balances'.$query.'9999-12-31T23:59:59.999999Z'), 200)['onHand'])->toBe('1');
+});
+
+test('read-only reconciliation agrees with physical, borrower and serial projections', function (): void {
+    $reader = new PDO('pgsql:host=db;dbname=kufang', 'oracle_reader', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    expect($reader->query('SHOW default_transaction_read_only')->fetchColumn())->toBe('on');
+    $reader->exec('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try {
+        $inconsistent = $reader->query(<<<'SQL'
+            WITH h_delta AS (SELECT holding_id, sum(qty) AS qty FROM stock_delta GROUP BY holding_id),
+                 l_delta AS (SELECT loan_allocation_id, sum(qty) AS qty FROM loan_delta GROUP BY loan_allocation_id),
+                 bad_h AS (
+                     SELECT 1 FROM holding h LEFT JOIN h_delta d ON d.holding_id=h.id WHERE h.qty<>COALESCE(d.qty,0)
+                 ),
+                 bad_l AS (
+                     SELECT 1 FROM loan_allocation a LEFT JOIN l_delta d ON d.loan_allocation_id=a.id
+                     WHERE a.remaining<>COALESCE(d.qty,0)
+                 ),
+                 required_active AS (
+                     SELECT tracked_unit_id, id AS holding_id, NULL::uuid AS loan_id FROM holding
+                     WHERE tracked_unit_id IS NOT NULL AND qty=1
+                     UNION ALL
+                     SELECT a.tracked_unit_id, NULL::bigint, la.id FROM loan_allocation la
+                     JOIN allocation a ON (a.event_id,a.line_no,a.allocation_no)=(la.checkout_id,la.line_no,la.allocation_no)
+                     WHERE a.tracked_unit_id IS NOT NULL AND la.remaining=1
+                 ),
+                 actual_active AS (
+                     SELECT tracked_unit_id, holding_id, loan_allocation_id AS loan_id FROM serial_presence WHERE to_event_id IS NULL
+                 ),
+                 missing_active AS (SELECT * FROM required_active EXCEPT ALL SELECT * FROM actual_active),
+                 extra_active AS (SELECT * FROM actual_active EXCEPT ALL SELECT * FROM required_active),
+                 bad_bounds AS (
+                     SELECT 1 FROM serial_presence s JOIN event f ON f.id=s.from_event_id LEFT JOIN event t ON t.id=s.to_event_id
+                     WHERE lower(ord_span) <> extract(epoch FROM f.effective_at) * 1000000 * 10000000000000000000 + f.id
+                        OR upper(ord_span) IS DISTINCT FROM extract(epoch FROM t.effective_at) * 1000000 * 10000000000000000000 + t.id
+                 )
+            SELECT (SELECT count(*) FROM bad_h), (SELECT count(*) FROM bad_l), (SELECT count(*) FROM missing_active),
+                   (SELECT count(*) FROM extra_active), (SELECT count(*) FROM bad_bounds)
+            SQL)->fetch(PDO::FETCH_NUM);
+        expect($inconsistent)->toBe([0, 0, 0, 0, 0]);
+    } finally {
+        $reader->rollBack();
+    }
+    expect(fn () => $reader->exec('DELETE FROM audit'))->toThrow(PDOException::class);
+});
+
+test('D-026 checks commissioning revision before live phase and keeps the completed receipt replayable', function (): void {
+    $room = uid(57);
+    $input = ['roomId' => $room, 'expectedRevision' => 0, 'targets' => []];
+    $key = ['Idempotency-Key' => uid(116)];
+    $opened = data(send('POST', '/openings/replace', $input, headers: $key));
+    expect($opened['revision'])->toBe(1);
+    $closed = data(send('POST', '/rooms/'.$room.'/go-live', ['expectedRevision' => 1]), 200);
+    expect($closed['revision'])->toBe(2);
+    $before = counts();
+    assertError(send('POST', '/openings/replace', $input), 409, 'STALE_VERSION');
+    assertError(send('POST', '/openings/replace', array_replace($input, ['expectedRevision' => 2])), 409, 'ROOM_PHASE');
+    $replay = send('POST', '/openings/replace', $input, headers: $key);
+    expect(data($replay) == $opened)->toBeTrue()->and($replay[2])->toContain('Idempotency-Replayed: true');
+    expect(counts())->toBe($before);
+
+    $command = 'POST /openings/replace';
+    $wire = Wire::parse('{"expectedRevision":2,"roomId":"00000000-0000-4000-8000-000000000001","targets":[]}');
+    $digest = Wire::digest([
+        'command' => $command, 'contractVersion' => 1, 'input' => Wire::normalize($wire, Wire::schema($command)),
+        'target' => (object) [],
+    ]);
+    expect($digest)->toBe('762e588e1b192895c39a8aad0a282632dc868a5d9c87d00eabba165fd4cef645');
+});
+
+test('D-027 chooses custody conflicts in holding order and reports the submitted index', function (): void {
+    foreach ([59, 60, 61, 62] as $unit) {
+        data(send('POST', '/units/tracked', ['id' => uid($unit), 'itemId' => uid(5), 'assetTag' => 'COUNT-TAG-'.$unit]));
+    }
+    data(receive(34, '1', 5, unit: 59));
+    data(receive(35, '1', 5, unit: 60));
+    $attempt = [
+        'id' => uid(117), 'placeIds' => [uid(35), uid(34)], 'observations' => [
+            ['key' => holdingKey(35, 5, unit: 59), 'qty' => '1'],
+            ['key' => holdingKey(34, 5, unit: 59), 'qty' => '0'],
+            ['key' => holdingKey(34, 5, unit: 60), 'qty' => '1'],
+        ],
+    ];
+    $before = counts();
+    $key = ['Idempotency-Key' => uid(118)];
+    assertError(send('POST', '/counts', $attempt, headers: $key), 409, 'DEPENDENCY', '/observations/2');
+    expect(counts())->toBe($before);
+    expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(117)."'")->fetchColumn())->toBe(0);
+
+    $review = data(send('POST', '/counts', [
+        'id' => uid(117), 'placeIds' => [uid(34), uid(35)], 'observations' => [
+            ['key' => holdingKey(34, 5, unit: 59), 'qty' => '0'],
+            ['key' => holdingKey(35, 5, unit: 60), 'qty' => '1'],
+            ['key' => holdingKey(35, 5, unit: 61), 'qty' => '1'],
+        ],
+    ], headers: $key));
+    $event = data(send('POST', '/counts/'.uid(117).'/confirm', ['reviewDigest' => $review['reviewDigest']]));
+    expect($event['lineCount'])->toBe(2);
+    $rows = data(send('GET', '/holdings?itemId='.uid(5).'&placeId='.uid(35)), 200)['rows'];
+    expect(array_column($rows, 'unitId'))->toBe([uid(60), uid(61)]);
+
+    $pending = data(send('POST', '/counts', [
+        'id' => uid(120), 'placeIds' => [uid(35)],
+        'observations' => [['key' => holdingKey(35, 5, unit: 62), 'qty' => '1']],
+    ]));
+    data(receive(36, '1', 5, unit: 62));
+    $beforeConfirm = counts();
+    assertError(send('POST', '/counts/'.uid(120).'/confirm', ['reviewDigest' => $pending['reviewDigest']]), 409, 'DEPENDENCY');
+    expect(counts())->toBe($beforeConfirm);
+    expect(fixtureDb()->query("SELECT event_id FROM kufang.count_session WHERE id='".uid(120)."'")->fetchColumn())->toBeNull();
+});
+
+test('D-028 filters item and custody candidates before scan ambiguity', function (): void {
+    data(send('POST', '/items', [
+        'id' => uid(19), 'code' => 'SCAN-CONFLICT', 'aliases' => ['SCAN-ALIAS'],
+        'name' => 'Fixture catalog lookup', 'description' => '', 'baseUnit' => 'ea', 'tracking' => 'none',
+        'isSet' => false, 'conversions' => [],
+    ]));
+    data(receive(22, '2', 19));
+    foreach ([63 => 'SCAN-CONFLICT', 64 => 'LOAN-AT-B', 65 => 'NEVER-STOCKED', 66 => 'LOST-AT-B'] as $id => $tag) {
+        data(send('POST', '/units/tracked', [
+            'id' => uid($id), 'itemId' => uid(5), 'assetTag' => $tag, 'manufacturerSerial' => 'SERIAL-'.$id,
+        ]));
+    }
+    data(receive(22, '1', 5, unit: 63));
+    data(receive(22, '1', 5, unit: 64));
+    data(receive(22, '1', 5, unit: 66));
+    data(send('POST', '/loans', [
+        'memberId' => uid(47), 'lines' => [line(['from' => uid(22), 'loanAllocationIds' => [uid(67)]], '1', 5, unit: 64)],
+    ]));
+    data(send('POST', '/issues', [
+        'purpose' => 'loss', 'lines' => [line(['from' => uid(22), 'condition' => 'fit'], '1', 5, unit: 66)],
+    ]));
+    foreach (['SCAN-CONFLICT', 'SCAN-ALIAS'] as $code) {
+        $item = data(send('GET', '/scan?code='.$code, actor: 86), 200);
+        expect($item)->toBe(['type' => 'item', 'id' => uid(19), 'itemId' => uid(19)]);
+        assertError(send('GET', '/scan?code='.$code, actor: 82), 404, 'NOT_FOUND');
+    }
+    foreach (['SERIAL-63', 'LOAN-AT-B', 'LOST-AT-B'] as $code) {
+        assertError(send('GET', '/scan?code='.$code, actor: 86), 404, 'NOT_FOUND');
+        expect(data(send('GET', '/scan?code='.$code), 200)['type'])->toBe('unit');
+    }
+    expect(data(send('GET', '/scan?code=NEVER-STOCKED', actor: 86), 200)['id'])->toBe(uid(65));
+    assertError(send('GET', '/scan?code=NEVER-STOCKED', actor: 82), 404, 'NOT_FOUND');
+    assertError(send('GET', '/scan?code=SCAN-CONFLICT'), 409, 'IDENTITY_CONFLICT');
+
+    data(send('POST', '/transfers', ['lines' => [line(
+        ['from' => uid(22), 'to' => uid(20), 'condition' => 'fit'], '1', 5, unit: 63,
+    )]]));
+    expect(data(send('GET', '/scan?code=SCAN-CONFLICT', actor: 82), 200)['id'])->toBe(uid(63));
+    assertError(send('GET', '/scan?code=SCAN-CONFLICT', actor: 86), 409, 'IDENTITY_CONFLICT');
+});
+
+test('D-029 validates active borrower and donor for intake without stranding an existing loan', function (): void {
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.donor VALUES (?,'Fixture active donor',true), (?,'Fixture inactive donor',false)")
+        ->execute([uid(68), uid(69)]);
+    $receipt = ['lines' => [line(['to' => uid(21)], '4')]];
+    $key = ['Idempotency-Key' => uid(123)];
+    $before = counts();
+    assertError(send('POST', '/receipts', $receipt + ['donorId' => uid(70)], headers: $key), 404, 'NOT_FOUND');
+    assertError(send('POST', '/receipts', $receipt + ['donorId' => uid(69)], headers: $key), 409, 'DEPENDENCY', '/donorId');
+    expect(counts())->toBe($before);
+    data(send('POST', '/receipts', $receipt + ['donorId' => uid(68)], headers: $key));
+    $loanKey = ['Idempotency-Key' => uid(124)];
+    $loan = ['lines' => [line(['from' => uid(21), 'loanAllocationIds' => [uid(71)]])]];
+    $before = counts();
+    assertError(send('POST', '/loans', $loan + ['memberId' => uid(72)], headers: $loanKey), 404, 'NOT_FOUND');
+    expect(counts())->toBe($before);
+    $checkout = data(send('POST', '/loans', $loan + ['memberId' => uid(47)], headers: $loanKey));
+
+    $db->prepare('UPDATE kufang.member SET active=false WHERE id=?')->execute([uid(47)]);
+    $before = counts();
+    assertError(send('POST', '/loans', [
+        'memberId' => uid(47),
+        'lines' => [line(['from' => uid(21), 'loanAllocationIds' => [uid(73)]], '4', base: '1')],
+    ]), 409, 'DEPENDENCY', '/memberId');
+    $entry = ['loanAllocationId' => uid(71), 'qty' => '1', 'outcome' => 'returned', 'to' => uid(21)];
+    $settleKey = ['Idempotency-Key' => uid(125)];
+    assertError(send('POST', '/settlements', ['lines' => [$entry + ['memberId' => uid(72)]]], headers: $settleKey), 404, 'NOT_FOUND');
+    expect(counts())->toBe($before);
+
+    data(send('POST', '/settlements', ['lines' => [$entry + ['memberId' => uid(47)]]], headers: $settleKey));
+    expect(data(send('GET', '/loans/'.$checkout['eventId']), 200)['allocations'][0]['remaining'])->toBe('0');
+});
+
+test('D-030 checks selected places in submitted order before place visibility', function (): void {
+    $request = ['id' => uid(126), 'placeIds' => [uid(20)], 'observations' => [
+        ['key' => holdingKey(20), 'qty' => '1'],
+        ['key' => holdingKey(22), 'qty' => '0'],
+        ['key' => holdingKey(10), 'qty' => '0'],
+    ]];
+    $key = ['Idempotency-Key' => uid(127)];
+    $before = counts();
+    assertError(send('POST', '/counts', $request, actor: 86, headers: $key), 422, 'INVALID_FIELD', '/observations/1/key/placeId');
+    $request['observations'][1]['key']['placeId'] = uid(10);
+    $request['observations'][1]['qty'] = '01';
+    assertError(send('POST', '/counts', $request, actor: 86, headers: $key), 422, 'INVALID_FIELD', '/observations/1/key/placeId');
+    $request['observations'][1]['key']['condition'] = 'other';
+    assertError(send('POST', '/counts', $request, actor: 86, headers: $key), 422, 'INVALID_FIELD', '/observations/1/key/condition');
+    $request['placeIds'][] = uid(22);
+    $request['observations'] = array_slice($request['observations'], 0, 1);
+    assertError(send('POST', '/counts', $request, actor: 86, headers: $key), 404, 'NOT_FOUND');
+    expect(counts())->toBe($before);
+    expect(fixtureDb()->query("SELECT count(*) FROM kufang.count_session WHERE id='".uid(126)."'")->fetchColumn())->toBe(0);
+});

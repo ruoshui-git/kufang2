@@ -1,0 +1,42 @@
+name: kufang2-p3a-s1
+services:
+  db:
+    image: postgres:18.7-bookworm
+    container_name: kufang2-p3a-s1-db
+    cpus: 0.75
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment:
+      POSTGRES_DB: kufang
+      POSTGRES_USER: fixture_owner
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:8311:5432"
+    volumes:
+      - data:/var/lib/postgresql
+      - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./docker/roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+      - ../../docs/project/contract/probes.sql:/probes.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fixture_owner -d kufang"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  app:
+    image: kufang2-p3a-s1-app
+    container_name: kufang2-p3a-s1-app
+    stop_grace_period: 3s
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      KUFANG_DB_HOST: db
+      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
+    ports:
+      - "127.0.0.1:8310:8310"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  data:
