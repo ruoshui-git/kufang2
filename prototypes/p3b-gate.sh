@@ -121,8 +121,8 @@ run_engine() (
         || status=1
 
     timed reset-for-contract "$P3B_ENGINE_RUN" reset || return
-    timed functional-runner "$P3B_ENGINE_RUN" contract --engine "$engine_label" --report-dir "$out/contract" \
-        || status=1
+    timed functional-runner "$P3B_ENGINE_RUN" contract --phase p3b --engine "$engine_label" \
+        --report-dir "$out/contract" || status=1
 
     timed reset-for-browser "$P3B_ENGINE_RUN" reset || return
     run env P3B_BROWSER_URL="$BASE_URL" P3B_BROWSER_SEED_DSN="$SEED_DSN" \
