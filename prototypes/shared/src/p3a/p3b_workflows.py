@@ -1,8 +1,8 @@
 """Optimistic drafts, approval bases and queued posting against independent fixtures."""
 
 from .commands import confirm, correction, count_preview, effects, expect_balance, issue, observation, receipt, time_at
-from .p3b_auth import sign_in, token_bytes
-from .p3b_support import account, grant, row, rows, set_grants, sha256, verify_receipt, worker_invariants
+from .p3b_auth import request_login, session, sign_in, token_bytes
+from .p3b_support import FIXTURE_PASSWORD, account, grant, row, rows, set_grants, sha256, verify_receipt, worker_invariants
 from .runner import Gates
 from .setup import principal, prior_receipt
 from .wire import CLOCK, digest, request_digest
@@ -15,7 +15,8 @@ def normalize_small_post(body):
         defaults = {"confirmExpired": False}
     else:
         defaults = {}
-        core.update({"declared": None, "donorId": None, "evidence": []})
+        core.update({"declared": None, "donorId": None})
+        body = body | {"evidence": sorted(body.get("evidence", []), key=lambda entry: entry["uploadId"])}
     return core | body | {"lines": [
         defaults | line | {"allocations": [{"damageFrom": []} | value for value in line["allocations"]]}
         for line in body["lines"]
@@ -23,9 +24,11 @@ def normalize_small_post(body):
 
 
 def create_draft(case, fixture, item, *, kind="receipt", actor="admin", qty="2",
-                 index=0, headers=None, place=None):
+                 index=0, headers=None, place=None, evidence=None):
     place = place or fixture.a
     body = (receipt if kind == "receipt" else issue)(item, place, qty)
+    if evidence is not None:
+        body["evidence"] = evidence
     draft_id = fixture.id("draft", index)
     key = case.request_key()
     path = f"/drafts/{draft_id}"
@@ -90,6 +93,41 @@ def draft_visibility(case):
     case.mutate(removable, remove_input, method="DELETE", actor=None, headers=auth, request_key=key,
                 status=404, code="NOT_FOUND")
     case.equal(case.get(own_path, actor=operator), own | {"eventId": None}, "denied edits left own draft intact")
+    case.reconcile()
+
+
+def draft_edit_opacity(case):
+    f = case.fixture()
+    item = f.item()
+    outsider = f.actor("non-owner", "read", "receipt", "issue")
+    identity, login = account(case, "p3b-draft-edit-owner")
+    grants = [grant("read", f.a), grant("issue", f.a), grant("receipt", f.a), grant("catalog_read")]
+    set_grants(case, identity, grants)
+    auth = sign_in(case, identity, login)
+    owner = {"actor": None, "headers": auth}
+    hidden, _ = create_draft(case, f, item, kind="issue", **owner)
+    removed, _ = create_draft(case, f, item, index=1, **owner)
+    case.mutate(removed, {"expectedVersion": 1}, method="DELETE", status=200, **owner)
+    absent = f"/drafts/{f.id('draft', 2)}"
+    invalid = {"expectedVersion": 1, "input": issue(item, f.a, "not a quantity")}
+    case.mutate(hidden, invalid, method="PUT", status=422, code="INVALID_FIELD",
+                field="/input/lines/0/allocations/0/qty", **owner)
+    edit_key = case.request_key()
+    edit = {"expectedVersion": 1, "input": issue(item, f.a, "3")}
+    changed = case.mutate(hidden, edit, method="PUT", status=200, request_key=edit_key, **owner)
+    case.equal(changed["version"], 2, "visible owner may update a valid issue")
+    case.equal(case.mutate(hidden, edit, method="PUT", status=200, request_key=edit_key, replay=True, **owner),
+               changed, "visible owner may replay the completed edit")
+
+    targets = ((hidden, edit_key), (absent, case.request_key()), (removed, case.request_key()))
+    for actor in ({"actor": outsider}, owner):
+        if actor is owner:
+            set_grants(case, identity, [grant("catalog_read")])
+            session(case, identity, auth)
+        for path, key in targets:
+            for _ in range(2):
+                case.mutate(path, invalid, method="PUT", request_key=key, status=404, code="NOT_FOUND", **actor)
+        case.mutate(hidden, edit, method="PUT", request_key=edit_key, status=404, code="NOT_FOUND", **actor)
     case.reconcile()
 
 
@@ -272,6 +310,137 @@ def approvals(case):
     value = confirm(case, review, actor=None, headers=auth)
     case.posted(value, kind="count", effects=(), places=(f.a,))
     case.mutate("/receipts", receipt(item, f.a, when=time_at(-2)), status=409, code="COUNT_BOUNDARY")
+    case.reconcile()
+
+
+def approval_unavailable_basis(case):
+    f = case.fixture("conversion")
+    item = f.item(factor="2")
+    prior_receipt(case.seed, f.a, item, 8, time_at(-3))
+    proposer, login = account(case, "p3b-approval-conversion")
+    set_grants(case, proposer, [grant("read", f.a), grant("dispose", f.a, "approval"), grant("catalog_read")])
+    auth = sign_in(case, proposer, login)
+    disposal = issue(item, f.a, purpose="dispose", base="pk", allocation_qty="2")
+    proposal = case.mutate("/approvals", {
+        "id": f.id("approval", 0), "command": "dispose", "input": disposal,
+    }, actor=None, headers=auth)
+    approve = f"/approvals/{proposal['id']}/approve"
+    body = {"basisDigest": proposal["basisDigest"]}
+    key = case.request_key()
+    original = case.get(f"/items/{item}")
+    form = {name: value for name, value in original.items() if name not in ("id", "version")}
+    bad_conversion = form | {"expectedVersion": original["version"],
+                             "conversions": [{"entryUnit": "pk", "factor": "1.5"}]}
+    revised = case.mutate(f"/items/{item}", bad_conversion, method="PUT", status=200)
+    case.mutate("/issues", disposal, status=422, code="UNREPRESENTABLE_QTY", field="/lines/0/qty")
+    case.mutate(approve, body, request_key=key, actor="approver", status=409, code="REVIEW_REQUIRED")
+    expect_balance(case, item, f.a, "8")
+    case.mutate(f"/items/{item}", form | {"expectedVersion": revised["version"]}, method="PUT", status=200)
+    posted = case.mutate(approve, body, request_key=key, actor="approver")
+    case.posted(posted, kind="issue", effects=effects((f.stock_key(item), "-2")))
+    expect_balance(case, item, f.a, "6")
+
+    f, item, k, target, reviewed, _, _, _, _, direct, direct_body, _ = prepare_proposal(
+        case, "count-other-route", proposer, auth)
+    posted = case.mutate(direct, direct_body)
+    case.posted(posted, kind="count", effects=effects((k, "-2")), places=(f.a,))
+    case.mutate(target + "/approve", reviewed, actor="approver", status=409, code="STALE_VERSION")
+    approval = case.get(target, actor="approver")
+    case.equal((approval["status"], approval["eventId"]), ("pending", None),
+               "stale approval does not claim the direct count's event or post again")
+    expect_balance(case, item, f.a, "6")
+    case.reconcile()
+
+
+def approval_error_order(case):
+    f = case.fixture(live=False)
+    item = f.item()
+    proposer = f.actor("loss-proposer", "read")
+    set_grants(case, principal(proposer).id,
+               [grant("read", f.a), grant("adjust", f.a, "approval"), grant("catalog_read")])
+    key = case.request_key()
+    loss = issue(item, f.a, "2", purpose="loss", when=time_at(6))
+    proposal = {"id": f.id("approval", 0), "command": "stock_loss", "input": loss}
+    case.mutate("/approvals", proposal, actor=proposer, request_key=key, status=409, code="ROOM_PHASE")
+    opening = {"roomId": f.a, "expectedRevision": 0, "targets": [{"key": f.stock_key(item), "qty": "8"}]}
+    revised = case.mutate("/openings/replace", opening)
+    case.mutate(f"/rooms/{f.a}/go-live", {"expectedRevision": revised["revision"]}, status=200)
+    case.mutate("/approvals", proposal, actor=proposer, request_key=key, status=422, code="INVALID_TIME")
+    valid = case.mutate("/approvals", proposal | {"input": loss | {"effectiveAt": None}},
+                        actor=proposer, request_key=key)
+    case.equal(valid["status"], "pending", "proposal succeeds once both phase and time are valid")
+
+    original = str(prior_receipt(case.seed, f.b, item, 5, time_at(-3)))
+    outsider = f.actor("provenance-outsider", "read", "correct")
+    path = f"/events/{original}"
+    case.get(path, actor=outsider, status=404, code="NOT_FOUND")
+    provenance = correction("provenance")
+    body = {"id": f.id("approval", 1), "command": "correction",
+            "input": {"originalId": original, "correction": provenance}}
+    for actor in (outsider, "admin"):
+        case.mutate("/approvals", body, actor=actor, status=422, code="INVALID_FIELD",
+                    field="/input/correction/mode")
+    posted = case.mutate(path + "/corrections", provenance)
+    case.posted(posted, kind="provenance", original=original, places=(f.b,), effects=())
+    case.reconcile()
+
+
+def expect_failed_draft_job(case, job, error, *, actor=None, headers=None):
+    before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
+    case.adapter.worker(job, clock=CLOCK)
+    case.equal(case.get(f"/jobs/{job}", actor=actor, headers=headers),
+               {"id": job, "status": "failed", "eventId": None, "errorCode": error},
+               "job is terminal with the underlying command error")
+    case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), before,
+               "failed job leaves stock, receipts and associations intact")
+    worker_invariants(case)
+    after = case.db.state_hash()
+    case.adapter.worker(job, clock=CLOCK)
+    case.equal(case.db.state_hash(), after, "failed job has no effects on redelivery")
+
+
+def account_disable_enable(case):
+    f = case.fixture()
+    item = f.item()
+    identity, login = account(case, "p3b-operator-disable")
+    set_grants(case, identity, [grant("read", f.a), grant("receipt", f.a), grant("catalog_read")])
+    auth = sign_in(case, identity, login)
+    other_session = sign_in(case, identity, login)
+    owner = {"actor": None, "headers": auth}
+    path, _ = create_draft(case, f, item, **owner)
+    request = {"expectedVersion": 1}
+    queue = case.mutate(path + "/queue", request, status=202, **owner)
+    job = queue["jobId"]
+    saved = row(case, "SELECT enabled,auth_rev FROM account WHERE id=%s", identity)
+    case.equal(rows(case, "SELECT count(*) AS count FROM auth_session WHERE account_id=%s", identity),
+               [{"count": 2}], "disable fixture holds two independent sessions")
+    disable_reason = "Synthetic P3b disable control"
+    enable_reason = "Synthetic P3b enable control"
+    case.adapter.run("account-disable", "--account", identity, "--reason", disable_reason)
+    case.equal(row(case, "SELECT enabled,auth_rev FROM account WHERE id=%s", identity),
+               {"enabled": False, "auth_rev": saved["auth_rev"] + 1}, "disable advances auth revision")
+    session(case, identity, auth, valid=False)
+    session(case, identity, other_session, valid=False)
+    case.expect(request_login(case, login, FIXTURE_PASSWORD).json(), 401, code="UNAUTHENTICATED")
+
+    case.adapter.run("account-enable", "--account", identity, "--reason", enable_reason)
+    case.equal(row(case, "SELECT enabled,auth_rev FROM account WHERE id=%s", identity),
+               {"enabled": True, "auth_rev": saved["auth_rev"] + 2}, "enable advances auth revision")
+    case.equal(rows(case, "SELECT 1 FROM auth_session WHERE account_id=%s", identity), [],
+               "neither pre-disable session survives re-enable")
+    session(case, identity, auth, valid=False)
+    session(case, identity, other_session, valid=False)
+    audit = rows(case, "SELECT evidence FROM audit WHERE object_key=%s ORDER BY id", identity)
+    reasons = [reason for entry in audit for reason in (disable_reason, enable_reason)
+               if reason in str(entry["evidence"])]
+    case.equal(reasons, [disable_reason, enable_reason], "one audit entry per operator command and reason")
+
+    new = sign_in(case, identity, login)
+    session(case, identity, new)
+    expect_failed_draft_job(case, job, "UNAUTHENTICATED", headers=new)
+    expect_balance(case, item, f.a, "0")
+    posted = case.mutate(path + "/confirm", request, actor=None, headers=new)
+    case.posted(posted, kind="receipt", effects=effects((f.stock_key(item), "2")))
     case.reconcile()
 
 

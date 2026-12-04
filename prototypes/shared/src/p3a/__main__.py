@@ -12,7 +12,7 @@ from pathlib import Path
 import psycopg
 
 from . import counts, domain, generated, goldens, schedules, wire_cases
-from . import p3b_auth, p3b_delivery, p3b_workflows
+from . import p3b_auth, p3b_delivery, p3b_production, p3b_workflows
 from .db import Reader, connect
 from .oracle import Violation, require
 from .p3b_support import Adapter
@@ -95,6 +95,9 @@ P3B_CASES = (
     ("password-cookie-csrf-and-expiry", tagged(15, 25), p3b_auth.login_and_logout),
     ("cli-password-length-and-normalization", tagged(25), p3b_auth.reset_password_limits),
     ("fixed-window-concurrent-tenth", tagged(20, 25), p3b_auth.throttle),
+    ("near-limit-unknown-login-buckets", tagged(25), p3b_auth.long_unknown_login),
+    ("independent-login-and-network-buckets", tagged(25), p3b_auth.independent_throttle_buckets),
+    ("operator-disable-enable-revokes-sessions", ids(21, 15, 24, 25), p3b_workflows.account_disable_enable),
     ("logout-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
      lambda case: p3b_auth.revocation_orders(case, "logout")),
     ("cli-reset-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
@@ -102,14 +105,20 @@ P3B_CASES = (
     ("grants-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
      lambda case: p3b_auth.revocation_orders(case, "grants")),
     ("draft-ownership-and-retained-scope", ids(18, 6, 15, 26), p3b_workflows.draft_visibility),
+    ("draft-update-kind-opacity", ids(18, 6, 15, 26), p3b_workflows.draft_edit_opacity),
     ("draft-edit-delete-confirm-races", ids(29, 6, 15, 20, 26), p3b_workflows.draft_races),
     ("reviewed-adjustments-and-disposal", tagged(6, 15, 23), p3b_workflows.approvals),
+    ("approval-basis-unavailable-or-count-completed", tagged(6, 8, 23), p3b_workflows.approval_unavailable_basis),
+    ("approval-proposal-stage-order", tagged(15, 23), p3b_workflows.approval_error_order),
     ("queued-draft-current-grants-version-session", ids(21, 6, 15, 20, 24, 26), p3b_workflows.queued_drafts),
     ("upload-validation-expiry-and-bytes", ids(16, 6, 15, 16, 17), p3b_delivery.upload_validation),
+    ("evidence-direct-attach-grant", ids(19, 15, 16, 24), p3b_delivery.evidence_attach_grant),
+    ("duplicate-evidence-digests", ids(16, 6, 16, 24), p3b_delivery.duplicate_evidence_digests),
     ("shared-digest-private-media-and-worker-fence", ids(19, 15, 16, 20, 24), p3b_delivery.media_and_fencing),
     ("unsupported-worker-payload", tagged(16, 24), p3b_delivery.incompatible_worker),
     ("worker-bounded-transient-backoff", ids(19, 15, 16, 24), p3b_delivery.transient_worker),
     ("saved-csv-snapshots-and-revocation", ("ADV-20", "ADV-23", *tagged(15, 16, 24, 26)), p3b_delivery.reports),
+    ("report-replay-explicit-filter-visibility", ids(20, 6, 15, 24), p3b_delivery.report_filter_replay_visibility),
     ("csv-and-concurrent-bulk-posting", ids(30, 15, 16, 17, 20, 24), p3b_delivery.report_write_overlap),
     ("evidence-post-and-worker-recovery-smoke", ("ADV-02", "ADV-15", "ADV-16", *tagged(6, 16, 17, 18, 24)),
      p3b_delivery.recovery_smoke),
@@ -213,6 +222,17 @@ def main(argv=None):
     gate.add_argument("--engine-run", default=os.environ.get("P3B_ENGINE_RUN"),
                       help="absolute path to the P3b control wrapper (or P3B_ENGINE_RUN)")
     gate.set_defaults(run=contract)
+    smoke = commands.add_parser("production-smoke", help="check the hooks-off production boundary")
+    checks = smoke.add_subparsers(dest="check", required=True)
+    refusal = checks.add_parser("refusal", help="assert production up rejects hooks before leaving containers")
+    refusal.add_argument("--engine-run", default=os.environ.get("P3B_ENGINE_RUN"))
+    refusal.add_argument("--stack-prefix", required=True, help="selected engine's Docker container prefix pattern")
+    refusal.set_defaults(run=p3b_production.refusal)
+    http = checks.add_parser("http", help="check real production login, receipt, expiry and throttle")
+    http.add_argument("--base-url", required=True)
+    http.add_argument("--read-dsn", required=True)
+    http.add_argument("--seed-dsn", required=True)
+    http.set_defaults(run=p3b_production.http)
     seed = commands.add_parser("generate", help="generate a deterministic exact manifest and optional NDJSON")
     seed.add_argument("--scale", choices=(1, 10, 100), type=int, required=True)
     seed.add_argument("--history", action="store_true")

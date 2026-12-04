@@ -244,6 +244,9 @@ test('scoped pages, partial and versioned visits, validation and posting', async
     await expect(page.getByText(report.manifest.digest, { exact: true })).toBeVisible()
     const authorized = await page.request.get(artifact)
     expect(authorized.status()).toBe(200)
+    const cache = (authorized.headers()['cache-control'] ?? '').toLowerCase().split(',').map(value => value.trim())
+    expect(cache).toEqual(expect.arrayContaining(['private', 'no-store']))
+    expect(cache.some(value => /^(?:s-)?max-age\s*=/.test(value))).toBe(false)
     expect(createHash('sha256').update(await authorized.body()).digest('hex')).toBe(report.manifest.digest)
     await pageShot(page, 'report')
 
@@ -358,4 +361,62 @@ test('browser-back reauthorizes before displaying an earlier Inertia page', asyn
   expect(await page.evaluate(() => sessionStorage.getItem('kufang.p3b.csrf'))).toBeNull()
   expect(await page.evaluate(() => sessionStorage.getItem('p3b-test-stale-exposure'))).toBeNull()
   await pageShot(page, 'browser-back-revoked')
+})
+
+test('browser-back drops revoked holdings props while the session stays valid', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  await page.addInitScript(({ name, itemId }) => {
+    const key = 'p3b-test-grant-stale-exposure'
+    const checkExposure = () => {
+      if (sessionStorage.getItem(key) !== 'armed') return
+      const root = document.getElementById('app')
+      if (!root || root.hidden) return
+      if (root.textContent?.includes(name) || root.getAttribute('data-page')?.includes(itemId)) {
+        sessionStorage.setItem(key, 'exposed')
+      }
+    }
+    new MutationObserver(checkExposure).observe(document, {
+      childList: true, subtree: true, attributes: true, characterData: true,
+    })
+    window.addEventListener('pageshow', checkExposure)
+  }, { name: lampName, itemId: seed.lamp })
+
+  const session = await signIn(page, seed.principal)
+  await expect(page.getByRole('rowheader', { name: new RegExp(lampName) })).toBeVisible()
+  await filter(page, 'synthetic absent stock')
+  await expect(page.getByRole('status')).toHaveText('0 holdings on this page.')
+  await expect(page).toHaveURL(/q=synthetic[+%\w]*absent[+%\w]*stock/)
+  await page.evaluate(() => sessionStorage.setItem('p3b-test-grant-stale-exposure', 'armed'))
+
+  const db = await connectFixtureDb()
+  try {
+    await db.query('BEGIN')
+    await db.query('UPDATE kufang.account SET auth_rev = auth_rev + 1 WHERE id = $1', [session.accountId])
+    await db.query("INSERT INTO kufang.capability VALUES ($1, 'read', $2, 'deny')",
+      [session.accountId, seed.origin])
+    await db.query('COMMIT')
+  } finally {
+    await db.end()
+  }
+  const expectedSession = { accountId: session.accountId, expiresAt: session.expiresAt }
+  expect(await wire<Session>(page.request, '/session')).toEqual(expectedSession)
+
+  const revalidated = page.waitForResponse(result =>
+    isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
+  await page.goBack()
+  const response = await revalidated
+  expect(response.status()).toBe(200)
+  await inertiaResponse(response)
+  const html = await response.text()
+  expect(html).not.toContain(lampName)
+  expect(html).not.toContain(seed.lamp)
+  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page.getByRole('heading', { name: 'Holdings' })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText(/^1 holdings? on this page\.$/)
+  await expect(page.getByRole('rowheader', { name: new RegExp(bowlName) })).toBeVisible()
+  await expect(page.locator('body')).not.toContainText(lampName)
+  expect(await page.evaluate(() => sessionStorage.getItem('p3b-test-grant-stale-exposure'))).toBe('armed')
+  expect(await wire<Session>(page.request, '/session')).toEqual(expectedSession)
+  await pageShot(page, 'browser-back-read-scope-revoked')
 })
