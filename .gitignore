@@ -1,0 +1,8 @@
+*.local.md
+.env
+.env.*
+node_modules/
+vendor/
+target/
+/prototypes/**/storage/
+/scratch/

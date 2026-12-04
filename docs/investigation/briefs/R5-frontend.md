@@ -1,0 +1,16 @@
+# R5: Workstream F (research half) — Frontend framework and component libraries
+
+Follow `_common.md` in this folder first.
+
+## Owned files
+`docs/investigation/F-frontend-research.md`, `docs/investigation/F-component-matrix.md`. Disposable scratch only under `/home/ruoshui/code/kufang2/scratch/r5/` (git-ignored); e.g. you may `pnpm create` throwaway projects to measure bundle sizes. No browser prototypes yet (that is P3), but you may run a quick throwaway check if it settles a factual question.
+
+## Goal
+Decide the frontend direction with evidence and map existing Kufang UI to established components, so P3 can build focused UI prototypes.
+
+## Do
+1. **Inventory the existing frontend** (`<existing app>/frontend/src`: pages, features, components, composables, lib, styles; `DESIGN_SYSTEM.md`, `UI_UX_DECISIONS.md`): every interface and interaction, current library usage (check `frontend/package.json` — PrimeVue? which version?), LOC per component, what is custom-built that a library could provide. Note interactions with strong UX value we must keep (e.g. responsive 1024px controller/presenter split, overlays/back navigation, autosave drafts, location path chips, tooltips).
+2. **Vue 3 vs Svelte 5 with Inertia**: Inertia adapter maturity per framework (current Inertia version, v2/v3 features: deferred props, infinite scroll, prefetch, polling, forms `useForm`/`<Form>`), TypeScript support, ecosystem breadth for our needs, AI-agent familiarity, team continuity with the existing Vue code. Verdict.
+3. **Component libraries**: PrimeVue (v4+, unstyled/styled, PrimeVue DataTable server-side lazy mode, TreeSelect, VirtualScroller), Nuxt UI (v3/v4 works without Nuxt in Vue/Inertia? verify), shadcn-vue/Reka UI, Element Plus, Quasar, Naive UI, Vuetify; for Svelte: shadcn-svelte/Bits UI, Skeleton, Flowbite-Svelte. For each: version, license (watch for paid tiers e.g. PrimeBlocks/Nuxt UI Pro), maintenance activity (release cadence, issues), zh-CN locale support, accessibility (WAI-ARIA, keyboard), mobile/touch, server-side table support, virtualisation, theming/tokens, bundle size (measure if feasible), Inertia/Laravel starter-kit compatibility (Laravel starter kits use shadcn-vue — verify), docs/LLM tooling (llms.txt, MCP servers).
+4. `F-component-matrix.md`: rows = existing Kufang interfaces/interactions (tables, filtering, sorting, pagination, bulk selection, warehouse/location trees, searchable selectors, dialogs, mobile drawers/bottom sheets, image galleries, uploads incl. camera capture, date inputs, quantity inputs with units, notifications/toasts, navigation, barcode/QR scanning (library e.g. zxing-wasm / barcode-detector polyfill), label printing, accessibility); columns = existing implementation (path, LOC) | best component in each top-2/3 library | fit (full/partial/none) | glue code needed | notes. Estimate how much existing custom frontend code could be eliminated.
+5. Recommendation: one coherent primary library (avoid mixing), plus the UI prototype plan for P3: which 3–4 representative screens to build (e.g. mobile stock list with server filters, transfer form with location tree + quantity input + scan, item detail with image gallery/upload, counting session), in which 2 stacks, with what acceptance checks at 390×844 and 1440×900.

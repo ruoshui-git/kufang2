@@ -1,0 +1,10 @@
+# Common rules for every P1 research delegate
+
+- **Read first:** `/home/ruoshui/code/kufang2/AGENTS.md` (evidence standard, read-only reference systems, publication rules) and `docs/investigation/PLAN.md`.
+- **Role:** researcher. You write **only** your owned files under `docs/investigation/`. Do not commit (root commits). Do not start subagents unless your brief says so.
+- **Reference systems are read-only.** Existing app: `/home/ruoshui/code/frappe_docker_wsl/development/frappe-bench/apps/temple_inventory` (start with its `AGENTS.md`, `UI_UX_DECISIONS.md`, `DESIGN_SYSTEM.md`, `docs/`, `notes/`, and `git log`). Upstream: `../frappe` (v16.51.0) and `../erpnext` (v16.50.0) next to it. Capture: `/home/ruoshui/code/kufang-capture`.
+- **Live dev data:** read-only SQL is allowed, e.g. from the app root: `scripts/dx bench --site development.localhost mariadb -e "SELECT ..."` (or `docker exec temple_inventory_wsl-mariadb-1 mariadb -uroot -p123 <db> -e ...`; find the db name in `sites/development.localhost/site_config.json`). SELECT only. Never migrate, reset, restart, run tests in, or write to that stack — another agent may be using it. No production/staging/VPS access.
+- **Web:** use web search/fetch for current, version-specific official documentation; record URL + version + access date.
+- **Owner context:** the organization runs temples (multiple temples/physical sites) with donated goods, costumes, furniture, equipment and consumables; staff use phones in storerooms; reports are in Chinese. Owner priorities: correctness > maintainability > UX > dev productivity > performance > extensibility. The rewrite should simplify, not grow scope.
+- **Output style:** structured Markdown, tables where they help, each claim labelled Verified / Assumption / Hypothesis / Recommendation with evidence (`path:line`, upstream path, command output, or URL). English prose; keep Chinese UI terms verbatim with a translation.
+- **Final report (your last message):** files written; 10–20 most important findings; what you could not verify and why; open questions for the owner, each phrased as a concrete choice.
