@@ -162,3 +162,15 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Resolves CONTRACT ISSUE P3A-07 with contract amendment 1.0.6. When a positive count observation names a tagged unit that is on loan, lost, or held outside the counted scope, or is observed anywhere except its current physical position (a count never relocates a unit, per ADV-11), the count is denied at **preview** with 409 `DEPENDENCY` at `/observations/{n}`. Confirmation re-runs the check and returns 409 `DEPENDENCY` with field null if custody changed in a way the revision check did not catch.
 - Rationale (root chose this over the orchestrator's alternative of keeping the preview and denying only at confirm): the error points at the exact row while the counter still has the input in hand. A review that could never be confirmed is not stored. Confirm-only denial could report only `field: null`, because confirmation carries only `reviewDigest`. The fix path is custody recovery (ADV-31/32) or a transfer, followed by a fresh count.
 - **Approved by:** root.
+
+## D-028: Scan visibility (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-08 with contract amendment 1.0.7.
+- A plain-item scan follows global `catalog_read` and ignores where the item is stocked. One organization owns the catalog, and a scan returns only IDs.
+- A tracked-unit scan follows custody:
+  - physical custody needs `read` at the current place;
+  - a loaned unit needs it at the loan origin;
+  - a lost or terminal unit needs it at the place of last custody;
+  - a never-stocked unit needs `catalog_read`.
+- Hidden matches act as if they don't exist: no visible match returns 404, and only two or more visible matches return `IDENTITY_CONFLICT`.
+- **Owner note:** if you ever want plain item IDs hidden from staff who only work at other temples, that would be a later scoped-catalog change. P3 assumes a shared catalog.
+- **Approved by:** root.
