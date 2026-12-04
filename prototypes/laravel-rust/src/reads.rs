@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{
     catalog,
-    db::Acl,
+    db::{self, Acl},
     error::{Error, Result},
     ledger::{self, Key},
     wire::{self, Date, Instant, Qty},
