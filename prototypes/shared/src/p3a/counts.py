@@ -126,6 +126,36 @@ def recovery_body(unit, source, to, *, state="on_loan", loan=None, condition="fi
             "to": to, "condition": condition, "reason": "Synthetic custody discovery", "effectiveAt": when}
 
 
+def recovery_unit_visibility(case):
+    f = case.fixture()
+    item = f.item(tracking="serial")
+    checked_out, unrelated = [f.unit(item, i) for i in range(2)]
+    loan = f.id("loan", 0)
+    case.mutate("/receipts", receipt(item, f.a, unit=checked_out))
+    case.mutate("/receipts", receipt(item, f.b, unit=unrelated))
+    source = case.mutate("/loans", checkout(item, f.a, f.members[0], loan, unit=checked_out))
+    event_id = source["eventId"]
+
+    restricted, broad = "a-operator", "ab-operator"
+    case.equal(case.get(f"/events/{event_id}", actor=restricted), source, "source is visible to the A-only actor")
+    # Both actors have catalog access. Only the broader actor can read the other unit's custody in B.
+    route = "/custody-recoveries"
+    body = recovery_body(checked_out, event_id, f.c, loan=loan)
+    wrong_unit = body | {"unitId": unrelated}
+    case.mutate(route, wrong_unit, actor=restricted, status=404, code="NOT_FOUND", field=None)
+    case.mutate(route, wrong_unit, actor=broad, status=409, code="DEPENDENCY", field=None)
+    recovered = case.posted(case.mutate(route, body, actor=restricted), kind="custody_recovery",
+                            original=event_id, places=(f.a, f.c),
+                            effects=effects((f.stock_key(item, place=f.c, unit=checked_out), "1")))
+    with case.db.snapshot():
+        loan_effects = case.db.rows(
+            "SELECT loan_allocation_id::text AS allocation, outcome, qty FROM loan_delta WHERE event_id=%s",
+            (recovered,),
+        )
+    case.equal(loan_effects, [{"allocation": loan, "outcome": "recovered_by_staff", "qty": -1}],
+               "valid recovery closes the source allocation")
+
+
 def recovery(case, *, lost):
     f = case.fixture()
     item = f.item(tracking="serial")
@@ -274,6 +304,15 @@ def open_replacement(case):
     case.mutate("/openings/replace", empty | {"expectedRevision": live["revision"]}, status=409, code="ROOM_PHASE")
     expect_balance(case, item, f.b, "1")
 
+    # The first opening had stock effects only at A, but its scope also covered the empty shelf B.
+    scope = sorted((f.a, f.b))
+    source = opening["eventId"]
+    case.equal(case.db.event_scope(source), scope, "opening scope includes both covered shelves")
+    posted = case.mutate(f"/events/{source}/corrections", correction("provenance"))
+    provenance = case.posted(posted, kind="provenance", original=source, places=scope, effects=(), loans=[])
+    case.equal(case.db.event_scope(provenance), scope, "provenance preserves both covered shelves")
+    case.equal(case.db.event_counts(provenance)["loan"], 0, "opening provenance has no loan effect")
+
 
 def empty_opening_provenance(case):
     f = case.fixture(live=False)
@@ -314,6 +353,7 @@ def nonstorable_opening_provenance(case):
     source = opening["eventId"]
     opening_evidence(case, source, 0, [], [])
     case.effects(source, ())
+    case.equal(case.db.event_scope(source), [room], "opening without storable places records its room scope")
     live = case.mutate(f"/rooms/{room}/go-live", {"expectedRevision": opening["revision"]}, status=200)
     case.equal(live["phase"], "live", "nonstorable room is live before provenance")
 
@@ -328,15 +368,14 @@ def nonstorable_opening_provenance(case):
     )
 
     posted = case.mutate(path, body, actor=writer)
-    provenance = case.posted(posted, kind="provenance", original=source, effects=(), loans=[])
-    case.check(isinstance(posted["placeIds"], list), "provenance placeIds is an array")
+    provenance = case.posted(posted, kind="provenance", original=source, places=(room,), effects=(), loans=[])
+    case.equal(case.db.event_scope(provenance), [room], "provenance records the opening's room scope")
     case.equal(case.db.event_counts(provenance)["loan"], 0, "empty opening provenance has no loan effect")
     with case.db.snapshot():
         event = case.db.one("SELECT kind,original_id FROM event WHERE id=%s", (provenance,))
     case.equal(event, {"kind": "provenance", "original_id": int(source)}, "durable provenance links to the opening")
 
     path = f"/events/{provenance}"
-    # Check room visibility through the wire without assuming how its scope is stored.
     case.equal(case.get(path, actor="approver"), posted, "reader can retrieve the provenance")
     case.get(path, actor=hidden_actor, status=404, code="NOT_FOUND")
 

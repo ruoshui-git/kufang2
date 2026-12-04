@@ -1,7 +1,7 @@
 """Sequential P3a scenarios. Every denial checks committed business state."""
 
 from .commands import (at, checkout, condition_move, correction, effects, expect_balance, from_line,
-                       issue, move, receipt, settle, time_at)
+                       issue, line, move, receipt, settle, time_at)
 from .oracle import Key, LegacyRow, legacy_balance, minor
 from .wire import CLOCK, FILTER, cursor, instant
 
@@ -151,6 +151,25 @@ def expiry(case):
                 field="/lines/0/confirmExpired")
     case.mutate("/issues", issue(item, f.a, "1", lot=inclusive, when="2026-10-16T03:59:59.999999Z"),
                 headers={"X-P3A-Clock": midnight})
+
+
+def unconfigured_entry_unit(case):
+    f = case.fixture()
+    weight = f.item(base="lb")
+    packages = f.item(1, factor="2")
+    weight_line = line(weight, "1", base="lb", to=f.a)
+    package_line = line(packages, "2", base="pk", allocation_qty="4", to=f.a)
+    valid = at([weight_line, package_line])
+    # Pounds are a known unit and valid on the first line. Only the second item lacks that conversion.
+    unconfigured = at([weight_line, package_line | {"entryUnit": "lb"}])
+    request_key = case.request_key()
+    case.mutate("/receipts", unconfigured | {"effectiveAt": time_at(6)}, request_key=request_key,
+                status=422, code="INVALID_TIME")
+    case.mutate("/receipts", unconfigured, request_key=request_key,
+                status=422, code="UNREPRESENTABLE_QTY", field="/lines/1/entryUnit")
+    posted = case.mutate("/receipts", valid, request_key=request_key)
+    case.posted(posted, kind="receipt", line_count=2,
+                effects=effects((f.stock_key(weight), "1"), (f.stock_key(packages), "4")))
 
 
 def conversion_and_catalog(case):
