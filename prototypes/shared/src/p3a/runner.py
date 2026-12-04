@@ -184,12 +184,13 @@ class Client:
 
 
 class Case:
-    def __init__(self, report, client, reader, seed, controller_dsn):
+    def __init__(self, report, client, reader, seed, controller_dsn, adapter=None):
         self.result = report
         self.client = client
         self.db = reader
         self.seed = seed
         self.controller_dsn = controller_dsn
+        self.adapter = adapter
         self.counter = 0
 
     def fixture(self, suffix="", **options):
@@ -365,17 +366,20 @@ class Gates:
         return result[0]
 
     def terminate_staged_writer(self, headers, pid):
+        self.terminate_waiter(headers, pid, require_xid=True)
+
+    def terminate_waiter(self, headers, pid, *, require_xid):
         key = self.number(headers)
-        self.case.check(key in self.open and "X-P3A-Gate-Before-Commit" in headers,
-                        "termination requires the controller's held before-commit gate")
+        self.case.check(key in self.open and (not require_xid or "X-P3A-Gate-Before-Commit" in headers),
+                        "termination requires a controller-owned checkpoint")
         result = self.conn.execute("""
             SELECT pg_terminate_backend(l.pid,5000)
             FROM pg_locks l JOIN pg_stat_activity a USING (pid)
-            WHERE l.pid=%s AND a.datname=current_database() AND a.backend_xid IS NOT NULL
+            WHERE l.pid=%s AND a.datname=current_database() AND (NOT %s OR a.backend_xid IS NOT NULL)
               AND l.locktype='advisory' AND l.classid=%s AND l.objid=%s AND l.objsubid=2
               AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))
-        """, (pid, GATE_CLASS, key)).fetchone()
-        self.case.equal(result, (True,), "terminated only the staged writer waiting on the held gate")
+        """, (pid, require_xid, GATE_CLASS, key)).fetchone()
+        self.case.equal(result, (True,), "terminated only the backend waiting on the controller's held gate")
 
     def start(self, *args, **kwargs):
         return self.executor.submit(self.case.client.send, *args, **kwargs)

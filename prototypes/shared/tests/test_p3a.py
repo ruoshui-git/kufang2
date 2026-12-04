@@ -496,7 +496,7 @@ class RunnerTests(Checks):
         with patch("http.client.HTTPConnection") as http:
             conn = http.return_value
             conn.getresponse.return_value.status = 201
-            conn.getresponse.return_value.getheader.return_value = "true"
+            conn.getresponse.return_value.getheaders.return_value = [("Idempotency-Replayed", "true")]
             conn.getresponse.return_value.read.return_value = b'{"data":{"eventId":"42"}}'
             response = Client("http://127.0.0.1:8301").send(
                 "POST", "/receipts", {"note": "a\x00b"}, request_key="key")
