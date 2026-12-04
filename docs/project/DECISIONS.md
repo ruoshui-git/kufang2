@@ -126,3 +126,8 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Resolves the P2-F CONTRACT ISSUE (P2R-02). A confirmed (non-commissioning) count sets a count boundary for **every place selected in the session**, including selected empty places and places whose rows were left blank. Blank rows produce no adjustment but the place is still protected from earlier-dated postings. Commissioning room replacement is separate (D-016).
 - Rationale: conservative and simple to explain; the owner selects whole places when counting.
 - **Approved by:** root.
+
+## D-021: Exact count and approval basis preimages (2026-12-04)
+- Resolves CONTRACT ISSUE P3A-01 (raised by the P3a orchestrator). CONTRACTS.md 1.0.1 defines the exact RFC 8785 preimage objects for `reviewDigest` (count basis) and `basisDigest` (approval basis), with golden vectors. No wire vector changes. Root reproduced the existing count `reviewDigest` (`30ca1e…`) from the defined preimage, so the frozen 1.0 vector was already consistent with it.
+- Rationale: the 1.0 text listed the members but left types, optionality, row membership and the fixture implicit, so engines could diverge silently.
+- **Approved by:** root.
