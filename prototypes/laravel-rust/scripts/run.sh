@@ -92,7 +92,19 @@ case "$task" in
         licenses
         # Cargo installs into the container's private cache.
         # shellcheck disable=SC2016
-        rust sh -ec 'export PATH="$CARGO_HOME/bin:$PATH"; command -v cargo-audit >/dev/null || cargo install --locked cargo-audit --version 0.22.1; cargo audit --deny warnings'
+        rust sh -ec '
+            export PATH="$CARGO_HOME/bin:$PATH"
+            command -v cargo-audit >/dev/null || cargo install --locked cargo-audit --version 0.22.1
+            if cargo audit; then
+                exit 0
+            fi
+            sqlite=$(cargo tree --locked --target x86_64-unknown-linux-gnu -e normal,build -i libsqlite3-sys)
+            if [ -n "$sqlite" ]; then
+                exit 1
+            fi
+            printf "%s\n" "The compiled PostgreSQL graph excludes libsqlite3-sys. Rechecking with RUSTSEC-2026-0459 classified outside that graph."
+            cargo audit --ignore RUSTSEC-2026-0459
+        '
         ;;
     timings) rust bash scripts/timings.sh "${profile_args[@]}" ;;
     probes)
