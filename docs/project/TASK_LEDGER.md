@@ -28,5 +28,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.5 | P3a R2 independent oracle cases (no engine code) | worktree `t3/p3a-r2-oracle` | codex / gpt-6.2-sol high | `3262fed3` | `t3/p3a-r2-oracle` | Done (dc0b518; offline 24/24, PG 7/7) |
 | 3.6 | P3a R2 engine fixes + merge oracle + full gate | integration worktree | codex_ws4 / gpt-6.2-sol high | `f787c7cb` | `integration/p3a` | Done (2cabcc3; 50/0/3 on all engines) |
 | 3.7 | P3a independent re-review R3 (read-only) | shared | codex_ws1 / gpt-6.2-sol high | `0d65d3d1` | — | Done: 0 blockers, 4 major, 1 minor → P3A-R3 |
-| 3.8 | P3a R3 independent oracle cases (the personal codex account hit its usage limit; moved to ws1) | oracle worktree `t3/p3a-r2-oracle` | codex_ws1 / gpt-6.2-sol high | `9993100e` | `t3/p3a-r2-oracle` | Running |
+| 3.8 | P3a R3 independent oracle cases (the personal codex account hit its usage limit; moved to ws1) | oracle worktree `t3/p3a-r2-oracle` | codex_ws1 / gpt-6.2-sol high | `9993100e` | `t3/p3a-r2-oracle` | Done (11aafc7; offline 25, PG 7) |
 | 3.9 | P3a R3 engine fixes + merge oracle + full gate | integration worktree | codex_ws4 (thread f787c7cb) | `aac57407` | `integration/p3a` | Running |
