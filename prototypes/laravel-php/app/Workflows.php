@@ -14,8 +14,10 @@ final class Workflows
         private readonly Access $access,
         private readonly array $locks,
         string $now,
+        ?string $reviewer = null,
+        private readonly ?array $pin = null,
     ) {
-        $this->posting = new Posting($store, $access, $locks, $now);
+        $this->posting = new Posting($store, $access, $locks, $now, reviewer: $reviewer, pin: $pin);
     }
 
     public function preview(array $input, array $observationIndices): array
@@ -107,16 +109,41 @@ final class Workflows
         ApiError::require(! $this->store->table('allocation')->where('tracked_unit_id', $unit)->exists(), 'DEPENDENCY', $field);
     }
 
+    public function review(string $id): array
+    {
+        $session = $this->store->table('count_session')->where('id', $id)->first();
+        ApiError::require($session !== null && $session->actor_id === $this->access->actor, 'NOT_FOUND');
+        foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
+            $this->access->visiblePlace($place);
+        }
+        $rows = [];
+        foreach ($this->store->table('count_row')->where('count_id', $id)->orderBy('row_no')->get() as $row) {
+            $this->access->visibleCatalogReference($row->item_id);
+            $rows[] = [
+                'key' => Store::key($row), 'baseline' => Wire::decimal($row->baseline),
+                'observed' => $row->observed === null ? null : Wire::decimal($row->observed),
+                'reason' => $row->reason, 'damageFrom' => json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR),
+            ];
+        }
+
+        return ['id' => $id, 'reviewDigest' => $session->review_digest, 'observedAt' => Wire::instant($session->observed_at), 'rows' => $rows];
+    }
+
     public function confirm(string $id, string $digest): string
     {
         $session = $this->store->table('count_session')->where('id', $id)->first();
         ApiError::require($session !== null && $session->actor_id === $this->access->actor, 'NOT_FOUND');
-        ApiError::require($session->event_id === null && hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED');
+        if ($this->pin === null) {
+            ApiError::require(self::countIsPending($this->store, $session), 'STALE_VERSION');
+        } else {
+            ApiError::require($session->event_id === null && hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED');
+        }
         $scope = $this->store->table('count_scope')->where('count_id', $id)->orderBy('place_id')->get();
         $places = $scope->pluck('place_id')->all();
         foreach ($scope as $place) {
             ApiError::require($this->locks[$place->place_id]->revision === $place->place_revision, 'REVIEW_REQUIRED');
         }
+        ApiError::require(hash_equals($session->review_digest, $digest), 'REVIEW_REQUIRED', '/reviewDigest');
         $observedAt = Wire::instant($session->observed_at);
         $baseline = $this->baseline($places, $observedAt);
         $this->access->action('count', $places);
@@ -141,7 +168,7 @@ final class Workflows
         }
         ApiError::require($baseline === [], 'REVIEW_REQUIRED');
         if ($deltas !== []) {
-            $this->access->action('adjust', $places);
+            $this->access->action('adjust', $places, $this->pin !== null);
         }
         $this->posting->live($places);
         ApiError::require($observedAt <= $this->posting->now, 'INVALID_TIME');
@@ -159,6 +186,16 @@ final class Workflows
         $this->store->table('count_session')->where('id', $id)->update(['event_id' => $event]);
 
         return $event;
+    }
+
+    public static function countIsPending(Store $store, stdClass $count): bool
+    {
+        return $count->event_id === null && ! $store->table('count_scope as pending')
+            ->join('count_scope as newer', 'newer.place_id', '=', 'pending.place_id')
+            ->join('count_session as confirmed', 'confirmed.id', '=', 'newer.count_id')
+            ->where('pending.count_id', $count->id)->whereNotNull('confirmed.event_id')
+            ->whereColumn('newer.place_revision', '>=', 'pending.place_revision')
+            ->where('confirmed.observed_at', '>=', $count->observed_at)->exists();
     }
 
     private function room(string $id, int $expected, array $places): stdClass

@@ -1,0 +1,4 @@
+services:
+  app:
+    volumes:
+      - ${P3B_CLIENT_DIST:?Client dist path required}:/app/public/build:ro

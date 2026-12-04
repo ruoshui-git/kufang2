@@ -16,7 +16,7 @@ from .seeds import ident
 from .setup import Fixture, principal
 from .wire import CLOCK, SITE, instant
 
-INV = (*[f"INV-{i:02}" for i in range(1, 16)], "INV-18", "INV-20", "INV-21", "INV-22")
+INV = (*[f"INV-{i:02}" for i in range(1, 16)], "INV-18", "INV-19", "INV-20", "INV-21", "INV-22")
 ADV = tuple(f"ADV-{i:02}" for i in (*range(1, 16), 18, *range(22, 29), 30, 31, 32))
 GATE_CLASS = 1345536257
 
@@ -54,10 +54,13 @@ class Report:
     engine: str | None = None
     postgres: str | None = None
     cases: list = field(default_factory=list)
+    phase: str = "p3a"
+    requirements: tuple = (*INV, *ADV)
+    contract_issues: tuple = ()
 
     def results(self):
         coverage = {}
-        for id_ in (*INV, *ADV):
+        for id_ in self.requirements:
             coverage[id_] = {
                 category: [case.name for case in self.cases if id_ in case.coverage and rule(case)]
                 for category, rule in (
@@ -67,7 +70,8 @@ class Report:
                 )
             }
         return {
-            "engine": self.engine, "postgres": self.postgres, "clock": CLOCK,
+            "engine": self.engine, "postgres": self.postgres, "clock": CLOCK, "phase": self.phase,
+            "contractIssues": self.contract_issues,
             "allowed": sum(case.allowed for case in self.cases),
             "denied": sum(case.denied for case in self.cases),
             "assertions": sum(case.assertions for case in self.cases),
@@ -85,7 +89,8 @@ class Report:
         results = self.results()
         (directory / "contract.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         lines = [
-            "# P3a contract results", "", f"**Verified.** PostgreSQL server version {self.postgres}.",
+            f"# {self.phase.upper()} contract results", "",
+            f"**Verified.** PostgreSQL server version {self.postgres}.",
             "", "| Passed | Failed | Skipped | Allowed | Denied | Assertions | Retries | Reconciliation failures |",
             "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             "| " + " | ".join(str(results[name]) for name in (
@@ -100,11 +105,15 @@ class Report:
         lines += ["", "## Case details", ""]
         for case in self.cases:
             status = "Failed" if case.error else "Skipped" if case.skip else "Passed"
-            detail = (f"{case.assertions} assertions, {case.allowed} allowed, {case.denied} denied"
+            detail = (f"{case.assertions} assertions, {case.allowed} allowed, {case.denied} denied, "
+                      f"{case.retries} retries"
                       if not (case.error or case.skip) else case.error or case.skip)
             if case.elapsed_seconds is not None:
-                detail += f" ({case.elapsed_seconds:.3f} s)"
+                detail += f" ({case.elapsed_seconds:.3f} s functional-runner wall time)"
             lines.append(f"- **{status}** {case.name} — {detail}")
+        if self.contract_issues:
+            lines += ["", "## Contract issues", ""]
+            lines.extend(f"- {issue}" for issue in self.contract_issues)
         lines += ["", "## Commissioning evidence digests", "",
                   "| Fixture | Basis revision | Before SHA-256 | Target SHA-256 |",
                   "| --- | ---: | --- | --- |"]
@@ -119,6 +128,24 @@ class Response:
     status: int
     body: dict
     replay: bool
+
+
+@dataclass(frozen=True)
+class Exchange:
+    status: int
+    content: bytes
+    headers: tuple
+
+    def header(self, name):
+        return next((value for key, value in self.headers if key.lower() == name.lower()), None)
+
+    def json(self):
+        try:
+            body = json.loads(self.content)
+        except (UnicodeError, ValueError) as error:
+            content_type = self.header("Content-Type") or "<missing>"
+            raise AssertionError(f"HTTP {self.status} (Content-Type: {content_type}) returned invalid JSON") from error
+        return Response(self.status, body, self.header("Idempotency-Replayed") == "true")
 
 
 class Client:
@@ -145,27 +172,26 @@ class Client:
             raise
         return conn
 
-    def send(self, *args, **kwargs):
+    def exchange(self, *args, **kwargs):
         conn = self.start(*args, **kwargs)
         try:
             response = conn.getresponse()
-            content = response.read()
-            try:
-                body = json.loads(content)
-            except (UnicodeError, ValueError) as error:
-                raise AssertionError(f"HTTP {response.status} returned invalid JSON") from error
-            return Response(response.status, body, response.getheader("Idempotency-Replayed") == "true")
+            return Exchange(response.status, response.read(), tuple(response.getheaders()))
         finally:
             conn.close()
 
+    def send(self, *args, **kwargs):
+        return self.exchange(*args, **kwargs).json()
+
 
 class Case:
-    def __init__(self, report, client, reader, seed, controller_dsn):
+    def __init__(self, report, client, reader, seed, controller_dsn, adapter=None):
         self.result = report
         self.client = client
         self.db = reader
         self.seed = seed
         self.controller_dsn = controller_dsn
+        self.adapter = adapter
         self.counter = 0
 
     def fixture(self, suffix="", **options):
@@ -341,17 +367,23 @@ class Gates:
         return result[0]
 
     def terminate_staged_writer(self, headers, pid):
+        self.terminate_waiter(headers, pid, require_xid=True)
+
+    def terminate_waiter(self, headers, pid, *, require_xid):
         key = self.number(headers)
-        self.case.check(key in self.open and "X-P3A-Gate-Before-Commit" in headers,
-                        "termination requires the controller's held before-commit gate")
+        self.case.check(key in self.open and (not require_xid or "X-P3A-Gate-Before-Commit" in headers),
+                        "termination requires a controller-owned checkpoint")
         result = self.conn.execute("""
             SELECT pg_terminate_backend(l.pid,5000)
             FROM pg_locks l JOIN pg_stat_activity a USING (pid)
-            WHERE l.pid=%s AND a.datname=current_database() AND a.backend_xid IS NOT NULL
+            WHERE l.pid=%s AND a.datname=current_database() AND (NOT %s OR a.backend_xid IS NOT NULL)
               AND l.locktype='advisory' AND l.classid=%s AND l.objid=%s AND l.objsubid=2
               AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid))
-        """, (pid, GATE_CLASS, key)).fetchone()
-        self.case.equal(result, (True,), "terminated only the staged writer waiting on the held gate")
+        """, (pid, require_xid, GATE_CLASS, key)).fetchone()
+        self.case.equal(result, (True,), "terminated only the backend waiting on the controller's held gate")
 
     def start(self, *args, **kwargs):
         return self.executor.submit(self.case.client.send, *args, **kwargs)
+
+    def parallel(self, operation, *args, **kwargs):
+        return self.executor.submit(operation, *args, **kwargs)

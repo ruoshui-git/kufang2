@@ -24,7 +24,7 @@ final class WriteScope
 
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
-    public function discover(string $command, array $input, array $target): void
+    public function discover(string $command, array $input, array $target, ?string $workflowOwner = null): void
     {
         $id = $target['id'] ?? $input['id'] ?? null;
         foreach (['itemId' => 'item', 'memberId' => 'member', 'donorId' => 'donor'] as $field => $table) {
@@ -126,10 +126,15 @@ final class WriteScope
                 $this->place($prior->origin_id ?? $this->store->physicalLossOrigin($source, $unit));
                 $this->loan($input['loanAllocationId']);
                 break;
+            case 'POST /counts':
+                $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $this->access->actor];
+                break;
             case 'POST /counts/{id}/confirm':
                 $count = $this->store->table('count_session')->where('id', $id)->first();
-                ApiError::require($count !== null && $count->actor_id === $this->access->actor, 'NOT_FOUND');
-                $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
+                ApiError::require($count !== null && $count->actor_id === ($workflowOwner ?? $this->access->actor), 'NOT_FOUND');
+                if ($workflowOwner === null) {
+                    $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
+                }
                 foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
                     $this->place($place);
                 }
@@ -193,7 +198,7 @@ final class WriteScope
         ApiError::require($row !== null, 'NOT_FOUND');
         if (isset($row->item_id)) {
             if ($table === 'tracked_unit') {
-                $this->access->visibleItem($row->item_id, $id);
+                $this->access->visibleTraceItem($row->item_id, $id);
             } else {
                 $this->access->visibleCatalogReference($row->item_id);
             }
@@ -280,6 +285,11 @@ final class WriteScope
         }
         foreach ($targets['uploadIds'] as $id) {
             ApiError::require($store->table('staged_upload')->where('id', $id)->where('actor_id', $access->actor)->exists(), 'NOT_FOUND');
+        }
+        foreach ($targets['attachmentIds'] ?? [] as $id) {
+            $attachment = $store->table('attachment')->where('id', $id)->where('detached', false)->first();
+            ApiError::require($attachment !== null, 'NOT_FOUND');
+            (new Media($store))->authorize($attachment, $access);
         }
         foreach ($targets['resources'] as $resource) {
             ApiError::require($resource['ownerId'] === $access->actor, 'NOT_FOUND');

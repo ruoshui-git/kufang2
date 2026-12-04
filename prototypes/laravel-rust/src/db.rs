@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use axum::http::{HeaderMap, header::COOKIE};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,15 +18,18 @@ use crate::{
 };
 
 pub async fn pool(url: &str) -> Result<PgPool> {
+    connect(url, "SET ROLE kufang_app;", 12).await
+}
+
+pub async fn connect(url: &str, role: &'static str, maximum: u32) -> Result<PgPool> {
     Ok(PgPoolOptions::new()
-        .max_connections(12)
-        .after_connect(|connection, _| {
+        .max_connections(maximum)
+        .after_connect(move |connection, _| {
             Box::pin(async move {
-                sqlx::raw_sql(
-                    "SET ROLE kufang_app; SET search_path = kufang, public; SET timezone = 'UTC';",
-                )
-                .execute(connection)
-                .await?;
+                sqlx::raw_sql(role).execute(&mut *connection).await?;
+                sqlx::raw_sql("SET search_path = kufang, public; SET timezone = 'UTC';")
+                    .execute(connection)
+                    .await?;
                 Ok(())
             })
         })
@@ -58,7 +64,7 @@ pub async fn event_scope_places(db: &mut PgConnection, events: &[i64]) -> Result
 pub struct Hooks {
     pub enabled: bool,
     clock: Option<Instant>,
-    gates: [Option<i32>; 5],
+    gates: [Option<i32>; 6],
     fault: Option<Fault>,
 }
 
@@ -84,13 +90,14 @@ impl Hooks {
                     .ok_or_else(|| Error::invalid("/X-P3A-Clock"))
             })
             .transpose()?;
-        let mut gates = [None; 5];
+        let mut gates = [None; 6];
         for (index, name) in [
             "X-P3A-Gate-After-Claim",
             "X-P3A-Gate-After-Guards",
             "X-P3A-Gate-Before-Commit",
             "X-P3A-Gate-After-Commit",
             "X-P3A-Gate-Read-Snapshot",
+            "X-P3A-Gate-Before-Account-Lock",
         ]
         .into_iter()
         .enumerate()
@@ -136,16 +143,16 @@ impl Hooks {
 
     pub async fn gate(&self, db: &mut PgConnection, index: usize) -> Result<()> {
         if let Some(key) = self.gates[index] {
-            sqlx::query("SELECT pg_advisory_xact_lock(1345536257, $1)")
-                .bind(key)
-                .execute(db)
-                .await?;
+            test_gate(db, key).await?;
         }
         Ok(())
     }
 
-    pub fn after_commit(&self) -> bool {
-        self.gates[3].is_some()
+    pub async fn after_commit(&self, pool: &PgPool) -> Result<()> {
+        if let Some(key) = self.gates[3] {
+            pause(pool, key).await?;
+        }
+        Ok(())
     }
 
     pub async fn read_snapshot(&self, db: &mut PgConnection) -> Result<()> {
@@ -174,17 +181,56 @@ impl Hooks {
     }
 }
 
-fn token_digest(text: &str) -> Option<String> {
+pub async fn test_gate(db: &mut PgConnection, key: i32) -> Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(1345536257, $1)")
+        .bind(key)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn pause(pool: &PgPool, key: i32) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    test_gate(&mut tx, key).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub fn env_gate(enabled: bool, name: &str) -> Result<Option<i32>> {
+    if !enabled {
+        return Ok(None);
+    }
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            value
+                .parse()
+                .ok()
+                .filter(|key| *key > 0)
+                .ok_or_else(|| Error::invalid(name))
+        })
+        .transpose()
+}
+
+pub fn token_digest(text: &str) -> Option<String> {
     let raw = URL_SAFE_NO_PAD.decode(text).ok()?;
     (raw.len() == 32 && URL_SAFE_NO_PAD.encode(&raw) == text).then(|| wire::digest(&raw))
 }
 
 pub struct Credentials {
-    session: String,
+    pub session: String,
     csrf: Option<String>,
 }
 
 impl Credentials {
+    pub fn for_job(session: String) -> Self {
+        Self {
+            session,
+            csrf: None,
+        }
+    }
+
     pub fn extract(headers: &HeaderMap) -> Result<Self> {
         let mut cookies = headers
             .get_all(COOKIE)
@@ -199,10 +245,12 @@ impl Credentials {
         if cookies.next().is_some() {
             return Err(Error::code("UNAUTHENTICATED"));
         }
-        let csrf = headers
-            .get("X-CSRF-Token")
+        let mut tokens = headers.get_all("X-CSRF-Token").iter();
+        let csrf = tokens
+            .next()
             .and_then(|v| v.to_str().ok())
-            .and_then(token_digest);
+            .and_then(token_digest)
+            .filter(|_| tokens.next().is_none());
         Ok(Self { session, csrf })
     }
 }
@@ -219,32 +267,70 @@ pub async fn authenticate(
     write: bool,
     update_account: Option<Uuid>,
 ) -> Result<Principal> {
-    let actor: Uuid =
-        sqlx::query_scalar("SELECT account_id FROM auth_session WHERE token_digest = $1")
-            .bind(&credentials.session)
-            .fetch_optional(&mut *db)
-            .await?
-            .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
-    if write {
-        let accounts = BTreeSet::from_iter(std::iter::once(actor).chain(update_account));
-        for id in accounts {
-            let sql = if Some(id) == update_account {
-                "SELECT id FROM account WHERE id = $1 FOR UPDATE"
-            } else {
-                "SELECT id FROM account WHERE id = $1 FOR SHARE"
-            };
-            sqlx::query(sql).bind(id).execute(&mut *db).await?;
-        }
-        sqlx::query("SELECT token_digest FROM auth_session WHERE token_digest = $1 FOR SHARE")
-            .bind(&credentials.session)
-            .execute(&mut *db)
-            .await?;
-    }
-    let row = sqlx::query("SELECT s.expires_at, s.csrf_digest::text FROM auth_session s JOIN account a ON a.id=s.account_id
-        WHERE s.token_digest=$1 AND s.account_id=$2 AND a.enabled AND a.auth_rev=s.auth_rev AND s.expires_at>$3")
-        .bind(&credentials.session).bind(actor).bind(now).fetch_optional(&mut *db).await?
+    let actor = session_account(db, &credentials.session)
+        .await?
         .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
     if write {
+        lock_accounts(
+            db,
+            std::iter::once((actor, false)).chain(update_account.map(|id| (id, true))),
+        )
+        .await?;
+        lock_session(db, &credentials.session, false).await?;
+    }
+    verify_session(db, credentials, now, actor, write).await
+}
+
+pub async fn session_account(db: &mut PgConnection, digest: &str) -> Result<Option<Uuid>> {
+    Ok(
+        sqlx::query_scalar("SELECT account_id FROM auth_session WHERE token_digest = $1")
+            .bind(digest)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
+pub async fn lock_accounts(
+    db: &mut PgConnection,
+    accounts: impl IntoIterator<Item = (Uuid, bool)>,
+) -> Result<()> {
+    let mut ordered = BTreeMap::new();
+    for (id, exclusive) in accounts {
+        *ordered.entry(id).or_insert(false) |= exclusive;
+    }
+    for (id, exclusive) in ordered {
+        let sql = if exclusive {
+            "SELECT id FROM account WHERE id = $1 FOR UPDATE"
+        } else {
+            "SELECT id FROM account WHERE id = $1 FOR SHARE"
+        };
+        sqlx::query(sql).bind(id).execute(&mut *db).await?;
+    }
+    Ok(())
+}
+
+pub async fn lock_session(db: &mut PgConnection, digest: &str, exclusive: bool) -> Result<()> {
+    let sql = if exclusive {
+        "SELECT token_digest FROM auth_session WHERE token_digest=$1 FOR UPDATE"
+    } else {
+        "SELECT token_digest FROM auth_session WHERE token_digest=$1 FOR SHARE"
+    };
+    sqlx::query(sql).bind(digest).execute(db).await?;
+    Ok(())
+}
+
+pub async fn verify_session(
+    db: &mut PgConnection,
+    credentials: &Credentials,
+    now: Instant,
+    actor: Uuid,
+    csrf: bool,
+) -> Result<Principal> {
+    let row = sqlx::query("SELECT s.expires_at, s.csrf_digest::text FROM auth_session s JOIN account a ON a.id=s.account_id
+        WHERE s.token_digest=$1 AND s.account_id=$2 AND a.enabled AND s.expires_at>$3")
+        .bind(&credentials.session).bind(actor).bind(now).fetch_optional(&mut *db).await?
+        .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
+    if csrf {
         let expected: String = row.try_get("csrf_digest")?;
         if !credentials
             .csrf
@@ -311,6 +397,8 @@ pub enum Mode {
 pub struct Acl {
     pub places: BTreeMap<Uuid, Place>,
     grants: BTreeMap<(String, Option<Uuid>), Mode>,
+    validate_approval: bool,
+    deferred_denial: Option<AtomicBool>,
 }
 
 impl Acl {
@@ -337,7 +425,12 @@ impl Acl {
             ((name, place), mode)
         })
         .collect();
-        Ok(Self { places, grants })
+        Ok(Self {
+            places,
+            grants,
+            validate_approval: false,
+            deferred_denial: None,
+        })
     }
 
     pub fn ancestry(&self, key: Uuid) -> Vec<Uuid> {
@@ -372,6 +465,13 @@ impl Acl {
         self.places.contains_key(&id) && self.mode("read", Some(id)) == Mode::Direct
     }
 
+    pub fn read_place(&self, id: Uuid) -> Result<&Place> {
+        self.places
+            .get(&id)
+            .filter(|_| self.can_read(id))
+            .ok_or_else(|| Error::code("NOT_FOUND"))
+    }
+
     pub fn visible_place(&self, id: Uuid) -> Result<&Place> {
         self.places
             .get(&id)
@@ -396,7 +496,40 @@ impl Acl {
             .collect()
     }
 
+    pub fn allow_approval_mode(mut self) -> Self {
+        self.validate_approval = true;
+        self
+    }
+
+    pub fn for_approval_basis(mut self) -> Self {
+        self.validate_approval = true;
+        self.deferred_denial = Some(AtomicBool::new(false));
+        self
+    }
+
+    pub fn approval_capabilities_checked(&self) -> Result<()> {
+        if self
+            .deferred_denial
+            .as_ref()
+            .is_some_and(|denied| denied.load(Ordering::Relaxed))
+        {
+            return Err(Error::code("FORBIDDEN"));
+        }
+        Ok(())
+    }
+
     pub fn require(&self, capability: &str, places: &BTreeSet<Uuid>) -> Result<()> {
+        let result = self.require_mode(capability, places);
+        if let Some(denied) = &self.deferred_denial
+            && result.is_err()
+        {
+            denied.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
+        result
+    }
+
+    fn require_mode(&self, capability: &str, places: &BTreeSet<Uuid>) -> Result<()> {
         let mut needs_approval = false;
         for place in places
             .iter()
@@ -407,7 +540,7 @@ impl Acl {
             match self.mode(capability, place) {
                 Mode::Deny => return Err(Error::code("FORBIDDEN")),
                 Mode::Approval if matches!(capability, "adjust" | "dispose") => {
-                    needs_approval = true
+                    needs_approval = !self.validate_approval
                 }
                 Mode::Approval => return Err(Error::code("FORBIDDEN")),
                 Mode::Direct => (),
@@ -505,6 +638,14 @@ impl Scope {
             .any(|resource| resource.owner_id != actor)
         {
             return Err(Error::code("NOT_FOUND"));
+        }
+        for resource in &self.resources {
+            if resource.kind == "report" {
+                crate::reports::check_receipt(db, acl, actor, resource.id).await?;
+            }
+        }
+        for id in &self.attachment_ids {
+            crate::media::check_attachment(db, acl, actor, *id).await?;
         }
         for id in &self.upload_ids {
             let owned: bool = sqlx::query_scalar(

@@ -101,7 +101,7 @@ final class InventoryRead
 
     public function balances(array $filter): array
     {
-        $this->access->visibleItem($filter['itemId']);
+        $this->access->visibleTraceItem($filter['itemId']);
         $places = $this->scope($filter['placeId']);
         $item = $this->store->table('item')->where('id', $filter['itemId'])->first();
         $cutoff = $this->foldCutoff($filter['asOf']);
@@ -128,6 +128,13 @@ final class InventoryRead
 
     public function browse(array $filter, int $limit, ?string $cursor, bool $fefo): array
     {
+        $places = $this->filterScope($filter);
+
+        return $this->browsePlaces($filter, $places, $limit, $cursor, $fefo);
+    }
+
+    public function filterScope(array $filter): array
+    {
         $places = $this->scope($filter['placeId']);
         if ($filter['itemId'] !== null) {
             $this->access->visibleItem($filter['itemId']);
@@ -136,10 +143,15 @@ final class InventoryRead
             if ($filter[$name] !== null) {
                 $trace = $this->store->table($table)->where('id', $filter[$name])->first();
                 ApiError::require($trace !== null, 'NOT_FOUND');
-                $this->access->visibleItem($trace->item_id, $name === 'unitId' ? $trace->id : null);
+                $this->access->visibleTraceItem($trace->item_id, $name === 'unitId' ? $trace->id : null);
             }
         }
 
+        return $places;
+    }
+
+    public function browsePlaces(array $filter, array $places, ?int $limit = null, ?string $cursor = null, bool $fefo = false): array
+    {
         $stock = $this->stock($places, $this->foldCutoff($filter['asOf']));
         foreach (['itemId' => 'item_id', 'lotId' => 'lot_id', 'unitId' => 'tracked_unit_id', 'condition' => 'condition'] as $name => $column) {
             if ($filter[$name] !== null) {
@@ -183,8 +195,11 @@ final class InventoryRead
                  > ROW(?::uuid, ?::uuid, ?::text, ?::boolean, ?::uuid, ?::boolean, ?::uuid, ?::bigint)',
                 [$nil, $nil, $place, $item, $condition, $lot !== null, $lot ?? $nil, $unit !== null, $unit ?? $nil, $holding]);
         }
-        $page = $rows->orderByRaw('h.place_id, h.item_id, h.condition COLLATE "C", h.lot_id NULLS FIRST, h.tracked_unit_id NULLS FIRST, h.id')
-            ->limit($limit + 1)->get();
+        $rows->orderByRaw('h.place_id, h.item_id, h.condition COLLATE "C", h.lot_id NULLS FIRST, h.tracked_unit_id NULLS FIRST, h.id');
+        if ($limit === null) {
+            return ['rows' => $rows->get()->map(fn ($row) => $this->pageRow($row, $date))->all()];
+        }
+        $page = $rows->limit($limit + 1)->get();
         $last = $page->count() > $limit ? $page[$limit - 1] : null;
 
         return [

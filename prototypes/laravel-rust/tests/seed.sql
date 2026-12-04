@@ -1,6 +1,6 @@
 BEGIN;
 SET LOCAL search_path TO kufang, public;
-TRUNCATE account, place, unit, member, donor, blob RESTART IDENTITY CASCADE;
+TRUNCATE account, auth_limit, place, unit, member, donor, blob RESTART IDENTITY CASCADE;
 
 CREATE FUNCTION pg_temp.id(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
     SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid;

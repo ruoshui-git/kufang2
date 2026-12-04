@@ -27,6 +27,15 @@ def token_digest(kind, name):
     return hashlib.sha256(token).hexdigest()
 
 
+def seed_principals(conn, names):
+    many(conn, "INSERT INTO kufang.account (id,login,password_hash,enabled) VALUES (%s,%s,%s,%s)",
+         [(principal(name).id, f"synthetic-{name}", "synthetic-session-fixture", name != "disabled")
+          for name in names])
+    many(conn, "INSERT INTO kufang.auth_session VALUES (%s,%s,1,%s,%s)",
+         [(token_digest("session", name), principal(name).id, token_digest("csrf", name),
+           instant(CLOCK) + timedelta(days=100)) for name in names])
+
+
 def prepare(conn):
     fixture_accounts = (*ACCOUNTS, "a-no-catalog")
     with conn.transaction():
@@ -40,12 +49,7 @@ def prepare(conn):
         conn.execute("ALTER TABLE event ALTER COLUMN id RESTART WITH 42")
         many(conn, "INSERT INTO unit VALUES (%s,%s,%s)",
              [("ea", "Each", 0), ("lb", "Pound", 2), ("pk", "Package", 0), ("mg", "Milligram", 6)])
-        many(conn, "INSERT INTO account (id,login,password_hash,enabled) VALUES (%s,%s,%s,%s)",
-             [(principal(name).id, f"synthetic-{name}", "synthetic-session-fixture", name != "disabled")
-              for name in fixture_accounts])
-        many(conn, "INSERT INTO auth_session VALUES (%s,%s,1,%s,%s)",
-             [(token_digest("session", name), principal(name).id, token_digest("csrf", name),
-               instant(CLOCK) + timedelta(days=100)) for name in fixture_accounts])
+        seed_principals(conn, fixture_accounts)
         grants = []
         for name in ACCOUNTS:
             if name in ("admin", "ab-operator", "no-recovery", "approver"):
@@ -103,6 +107,17 @@ class Fixture:
 
     def id(self, group, index):
         return ident(f"case/{self.name}/{group}/{index}")
+
+    def actor(self, label, *scoped):
+        """Seed a case-owned session with catalog read and the listed Temple A grants."""
+        name = f"case/{self.name}/{label}"
+        account_id = principal(name).id
+        with self.conn.transaction():
+            seed_principals(self.conn, (name,))
+            many(self.conn, "INSERT INTO kufang.capability VALUES (%s,%s,%s,'direct')",
+                 [(account_id, "catalog_read", None),
+                  *((account_id, grant, self.temple_a) for grant in scoped)])
+        return name
 
     def room(self, room, parent, live, storable=True):
         self.conn.execute(

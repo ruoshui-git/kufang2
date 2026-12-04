@@ -188,7 +188,25 @@ pub async fn preview(
     Ok(json!({"id":id,"reviewDigest":digest,"observedAt":observed,"rows":wire_rows}))
 }
 
-pub async fn confirm(
+pub async fn count_superseded(db: &mut PgConnection, id: Uuid) -> Result<bool> {
+    // A confirmed count supersedes overlapping pending reviews at its
+    // effective instant or earlier when it was outside their review snapshot.
+    Ok(sqlx::query_scalar(
+        "SELECT c.event_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM count_scope observed
+            JOIN count_scope overlap USING (place_id)
+            JOIN count_session later ON later.id=overlap.count_id
+            JOIN event e ON e.id=later.event_id
+            WHERE observed.count_id=c.id AND e.effective_at>=c.observed_at
+              AND NOT pg_visible_in_snapshot(e.record_tx,c.review_snapshot)
+        ) FROM count_session c WHERE c.id=$1",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await?)
+}
+
+pub async fn confirm_plan(
     db: &mut PgConnection,
     acl: &Acl,
     actor: Uuid,
@@ -196,15 +214,15 @@ pub async fn confirm(
     id: Uuid,
     input: &Value,
     places: &BTreeSet<Uuid>,
-) -> Result<Value> {
+) -> Result<Plan> {
     let (at,explicit,digest,event): (Instant,bool,String,Option<i64>) =
         sqlx::query_as("SELECT observed_at,explicit_backdate,review_digest::text,event_id FROM count_session WHERE id=$1 FOR UPDATE")
             .bind(id).fetch_optional(&mut *db).await?.ok_or_else(|| Error::code("NOT_FOUND"))?;
-    if event.is_some() {
+    if event.is_some() || count_superseded(db, id).await? {
         return Err(Error::code("STALE_VERSION"));
     }
     if digest != input["reviewDigest"] {
-        return Err(Error::code("REVIEW_REQUIRED"));
+        return Err(Error::at("REVIEW_REQUIRED", "/reviewDigest"));
     }
     let scope: Vec<(Uuid, i64)> = sqlx::query_as(
         "SELECT place_id,place_revision FROM count_scope WHERE count_id=$1 ORDER BY place_id",
@@ -216,7 +234,7 @@ pub async fn confirm(
         .iter()
         .any(|(place, revision)| acl.places[place].revision != *revision)
     {
-        return Err(Error::code("STALE_VERSION"));
+        return Err(Error::code("REVIEW_REQUIRED"));
     }
     let rows: Vec<CountRow> = sqlx::query_as("SELECT place_id,item_id,condition,lot_id,tracked_unit_id,baseline::numeric,observed::numeric,
         reason,damage_from FROM count_row WHERE count_id=$1 ORDER BY row_no,place_id").bind(id).fetch_all(&mut *db).await?;
@@ -249,6 +267,28 @@ pub async fn confirm(
             return Err(Error::code("ALLOCATION_MISMATCH"));
         }
     }
+    Ok(plan)
+}
+
+pub async fn confirm(
+    db: &mut PgConnection,
+    acl: &Acl,
+    actor: Uuid,
+    now: Instant,
+    id: Uuid,
+    input: &Value,
+    places: &BTreeSet<Uuid>,
+) -> Result<Value> {
+    let plan = confirm_plan(db, acl, actor, now, id, input, places).await?;
+    complete_count(db, acl, id, &plan).await
+}
+
+pub async fn complete_count(
+    db: &mut PgConnection,
+    acl: &Acl,
+    id: Uuid,
+    plan: &Plan,
+) -> Result<Value> {
     let posted = plan.post(db, acl).await?;
     sqlx::query("UPDATE count_session SET event_id=$2 WHERE id=$1")
         .bind(id)
@@ -256,6 +296,43 @@ pub async fn confirm(
         .execute(db)
         .await?;
     Ok(posted)
+}
+
+pub async fn require_count_owner(db: &mut PgConnection, id: Uuid, actor: Uuid) -> Result<()> {
+    let owned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM count_session WHERE id=$1 AND actor_id=$2)",
+    )
+    .bind(id)
+    .bind(actor)
+    .fetch_one(db)
+    .await?;
+    if !owned {
+        return Err(Error::code("NOT_FOUND"));
+    }
+    Ok(())
+}
+
+pub async fn read_count(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Result<Value> {
+    require_count_owner(db, id, actor).await?;
+    let discovery = crate::discovery::Discovery::collect(
+        db,
+        acl,
+        "POST /counts/{id}/confirm",
+        &json!({}),
+        &json!({"id":id}),
+    )
+    .await?;
+    discovery.scope.check(db, acl, actor).await?;
+    crate::http::check_items(db, acl, &discovery.scope).await?;
+    let (observed, digest): (Instant, String) =
+        sqlx::query_as("SELECT observed_at,review_digest::text FROM count_session WHERE id=$1")
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?;
+    let rows: Vec<CountRow> = sqlx::query_as("SELECT place_id,item_id,condition,lot_id,tracked_unit_id,baseline::numeric,observed::numeric,
+        reason,damage_from FROM count_row WHERE count_id=$1 ORDER BY row_no,place_id").bind(id).fetch_all(db).await?;
+    let rows: Vec<_> = rows.iter().map(CountRow::response).collect();
+    Ok(json!({"id":id,"reviewDigest":digest,"observedAt":wire::timestamp(observed),"rows":rows}))
 }
 
 fn version(actual: i64, requested: i64) -> Result<()> {

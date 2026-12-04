@@ -14,6 +14,8 @@ final class Access
 
     private array $itemVisibility = [];
 
+    private bool $basisPreview = false;
+
     private function __construct(private readonly Store $store, public readonly string $actor, private readonly string $expiresAt)
     {
         $this->places = $store->table('place')->get()->keyBy('id')->all();
@@ -22,16 +24,22 @@ final class Access
         }
     }
 
-    public static function authenticate(Store $store, Request $request, Harness $harness, bool $write, ?string $grantTarget): self
+    public static function authenticate(Store $store, Request $request, Harness $harness, bool $write, ?string $grantTarget = null, bool $revoke = false, array $participants = []): self
     {
-        $token = Wire::decode64((string) $request->cookie('kufang_session'));
-        ApiError::require($token !== null && strlen($token) === 32, 'UNAUTHENTICATED');
-        $digest = hash('sha256', $token);
+        $digest = Session::tokenDigest($request);
+        ApiError::require($digest !== null, 'UNAUTHENTICATED');
+
+        return self::fromSession($store, $harness, $digest, $write, $grantTarget, $revoke, $participants, $write ? (string) $request->header('X-CSRF-Token') : null);
+    }
+
+    public static function fromSession(Store $store, Harness $harness, string $digest, bool $write, ?string $grantTarget = null, bool $revoke = false, array $participants = [], ?string $csrfToken = null): self
+    {
         $session = $store->table('auth_session')->where('token_digest', $digest)->first();
         ApiError::require($session !== null, 'UNAUTHENTICATED');
         $actor = $session->account_id;
         if ($write) {
-            $accounts = array_unique(array_filter([$actor, $grantTarget]));
+            $harness->gate('Before-Account-Lock');
+            $accounts = array_unique(array_filter([$actor, $grantTarget, ...$participants]));
             sort($accounts, SORT_STRING);
             $account = null;
             foreach ($accounts as $id) {
@@ -41,21 +49,32 @@ final class Access
                     $account = $found;
                 }
             }
-            $session = $store->table('auth_session')->where('token_digest', $digest)->sharedLock()->first();
+            $query = $store->table('auth_session')->where('token_digest', $digest);
+            $session = ($revoke ? $query->lockForUpdate() : $query->sharedLock())->first();
         } else {
             $account = $store->table('account')->where('id', $actor)->first();
         }
         ApiError::require($account !== null && $account->enabled && $session !== null
-            && $session->account_id === $actor && $session->auth_rev === $account->auth_rev, 'UNAUTHENTICATED');
+            && $session->account_id === $actor, 'UNAUTHENTICATED');
         $access = new self($store, $actor, Wire::instant($session->expires_at));
         $access->assertSessionAt($harness->now());
-        if ($write) {
-            $csrf = Wire::decode64((string) $request->header('X-CSRF-Token'));
+        if ($csrfToken !== null) {
+            $csrf = Wire::decode64($csrfToken);
             ApiError::require($csrf !== null && strlen($csrf) === 32
                 && hash_equals($session->csrf_digest, hash('sha256', $csrf)), 'CSRF');
         }
 
         return $access;
+    }
+
+    public function session(): array
+    {
+        return ['accountId' => $this->actor, 'expiresAt' => $this->expiresAt];
+    }
+
+    public static function principal(Store $store, string $id): self
+    {
+        return new self($store, $id, '9999-12-31T23:59:59.999999Z');
     }
 
     public function assertSessionAt(string $now): void
@@ -74,15 +93,26 @@ final class Access
         return $this->grants[$name][''] ?? 'deny';
     }
 
-    public function action(string $name, array $places = []): void
+    public function forBasisPreview(): self
     {
+        $preview = clone $this;
+        $preview->basisPreview = true;
+
+        return $preview;
+    }
+
+    public function action(string $name, array $places = [], bool $allowProposal = false): void
+    {
+        if ($this->basisPreview) {
+            return;
+        }
         $needsApproval = false;
         foreach ($places === [] ? [null] : $places as $place) {
             $mode = $this->mode($name, $place);
             ApiError::require($mode !== 'deny', 'FORBIDDEN');
             $needsApproval = $needsApproval || $mode === 'approval';
         }
-        ApiError::require(! $needsApproval, 'APPROVAL_REQUIRED');
+        ApiError::require(! $needsApproval || $allowProposal, 'APPROVAL_REQUIRED');
     }
 
     public function path(?string $place): array
@@ -165,10 +195,27 @@ final class Access
             return;
         }
 
-        $this->visibleItem($id);
+        $this->visibleTraceItem($id);
     }
 
-    public function visibleItem(string $id, ?string $unit = null): void
+    public function visibleItem(string $id): void
+    {
+        $cacheKey = 'item:'.$id;
+        if (isset($this->itemVisibility[$cacheKey])) {
+            return;
+        }
+        ApiError::require($this->store->table('item')->where('id', $id)->exists(), 'NOT_FOUND');
+        if ($this->mode('catalog_read') !== 'direct') {
+            $holdings = $this->store->table('holding')->where('item_id', $id)->where('qty', '>', 0)
+                ->distinct()->pluck('place_id')->all();
+            $loans = $this->store->loan()->where('a.item_id', $id)->where('la.remaining', '>', 0)
+                ->select('la.source_place_id')->distinct()->pluck('la.source_place_id')->all();
+            ApiError::require(array_any([...$holdings, ...$loans], fn ($place) => $this->mode('read', $place) === 'direct'), 'NOT_FOUND');
+        }
+        $this->itemVisibility[$cacheKey] = true;
+    }
+
+    public function visibleTraceItem(string $id, ?string $unit = null): void
     {
         $cacheKey = $id.':'.$unit;
         if (isset($this->itemVisibility[$cacheKey])) {

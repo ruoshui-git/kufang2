@@ -184,6 +184,16 @@ final class Wire
         if (is_string($rule) && str_starts_with($rule, '?')) {
             return $value === null ? null : self::normalize($value, substr($rule, 1), $path, $selectedPlaces);
         }
+        if ($rule === 'body') {
+            ApiError::require($value instanceof stdClass, 'INVALID_FIELD', $path);
+
+            return $value;
+        }
+        if (is_string($rule) && str_starts_with($rule, 'literal:')) {
+            ApiError::require($value === substr($rule, strlen('literal:')), 'INVALID_FIELD', $path);
+
+            return $value;
+        }
         if (is_string($rule)) {
             $value = self::scalar($value, $rule, $path);
             if ($rule === 'selectedPlace' && $selectedPlaces !== null) {

@@ -10,6 +10,7 @@ use crate::{
     catalog::{self, Item, Lot},
     db::{self, Acl},
     error::{Error, Result},
+    media,
     wire::{self, Date, Input, Instant, Qty},
 };
 
@@ -139,6 +140,8 @@ pub struct Line {
 pub struct Plan {
     pub kind: &'static str,
     pub actor: Uuid,
+    pub approver: Option<Uuid>,
+    pub workflow: Value,
     pub effective: Instant,
     pub recorded: Instant,
     pub places: BTreeSet<Uuid>,
@@ -194,6 +197,8 @@ impl Plan {
         Self {
             kind,
             actor,
+            approver: None,
+            workflow: Value::Null,
             effective,
             recorded,
             places: places.clone(),
@@ -220,16 +225,40 @@ impl Plan {
     }
 
     pub async fn post(&self, db: &mut PgConnection, acl: &Acl) -> Result<Value> {
+        let evidence = self.guard_evidence(db).await?;
+        self.post_guarded(db, acl, &evidence).await
+    }
+
+    pub async fn guard_evidence<'a>(
+        &'a self,
+        db: &mut PgConnection,
+    ) -> Result<Vec<media::Evidence<'a>>> {
+        media::guard_evidence(db, self.actor, &self.evidence).await
+    }
+
+    pub async fn post_guarded(
+        &self,
+        db: &mut PgConnection,
+        acl: &Acl,
+        evidence: &[media::Evidence<'_>],
+    ) -> Result<Value> {
         let projection = self.validate_physical(db).await?;
-        let context = json!({"expiredLotIds":self.expired,"replacesCorrectionId":self.replacement.map(|e|e.to_string())});
+        if !evidence.is_empty() {
+            self.validate_prefixes(db).await?;
+            media::validate_evidence(self.recorded, evidence).await?;
+        }
+        let mut context = json!({"expiredLotIds":self.expired,"replacesCorrectionId":self.replacement.map(|e|e.to_string())});
+        if let Some(workflow) = self.workflow.as_object() {
+            context.as_object_mut().unwrap().extend(workflow.clone());
+        }
         let (declared, currency) = self
             .declared
             .as_ref()
             .map(|(q, c)| (Some(q), Some(c)))
             .unwrap_or_default();
-        let id: i64 = sqlx::query_scalar("INSERT INTO event (kind,effective_at,recorded_at,actor_id,original_id,
-            reason,note,context,donor_id,declared_value,currency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id")
-            .bind(self.kind).bind(self.effective).bind(self.recorded).bind(self.actor).bind(self.original)
+        let id: i64 = sqlx::query_scalar("INSERT INTO event (kind,effective_at,recorded_at,actor_id,original_id,approver_id,
+            reason,note,context,donor_id,declared_value,currency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id")
+            .bind(self.kind).bind(self.effective).bind(self.recorded).bind(self.actor).bind(self.original).bind(self.approver)
             .bind(&self.reason).bind(&self.note).bind(&context).bind(self.donor).bind(declared).bind(currency)
             .fetch_one(&mut *db).await?;
         if let Some((member, due)) = self.checkout {
@@ -336,9 +365,7 @@ impl Plan {
             sqlx::query("UPDATE loan_allocation SET remaining=(SELECT sum(qty) FROM loan_delta WHERE loan_allocation_id=$1) WHERE id=$1")
                 .bind(loan).execute(&mut *db).await?;
         }
-        if self.evidence.iter().any(|v| v["required"] == true) {
-            return Err(Error::code("FILE_REQUIRED"));
-        }
+        media::associate(db, self.actor, id, self.recorded, evidence).await?;
         if self.kind != "provenance" {
             db::bump_places(db, acl, &self.places).await?;
         }
@@ -354,6 +381,173 @@ impl Plan {
         .execute(&mut *db)
         .await?;
         posted(db, id).await
+    }
+
+    fn net_effects(&self) -> BTreeMap<Key, (Qty, BTreeMap<i64, Qty>)> {
+        let mut effects = BTreeMap::<Key, (Qty, BTreeMap<i64, Qty>)>::new();
+        for (_, leg) in self.effects() {
+            let (delta, damage) = effects.entry(leg.key.clone()).or_default();
+            *delta += &leg.qty;
+            for portion in &leg.damage_from {
+                *damage.entry(portion.arrival).or_default() += &portion.qty;
+            }
+        }
+        for (_, damage) in effects.values_mut() {
+            damage.retain(|_, qty| *qty != 0);
+        }
+        effects
+    }
+
+    fn net_loans(&self) -> BTreeMap<Uuid, Qty> {
+        let mut loans = BTreeMap::<Uuid, Qty>::new();
+        for obligation in self
+            .lines
+            .iter()
+            .flat_map(|line| &line.allocations)
+            .filter_map(|allocation| allocation.loan.as_ref())
+        {
+            *loans.entry(obligation.id).or_default() += &obligation.qty;
+        }
+        loans
+    }
+
+    pub async fn approval_basis(
+        &self,
+        db: &mut PgConnection,
+        acl: &Acl,
+        input_digest: &str,
+    ) -> Result<Value> {
+        let mut rows = Vec::new();
+        let mut holding_basis = Vec::new();
+        let mut places = if self.kind == "count" {
+            self.places.clone()
+        } else {
+            BTreeSet::new()
+        };
+        for (key, (delta, sources)) in self.net_effects() {
+            if delta == 0 && sources.is_empty() {
+                continue;
+            }
+            places.insert(key.place_id);
+            let damage: Vec<_> = sources
+                .into_iter()
+                .map(|(id, qty)| json!({"deltaId":id.to_string(),"qty":wire::decimal(&qty)}))
+                .collect();
+            let (qty, lot) = holding_basis_row(db, &key).await?;
+            rows.push(json!({"key":key,"delta":wire::decimal(&delta),"damageFrom":damage}));
+            holding_basis.push(json!({"key":key,"qty":wire::decimal(&qty),"lotRevision":lot}));
+        }
+        let scope: Vec<_> = places
+            .into_iter()
+            .map(|place| json!({"placeId":place,"revision":acl.places[&place].revision}))
+            .collect();
+        let mut loan_basis = Vec::new();
+        for (id, delta) in self.net_loans() {
+            let remaining = loan_trace(db, id).await?.remaining;
+            loan_basis.push(json!({"loanAllocationId":id,"remaining":wire::decimal(&remaining),"delta":wire::decimal(&delta)}));
+        }
+        Ok(
+            json!({"inputDigest":input_digest,"effectiveAt":wire::timestamp(self.effective),"scope":scope,"rows":rows,
+            "holdingBasis":holding_basis,"loanBasis":loan_basis}),
+        )
+    }
+
+    pub async fn preflight(&self, db: &mut PgConnection) -> Result<()> {
+        self.validate_physical(db).await?;
+        self.validate_prefixes(db).await?;
+        let evidence = self.guard_evidence(db).await?;
+        media::validate_evidence(self.recorded, &evidence).await
+    }
+
+    async fn validate_prefixes(&self, db: &mut PgConnection) -> Result<()> {
+        let mut arrivals = BTreeMap::<i64, Qty>::new();
+        let mut serial = BTreeMap::<Uuid, Vec<SerialStep>>::new();
+        for (index, (key, (delta, uses))) in self.net_effects().into_iter().enumerate() {
+            let holding: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM holding WHERE place_id=$1 AND item_id=$2 AND condition=$3
+                AND lot_id IS NOT DISTINCT FROM $4 AND tracked_unit_id IS NOT DISTINCT FROM $5",
+            )
+            .bind(key.place_id)
+            .bind(key.item_id)
+            .bind(&key.condition)
+            .bind(key.lot_id)
+            .bind(key.unit_id)
+            .fetch_optional(&mut *db)
+            .await?;
+            let bad: bool = sqlx::query_scalar("WITH effects AS (
+                SELECT effective_at,event_id,sum(qty) AS qty FROM stock_delta WHERE holding_id=$1 GROUP BY effective_at,event_id
+                UNION ALL SELECT $2,9223372036854775807,$3::numeric),
+                prefix AS (SELECT sum(qty) OVER (ORDER BY effective_at,event_id) AS qty FROM effects)
+                SELECT EXISTS(SELECT 1 FROM prefix WHERE qty<0)")
+                .bind(holding).bind(self.effective).bind(&delta).fetch_one(&mut *db).await?;
+            if bad {
+                return Err(self.prefix_error());
+            }
+            for (arrival, qty) in uses {
+                *arrivals.entry(arrival).or_default() += qty;
+            }
+            if let Some(unit) = key.unit_id {
+                let position = holding.unwrap_or(-1 - index as i64);
+                serial.entry(unit).or_default().push((
+                    self.effective,
+                    i64::MAX,
+                    self.kind.to_owned(),
+                    Some(position),
+                    None,
+                    delta,
+                ));
+            }
+        }
+        for (arrival, qty) in arrivals {
+            let bad: bool = sqlx::query_scalar("WITH effects AS (
+                SELECT sd.effective_at,sd.event_id,sum(du.qty) qty FROM damage_use du JOIN stock_delta sd ON sd.id=du.effect_id
+                WHERE du.arrival_id=$1 GROUP BY sd.effective_at,sd.event_id
+                UNION ALL SELECT $2,9223372036854775807,$3::numeric),
+                prefix AS (SELECT sum(qty) OVER (ORDER BY effective_at,event_id) qty FROM effects)
+                SELECT EXISTS(SELECT 1 FROM prefix,stock_delta a WHERE a.id=$1 AND (prefix.qty<0 OR prefix.qty>a.qty))")
+                .bind(arrival).bind(self.effective).bind(qty).fetch_one(&mut *db).await?;
+            if bad {
+                return Err(Error::code("DEPENDENCY"));
+            }
+        }
+        for (id, qty) in self.net_loans() {
+            let bad: bool = sqlx::query_scalar("WITH effects AS (
+                SELECT e.effective_at,e.id AS event_id,sum(d.qty) qty FROM loan_delta d JOIN event e ON e.id=d.event_id
+                WHERE d.loan_allocation_id=$1 GROUP BY e.effective_at,e.id
+                UNION ALL SELECT $2,9223372036854775807,$3::numeric),
+                prefix AS (SELECT sum(qty) OVER (ORDER BY effective_at,event_id) qty FROM effects)
+                SELECT EXISTS(SELECT 1 FROM prefix,loan_allocation a WHERE a.id=$1 AND (prefix.qty<0 OR prefix.qty>a.lent))")
+                .bind(id).bind(self.effective).bind(qty).fetch_one(&mut *db).await?;
+            if bad {
+                return Err(self.prefix_error());
+            }
+        }
+        for allocation in self.lines.iter().flat_map(|line| &line.allocations) {
+            if let (Some(unit), Some(loan)) = (allocation.unit, &allocation.loan) {
+                serial.entry(unit).or_default().push((
+                    self.effective,
+                    i64::MAX,
+                    self.kind.to_owned(),
+                    None,
+                    Some(loan.id),
+                    loan.qty.clone(),
+                ));
+            }
+        }
+        for (unit, mut candidate) in serial {
+            candidate.extend(serial_steps(db, unit).await?);
+            candidate.sort_by_key(|step| (step.0, step.1));
+            serial_intervals(&candidate)?;
+        }
+        Ok(())
+    }
+
+    fn prefix_error(&self) -> Error {
+        Error::code(if self.kind == "reverse" {
+            "DEPENDENCY"
+        } else {
+            "NEGATIVE_PREFIX"
+        })
     }
 
     async fn validate_physical(&self, db: &mut PgConnection) -> Result<BTreeMap<Key, Qty>> {
@@ -477,6 +671,22 @@ impl Plan {
 }
 
 // A source carries the complete allocation identity used by stock projection.
+pub async fn holding_basis_row(db: &mut PgConnection, key: &Key) -> Result<(Qty, Option<i64>)> {
+    Ok(sqlx::query_as(
+        "SELECT
+        COALESCE((SELECT qty::numeric FROM holding WHERE place_id=$1 AND item_id=$2 AND condition=$3
+            AND lot_id IS NOT DISTINCT FROM $4 AND tracked_unit_id IS NOT DISTINCT FROM $5),0),
+        (SELECT max(revision) FROM lot_revision WHERE lot_id=$4)",
+    )
+    .bind(key.place_id)
+    .bind(key.item_id)
+    .bind(&key.condition)
+    .bind(key.lot_id)
+    .bind(key.unit_id)
+    .fetch_one(db)
+    .await?)
+}
+
 type DamageSource = (
     Instant,
     Qty,
@@ -533,8 +743,8 @@ enum Position {
 
 type SerialStep = (Instant, i64, String, Option<i64>, Option<Uuid>, Qty);
 
-async fn rebuild_serial(db: &mut PgConnection, unit: Uuid) -> Result<()> {
-    let steps: Vec<SerialStep> = sqlx::query_as("SELECT e.effective_at,e.id,e.kind,x.holding_id,x.loan_id,x.qty
+async fn serial_steps(db: &mut PgConnection, unit: Uuid) -> Result<Vec<SerialStep>> {
+    Ok(sqlx::query_as("SELECT e.effective_at,e.id,e.kind,x.holding_id,x.loan_id,x.qty
         FROM event e JOIN (
             SELECT sd.event_id,sd.holding_id,NULL::uuid AS loan_id,sum(sd.qty) AS qty FROM stock_delta sd
             JOIN holding h ON h.id=sd.holding_id WHERE h.tracked_unit_id=$1 GROUP BY sd.event_id,sd.holding_id
@@ -543,7 +753,12 @@ async fn rebuild_serial(db: &mut PgConnection, unit: Uuid) -> Result<()> {
             JOIN allocation a USING(event_id,line_no,allocation_no)
             WHERE a.tracked_unit_id=$1 GROUP BY d.event_id,d.loan_allocation_id
         ) x ON x.event_id=e.id ORDER BY e.effective_at,e.id")
-        .bind(unit).fetch_all(&mut *db).await?;
+        .bind(unit).fetch_all(db).await?)
+}
+
+type Interval = (i64, Option<i64>, Position);
+
+fn serial_intervals(steps: &[SerialStep]) -> Result<Vec<Interval>> {
     let mut quantities = BTreeMap::<Position, Qty>::new();
     let mut intervals = Vec::new();
     let mut active: Option<(i64, Position)> = None;
@@ -582,6 +797,12 @@ async fn rebuild_serial(db: &mut PgConnection, unit: Uuid) -> Result<()> {
     if let Some((start, position)) = active {
         intervals.push((start, None, position));
     }
+    Ok(intervals)
+}
+
+async fn rebuild_serial(db: &mut PgConnection, unit: Uuid) -> Result<()> {
+    let steps = serial_steps(db, unit).await?;
+    let intervals = serial_intervals(&steps)?;
     sqlx::query("DELETE FROM serial_presence WHERE tracked_unit_id=$1")
         .bind(unit)
         .execute(&mut *db)
@@ -678,14 +899,13 @@ pub async fn base_line(
     })
 }
 
-pub async fn ordinary(
+pub async fn ordinary_plan(
     db: &mut PgConnection,
-    acl: &Acl,
     mut plan: Plan,
     input: &Value,
     submitted: &Value,
     command: &str,
-) -> Result<Value> {
+) -> Result<Plan> {
     plan.donor = input.opt_uuid("donorId");
     if let Some(id) = plan.donor
         && !sqlx::query_scalar::<_, bool>(
@@ -733,7 +953,7 @@ pub async fn ordinary(
         }
         plan.declared = Some((amount, declared.text("currency").to_owned()));
     }
-    plan.evidence = input.array("evidence").to_vec();
+    plan.evidence = submitted.array("evidence").to_vec();
     if command == "POST /settlements" {
         plan.lines = settlement(db, &plan, input).await?;
     } else {
@@ -903,7 +1123,7 @@ pub async fn ordinary(
             return Err(Error::at("EXPIRED_CONFIRMATION_REQUIRED", pointer));
         }
     }
-    plan.post(db, acl).await
+    Ok(plan)
 }
 
 async fn settlement(db: &mut PgConnection, plan: &Plan, input: &Value) -> Result<Vec<Line>> {

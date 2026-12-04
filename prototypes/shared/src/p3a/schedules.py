@@ -59,7 +59,7 @@ def replay(case):
     item = grants.item()
     base = receipt(item, grants.a, "2")
     request_key = case.request_key()
-    actor = "a-operator"
+    actor = grants.actor("operator", "read", "receipt")
     original = case.mutate("/receipts", base, actor=actor, request_key=request_key)
     changed = receipt(item, grants.b, "2")
     case.mutate("/receipts", changed, actor=actor, request_key=request_key, status=404, code="NOT_FOUND")

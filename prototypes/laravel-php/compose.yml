@@ -1,8 +1,8 @@
-name: kufang2-p3a-s1
+name: kufang2-p3b-s1
 services:
   db:
     image: postgres:18.7-bookworm
-    container_name: kufang2-p3a-s1-db
+    container_name: kufang2-p3b-s1-db
     cpus: 0.75
     mem_limit: 384m
     memswap_limit: 384m
@@ -16,6 +16,7 @@ services:
       - data:/var/lib/postgresql
       - ../../docs/project/contract/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./docker/roles.sql:/docker-entrypoint-initdb.d/02-roles.sql:ro
+      - ./docker/database-auth.sh:/docker-entrypoint-initdb.d/03-database-auth.sh:ro
       - ../../docs/project/contract/probes.sql:/probes.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fixture_owner -d kufang"]
@@ -23,20 +24,41 @@ services:
       timeout: 2s
       retries: 30
   app:
-    image: kufang2-p3a-s1-app
-    container_name: kufang2-p3a-s1-app
+    image: kufang2-p3b-s1-app:${P3B_ARTIFACT:-dev}
+    container_name: kufang2-p3b-s1-app
     stop_grace_period: 3s
     cpus: 1
     mem_limit: 768m
     memswap_limit: 768m
-    environment:
+    environment: &app-environment
       KUFANG_DB_HOST: db
-      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
-      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
+      COMPOSER_CACHE_DIR: /app/storage/framework/composer
+      KUFANG_PUBLIC_ORIGIN: http://127.0.0.1:${P3A_HTTP_PORT:-8310}
+      P3B_PROFILE: ${P3B_PROFILE:-dev}
+      KUFANG_P3A_TEST_HOOKS:
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
     ports:
       - "127.0.0.1:${P3A_HTTP_PORT:-8310}:8310"
+    volumes:
+      - media:/var/lib/kufang/private
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(str_contains((@get_headers('http://127.0.0.1:8310/login')[0] ?? ''), ' 200 ') ? 0 : 1);"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
     depends_on:
       db:
         condition: service_healthy
+  test:
+    profiles: [native]
+    image: kufang2-p3b-s1-app:${P3B_ARTIFACT:-dev}
+    network_mode: service:app
+    cpus: 0.75
+    mem_limit: 384m
+    memswap_limit: 384m
+    environment: *app-environment
+    volumes:
+      - media:/var/lib/kufang/private
 volumes:
   data:
+  media:

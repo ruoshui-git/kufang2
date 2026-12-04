@@ -16,6 +16,10 @@ final class Posting
         private readonly array $locks,
         public readonly string $now,
         array $damageIndices = [],
+        private readonly array $evidenceIndices = [],
+        private readonly ?string $reviewer = null,
+        private readonly ?array $pin = null,
+        private readonly bool $proposal = false,
     ) {
         $this->ledger = new Ledger($store, $access, $damageIndices);
     }
@@ -44,6 +48,14 @@ final class Posting
 
     public function time(?string $supplied, array $places): array
     {
+        if ($this->pin !== null) {
+            if ($this->pin['explicitBackdate']) {
+                $this->access->action('backdate', $places);
+            }
+            ApiError::require($this->pin['effectiveAt'] <= $this->now, 'INVALID_TIME');
+
+            return [$this->pin['effectiveAt'], $this->pin['explicitBackdate']];
+        }
         if ($supplied === null) {
             return [$this->now, false];
         }
@@ -73,6 +85,7 @@ final class Posting
     {
         return [
             'kind' => $kind, 'effective_at' => $effective, 'recorded_at' => $this->now,
+            'approver_id' => $this->reviewer,
             'note' => $input['note'] ?? null, 'reason' => $input['reason'] ?? null, 'original_id' => $original,
             'donor_id' => $input['donorId'] ?? null, 'declared_value' => $input['declared']['amount'] ?? null,
             'currency' => $input['declared']['currency'] ?? null,
@@ -86,7 +99,13 @@ final class Posting
     public function basic(string $kind, array $input, array $places): string
     {
         $purpose = $input['purpose'] ?? $kind;
-        $this->access->action(self::operation($kind, $purpose), $places);
+        $operation = self::operation($kind, $purpose);
+        $this->access->action($operation, $places, ($this->proposal || $this->pin !== null) && in_array($operation, ['adjust', 'dispose'], true));
+        if (($input['evidence'] ?? []) !== []) {
+            foreach ($places as $place) {
+                ApiError::require($this->access->mode('attach', $place) === 'direct', 'FORBIDDEN');
+            }
+        }
         $this->live($places);
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective);
@@ -105,12 +124,12 @@ final class Posting
             $this->event($kind, $effective, $input, null, $expired), $places, $lines, $this->locks,
             ['input' => $input], $kind === 'checkout' ? $input : null,
         );
-        ApiError::require(($input['evidence'] ?? []) === [], 'FILE_REQUIRED');
+        (new Media($this->store))->attach($input['evidence'] ?? [], $id, $this->access, $this->now, $this->evidenceIndices);
 
         return $id;
     }
 
-    private static function operation(string $kind, string $purpose): string
+    public static function operation(string $kind, string $purpose): string
     {
         return match ($kind) {
             'checkout' => 'lend',
@@ -354,11 +373,12 @@ final class Posting
             $this->access->action('count', $places);
         } else {
             if ($kind === 'correction' || ($kind === 'reverse' && $this->store->table('stock_delta')->where('event_id', $id)->exists())) {
-                $this->access->action('adjust', $places);
+                $this->access->action('adjust', $places, $this->proposal || $this->pin !== null);
             }
             if ($kind === 'reverse') {
                 foreach ($this->store->table('event_line')->where('event_id', $id)->distinct()->pluck('purpose') as $purpose) {
-                    $this->access->action(self::operation($original->kind, $purpose), $places);
+                    $operation = self::operation($original->kind, $purpose);
+                    $this->access->action($operation, $places, ($this->proposal || $this->pin !== null) && in_array($operation, ['adjust', 'dispose'], true));
                 }
             }
         }

@@ -16,7 +16,7 @@ use crate::{
     wire::{self, Date, Instant, Qty},
 };
 
-type Params = BTreeMap<String, String>;
+pub type Params = BTreeMap<String, String>;
 
 pub fn parameters(route: &str, text: Option<&str>) -> Result<Params> {
     let (allowed, required): (&[&str], &[&str]) = match route {
@@ -181,19 +181,19 @@ pub async fn loan(db: &mut PgConnection, acl: &Acl, id: i64, cutoff: Instant) ->
 }
 
 #[derive(Default)]
-struct Filter {
-    place: Option<Uuid>,
-    item: Option<Uuid>,
-    lot: Option<Uuid>,
-    unit: Option<Uuid>,
+pub struct Filter {
+    pub place: Option<Uuid>,
+    pub item: Option<Uuid>,
+    pub lot: Option<Uuid>,
+    pub unit: Option<Uuid>,
     condition: Option<String>,
     expiry: Option<String>,
     q: Option<String>,
-    cutoff: Option<Instant>,
+    pub cutoff: Option<Instant>,
 }
 
 impl Filter {
-    fn parse(params: &Params) -> Result<Self> {
+    pub fn parse(params: &Params) -> Result<Self> {
         Ok(Self {
             place: parse_id(params, "placeId")?,
             item: parse_id(params, "itemId")?,
@@ -215,7 +215,7 @@ impl Filter {
 }
 
 #[derive(FromRow)]
-struct Page {
+pub struct Page {
     #[sqlx(flatten)]
     key: Key,
     holding_id: i64,
@@ -238,7 +238,7 @@ impl Page {
         ])
     }
 
-    fn response(&self) -> Value {
+    pub fn response(&self) -> Value {
         json!({"placeId":self.key.place_id,"itemId":self.key.item_id,"lotId":self.key.lot_id,"unitId":self.key.unit_id,
             "condition":self.key.condition,"holdingId":self.holding_id.to_string(),"qty":wire::decimal(&self.qty),
             "baseUnit":self.base_unit,"itemCode":self.code,"itemName":self.name,"expiry":self.expiry})
@@ -402,20 +402,46 @@ pub async fn browse(
     if let Some(place) = filter.place {
         acl.visible_place(place)?;
     }
-    if fefo {
-        catalog::visible_item(db, acl, filter.item.unwrap()).await?;
+    if let Some(item) = filter.item {
+        catalog::visible_item(db, acl, item).await?;
     }
     let cutoff = filter.cutoff.unwrap_or(now);
-    let day = cutoff.with_timezone(&New_York).date_naive();
-    let use_history = historical(db, &filter, cutoff).await?;
-    let mut query = QueryBuilder::new("");
-    select_quantities(
-        &mut query,
-        use_history,
-        Vec::from_iter(acl.visible_leaves(filter.place)),
+    let mut rows = holdings(
+        db,
         &filter,
         cutoff,
-    );
+        Vec::from_iter(acl.visible_leaves(filter.place)),
+        fefo,
+        cursor,
+        Some(limit),
+    )
+    .await?;
+    if fefo {
+        return Ok(json!({"rows":rows.iter().map(Page::response).collect::<Vec<_>>()}));
+    }
+    let next = if rows.len() > limit as usize {
+        rows.pop();
+        rows.last()
+            .map(|row| encode_cursor(actor, &hash, row.tuple(), secret))
+    } else {
+        None
+    };
+    Ok(json!({"rows":rows.iter().map(Page::response).collect::<Vec<_>>(),"nextCursor":next}))
+}
+
+pub async fn holdings(
+    db: &mut PgConnection,
+    filter: &Filter,
+    cutoff: Instant,
+    leaves: Vec<Uuid>,
+    fefo: bool,
+    cursor: Option<CursorKey>,
+    limit: Option<i64>,
+) -> Result<Vec<Page>> {
+    let day = cutoff.with_timezone(&New_York).date_naive();
+    let use_history = historical(db, filter, cutoff).await?;
+    let mut query = QueryBuilder::new("");
+    select_quantities(&mut query, use_history, leaves, filter, cutoff);
     query.push(" , dated AS (SELECT h.place_id,h.item_id,h.lot_id,h.tracked_unit_id,h.condition,h.id AS holding_id,h.balance AS qty,
         i.base_unit,c.code,i.name,r.expiry_first,r.expiry_last,CASE WHEN h.lot_id IS NULL THEN 'none'
         WHEN r.expiry_last IS NULL THEN 'unknown' WHEN r.expiry_last < ").push_bind(day)
@@ -442,20 +468,12 @@ pub async fn browse(
                 .push(",").push_bind(key.unit_id.is_some()).push(",").push_bind(key.unit_id.unwrap_or_default())
                 .push(",").push_bind(holding).push(")");
         }
-        query.push(" ORDER BY place_id,item_id,condition COLLATE \"C\",lot_id NULLS FIRST,tracked_unit_id NULLS FIRST,holding_id LIMIT ").push_bind(limit+1);
+        query.push(" ORDER BY place_id,item_id,condition COLLATE \"C\",lot_id NULLS FIRST,tracked_unit_id NULLS FIRST,holding_id");
+        if let Some(limit) = limit {
+            query.push(" LIMIT ").push_bind(limit + 1);
+        }
     }
-    let mut rows: Vec<Page> = query.build_query_as().fetch_all(db).await?;
-    if fefo {
-        return Ok(json!({"rows":rows.iter().map(Page::response).collect::<Vec<_>>()}));
-    }
-    let next = if rows.len() > limit as usize {
-        rows.pop();
-        rows.last()
-            .map(|row| encode_cursor(actor, &hash, row.tuple(), secret))
-    } else {
-        None
-    };
-    Ok(json!({"rows":rows.iter().map(Page::response).collect::<Vec<_>>(),"nextCursor":next}))
+    Ok(query.build_query_as().fetch_all(db).await?)
 }
 
 pub async fn balances(

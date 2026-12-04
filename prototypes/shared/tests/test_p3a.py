@@ -496,7 +496,7 @@ class RunnerTests(Checks):
         with patch("http.client.HTTPConnection") as http:
             conn = http.return_value
             conn.getresponse.return_value.status = 201
-            conn.getresponse.return_value.getheader.return_value = "true"
+            conn.getresponse.return_value.getheaders.return_value = [("Idempotency-Replayed", "true")]
             conn.getresponse.return_value.read.return_value = b'{"data":{"eventId":"42"}}'
             response = Client("http://127.0.0.1:8301").send(
                 "POST", "/receipts", {"note": "a\x00b"}, request_key="key")
@@ -508,7 +508,7 @@ class RunnerTests(Checks):
             self.assertEqual(headers["Idempotency-Key"], "key")
 
             conn.getresponse.return_value.status = 200
-            conn.getresponse.return_value.getheader.return_value = None
+            conn.getresponse.return_value.getheaders.return_value = []
             conn.getresponse.return_value.read.return_value = b'{"data":{"rows":[],"nextCursor":null}}'
             case = Case(CaseReport("clocked-read", ()), Client("http://127.0.0.1:8301"), None, None, None)
             case.get("/holdings", headers={"X-P3A-Clock": time_at(1)}, itemId="item")
