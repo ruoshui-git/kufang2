@@ -1847,6 +1847,69 @@ def count_correction_policy_precedence(db):
     eq(state(db), before)
 
 
+def scoped_inertia_pages(db):
+    host = urlsplit(URL)
+
+    def visit(path, *, actor=None, headers=None):
+        request = dict(headers or {})
+        if actor is not None:
+            request["Cookie"] = f"kufang_session={token(actor)}"
+        with closing(http.client.HTTPConnection(host.hostname, host.port, timeout=15)) as conn:
+            conn.request("GET", path, headers=request)
+            with conn.getresponse() as response:
+                eq(response.getheader("Cache-Control"), "private, no-store")
+                return response.status, response.headers, response.read()
+
+    status, headers, _ = visit("/holdings")
+    eq((status, headers.get("Location")), (302, "/login"))
+    inertia = {"X-Inertia": "true", "X-Inertia-Version": "synthetic-stale-version"}
+    status, headers, _ = visit("/holdings", headers=inertia)
+    eq((status, headers.get("X-Inertia-Location")), (409, "/login"))
+    deny(call("/holdings", actor=None), 401, "UNAUTHENTICATED")
+
+    status, _, login = visit("/login")
+    eq(status, 200)
+    eq(b'"component":"Login"' in login, True)
+    eq(b'/build/p3b.js' in login, True)
+
+    status, headers, body = visit("/holdings", actor=10, headers=inertia)
+    eq(status, 409)
+    eq(headers.get("X-Inertia-Location").endswith("/holdings"), True)
+    eq(body, b"")
+    current = inertia | {"X-Inertia-Version": headers["X-Inertia-Version"]}
+    status, headers, body = visit("/holdings?limit=1", actor=10, headers=current)
+    eq((status, headers.get("X-Inertia")), (200, "true"))
+    page = json.loads(body)
+    eq(page["component"], "Holdings")
+    eq(page["props"]["session"], allow(call("/session"), 200))
+    eq(page["props"]["data"], allow(call("/holdings?limit=1"), 200))
+    status, _, body = visit(
+        "/holdings?limit=1",
+        actor=10,
+        headers=current
+        | {"X-Inertia-Partial-Component": "Holdings", "X-Inertia-Partial-Data": "data"},
+    )
+    eq(status, 200)
+    eq("session" in json.loads(body)["props"], False)
+    eq(json.loads(body)["props"]["data"], page["props"]["data"])
+
+    posted = allow(call("/receipts", at(lines=[line(to=uid(2))])))
+    path = f"/events/{posted['eventId']}/print"
+    status, _, body = visit(path, actor=10, headers=current)
+    eq(status, 200)
+    eq(json.loads(body)["props"]["data"], posted)
+    denied = [uid(10), "read", uid(2)]
+    query(db, "INSERT INTO capability VALUES (%s,%s,%s,'deny')", denied)
+    try:
+        for headers in (inertia, current | {"X-Inertia-Partial-Component": "PrintableRecord",
+                                          "X-Inertia-Partial-Data": "data"}):
+            status, response_headers, body = visit(path, actor=10, headers=headers)
+            eq((status, response_headers.get("X-Inertia-Location")), (404, None))
+            eq(json.loads(body), {"error": {"code": "NOT_FOUND", "field": None}})
+    finally:
+        query(db, "DELETE FROM capability WHERE account_id=%s AND name=%s AND place_id=%s", denied)
+
+
 def main():
     dsn = urlsplit(DSN)
     with closing(
@@ -1883,6 +1946,7 @@ def main():
             terminated_backend_and_database_deadlock_exhaustion,
             server_cutoff_for_current_reads,
             count_correction_policy_precedence,
+            scoped_inertia_pages,
         )
         for check in checks:
             check(db)

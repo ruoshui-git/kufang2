@@ -11,14 +11,15 @@ use sqlx::{Acquire, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    catalog, corrections,
+    approvals, auth, catalog, corrections,
     db::{self, Acl, Credentials, Hooks, Scope},
     discovery::Discovery,
+    drafts,
     error::{Error, Result},
     ledger::{self, Plan},
-    reads,
+    media, reads, reports,
     wire::{self, Input, Instant},
-    workflows,
+    worker, workflows,
 };
 
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
@@ -51,6 +52,14 @@ pub(crate) const MUTATIONS: &[&str] = &[
     "POST /counts/{id}/confirm",
     "POST /openings/replace",
     "POST /rooms/{id}/go-live",
+    "POST /drafts",
+    "PUT /drafts/{id}",
+    "DELETE /drafts/{id}",
+    "POST /drafts/{id}/confirm",
+    "POST /drafts/{id}/queue",
+    "POST /approvals",
+    "POST /approvals/{id}/approve",
+    "POST /reports",
 ];
 
 const READS: &[&str] = &[
@@ -64,6 +73,12 @@ const READS: &[&str] = &[
     "/balances",
     "/fefo",
     "/losses",
+    "/drafts/{id}",
+    "/approvals/{id}",
+    "/reports/{id}",
+    "/jobs/{E}",
+    "/attachments/{id}/original",
+    "/attachments/{id}/thumbnail",
 ];
 
 pub fn routes(router: &mut Router, state: State) {
@@ -75,12 +90,33 @@ pub fn routes(router: &mut Router, state: State) {
                 let state = state.clone();
                 async move { respond(mutate(&state, command, request).await) }
             };
-            if method == "POST" {
-                router.post(path, handler);
-            } else {
-                router.put(path, handler);
+            match method {
+                "POST" => {
+                    router.post(path, handler);
+                }
+                "DELETE" => {
+                    router.delete(path, handler);
+                }
+                _ => {
+                    router.put(path, handler);
+                }
             }
         }
+        let login_state = state.clone();
+        router.post("/session", move |request: Request| {
+            let state = login_state.clone();
+            async move { respond(auth::login(&state, request).await) }
+        });
+        let logout_state = state.clone();
+        router.delete("/session", move |request: Request| {
+            let state = logout_state.clone();
+            async move { respond(auth::logout(&state, request).await) }
+        });
+        let upload_state = state.clone();
+        router.post("/uploads", move |request: Request| {
+            let state = upload_state.clone();
+            async move { respond(media::upload(&state, request).await) }
+        });
         for &path in READS {
             let state = state.clone();
             router.get(path, move |request: Request| {
@@ -92,7 +128,7 @@ pub fn routes(router: &mut Router, state: State) {
     });
 }
 
-fn respond(result: Result<Response>) -> Response {
+pub fn respond(result: Result<Response>) -> Response {
     let mut response = result.unwrap_or_else(IntoResponse::into_response);
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -101,7 +137,7 @@ fn respond(result: Result<Response>) -> Response {
     response
 }
 
-fn response(status: u16, body: Value, replayed: bool) -> Response {
+pub fn response(status: u16, body: Value, replayed: bool) -> Response {
     let mut response = (
         StatusCode::from_u16(status).expect("stored status"),
         Json(body),
@@ -136,24 +172,67 @@ fn target(template: &str, path: &str) -> Result<Value> {
 }
 
 async fn read(state: &State, route: &str, request: Request) -> Result<Response> {
-    let credentials = Credentials::extract(request.headers())?;
-    let hooks = Hooks::parse(request.headers(), state.hooks)?;
-    let now = hooks.now();
+    let (parts, _) = request.into_parts();
     let mut tx = state.pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    let actor = db::authenticate(&mut tx, &credentials, now, false, None).await?;
-    let target = target(route, request.uri().path())?;
-    let params = reads::parameters(route, request.uri().query())?;
-    let acl = Acl::load(&mut tx, actor.id).await?;
+    let hooks = Hooks::parse(&parts.headers, state.hooks)?;
+    let credentials = Credentials::extract(&parts.headers)?;
+    let principal = db::authenticate(&mut tx, &credentials, hooks.now(), false, None).await?;
+    let acl = Acl::load(&mut tx, principal.id).await?;
     hooks.read_snapshot(&mut tx).await?;
+    if matches!(
+        route,
+        "/attachments/{id}/original" | "/attachments/{id}/thumbnail"
+    ) {
+        let id = target(route, parts.uri.path())?.uuid("id");
+        return media::delivery(
+            &mut tx,
+            &acl,
+            principal.id,
+            id,
+            route.ends_with("/thumbnail"),
+        )
+        .await;
+    }
+    let value = read_data(
+        &mut tx,
+        state,
+        &acl,
+        &principal,
+        hooks.now(),
+        route,
+        parts.uri.path(),
+        parts.uri.query(),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(response(200, json!({"data":value}), false))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "API and page share the same guarded read service"
+)]
+pub async fn read_data(
+    tx: &mut PgConnection,
+    state: &State,
+    acl: &Acl,
+    actor: &db::Principal,
+    now: Instant,
+    route: &str,
+    path: &str,
+    query: Option<&str>,
+) -> Result<Value> {
+    let target = target(route, path)?;
+    let params = reads::parameters(route, query)?;
     let value = match route {
-        "/session" => json!({"accountId":actor.id,"expiresAt":wire::timestamp(actor.expires)}),
+        "/session" => auth::session_data(actor),
         "/items/{id}" => {
-            catalog::visible_item(&mut tx, &acl, target.uuid("id"))
+            catalog::visible_item(&mut *tx, acl, target.uuid("id"))
                 .await?
-                .response(&mut tx)
+                .response(&mut *tx)
                 .await?
         }
         "/places/{id}" => acl.visible_place(target.uuid("id"))?.wire(),
@@ -165,14 +244,14 @@ async fn read(state: &State, route: &str, request: Request) -> Result<Response> 
             if params.len() != 1 {
                 return Err(Error::invalid(""));
             }
-            catalog::scan(&mut tx, &acl, code).await?
+            catalog::scan(&mut *tx, acl, code).await?
         }
-        "/events/{E}" => reads::event(&mut tx, &acl, target.event("E")).await?,
-        "/loans/{E}" => reads::loan(&mut tx, &acl, target.event("E"), now).await?,
+        "/events/{E}" => reads::event(&mut *tx, acl, target.event("E")).await?,
+        "/loans/{E}" => reads::loan(&mut *tx, acl, target.event("E"), now).await?,
         "/holdings" | "/fefo" => {
             reads::browse(
-                &mut tx,
-                &acl,
+                &mut *tx,
+                acl,
                 actor.id,
                 now,
                 &params,
@@ -181,12 +260,16 @@ async fn read(state: &State, route: &str, request: Request) -> Result<Response> 
             )
             .await?
         }
-        "/balances" => reads::balances(&mut tx, &acl, now, &params).await?,
-        "/losses" => reads::losses(&mut tx, &acl, now, &params).await?,
+        "/balances" => reads::balances(&mut *tx, acl, now, &params).await?,
+        "/losses" => reads::losses(&mut *tx, acl, now, &params).await?,
+        "/counts/{id}" => workflows::read_count(&mut *tx, acl, actor.id, target.uuid("id")).await?,
+        "/drafts/{id}" => drafts::read(&mut *tx, acl, actor.id, target.uuid("id")).await?,
+        "/approvals/{id}" => approvals::read(&mut *tx, acl, actor.id, target.uuid("id")).await?,
+        "/reports/{id}" => reports::read(&mut *tx, acl, actor.id, target.uuid("id")).await?,
+        "/jobs/{E}" => worker::read(&mut *tx, acl, actor.id, target.event("E")).await?,
         _ => unreachable!(),
     };
-    tx.commit().await?;
-    Ok(response(200, json!({"data":value}), false))
+    Ok(value)
 }
 
 struct Mutation {
@@ -200,28 +283,7 @@ struct Mutation {
 
 async fn mutate(state: &State, command: &'static str, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
-    let good_media = parts
-        .headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| {
-            let mut parts = s.split(';');
-            parts
-                .next()
-                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
-                && parts.all(|param| param.trim().eq_ignore_ascii_case("charset=utf-8"))
-        });
-    if !good_media {
-        return Err(Error::code("UNSUPPORTED_MEDIA"));
-    }
-    if parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
-        .is_some_and(|length| length > BODY_LIMIT as u64)
-    {
-        return Err(Error::code("LIMIT"));
-    }
+    json_transport(&parts.headers)?;
     let parsed = wire::parse(&read_body(body).await?)?;
     let credentials = Credentials::extract(&parts.headers)?;
     let hooks = Hooks::parse(&parts.headers, state.hooks)?;
@@ -242,7 +304,31 @@ async fn mutate(state: &State, command: &'static str, request: Request) -> Resul
     unreachable!()
 }
 
-async fn read_body(body: Body) -> Result<axum::body::Bytes> {
+pub fn json_transport(headers: &HeaderMap) -> Result<()> {
+    let good_media = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| {
+            let mut parts = s.split(';');
+            parts
+                .next()
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+                && parts.all(|param| param.trim().eq_ignore_ascii_case("charset=utf-8"))
+        });
+    if !good_media {
+        return Err(Error::code("UNSUPPORTED_MEDIA"));
+    }
+    if headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|length| length > BODY_LIMIT as u64)
+    {
+        return Err(Error::code("LIMIT"));
+    }
+    Ok(())
+}
+
+pub async fn read_body(body: Body) -> Result<axum::body::Bytes> {
     to_bytes(body, BODY_LIMIT).await.map_err(|error| {
         if std::error::Error::source(&error)
             .is_some_and(|err| err.is::<http_body_util::LengthLimitError>())
@@ -255,11 +341,90 @@ async fn read_body(body: Body) -> Result<axum::body::Bytes> {
 }
 
 #[derive(sqlx::FromRow)]
-struct Receipt {
+pub struct Receipt {
     digest: String,
-    targets: sqlx::types::Json<Scope>,
+    pub targets: sqlx::types::Json<Scope>,
     response: Value,
     http_status: i16,
+}
+
+impl Receipt {
+    pub async fn load(
+        db: &mut PgConnection,
+        actor: Uuid,
+        command: &str,
+        key: Uuid,
+    ) -> Result<Option<Self>> {
+        Ok(sqlx::query_as(
+            "SELECT digest::text,targets,response,http_status
+            FROM request_receipt WHERE actor_id=$1 AND command=$2 AND request_key=$3",
+        )
+        .bind(actor)
+        .bind(command)
+        .bind(key)
+        .fetch_optional(db)
+        .await?)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "immutable receipt fields")]
+    pub async fn save(
+        db: &mut PgConnection,
+        actor: Uuid,
+        command: &str,
+        key: Uuid,
+        digest: &str,
+        scope: Scope,
+        envelope: &Value,
+        status: u16,
+    ) -> Result<()> {
+        sqlx::query("INSERT INTO request_receipt (actor_id,command,request_key,digest,targets,response,http_status)
+            VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(actor).bind(command).bind(key).bind(digest)
+            .bind(sqlx::types::Json(scope)).bind(envelope).bind(status as i16).execute(db).await?;
+        Ok(())
+    }
+
+    pub fn replay(self, digest: &str) -> Result<Response> {
+        if self.digest != digest {
+            return Err(Error::code("KEY_CONFLICT"));
+        }
+        Ok(response(self.http_status as u16, self.response, true))
+    }
+}
+
+pub fn request_key(headers: &HeaderMap) -> Result<Uuid> {
+    headers
+        .get("Idempotency-Key")
+        .and_then(|header| header.to_str().ok())
+        .and_then(wire::id)
+        .ok_or_else(|| Error::invalid("/Idempotency-Key"))
+}
+
+pub struct Workflow<'a> {
+    pub command: &'static str,
+    pub actor: Uuid,
+    pub digest: &'a str,
+    pub input: &'a Value,
+    pub submitted: &'a Value,
+    pub target: &'a Value,
+    pub credentials: &'a Credentials,
+    pub hooks: &'a Hooks,
+    pub receipt: Option<Receipt>,
+}
+
+pub enum Outcome {
+    Posted(Value, u16, Scope),
+    Replay(Response),
+}
+
+impl Workflow<'_> {
+    pub async fn replay(&mut self, db: &mut PgConnection, acl: &Acl) -> Result<Option<Outcome>> {
+        let Some(receipt) = self.receipt.take() else {
+            return Ok(None);
+        };
+        receipt.targets.check(db, acl, self.actor).await?;
+        check_items(db, acl, &receipt.targets).await?;
+        Ok(Some(Outcome::Replay(receipt.replay(self.digest)?)))
+    }
 }
 
 impl Mutation {
@@ -271,23 +436,39 @@ impl Mutation {
         let account_update = (self.command == "PUT /admin/grants")
             .then(|| self.parsed.value.opt_uuid("accountId"))
             .flatten();
-        let actor = db::authenticate(
+        let candidate = target(self.command.split_once(' ').unwrap().1, &self.path);
+        let approval_proposer = if self.command == "POST /approvals/{id}/approve"
+            && let Ok(target) = &candidate
+        {
+            approvals::proposer(&mut tx, target.uuid("id")).await?
+        } else {
+            None
+        };
+        let actor = db::session_account(&mut tx, &self.credentials.session)
+            .await?
+            .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
+        self.hooks.gate(&mut tx, 5).await?;
+        db::lock_accounts(
             &mut tx,
-            &self.credentials,
-            self.hooks.now(),
-            true,
-            account_update,
+            [(actor, false)]
+                .into_iter()
+                .chain(account_update.map(|id| (id, true)))
+                .chain(approval_proposer.map(|id| (id, false))),
         )
-        .await?
-        .id;
-        let input = wire::normalize(self.command, self.parsed.clone())?;
-        let target = target(self.command.split_once(' ').unwrap().1, &self.path)?;
-        let key = self
-            .headers
-            .get("Idempotency-Key")
-            .and_then(|header| header.to_str().ok())
-            .and_then(wire::id)
-            .ok_or_else(|| Error::invalid("/Idempotency-Key"))?;
+        .await?;
+        db::lock_session(&mut tx, &self.credentials.session, false).await?;
+        db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, true).await?;
+        let draft_kind = if self.command == "PUT /drafts/{id}"
+            && let Ok(target) = &candidate
+        {
+            drafts::kind(&mut tx, target.uuid("id")).await?
+        } else {
+            None
+        };
+        let input =
+            wire::normalize_nested(self.command, self.parsed.clone(), draft_kind.as_deref())?;
+        let target = candidate?;
+        let key = request_key(&self.headers)?;
         let digest = wire::request_digest(self.command, &target, &input);
         db::advisory(
             &mut tx,
@@ -298,15 +479,78 @@ impl Mutation {
         .await?;
         self.hooks.gate(&mut tx, 0).await?;
         let mut acl = Acl::load(&mut tx, actor).await?;
-        let receipt: Option<Receipt> = sqlx::query_as(
-            "SELECT digest::text,targets,response,http_status
-            FROM request_receipt WHERE actor_id=$1 AND command=$2 AND request_key=$3",
-        )
-        .bind(actor)
-        .bind(self.command)
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let receipt = Receipt::load(&mut tx, actor, self.command, key).await?;
+        if self.command.contains("/drafts")
+            || self.command.contains("/approvals")
+            || self.command == "POST /reports"
+        {
+            let mut workflow = Workflow {
+                command: self.command,
+                actor,
+                digest: &digest,
+                input: &input,
+                submitted: &self.parsed.value,
+                target: &target,
+                credentials: &self.credentials,
+                hooks: &self.hooks,
+                receipt,
+            };
+            let outcome = if self.command.contains("/drafts") {
+                drafts::mutate(&mut tx, &acl, &mut workflow).await?
+            } else if self.command.contains("/approvals") {
+                approvals::mutate(&mut tx, &acl, &mut workflow, approval_proposer).await?
+            } else {
+                let mut scope = reports::references(&mut tx, &acl, &input["filters"]).await?;
+                if let Some(replay) = workflow.replay(&mut tx, &acl).await? {
+                    replay
+                } else {
+                    self.hooks.gate(&mut tx, 1).await?;
+                    let value = reports::request(
+                        &mut tx,
+                        &acl,
+                        actor,
+                        self.hooks.now(),
+                        &input["filters"],
+                        &mut scope,
+                    )
+                    .await?;
+                    Outcome::Posted(value, 202, scope)
+                }
+            };
+            return match outcome {
+                Outcome::Replay(response) => {
+                    tx.commit().await?;
+                    Ok(response)
+                }
+                Outcome::Posted(value, status, mut scope) => {
+                    scope.attachment_ids.extend(
+                        value
+                            .array("attachmentIds")
+                            .iter()
+                            .filter_map(|v| wire::id(v.as_str()?)),
+                    );
+                    let envelope = json!({"data":value});
+                    Receipt::save(
+                        &mut tx,
+                        actor,
+                        self.command,
+                        key,
+                        &digest,
+                        scope,
+                        &envelope,
+                        status,
+                    )
+                    .await?;
+                    self.hooks.before_commit(&mut tx, attempt).await?;
+                    db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, false)
+                        .await?;
+                    tx.commit().await?;
+                    drop(conn);
+                    self.hooks.after_commit(pool).await?;
+                    Ok(response(status, envelope, false))
+                }
+            };
+        }
         if matches!(self.command, "POST /counts" | "POST /counts/{id}/confirm") && receipt.is_none()
         {
             let id = input.opt_uuid("id").unwrap_or_else(|| target.uuid("id"));
@@ -393,27 +637,34 @@ impl Mutation {
         if self.command == "POST /items" {
             resources.scope.item_ids.insert(input.uuid("id"));
         }
+        resources.scope.attachment_ids.extend(
+            value
+                .array("attachmentIds")
+                .iter()
+                .filter_map(|v| wire::id(v.as_str()?)),
+        );
         let envelope = json!({"data":value});
-        db::authenticate(&mut tx, &self.credentials, self.hooks.now(), false, None).await?;
-        sqlx::query("INSERT INTO request_receipt (actor_id,command,request_key,digest,targets,response,http_status)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)").bind(actor).bind(self.command).bind(key).bind(digest)
-            .bind(sqlx::types::Json(resources.scope)).bind(&envelope).bind(status as i16).execute(&mut *tx).await?;
+        Receipt::save(
+            &mut tx,
+            actor,
+            self.command,
+            key,
+            &digest,
+            resources.scope,
+            &envelope,
+            status,
+        )
+        .await?;
         self.hooks.before_commit(&mut tx, attempt).await?;
         db::authenticate(&mut tx, &self.credentials, self.hooks.now(), false, None).await?;
         tx.commit().await?;
-        if self.hooks.after_commit() {
-            let mut gate = conn.begin().await?;
-            sqlx::query("SET LOCAL lock_timeout='15s'")
-                .execute(&mut *gate)
-                .await?;
-            self.hooks.gate(&mut gate, 3).await?;
-            gate.commit().await?;
-        }
+        drop(conn);
+        self.hooks.after_commit(pool).await?;
         Ok(response(status, envelope, false))
     }
 }
 
-async fn check_items(db: &mut PgConnection, acl: &Acl, scope: &Scope) -> Result<()> {
+pub async fn check_items(db: &mut PgConnection, acl: &Acl, scope: &Scope) -> Result<()> {
     for item in &scope.item_ids {
         catalog::visible_item(db, acl, *item).await?;
     }
@@ -481,7 +732,10 @@ async fn dispatch(
             };
             let mut plan = Plan::new(kind, actor, now, now, places);
             plan.original = Some(original);
-            corrections::correction(db, acl, plan, input, submitted).await
+            corrections::correction_plan(db, acl, plan, input, submitted, None)
+                .await?
+                .post(db, acl)
+                .await
         }
         "POST /custody-recoveries" => {
             corrections::recovery(
@@ -493,40 +747,71 @@ async fn dispatch(
             .await
         }
         _ => {
-            let (kind, cap) = match command {
-                "POST /receipts" => ("receipt", "receipt"),
-                "POST /issues" => (
-                    "issue",
-                    match input.text("purpose") {
-                        "dispose" => "dispose",
-                        "loss" => "adjust",
-                        _ => "issue",
-                    },
-                ),
-                "POST /transfers" => ("transfer", "transfer"),
-                "POST /loans" => ("checkout", "lend"),
-                "POST /settlements" => ("settle", "settle"),
-                "POST /damage" => ("damage", "damage"),
-                "POST /repairs" => ("repair", "repair"),
-                _ => unreachable!(),
-            };
-            acl.require(cap, places)?;
-            acl.eligible(places, "live")?;
-            let (at, explicit) =
-                db::effective(now, input.opt_text("effectiveAt").and_then(wire::instant))?;
-            if explicit {
-                acl.require("backdate", places)?;
-            }
-            db::check_boundary(db, places, at, None).await?;
-            ledger::ordinary(
+            ordinary_plan(
                 db,
                 acl,
-                Plan::new(kind, actor, now, at, places),
+                Plan::new(command_kind(command, input).0, actor, now, now, places),
                 input,
                 submitted,
                 command,
+                None,
             )
+            .await?
+            .post(db, acl)
             .await
         }
     }
+}
+
+pub fn command_kind(command: &str, input: &Value) -> (&'static str, &'static str) {
+    match command {
+        "POST /receipts" => ("receipt", "receipt"),
+        "POST /issues" => (
+            "issue",
+            match input.text("purpose") {
+                "dispose" => "dispose",
+                "loss" => "adjust",
+                _ => "issue",
+            },
+        ),
+        "POST /transfers" => ("transfer", "transfer"),
+        "POST /loans" => ("checkout", "lend"),
+        "POST /settlements" => ("settle", "settle"),
+        "POST /damage" => ("damage", "damage"),
+        "POST /repairs" => ("repair", "repair"),
+        _ => unreachable!(),
+    }
+}
+
+pub async fn ordinary_plan(
+    db: &mut PgConnection,
+    acl: &Acl,
+    mut plan: Plan,
+    input: &Value,
+    submitted: &Value,
+    command: &str,
+    pinned: Option<(Instant, bool)>,
+) -> Result<Plan> {
+    let (_, cap) = command_kind(command, input);
+    acl.require(cap, &plan.places)?;
+    if !input.array("evidence").is_empty() {
+        acl.require("attach", &plan.places)?;
+    }
+    acl.eligible(&plan.places, "live")?;
+    let (at, explicit) = match pinned {
+        Some(value) => value,
+        None => db::effective(
+            plan.recorded,
+            input.opt_text("effectiveAt").and_then(wire::instant),
+        )?,
+    };
+    if at > plan.recorded {
+        return Err(Error::code("INVALID_TIME"));
+    }
+    if explicit {
+        acl.require("backdate", &plan.places)?;
+    }
+    db::check_boundary(db, &plan.places, at, None).await?;
+    plan.effective = at;
+    ledger::ordinary_plan(db, plan, input, submitted, command).await
 }

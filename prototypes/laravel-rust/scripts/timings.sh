@@ -8,7 +8,7 @@ export RUSTC_WRAPPER=
 trap 'rm -rf -- "$CARGO_TARGET_DIR"' EXIT
 rm -rf -- "$CARGO_TARGET_DIR"
 cargo fetch --locked
-/usr/bin/time -v cargo build --locked
-/usr/bin/time -v cargo build --locked
-/usr/bin/time -v cargo test --locked
-/usr/bin/time -v cargo test --locked
+/usr/bin/time -v cargo build --locked "$@"
+/usr/bin/time -v cargo build --locked "$@"
+/usr/bin/time -v cargo test --locked "$@"
+/usr/bin/time -v cargo test --locked "$@"
