@@ -25,11 +25,18 @@ if ! flock -n "$gate_lock"; then
     printf 'A P3b integration gate is already running.\n' >&2
     exit 1
 fi
-running=$(docker ps --format '{{.Names}}')
-if [[ "$running" =~ (^|[[:space:]])kufang2-p3b- ]]; then
-    printf 'A P3b worker stack or builder is already running.\n' >&2
-    exit 1
-fi
+containers=$(docker ps -a --format '{{.Names}}')
+volumes=$(docker volume ls --format '{{.Name}}')
+for engine in "${engines[@]}"; do
+    case "$engine" in
+        php) prefix=kufang2-p3b-s1 ;;
+        rust) prefix=kufang2-p3b-s2 ;;
+    esac
+    if [[ "$containers $volumes" =~ (^|[[:space:]])$prefix([-_]|$) ]]; then
+        printf 'Docker resources for the selected %s stack already exist.\n' "$engine" >&2
+        exit 1
+    fi
+done
 
 reports=${P3B_GATE_REPORTS:-$repo/scratch/p3b-gate}
 mkdir -p -- "$reports"

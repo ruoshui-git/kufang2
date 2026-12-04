@@ -24,7 +24,9 @@ prototypes/p3b-gate.sh rust production
 
 **Verified.** Runner checkpoint `37a35c8` registers 53 P3a cases, 17 P3b cases and three named P3c deferrals. The S0 worker reported 39/39 shared tests in 2.405 s and 87/87 SQL probes on PostgreSQL 18.7. Integration commit `e52fa88` reproduced 39/39 in 2.060 s and 87/87. The worker's `prototypes/shared/p3b-pitr-smoke.sh` passed in 10.403 s at named WAL cutoff `0/408AC70`. It restored an earlier receipt and its exact stock, excluded the later receipt, and detected and repaired a missing original. [Runner registry](shared/src/p3a/__main__.py), [shared instructions](shared/README.md), [PITR smoke](shared/p3b-pitr-smoke.sh).
 
-**Assumption.** S0 initial implementation took approximately 15 minutes, from the worker's handoff. S0 used `codex_ws1 / gpt-6.2-sol` with high reasoning effort and priority service. The provider supplied no measured token count. The D-039 follow-up is pending.
+**Verified.** At `47b713e`, S0 added D-039 checks for a stable queued draft payload across leases, exactly one internal receipt and post, client receipt isolation and opaque thumbnail denial after worker failure. The worker reported 41/41 shared tests in 2.450 s and 87/87 probes. Integration reran the physical recovery smoke in 12.31 s at the same synthetic WAL cutoff. [Queued-draft checks](shared/src/p3a/p3b_workflows.py), [thumbnail and recovery checks](shared/src/p3a/p3b_delivery.py).
+
+**Assumption.** S0 initial implementation took approximately 15 minutes and the D-039 follow-up took approximately 2 minutes 45 seconds, from the worker's handoffs. S0 used `codex_ws1 / gpt-6.2-sol` with high reasoning effort and priority service. The provider supplied no measured token count.
 
 ## Framework evidence
 
@@ -36,7 +38,7 @@ prototypes/p3b-gate.sh rust production
 
 **Verified.** Client commit `94abadd` covers seven pages and has desktop and narrow mobile Chromium coverage. On PHP dev `ff97420`, S4 reported six cases passed, zero failed or skipped, 418 assertion calls and 13.5 s wall time. Integration retained the six traces and 18 screenshots locally. The separate protocol fixture passed six cases with 416 assertion calls in 14.7 s. [Client instructions](client/README.md), [browser cases](client/tests/browser.spec.ts).
 
-**Verified.** S4 reported that `pnpm install --frozen-lockfile`, `pnpm run check`, two `pnpm run build` invocations, `pnpm run audit`, `pnpm run licenses --json` and `pnpm licenses list --prod --json` passed. The two builds produced asset version `b1fccd44c53a24754be90f305df1be3edf1f984e8602b5aa5f0e21a8415074bb`. The audit reported zero known vulnerabilities. [Client scripts](client/package.json), [pnpm lock](client/pnpm-lock.yaml).
+**Verified.** S4 reported that `pnpm install --frozen-lockfile`, `pnpm run check`, two `pnpm run build` invocations, `pnpm run audit`, `pnpm run licenses --json` and `pnpm licenses list --prod --json` passed. Integration reproduced the locked install, types, audit, license inventory and two builds on Node 26.13.0 and pnpm 12.18.0. Both builds produced asset version `b1fccd44c53a24754be90f305df1be3edf1f984e8602b5aa5f0e21a8415074bb`. The first integration build took 2.08 s and peaked at 240,832 KiB RSS. The audit reported zero known vulnerabilities. [Client scripts](client/package.json), [pnpm lock](client/pnpm-lock.yaml).
 
 **Assumption.** S4 took approximately 16 minutes, from the worker's handoff. S4 used `codex_ws4 / gpt-6.2-sol`, high reasoning effort and priority service, and reported two local browser-driven fixes and zero independent review rounds. The provider supplied no measured token count.
 
