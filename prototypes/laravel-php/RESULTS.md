@@ -37,8 +37,8 @@ docker compose up --wait --no-build
 | --- | --- |
 | Stack tests, WSL2 Linux x86-64 | **Verified.** 28 passed and 411 assertions on each of the cold and warm runs. The hooks-disabled HTTP smoke also passed 3 assertions. |
 | Canonical PostgreSQL role and constraint probes | **Verified.** 87 passed, zero failed, comprising 24 allowed cases, 56 denials and 7 invariant assertions. |
-| Dependency, formatting and static gates | **Verified.** 20 PHP syntax checks passed, including two Laravel-generated cache files. Pint passed on 18 PHP files. Larastan at PHPStan level 5 reported zero errors. Composer validation and platform checks passed. The audit reported zero known advisories. |
-| Shared black-box oracle | **Verified.** The first full run against integration `dfba959` completed with 26 passed, 12 failed, 4 skipped and zero projection reconciliation failures. An intermediate rerun passed the first 26 cases before newer contract amendments superseded it. Final verification uses `0a21780`, which includes D-031. |
+| Dependency, formatting and static gates | **Verified.** 20 PHP syntax checks passed, including two Laravel-generated cache files. Pint passed on 18 PHP files. Larastan at PHPStan level 5 reported zero errors. Composer validation and platform checks passed. The audit reported zero known advisories. Gitleaks 8.24.3 found zero leaks in the staged changes. |
+| Shared black-box oracle | **Verified.** Engine `11dfadb`, verifier `0a21780`. 40 passed, 0 failed, 3 planned later-phase skips, 1,201 allowed, 735 denied, 15,965 assertions, 1 injected retry and 0 reconciliation failures. |
 
 **Verified.** Stack controls exercise D-021's actual count preview digest `30ca1e34774c376007778ec590efb48ba49a63b5a0e8774605e8193ecaf642ec`, the zero-delta boundary across two places, D-022's ordered validation and allowed same-place condition movement, D-023’s New York site-date floor and D-025’s exact opening evidence. Tests cover D-026 revision precedence, D-027 serial previews and rechecks, D-028 scan custody, D-029 active parties, D-030 submitted count indices, and D-031 settlement, damage and recovery outcomes. The fixtures also cover scoped reads and receipt replay, lot evidence and conversion, loan settlement and custody recovery, damaged-source inverses, commissioning, forced rollback, a genuine SQLSTATE 40001 retry, a 1,000-line write and deterministic PostgreSQL writer waits. The independent read-only SQL test compares physical and borrower projections, current serial positions and interval bounds. [Tests](tests/InventoryTest.php), [hooks](app/Harness.php), [ledger](app/Ledger.php), [wire parsing](app/Wire.php).
 
@@ -47,13 +47,13 @@ docker compose up --wait --no-build
 | Measurement | Wall time | Max process RSS |
 | --- | ---: | ---: |
 | **Verified.** Cold Docker build, cached base images only | 53.16 s | 74,596 KiB across the two timed build commands |
-| **Verified.** Warm Docker build, cached layers | 0.35 s | No build subprocesses ran |
-| **Verified.** Cold Pest run, fresh volume | 11.86 s | 43,776 KiB |
-| **Verified.** Warm Pest run, same volume | 13.28 s | 43,620 KiB |
+| **Verified.** Warm Docker build, cached layers | 1.07 s | No build subprocesses ran |
+| **Verified.** Cold Pest run, fresh volume | 10.78 s | 43,292 KiB |
+| **Verified.** Warm Pest run, same volume | 11.58 s | 43,464 KiB |
 
-**Verified.** The cold PDO extension command took 9.55 s and peaked at 66,704 KiB process RSS. Composer install took 6.92 s and peaked at 74,596 KiB. The build cgroup peaks were 419,000,320 bytes for the toolchain layer and 286,085,120 bytes for the dependency layer. The app and DB cgroup peaks across the stack tests and local validation gates were 406,253,568 bytes and 117,420,032 bytes respectively.
+**Verified.** The cold PDO extension command took 9.55 s and peaked at 66,704 KiB process RSS. Composer install took 6.92 s and peaked at 74,596 KiB. The build cgroup peaks were 419,000,320 bytes for the toolchain layer and 286,085,120 bytes for the dependency layer. The app and DB cgroup peaks across the stack tests and local validation gates were 413,077,504 bytes and 137,297,920 bytes respectively.
 
-**Verified.** Cold build uses `--no-cache` with base images already local. Warm build uses Docker's layer cache. GNU `time` times the client for build wall time, compilation and Composer inside the build container for their per-process peak RSS, and Pest in the application container for test wall time and peak RSS. Build cgroup `memory.peak` includes the process group and page cache. The cold test starts on a newly initialized volume. The warm test uses the same running stack and resets fixtures before execution. [Dockerfile](Dockerfile), [launcher](run), [tests](tests/InventoryTest.php).
+**Verified.** The cold build used `5464362` with `--no-cache` and already-local base images. The cached build and both test measurements used `11dfadb`. Warm build uses Docker's layer cache. GNU `time` times the client for build wall time, compilation and Composer inside the build container for their per-process peak RSS, and Pest in the application container for test wall time and peak RSS. Build cgroup `memory.peak` includes the process group and page cache. The cold test starts on a newly initialized volume. The warm test uses the same running stack and resets fixtures before execution. [Dockerfile](Dockerfile), [launcher](run), [tests](tests/InventoryTest.php).
 
 ## Unverified
 
