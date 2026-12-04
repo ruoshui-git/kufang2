@@ -15,7 +15,7 @@ final class Api
     public const READS = [
         '/items/{id}', '/scan', '/places/{id}', '/loans/{E}', '/events/{E}',
         '/balances', '/fefo', '/losses', '/holdings', '/session',
-        '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
+        '/counts/{id}', '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
         '/attachments/{id}/original', '/attachments/{id}/thumbnail',
     ];
 
@@ -254,7 +254,7 @@ final class Api
             'GET /approvals/{id}' => (new Approvals($store, $access))->read($target['id']),
             'GET /reports/{id}' => (new Reports($store, $access))->report($target['id']),
             'GET /jobs/{E}' => Worker::job($store, $access, $target['E']),
-            'GET /count-review' => (new Workflows($store, $access, [], $now))->review($target['id']),
+            'GET /counts/{id}' => (new Workflows($store, $access, [], $now))->review($target['id']),
             'GET /items/{id}' => $catalog->item($target['id']),
             'GET /places/{id}' => $catalog->place($target['id']),
             'GET /scan' => $catalog->scan($query),

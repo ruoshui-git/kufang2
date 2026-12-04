@@ -1749,3 +1749,34 @@ test('R1-10 renews during preparation and never renews or publishes under a repl
     'thumbnail' => ['thumbnail', false],
     'replaced token' => ['holdings_csv', true],
 ]);
+
+test('D-041 count review, confirmation and replay belong to the creating account', function (): void {
+    $owner = 94;
+    $place = uid(41);
+    seedSessionActor($owner);
+    grantFixture($owner, 'read', $place);
+    grantFixture($owner, 'count', $place);
+    grantFixture($owner, 'catalog_read');
+    $id = uid(570);
+    $path = '/counts/'.$id;
+    $preview = ['id' => $id, 'placeIds' => [$place], 'observations' => [['key' => holdingKey(41, 8), 'qty' => '0']]];
+    $previewKey = ['Idempotency-Key' => uid(571)];
+    $confirmKey = ['Idempotency-Key' => uid(572)];
+    $count = data(send('POST', '/counts', $preview, $owner, $previewKey));
+    expect(data(send('GET', $path, actor: $owner), 200))->toEqual($count);
+    assertError(send('GET', $path), 404, 'NOT_FOUND');
+    $body = ['reviewDigest' => $count['reviewDigest']];
+    assertError(send('POST', $path.'/confirm', $body, headers: $confirmKey), 404, 'NOT_FOUND');
+    $posted = data(send('POST', $path.'/confirm', $body, $owner, $confirmKey));
+    expect(data(send('POST', $path.'/confirm', $body, $owner, $confirmKey)))->toEqual($posted);
+    assertError(send('POST', $path.'/confirm', $body, headers: $confirmKey), 404, 'NOT_FOUND');
+    $db = fixtureDb();
+    $receipt = $db->prepare("SELECT targets->'resources' FROM kufang.request_receipt WHERE actor_id=? AND request_key IN (?, ?) ORDER BY command");
+    $receipt->execute([uid($owner), uid(571), uid(572)]);
+    $resource = [['type' => 'count', 'id' => $id, 'ownerId' => uid($owner)]];
+    expect(array_map(static fn ($row) => json_decode($row, true), $receipt->fetchAll(PDO::FETCH_COLUMN)))->toEqual([$resource, $resource]);
+    $db->prepare("DELETE FROM kufang.capability WHERE account_id=? AND name='read' AND place_id=?")->execute([uid($owner), $place]);
+    assertError(send('GET', $path, actor: $owner), 404, 'NOT_FOUND');
+    assertError(send('POST', $path.'/confirm', $body, $owner, $confirmKey), 404, 'NOT_FOUND');
+    assertError(send('POST', '/counts', $preview, $owner, $previewKey), 404, 'NOT_FOUND');
+});

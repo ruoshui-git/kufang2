@@ -13,7 +13,7 @@ final class Pages
         '/holdings' => ['Holdings', 'GET /holdings'],
         '/drafts/{id}' => ['DraftReview', 'GET /drafts/{id}'],
         '/loans/{E}/settle' => ['LoanSettlement', 'GET /loans/{E}'],
-        '/counts/{id}' => ['CountReview', 'GET /count-review'],
+        '/counts/{id}' => ['CountReview', 'GET /counts/{id}'],
         '/events/{E}/print' => ['PrintableRecord', 'GET /events/{E}'],
         '/reports/{id}' => ['Report', 'GET /reports/{id}'],
     ];

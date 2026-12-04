@@ -126,6 +126,9 @@ final class WriteScope
                 $this->place($prior->origin_id ?? $this->store->physicalLossOrigin($source, $unit));
                 $this->loan($input['loanAllocationId']);
                 break;
+            case 'POST /counts':
+                $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $this->access->actor];
+                break;
             case 'POST /counts/{id}/confirm':
                 $count = $this->store->table('count_session')->where('id', $id)->first();
                 ApiError::require($count !== null && $count->actor_id === ($workflowOwner ?? $this->access->actor), 'NOT_FOUND');
