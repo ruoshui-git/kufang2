@@ -63,7 +63,7 @@
 
 ## Developer-loop measurements
 
-**Verified.** The same WSL2 installation ran both profiles. Physical application Rust excluding test modules grew from 5,406 to 8,612 lines (+3,206). Rust unit tests grew from 172 to 212 lines (+40), and the native Python/SQL stack fixtures and checks grew from 2,005 to 2,086 lines (+81). Counts include comments and blank lines and use the P3b base `dcca71c`. The compiler container was capped at 2 CPUs and 2,800 MiB. The app and database were capped at 640 and 384 MiB. [Source](src), [native tests](tests), [Compose](compose.yaml).
+**Verified.** The same WSL2 installation ran both profiles. Physical application Rust excluding test modules grew from 5,406 to 8,615 lines (+3,209). Rust unit tests grew from 172 to 228 lines (+56), and the native Python/SQL stack fixtures and checks grew from 2,005 to 2,086 lines (+81). Counts include comments and blank lines and use the P3b base `dcca71c`. The compiler container was capped at 2 CPUs and 2,800 MiB. The app and database were capped at 640 and 384 MiB. [Source](src), [native tests](tests), [Compose](compose.yaml).
 
 | Observed command or operation | Wall time | Peak RSS |
 | --- | ---: | ---: |
@@ -71,18 +71,22 @@
 | Dev rebuild of the app after source changes | 7.05 s | 744,972 KiB |
 | Cold release Cargo build with downloaded dependencies and no compiler-result cache | 506.21 s | 956,996 KiB |
 | Release rebuild of the app after source changes | 41.43 s | 930,208 KiB |
+| Warm unchanged dev build | 0.25 s | 90,704 KiB |
+| Warm unchanged release build | 0.37 s | 90,468 KiB |
 | Dev unit tests with dependencies already built | 5.24 s | 698,416 KiB |
 | Release unit tests with dependencies already built | 13.17 s | 776,608 KiB |
+| Warm dev unit test rerun | 0.24 s | 90,648 KiB |
+| Warm release unit test rerun | 0.25 s | 90,584 KiB |
 | Dev native HTTP scenarios | 8.217 s | 34,184 KiB (test client) |
 | Release native HTTP scenarios | 6.292 s | 34,684 KiB (test client) |
 
-**Verified.** The reproducible timing command is `P3B_PROFILE=dev ./scripts/run.sh timings` or `P3B_PROFILE=production ./scripts/run.sh timings`. Each profile uses separate empty targets for its cold build and cold Rust test, reuses each target for the corresponding warm invocation, and records GNU `time -v` wall time and RSS. The measurements above are correctness and developer-loop observations. [Timing script](scripts/timings.sh).
+**Verified.** The reproducible timing command is `P3B_PROFILE=dev ./scripts/run.sh timings` or `P3B_PROFILE=production ./scripts/run.sh timings`. Each profile uses separate empty targets for its cold build and cold Rust test, reuses each target for the corresponding warm invocation, and records GNU `time -v` wall time and RSS. The measurements above are correctness and developer-loop observations. Rust build and unit timings were measured before the final provenance validation test was added. [Timing script](scripts/timings.sh).
 
 ## Native gates
 
 | WSL2 command | Dev | Production |
 | --- | --- | --- |
-| `./scripts/run.sh test` | 7 Rust tests, 23 HTTP groups, 676 HTTP assertions, 181 allowed, 127 denied, 6 SQL reconciliation assertions | Same counts |
+| `./scripts/run.sh test` | 8 Rust tests, 23 HTTP groups, 676 HTTP assertions, 181 allowed, 127 denied, 6 SQL reconciliation assertions | Same counts |
 | `./scripts/run.sh probes` | 87 passed, 0 failed (24 allowed, 56 denied, 7 assertions) | Same counts |
 | `./scripts/run.sh check` | rustfmt and Clippy passed | rustfmt and Clippy passed |
 | Shared-client HTTP smoke | Initial v2 bootstrap, version, JS and CSS matched the S4 build | Same checks |

@@ -842,6 +842,9 @@ pub fn normalize_nested(
             _ => (),
         }
     }
+    if command == "approval correction" && parsed.value["correction"]["mode"] == "provenance" {
+        invalid_field(&mut errors, "/correction/mode".to_owned());
+    }
     if command == "POST /reports"
         && let Some(q) = parsed.value["filters"].get_mut("q")
         && let Some(text) = q.as_str()
@@ -965,6 +968,22 @@ impl Input for Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_correction_requires_signed_effects() {
+        let input = json!({
+            "id": "00000000-0000-4000-8000-000000000007",
+            "command": "correction",
+            "input": {
+                "originalId": "9",
+                "correction": {"mode": "provenance", "reason": "Synthetic note"}
+            }
+        });
+        assert!(matches!(
+            normalize("POST /approvals", Parsed { value: input }),
+            Err(Error::Wire("INVALID_FIELD", Some(path))) if path == "/input/correction/mode"
+        ));
+    }
 
     #[test]
     fn request_goldens() {
