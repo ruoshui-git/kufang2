@@ -523,8 +523,12 @@ def item_visibility(db):
                 "id": uid(item),
                 "code": "FIXTURE-R2-VISIBILITY",
                 "name": "Synthetic visibility sample",
+                "description": "",
+                "aliases": [],
                 "baseUnit": "ea",
                 "tracking": "none",
+                "isSet": False,
+                "conversions": [],
             },
         )
     )
