@@ -5,6 +5,7 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | # | Task | Env | Provider / model | Task / thread id (prefix) | Branch / output | Status |
 |---|---|---|---|---|---|---|
 | 0.1 | Preflight: environment, bootstrap repo | WSL | root | — | `ENVIRONMENT.md`, `bbc0fbf` | Done |
+| 0.2 | Production data copy: restore pre-furniture backup locally | WSL | root | — | `kufang2-proddata-mariadb` | Done (current prod pending SSH agent) |
 | 1.1 | R1 Audit existing app + ERPNext contribution matrix (A) | WSL shared | codex_ws1 / gpt-6.2-sol high | `d6816e38` | `A-existing-audit.md`, `A-contribution-matrix.md` | Running |
 | 1.2 | R2 Requirements + domain critique + Capture (B) | WSL shared | codex_ws2 / gpt-6.2-sol high | `032a02b1` | `B-requirements.md`, `B-domain-critique.md`, `B-capture.md` | Running |
 | 1.3 | R3 Inventory domain research (C) | WSL shared | codex_ws3 / gpt-6.2-sol high | `9023c1c4` | `C-domain-research.md`, `C-feature-matrix.md`, `C-glossary.md` | Running |
