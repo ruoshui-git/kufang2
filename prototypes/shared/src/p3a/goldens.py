@@ -1,4 +1,4 @@
-"""Frozen §3 examples. Approval, upload, draft and report HTTP stay in P3b."""
+"""Frozen §3 examples and P3a runtime goldens."""
 
 import copy
 from datetime import timedelta

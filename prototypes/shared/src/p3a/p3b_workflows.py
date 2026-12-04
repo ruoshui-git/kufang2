@@ -1,0 +1,338 @@
+"""Optimistic drafts, approval bases and queued posting against independent fixtures."""
+
+from uuid import UUID
+
+from .commands import confirm, correction, count_preview, effects, expect_balance, issue, observation, receipt, time_at
+from .p3b_auth import sign_in, token_bytes
+from .p3b_support import account, grant, row, set_grants, sha256, verify_receipt, worker_invariants
+from .runner import Gates
+from .setup import principal, prior_receipt
+from .wire import CLOCK, digest, request_digest
+
+
+def normalize_small_post(body):
+    """Complete defaults for the deliberately small receipt and issue fixtures in this module."""
+    core = {"effectiveAt": None, "note": None, "replacesCorrectionId": None}
+    if "purpose" in body:
+        defaults = {"confirmExpired": False}
+    else:
+        defaults = {}
+        core.update({"declared": None, "donorId": None, "evidence": []})
+    return core | body | {"lines": [
+        defaults | line | {"allocations": [{"damageFrom": []} | value for value in line["allocations"]]}
+        for line in body["lines"]
+    ]}
+
+
+def create_draft(case, fixture, item, *, kind="receipt", actor="admin", qty="2",
+                 index=0, headers=None, place=None):
+    place = place or fixture.a
+    body = (receipt if kind == "receipt" else issue)(item, place, qty)
+    draft_id = fixture.id("draft", index)
+    key = case.request_key()
+    path = f"/drafts/{draft_id}"
+    result = case.mutate("/drafts", {"id": draft_id, "kind": kind, "input": body}, actor=actor,
+                         headers=headers, request_key=key)
+    expected = {"id": draft_id, "kind": kind, "input": normalize_small_post(body), "version": 1, "status": "draft"}
+    case.equal(result, expected, "normalized saved draft")
+    actor_id = principal(actor).id if actor else case.get("/session", actor=None, headers=headers)["accountId"]
+    verify_receipt(case, actor_id, key, "POST /drafts", 201, result, request_digest(
+        "POST /drafts", {"id": draft_id, "kind": kind, "input": expected["input"]}))
+    case.equal(case.get(path, actor=actor, headers=headers), expected | {"eventId": None}, "owner draft read")
+    return path, expected
+
+
+def draft_visibility(case):
+    f = case.fixture()
+    item = f.item()
+    path, _ = create_draft(case, f, item, place=f.b)
+    own_path, own = create_draft(case, f, item, actor="a-operator", index=1)
+    for hidden_path, intruder in ((path, "a-operator"), (own_path, "admin")):
+        case.get(hidden_path, actor=intruder, status=404, code="NOT_FOUND")
+        for method, endpoint, body in (
+            ("PUT", hidden_path, {"expectedVersion": 1, "input": receipt(item, f.a)}),
+            ("DELETE", hidden_path, {"expectedVersion": 1}),
+            ("POST", hidden_path + "/confirm", {"expectedVersion": 1}),
+            ("POST", hidden_path + "/queue", {"expectedVersion": 1}),
+        ):
+            case.mutate(endpoint, body, method=method, actor=intruder, status=404, code="NOT_FOUND")
+    case.mutate(own_path, {"expectedVersion": 1, "input": receipt(item, f.b)}, method="PUT",
+                actor="a-operator", status=404, code="NOT_FOUND")
+    case.mutate("/drafts", {"id": f.id("draft", 2), "kind": "receipt", "input": receipt(item, f.a)},
+                actor="a-viewer", status=403, code="FORBIDDEN")
+    case.mutate(own_path, {"expectedVersion": 1, "input": receipt(item, f.a, "not a quantity")},
+                method="PUT", actor="a-operator", status=422, code="INVALID_FIELD",
+                field="/input/lines/0/allocations/0/qty")
+    # Creating and editing an overdrawn draft does not validate stock; queue and confirm do.
+    impossible, _ = create_draft(case, f, item, kind="issue", qty="99", index=3, actor="a-operator")
+    case.mutate(impossible + "/confirm", {"expectedVersion": 1}, actor="a-operator",
+                status=409, code="INSUFFICIENT_STOCK", field="/lines/0")
+    case.mutate(impossible + "/queue", {"expectedVersion": 1}, actor="a-operator",
+                status=409, code="INSUFFICIENT_STOCK", field="/lines/0")
+
+    owner, login = account(case, "p3b-draft-delete-viewer")
+    remove_grants = [grant("read", f.a), grant("catalog_read")]
+    set_grants(case, owner, [*remove_grants, grant("receipt", f.a)])
+    auth = sign_in(case, owner, login)
+    removable, _ = create_draft(case, f, item, index=4, actor=None, headers=auth)
+    set_grants(case, owner, remove_grants)
+    case.mutate(removable, {"expectedVersion": 1, "input": receipt(item, f.a)}, method="PUT",
+                actor=None, headers=auth, status=403, code="FORBIDDEN")
+    key = case.request_key()
+    remove_input = {"expectedVersion": 1}
+    removed = case.mutate(removable, remove_input, method="DELETE", actor=None, headers=auth,
+                          request_key=key, status=200)
+    case.equal(removed, {"id": removable.rsplit("/", 1)[-1], "removed": True}, "owner with read may remove")
+    case.equal(case.mutate(removable, remove_input, method="DELETE", actor=None, headers=auth,
+                           request_key=key, status=200, replay=True), removed, "removed draft retained-scope replay")
+    case.get(removable, actor=None, headers=auth, status=404, code="NOT_FOUND")
+    set_grants(case, owner, [grant("catalog_read")])
+    case.mutate(removable, remove_input, method="DELETE", actor=None, headers=auth, request_key=key,
+                status=404, code="NOT_FOUND")
+    case.equal(case.get(own_path, actor="a-operator"), own | {"eventId": None}, "denied edits left own draft intact")
+    case.reconcile()
+
+
+def draft_races(case):
+    for winner in ("edit", "confirm", "delete"):
+        f = case.fixture(winner)
+        item = f.item()
+        prior_receipt(case.seed, f.a, item, 10, time_at(-10))
+        path, before = create_draft(case, f, item, kind="issue")
+        edit = {"expectedVersion": 1, "input": issue(item, f.a, "3")}
+        confirm_input = {"expectedVersion": 1}
+        key = case.request_key()
+        with Gates(case.controller_dsn, case) as gates:
+            held = gates.hold("Before-Commit")
+            if winner == "edit":
+                first = gates.start("PUT", path, edit, headers=held, request_key=key)
+            elif winner == "delete":
+                first = gates.start("DELETE", path, confirm_input, headers=held, request_key=key)
+            else:
+                first = gates.start("POST", path + "/confirm", confirm_input, headers=held, request_key=key)
+            blocking = gates.arrived(held)
+            if winner == "confirm":
+                second = gates.start("PUT", path, edit, request_key=case.request_key())
+            else:
+                second = gates.start("POST", path + "/confirm", confirm_input, request_key=case.request_key())
+            gates.blocked_by(blocking)
+            expect_balance(case, item, f.a, "10")
+            gates.release(held)
+            first_data = case.expect(first.result(), 201 if winner == "confirm" else 200)
+            if winner == "delete":
+                case.expect(second.result(), 404, code="NOT_FOUND")
+            else:
+                case.expect(second.result(), 409, code="STALE_VERSION")
+        if winner == "delete":
+            case.equal(first_data, {"id": before["id"], "removed": True}, "delete wins without posting")
+            case.get(path, status=404, code="NOT_FOUND")
+            expect_balance(case, item, f.a, "10")
+            continue
+        if winner == "edit":
+            before = before | {"input": normalize_small_post(edit["input"]), "version": 2}
+            case.equal(first_data, before, "edit winner advances the review and version")
+            key = case.request_key()
+            confirm_input = {"expectedVersion": 2}
+            first_data = case.mutate(path + "/confirm", confirm_input, request_key=key)
+        qty = "3" if winner == "edit" else "2"
+        event = case.posted(first_data, kind="issue", effects=effects((f.stock_key(item), "-" + qty)))
+        case.equal(case.mutate(path + "/confirm", confirm_input, request_key=key, replay=True),
+                   first_data, "exact replay of reviewed draft")
+        case.mutate(path, {"expectedVersion": 1}, method="DELETE", status=409, code="STALE_VERSION")
+        case.mutate(path, {"expectedVersion": confirm_input["expectedVersion"], "input": issue(item, f.a, "4")},
+                    method="PUT", status=409, code="STALE_VERSION")
+        got = case.get(path)
+        case.equal(got["input"], before["input"], "original reviewed input remains immutable after posting")
+        case.equal((got["status"], got["eventId"]), ("posted", event), "draft links to the posted event")
+        audit = row(case, "SELECT actor_id,event_id FROM audit WHERE event_id=%s AND action='post'", event)
+        case.equal((str(audit["actor_id"]), str(audit["event_id"])), (principal("admin").id, event),
+                   "one post audit binds the draft actor and event")
+        expect_balance(case, item, f.a, "7" if winner == "edit" else "8")
+    case.reconcile()
+
+
+def prepare_proposal(case, name, actor, auth):
+    f = case.fixture(name)
+    item = f.item()
+    original = str(prior_receipt(case.seed, f.a, item, 8, time_at(-3)))
+    k = f.stock_key(item)
+    grants = [grant("read", f.a), grant("count", f.a), grant("correct", f.a), grant("approve", f.a),
+              grant("catalog_read")]
+    capability = "dispose" if name.startswith("dispose") else "adjust"
+    set_grants(case, actor, [*grants, grant(capability, f.a, "approval")])
+    if name.startswith("count"):
+        review = count_preview(case, f.id("count", 0), [f.a], [observation(k, "6")], actor=None, headers=auth)
+        command, kind, original_id = "count_confirm", "count", None
+        body = {"countId": review["id"], "reviewDigest": review["reviewDigest"]}
+        direct_path, direct_body = f"/counts/{review['id']}/confirm", {"reviewDigest": review["reviewDigest"]}
+        normalized = body
+    elif name.startswith("correction"):
+        command, kind, original_id = "correction", "correction", original
+        direct_path = f"/events/{original}/corrections"
+        direct_body = correction("adjust", adjustments=[{"key": k, "delta": "-2"}])
+        body = {"originalId": original, "correction": direct_body}
+        normalized = body | {"correction": direct_body | {
+            "note": None, "replacesCorrectionId": None, "adjustments": [{"key": k, "delta": "-2", "damageFrom": []}],
+        }}
+    else:
+        dispose = capability == "dispose"
+        command, kind, original_id = ("dispose" if dispose else "stock_loss"), "issue", None
+        direct_path = "/issues"
+        direct_body = issue(item, f.a, "2", purpose="dispose" if dispose else "loss")
+        body, normalized = direct_body, normalize_small_post(direct_body)
+    case.mutate(direct_path, direct_body, actor=None, headers=auth, status=409, code="APPROVAL_REQUIRED")
+    inp = {"id": f.id("approval", 0), "command": command, "input": body}
+    target = f"/approvals/{inp['id']}"
+    req_key = case.request_key()
+    result = case.mutate("/approvals", inp, actor=None, headers=auth, request_key=req_key)
+    basis = {
+        "inputDigest": digest({"command": command, "input": normalized}),
+        "effectiveAt": CLOCK, "scope": [{"placeId": f.a, "revision": 0}],
+        "rows": [{"key": k, "delta": "-2", "damageFrom": []}],
+        "holdingBasis": [{"key": k, "qty": "8", "lotRevision": None}], "loanBasis": [],
+    }
+    case.equal(result, {"id": inp["id"], "basisDigest": digest(basis), "status": "pending"},
+               "independent D-021 approval basis digest")
+    meta = row(case, "SELECT * FROM approval WHERE id=%s", inp["id"])
+    case.equal((meta["input"], meta["input_digest"], meta["basis"], meta["basis_digest"]),
+               (normalized, basis["inputDigest"], basis, digest(basis)), "canonical durable approval evidence")
+    verify_receipt(case, actor, req_key, "POST /approvals", 201, result,
+                   request_digest("POST /approvals", inp | {"input": normalized}))
+    expect_balance(case, item, f.a, "8")
+    state = {"id": inp["id"], "command": command, "input": normalized, "basisDigest": digest(basis),
+             "status": "pending", "eventId": None}
+    case.equal(case.get(target, actor=None, headers=auth), state, "proposer can see pending approval")
+    case.equal(case.get(target, actor="approver"), state, "distinct authorized reviewer can see proposal")
+    case.get(target, actor="a-viewer", status=404, code="NOT_FOUND")
+    return f, item, k, target, {"basisDigest": digest(basis)}, grants, capability, kind, original_id, direct_path, direct_body
+
+
+def approvals(case):
+    actor, login = account(case, "p3b-approval-proposer")
+    auth = sign_in(case, actor, login)
+    for name in ("dispose", "loss", "count", "correction"):
+        (f, item, k, target, reviewed, _, _, kind, original, direct, direct_body) = prepare_proposal(case, name, actor, auth)
+        case.mutate(target + "/approve", {"basisDigest": "a" * 64}, actor="approver",
+                    status=409, code="REVIEW_REQUIRED", field="/basisDigest")
+        case.mutate(target + "/approve", reviewed, actor=None, headers=auth, status=403, code="FORBIDDEN")
+        case.mutate(target + "/approve", reviewed, actor="a-viewer", status=404, code="NOT_FOUND")
+        key = case.request_key()
+        result = case.mutate(target + "/approve", reviewed, actor="approver", request_key=key,
+                             headers={"X-P3A-Clock": time_at(1)})
+        event = case.posted(result, kind=kind, original=original, places=(f.a,), effects=effects((k, "-2")),
+                            effective=CLOCK, recorded=time_at(1))
+        saved = row(case, """SELECT e.actor_id,e.approver_id,a.proposer_id,a.reviewer_id,a.event_id
+            FROM approval a JOIN event e ON a.event_id=e.id WHERE a.id=%s""", target.rsplit("/", 1)[-1])
+        reviewer = principal("approver").id
+        case.equal(tuple(map(str, saved.values())), (actor, reviewer, actor, reviewer, event),
+                   "approved effect preserves proposer and distinct reviewer identities")
+        verify_receipt(case, reviewer, key, "POST /approvals/{id}/approve", 201, result,
+                       request_digest("POST /approvals/{id}/approve", reviewed, {"id": target.rsplit("/", 1)[-1]}))
+        case.equal(case.mutate(target + "/approve", reviewed, actor="approver", request_key=key, replay=True),
+                   result, "authorized approval replay is structurally equal")
+        case.mutate(target + "/approve", reviewed, actor="approver", status=409, code="STALE_VERSION")
+        expect_balance(case, item, f.a, "6")
+
+        # Separate direct-grant control for each signed operation.
+        other = case.fixture(name + "-direct")
+        control_item = other.item()
+        other_original = str(prior_receipt(case.seed, other.a, control_item, 8, time_at(-3)))
+        control_key = other.stock_key(control_item)
+        if name == "count":
+            review = count_preview(case, other.id("count", 0), [other.a], [observation(control_key, "6")])
+            posted = confirm(case, review)
+        elif name == "correction":
+            control = correction("adjust", adjustments=[{"key": control_key, "delta": "-2"}])
+            posted = case.mutate(f"/events/{other_original}/corrections", control)
+        else:
+            posted = case.mutate(direct, issue(control_item, other.a, "2", purpose=direct_body["purpose"]))
+        event = case.posted(posted, kind=kind, original=other_original if original else None,
+                            effects=effects((control_key, "-2")))
+        case.equal(row(case, "SELECT approver_id FROM event WHERE id=%s", event)["approver_id"], None,
+                   "direct administrator path needs no second approver")
+
+    for name in ("dispose", "loss", "count", "correction"):
+        f, item, _, target, basis, _, _, _, _, _, _ = prepare_proposal(case, name + "-stale", actor, auth)
+        case.mutate("/receipts", receipt(item, f.a))
+        case.mutate(target + "/approve", basis, actor="approver", status=409, code="REVIEW_REQUIRED")
+        expect_balance(case, item, f.a, "9")
+        f, item, _, target, basis, grants, _, _, _, _, _ = prepare_proposal(case, name + "-revoked", actor, auth)
+        set_grants(case, actor, grants)
+        case.mutate(target + "/approve", basis, actor="approver", status=403, code="FORBIDDEN")
+        expect_balance(case, item, f.a, "8")
+    f = case.fixture("matching")
+    item = f.item()
+    prior_receipt(case.seed, f.a, item, 5, time_at(-3))
+    set_grants(case, actor, [grant("read", f.a), grant("count", f.a), grant("catalog_read")])
+    review = count_preview(case, f.id("count", 0), [f.a], [observation(f.stock_key(item), "5")],
+                           actor=None, headers=auth)
+    value = confirm(case, review, actor=None, headers=auth)
+    case.posted(value, kind="count", effects=(), places=(f.a,))
+    case.mutate("/receipts", receipt(item, f.a, when=time_at(-2)), status=409, code="COUNT_BOUNDARY")
+    case.reconcile()
+
+
+def queued_drafts(case):
+    for fault in ("none", "revoked", "stale", "logout"):
+        f = case.fixture(fault)
+        item = f.item()
+        actor_name = "p3b-queued-" + fault
+        identity, login = account(case, actor_name)
+        grants = [grant("read", f.a), grant("catalog_read")]
+        set_grants(case, identity, [*grants, grant("receipt", f.a)])
+        auth = sign_in(case, identity, login)
+        path, draft = create_draft(case, f, item, actor=None, headers=auth)
+        key = case.request_key()
+        body = {"expectedVersion": 1}
+        queued = case.mutate(path + "/queue", body, actor=None, headers=auth, request_key=key, status=202)
+        job = queued["jobId"]
+        case.equal(queued, {"jobId": job, "status": "queued"}, "queued reply")
+        case.equal(case.mutate(path + "/queue", body, actor=None, headers=auth, request_key=key,
+                               status=202, replay=True), queued, "exact queue replay yields the original intent")
+        saved = row(case, "SELECT * FROM outbox WHERE id=%s", job)
+        session_digest = sha256(token_bytes(auth["Cookie"].split("=", 1)[1]))
+        case.equal((saved["topic"], saved["effect_key"], str(saved["actor_id"]), saved["state"]),
+                   ("draft_post", draft["id"] + ":1", identity, "ready"), "durable queued draft identity")
+        posting_key = saved["payload"]["requestKey"]
+        case.equal(str(UUID(posting_key)), posting_key, "queued posting key is a canonical UUID")
+        case.equal(saved["payload"], {"draftId": draft["id"], "expectedVersion": 1, "requestKey": posting_key,
+                                      "sessionDigest": session_digest}, "captured input and initiating session digest")
+        case.get("/jobs/" + job, status=404, code="NOT_FOUND")
+        case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
+                   {"id": job, "status": "ready", "eventId": None, "errorCode": None}, "owner can read own queued intent")
+        if fault == "revoked":
+            set_grants(case, identity, grants)
+            case.mutate(path + "/confirm", body, actor=None, headers=auth, status=403, code="FORBIDDEN")
+        if fault == "stale":
+            case.mutate(path, body | {"input": receipt(item, f.a, "3")}, actor=None, headers=auth,
+                        method="PUT", status=200)
+        if fault == "logout":
+            case.expect(case.client.send("DELETE", "/session", actor=None, headers=auth), 200)
+        before = case.db.state_hash(exclude=("outbox", "outbox_effect"))
+        case.adapter.worker(job, clock=CLOCK)
+        final = row(case, "SELECT state,error_code FROM outbox WHERE id=%s", job)
+        if fault != "none":
+            case.equal(final, {"state": "failed", "error_code": {
+                "revoked": "FORBIDDEN", "stale": "STALE_VERSION", "logout": "UNAUTHENTICATED",
+            }[fault]}, "terminal worker denial reports underlying command failure")
+            case.equal(case.db.state_hash(exclude=("outbox", "outbox_effect")), before,
+                       "denied queued draft leaves all business state unchanged")
+            expect_balance(case, item, f.a, "0")
+        else:
+            case.equal(final, {"state": "done", "error_code": None}, "authorized queued draft completes")
+            got = case.get(path, actor=None, headers=auth)
+            case.equal((got["status"], got["input"]), ("posted", draft["input"]), "worker posted the reviewed draft")
+            event = got["eventId"]
+            case.effects(event, effects((f.stock_key(item), "2")))
+            case.equal(case.db.event_counts(event)["audit"], 1, "one atomic worker post audit")
+            internal = row(case, """SELECT count(*) AS n FROM request_receipt
+                WHERE actor_id=%s AND request_key=%s AND http_status=201 AND response #>> '{data,eventId}'=%s""",
+                           identity, posting_key, event)
+            case.equal(internal["n"], 1, "queued job committed one internal receipt for the captured posting key")
+            case.equal(case.get("/jobs/" + job, actor=None, headers=auth),
+                       {"id": job, "status": "done", "eventId": event, "errorCode": None}, "job exposes own event")
+            state = case.db.state_hash()
+            case.adapter.worker(job, clock=CLOCK)
+            case.equal(case.db.state_hash(), state, "worker redelivery makes no second effect or post")
+        worker_invariants(case)
+    case.reconcile()

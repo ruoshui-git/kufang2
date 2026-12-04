@@ -59,7 +59,7 @@ def observation(key, qty, **fields):
     return {"key": key, "qty": qty, **fields}
 
 
-def count_preview(case, id_, places, rows, *, when=None, clock=CLOCK, actor="admin"):
+def count_preview(case, id_, places, rows, *, when=None, clock=CLOCK, actor="admin", headers=None):
     body = {"id": id_, "placeIds": places, "observedAt": when, "observations": rows}
     normalized = normalize_count(body)
     when = instant(when) if when is not None else instant(clock)
@@ -89,7 +89,7 @@ def count_preview(case, id_, places, rows, *, when=None, clock=CLOCK, actor="adm
 
     basis = count_basis(id_, instant_text(applied), when < clock_dt, revisions,
                         [review_row(k) for k in known | observed.keys()])
-    result = case.mutate("/counts", body, actor=actor, headers={"X-P3A-Clock": clock})
+    result = case.mutate("/counts", body, actor=actor, headers=(headers or {}) | {"X-P3A-Clock": clock})
     expected = {name: basis[name] for name in ("id", "observedAt", "rows")} | {"reviewDigest": digest(basis)}
     case.equal(result, expected, "independent count review, scope revision digest and baseline")
     return result

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -11,8 +12,10 @@ from pathlib import Path
 import psycopg
 
 from . import counts, domain, generated, goldens, schedules, wire_cases
+from . import p3b_auth, p3b_delivery, p3b_workflows
 from .db import Reader, connect
 from .oracle import Violation, require
+from .p3b_support import Adapter
 from .runner import ADV, INV, Case, CaseReport, Client, Report, tagged
 from .seeds import manifest
 from .setup import prepare
@@ -61,11 +64,11 @@ CASES = (
     ("fixed-model-trace", ids(24, 1, 2, 4, 6, 8, 9), generated.smoke),
     ("seeded-model-histories", ids(24, 1, 2, 4, 10, 11, 12), generated.run),
     ("seeded-custody-and-count-histories", ids(24, 1, 3, 7, 8, 9, 10, 11, 13), generated.custody_workflows),
-    ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
-    ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
+    ("commissioning-complete-target", (*ids(25, 3, 4, 6, 19, 21), "ADV-15"), counts.open_replacement),
+    ("commissioning-active-history", ids(25, 5, 19, 21), counts.active_opening_history),
     ("empty-opening-provenance-scope", ids(25, 7, 15, 21), counts.empty_opening_provenance),
     ("nonstorable-opening-provenance-scope", ids(25, 7, 15, 21), counts.nonstorable_opening_provenance),
-    ("commissioning-closure-race", ids(25, 4, 5, 6, 20, 21), schedules.opening_race),
+    ("commissioning-closure-race", ids(25, 4, 5, 6, 19, 20, 21), schedules.opening_race),
     ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
     ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),
     ("bulk-and-transfer-overlap", ids(30, 4, 6, 20), schedules.concurrent_batch),
@@ -88,6 +91,48 @@ DEFERRED = (
      "P3b HTTP scope. P3a hashes the frozen request and basis vectors offline."),
 )
 
+P3B_CASES = (
+    ("password-cookie-csrf-and-expiry", tagged(15, 25), p3b_auth.login_and_logout),
+    ("cli-password-length-and-normalization", tagged(25), p3b_auth.reset_password_limits),
+    ("fixed-window-concurrent-tenth", tagged(20, 25), p3b_auth.throttle),
+    ("logout-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
+     lambda case: p3b_auth.revocation_orders(case, "logout")),
+    ("cli-reset-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
+     lambda case: p3b_auth.revocation_orders(case, "reset")),
+    ("grants-versus-post-both-lock-orders", ids(21, 6, 15, 20, 25),
+     lambda case: p3b_auth.revocation_orders(case, "grants")),
+    ("draft-ownership-and-retained-scope", ids(18, 6, 15, 26), p3b_workflows.draft_visibility),
+    ("draft-edit-delete-confirm-races", ids(29, 6, 15, 20, 26), p3b_workflows.draft_races),
+    ("reviewed-adjustments-and-disposal", tagged(6, 15, 23), p3b_workflows.approvals),
+    ("queued-draft-current-grants-version-session", ids(21, 6, 15, 20, 24, 26), p3b_workflows.queued_drafts),
+    ("upload-validation-expiry-and-bytes", ids(16, 6, 15, 16, 17), p3b_delivery.upload_validation),
+    ("shared-digest-private-media-and-worker-fence", ids(19, 15, 16, 20, 24), p3b_delivery.media_and_fencing),
+    ("unsupported-worker-payload", tagged(16, 24), p3b_delivery.incompatible_worker),
+    ("worker-bounded-transient-backoff", tagged(16, 24), p3b_delivery.transient_worker),
+    ("saved-csv-snapshots-and-revocation", ("ADV-20", "ADV-23", *tagged(15, 16, 24, 26)), p3b_delivery.reports),
+    ("csv-and-concurrent-bulk-posting", ids(30, 15, 16, 17, 20, 24), p3b_delivery.report_write_overlap),
+    ("evidence-post-and-worker-recovery-smoke", ("ADV-02", "ADV-15", "ADV-16", *tagged(6, 16, 17, 18, 24)),
+     p3b_delivery.recovery_smoke),
+)
+P3B_REQUIREMENTS = (
+    *tagged(*range(1, 27)),
+    *(f"ADV-{n:02}" for n in range(1, 33) if n != 17),
+)
+P3B_CONTRACT_NOTES = (
+    "CONTRACT ISSUE (CONTRACTS §3, queued drafts). The derivation and command namespace of the internal "
+    "receipt key are unspecified. The verifier checks the captured UUID and its one successful posting receipt.",
+    "CONTRACT ISSUE (CONTRACTS §2 and §3, thumbnails). The thumbnail HTTP outcome after permanent job "
+    "failure is unspecified. The verifier checks the terminal reason, original access and zero derivative effects.",
+)
+P3B_DEFERRED = (
+    ("paired-capped-load", ("INV-06", "INV-10", "INV-11", "INV-15", "INV-20", "INV-24"),
+     "P3c runs the paired primary and stress resource caps with comparative measurements and plans at depth."),
+    ("timed-peak-with-backup", ("ADV-14", "ADV-20", "ADV-30"),
+     "P3c runs the timed traffic, two 1,000-line posts, 20 images and overlapping WAL-aware backup."),
+    ("decisive-release-transition-and-physical-restore", ("INV-18", "ADV-17", "ADV-02", "ADV-15", "ADV-16"),
+     "P3c runs actual V1/V2 builds, a physical WAL/media watermark, both recovery gaps and RPO/RTO."),
+)
+
 
 def server_identity(conn):
     return conn.execute("""
@@ -96,9 +141,15 @@ def server_identity(conn):
 
 
 def contract(args):
-    report = Report(engine=args.engine)
+    p3b = args.phase == "p3b"
+    catalog = (*CASES, *P3B_CASES) if p3b else CASES
+    requirements = P3B_REQUIREMENTS if p3b else (*INV, *ADV)
+    report = Report(engine=args.engine, phase=args.phase,
+                    requirements=(*requirements, "ADV-17") if p3b else requirements,
+                    contract_issues=P3B_CONTRACT_NOTES if p3b else ())
     reader = seed = None
     try:
+        adapter = Adapter(args.engine_run or "") if p3b else None
         client = Client(args.base_url)
         reader = Reader(args.read_dsn)
         report.postgres = reader.version
@@ -109,19 +160,19 @@ def contract(args):
             """).values())
         require(read_identity == server_identity(seed), "read and seed DSNs must target the same fixture database")
         prepare(seed)
-        for name, requirements, action in CASES:
-            entry = CaseReport(name, requirements)
+        for name, coverage, action in catalog:
+            entry = CaseReport(name, coverage)
             report.cases.append(entry)
             started = time.monotonic()
             try:
-                action(Case(entry, client, reader, seed, args.seed_dsn))
+                action(Case(entry, client, reader, seed, args.seed_dsn, adapter))
             except (AssertionError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, OSError, http.client.HTTPException, psycopg.Error) as error:
                 entry.failure = f"{type(error).__name__}: {error}"
             finally:
                 entry.elapsed_seconds = round(time.monotonic() - started, 3)
             print(f"{'FAIL' if entry.error else 'PASS'} {name}", file=sys.stderr, flush=True)
-        for name, requirements, reason in DEFERRED:
-            report.cases.append(CaseReport(name, requirements, skip=reason))
+        for name, coverage, reason in P3B_DEFERRED if p3b else DEFERRED:
+            report.cases.append(CaseReport(name, coverage, skip=reason))
     except (ValueError, OSError, psycopg.Error) as error:
         # Deliberately keep DSNs, credentials and command inputs out of setup error reports.
         detail = str(error) if isinstance(error, (ValueError, Violation)) else type(error).__name__
@@ -131,7 +182,7 @@ def contract(args):
             seed.close()
         if reader is not None:
             reader.conn.close()
-    missing = set((*INV, *ADV)) - {item for case in report.cases if not case.skip for item in case.coverage}
+    missing = set(requirements) - {item for case in report.cases if not case.skip for item in case.coverage}
     if missing:
         report.cases.append(CaseReport("coverage", (), failure="Unexecuted IDs: " + ", ".join(sorted(missing))))
     report.write(args.report_dir)
@@ -165,6 +216,9 @@ def main(argv=None):
     gate.add_argument("--seed-dsn", required=True)
     gate.add_argument("--report-dir", type=Path, default=ROOT / "prototypes/shared/reports")
     gate.add_argument("--engine", help="engine name and version recorded as supplied")
+    gate.add_argument("--phase", choices=("p3a", "p3b"), default="p3a")
+    gate.add_argument("--engine-run", default=os.environ.get("P3B_ENGINE_RUN"),
+                      help="absolute path to the P3b control wrapper (or P3B_ENGINE_RUN)")
     gate.set_defaults(run=contract)
     seed = commands.add_parser("generate", help="generate a deterministic exact manifest and optional NDJSON")
     seed.add_argument("--scale", choices=(1, 10, 100), type=int, required=True)
