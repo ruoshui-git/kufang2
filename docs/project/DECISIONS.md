@@ -131,3 +131,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Resolves CONTRACT ISSUE P3A-01 (raised by the P3a orchestrator). CONTRACTS.md 1.0.1 defines the exact RFC 8785 preimage objects for `reviewDigest` (count basis) and `basisDigest` (approval basis), with golden vectors. No wire vector changes. Root reproduced the existing count `reviewDigest` (`30ca1e…`) from the defined preimage, so the frozen 1.0 vector was already consistent with it.
 - Rationale: the 1.0 text listed the members but left types, optionality, row membership and the fixture implicit, so engines could diverge silently.
 - **Approved by:** root.
+
+## D-022: Reject U+0000 text and same-place transfers (2026-12-04)
+- Resolves the P3a CONTRACT ISSUEs P3A-02 and P3A-03 with contract amendment 1.0.2.
+- U+0000 anywhere in JSON text is a stage-3 error: 422 `INVALID_FIELD` at that field's pointer. PostgreSQL `text` cannot store it, so rejecting it at the wire keeps the three engines consistent.
+- A `Transfer` line with `from == to` is a stage-3 error: 422 `INVALID_FIELD` at `/lines/{n}/to`. Such a line has no physical meaning, and the schema keeps one leg per holding for each allocation. Same-place moves that change condition (damage, repair) are unaffected.
+- **Approved by:** root.
