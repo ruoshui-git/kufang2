@@ -121,7 +121,11 @@ case "$task" in
         case "$1" in
             read) compose exec -T app cat "/media/$2" ;;
             remove) compose exec -T app rm -- "/media/$2" ;;
-            restore) compose exec -T app sh -ec 'umask 077; cat > "$1"; sync "$1" /media' sh "/media/$2" ;;
+            restore)
+                # The container shell expands its own positional parameter.
+                # shellcheck disable=SC2016
+                compose exec -T app sh -ec 'umask 077; cat > "$1"; sync "$1" /media' sh "/media/$2"
+                ;;
             *) exit 2 ;;
         esac
         ;;

@@ -1893,7 +1893,10 @@ def scoped_inertia_pages(db):
     eq("session" in json.loads(body)["props"], False)
     eq(json.loads(body)["props"]["data"], page["props"]["data"])
 
-    posted = allow(call("/receipts", at(lines=[line(to=uid(2))])))
+    (event_id,) = query(
+        db, "SELECT max(event_id) FROM event_place WHERE place_id=%s", [uid(2)]
+    )
+    posted = allow(call(f"/events/{event_id}"), 200)
     path = f"/events/{posted['eventId']}/print"
     status, _, body = visit(path, actor=10, headers=current)
     eq(status, 200)
