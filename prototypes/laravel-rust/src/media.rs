@@ -204,6 +204,20 @@ impl Admission {
     }
 }
 
+async fn discard_oversized_prefix(mut body: Body) {
+    // Some clients finish sending before reading the 413. Stop at the normal
+    // body limit even if the peer declares more bytes or never sends EOF.
+    let mut remaining = IMAGE_LIMIT;
+    while let Some(Ok(frame)) = body.frame().await {
+        if let Some(bytes) = frame.data_ref() {
+            remaining = remaining.saturating_sub(bytes.len());
+            if remaining == 0 {
+                return;
+            }
+        }
+    }
+}
+
 async fn stream(mut body: Body, limit: usize) -> Result<(NamedTempFile, String, i64)> {
     tokio::fs::create_dir_all(root()).await.map_err(media_io)?;
     let tmp = NamedTempFile::new_in(root()).map_err(media_io)?;
@@ -241,6 +255,11 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
         .and_then(|value| value.to_str().ok()?.parse::<usize>().ok())
         .unwrap_or(IMAGE_LIMIT);
     if limit > IMAGE_LIMIT {
+        if !parts.headers.contains_key(header::EXPECT)
+            && let Ok(_admission) = Admission::take(0)
+        {
+            let _ = tokio::time::timeout(READ_DEADLINE, discard_oversized_prefix(body)).await;
+        }
         return Err(Error::code("LIMIT"));
     }
     let admission = Admission::take(limit)?;

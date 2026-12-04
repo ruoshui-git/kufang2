@@ -352,7 +352,7 @@ impl Publication {
                 .bind(&artifact.original)
                 .bind(media::PROFILE)
                 .bind(&artifact.digest)
-                .execute(db)
+                .execute(&mut *db)
                 .await?;
                 json!({"digest":artifact.digest,"profile":media::PROFILE})
             }
