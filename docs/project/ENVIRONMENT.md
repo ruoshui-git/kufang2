@@ -21,3 +21,7 @@ Recorded 2026-12-04 by root. Host-specific values are placeholders; real values 
 |---|---|---|
 | Docs | root review | — |
 | Prototype tests/benchmarks | defined in `CONTRACTS.md` (P2) | containers |
+
+## Deployment target (D-014)
+- v2 target: the staging/sample server (`<STAGING_HOST>`): 2 vCPU, 3.8 GiB RAM; v2 budget ≈ 1.5 GiB after the ERPNext sample stack is removed (RN-06). Production server is off-limits for v2.
+- Root-only, read-only access via the owner's SSH agent; any write requires owner confirmation of the concrete plan.

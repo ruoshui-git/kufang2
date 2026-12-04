@@ -23,3 +23,7 @@ Findings root verified itself while reviewing P1 reports. Each records the comma
 
 ## RN-05: Rust build memory on this host (2026-12-04)
 - **Verified (P1R2-04).** Building the Laravel Rust 0.2.0 full database test binary under a 1 GiB container cap was OOM-killed (signal 9). P3 Rust workers need ≥2–3 GiB build headroom on a 6 GB WSL host shared with ERPNext: at most one Rust build at a time, shared `CARGO_TARGET_DIR`/sccache, and no concurrent browser suite. Dev-loop resource cost is a measured P3 criterion.
+
+## RN-06: v2 hosting envelope on the staging/sample server (2026-12-04)
+- **Verified** (read-only `nproc`, `free -m`, `df -h`, `docker stats --no-stream` on the staging/sample host): 2 vCPU, 3.8 GiB RAM, 4 GiB swap with ~1.4 GiB already in use, 17 GB disk free. Running: shared Traefik edge (~34 MiB), ERPNext **staging** stack (~1.1 GiB: backend ~540 MiB, MariaDB ~280 MiB, workers/scheduler/websocket/redis), ERPNext **sample** stack (~0.57 GiB). Idle load ~0.2.
+- **Implication.** Per D-014 v2 replaces the sample stack. v2's whole stack (app, worker, scheduler, PostgreSQL) must fit ≈ **1.5 GiB RAM** and share 2 vCPU with staging ERPNext and the edge. P3 benchmarks use this envelope as the primary resource cap (plus an unconstrained run for headroom). This strongly rewards a lean runtime and a small PostgreSQL config; it is a measured criterion, not a decision.
