@@ -22,7 +22,10 @@ RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufan
 ENTRYPOINT ["docker/start"]
 
 FROM dependencies AS web
-RUN cp docker/nginx.conf /etc/nginx/nginx.conf \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libnginx-mod-http-lua \
+    && rm -rf /var/lib/apt/lists/* \
+    && cp docker/nginx.conf /etc/nginx/nginx.conf \
     && cp docker/fastcgi.conf /etc/nginx/kufang-fastcgi.conf \
     && touch /var/lib/kufang/private/.decode-lock \
     && chown www-data:www-data /var/lib/kufang/private/.decode-lock \

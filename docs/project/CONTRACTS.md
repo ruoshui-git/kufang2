@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.18 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041)
+# Kufang v2 · P3 prototype contract · Version 1.0.20 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041, 1.0.19 by D-042, 1.0.20 by D-043)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -371,6 +371,29 @@ b441d140a796dafeb97b799d93b635512fa7519305d2696d47e1cdf2860945e1|{"effectiveAt":
 - **Replay.** Its receipt records the count as a principal-bound resource `{type:"count",id,ownerId}` (§3).
 - **Approvals.** A distinct reviewer reaches a count only through a visible `count_confirm` approval (1.0.15). The count's ownership doesn't affect that path.
 
+**Normative (1.0.19, D-042, review P3B-R2).**
+- **Header syntax on draft update (R2 CI-A).** Request header syntax (`Idempotency-Key`, CSRF and content headers) belongs to step 1 of the 1.0.17 `PUT /drafts/{id}` order. It is therefore checked, and returns 422 or the usual header error, before the stored-draft visibility check. A replay of a completed update on a draft that has since been removed is checked against the draft's retained original scope for the same owner. While that owner still holds the retained scope, the replay returns the stored response (§3).
+- **Upload stage 1 (R2 CI-B).**
+  - **Accepted media types.** `Content-Type` must be `image/jpeg` or `image/png`. Type and subtype compare ASCII case-insensitively. Any parameter, or any other type, gives 415 `UNSUPPORTED_MEDIA`.
+  - **Order of checks.** When several stage-1 checks fail, the first in this order wins:
+    1. media type (415);
+    2. declared or actual body over 16 MiB (413 `LIMIT`);
+    3. image signature and header parse (415);
+    4. header dimensions over 50 megapixels (413);
+    5. full decode and terminator (415).
+- **Direct count confirmation (R2 CI-C).** Stage 5 of `POST /counts/{id}/confirm` by the owner:
+  - a count that is no longer pending (confirmed or superseded) gives 409 `STALE_VERSION`, field null;
+  - a pending count whose scope revision changed since preview gives 409 `REVIEW_REQUIRED`, field null;
+  - a supplied `reviewDigest` that differs from the stored one gives 409 `REVIEW_REQUIRED` at `/reviewDigest`.
+- **Deleted queued draft and retry budget (R2 CI-D).**
+  - **Deletion while a job is queued.** Deleting a draft that has a queued `draft_post` job is allowed. The job then fails terminally with `errorCode` `STALE_VERSION` and no effects. It stays visible through `GET /jobs/{E}` to the account that queued it, while that account holds the draft's retained scope.
+  - **Retry budget.** Every claim of an outbox job counts as one attempt, whether it ends in a handled transient failure or an expired lease. After the fifth unsuccessful attempt (backoff 1, 2, 4, 8 s between attempts) the job is terminal `failed`.
+
+**Normative (1.0.20, D-043).** Item visibility for `GET /items/{id}` and for explicit `itemId` references in `HoldingsFilter` (holdings browse and `POST /reports`):
+- **Who can see an item.** An item is visible when the actor holds an effective, non-denied global `catalog_read`, consistent with D-028 for plain items. Without that, it is visible only when the actor holds `read` at a place with a current holding of the item, or at the origin place of an open loan allocation of it.
+- **Otherwise.** The response is stage 4 404 `NOT_FOUND`, field null.
+- **Scope.** Visibility of a tracked unit is unchanged (D-028 custody rule).
+
 **Recommendation.** The shared Vue/Inertia client covers password login, holdings browse, receipt/transfer review, loan settlement, count review, an authorized printable record and a report read. Use the same scoped services for pages and JSON. Test initial visit, partial reload, validation return, version mismatch, revocation during a write and during browser-back navigation. Send private no-store responses for sensitive props and clear privileged stale props on revocation. Test desktop and narrow mobile. Retain the two UI library evaluations in the investigation plan and physical iPhone photo-picker acceptance for release (P2R-14). [D-012/D-018](DECISIONS.md), [P1R2-05](REVIEW_FINDINGS.md), [P3 plan](../investigation/PLAN.md).
 
 ### Wire examples
@@ -506,6 +529,8 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.20 (root amendment, D-043):** Item visibility for `GET /items/{id}` and explicit filter `itemId`: global `catalog_read`, or `read` where it is held or lent. No vectors change.
+- **1.0.19 (root amendment, D-042):** P3B-R2: header syntax precedes draft visibility; upload media-type form and stage-1 precedence; direct count-confirm stale codes; deleted queued draft job outcome and a unified five-attempt retry budget. No vectors change.
 - **1.0.18 (root amendment, D-041):** Count sessions are principal-bound to their creating account: other accounts get 404 on read and confirm. Approval access is unchanged. No vectors change.
 - **1.0.17 (root amendment, D-040):** P3B-R1: draft update stage order (opacity), `attach` required for evidence, duplicate-digest evidence → `IDENTITY_CONFLICT`, unconstructable approval basis → `REVIEW_REQUIRED`, non-pending count approval → `STALE_VERSION`, operator account disable/enable. No vectors change.
 - **1.0.16 (root amendment, D-039):** P3B-05: the `draft_post` request-key namespace is engine-owned, with stability, one-receipt and no-collision properties. P3B-06: a terminally failed thumbnail returns 404 `NOT_FOUND`. No vectors change.

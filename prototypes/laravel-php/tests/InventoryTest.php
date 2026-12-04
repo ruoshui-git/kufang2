@@ -12,7 +12,7 @@ function uid(int $number): string
 
 function fixtureDb(): PDO
 {
-    return new PDO('pgsql:host=db;dbname=kufang', 'fixture_owner', '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    return new PDO('pgsql:host=db;dbname=kufang', 'fixture_owner', (string) getenv('KUFANG_FIXTURE_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 }
 
 function tokens(int $actor): array
@@ -51,9 +51,10 @@ function send(string $method, string $path, array|string|null $body = null, int 
     return [$status, $json, $headers];
 }
 
-function sendRaw(string $method, string $path, ?string $bytes = null, int $actor = 80, array $headers = []): array
+function sendRaw(string $method, string $path, ?string $bytes = null, int $actor = 80, array $headers = [], ?string $source = null): array
 {
-    $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers));
+    $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers)
+        + ($source === null ? [] : ['socket' => ['bindto' => $source.':0']]));
     $stream = fopen('http://127.0.0.1:8310'.$path, 'r', false, $context);
     $response = stream_get_contents($stream);
     $metadata = stream_get_meta_data($stream);
@@ -1397,8 +1398,9 @@ function grantFixture(int $actor, string $name, ?string $place = null, string $m
 
 function operatorCommand(string $command, int $actor, string $reason = 'Synthetic operator request'): array
 {
+    $password = trim((string) fixtureDb()->query("SELECT pg_read_file(current_setting('data_directory') || '/kufang-operator-password')")->fetchColumn());
     $process = proc_open([PHP_BINARY, 'docker/console.php', $command, '--account', uid($actor), '--reason', $reason],
-        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, env_vars: ['KUFANG_OPERATOR_DB_PASSWORD' => $password] + getenv());
     stream_get_contents($pipes[1]);
     fclose($pipes[1]);
     $error = stream_get_contents($pipes[2]);
@@ -1471,7 +1473,7 @@ test('R1-02 requires direct attach at every receipt destination in HTTP and queu
     expect(data(send('GET', '/jobs/'.$allowed, actor: $actor), 200)['status'])->toBe('done');
 });
 
-test('R1-03 checks draft update envelope then stored visibility then kind and submitted references', function (): void {
+test('R2-02 checks draft headers and visibility and replays against the original scope after deletion', function (): void {
     $actor = 89;
     seedSessionActor($actor);
     foreach (['catalog_read', 'read', 'receipt'] as $grant) {
@@ -1483,6 +1485,7 @@ test('R1-03 checks draft update envelope then stored visibility then kind and su
     $bad = ['expectedVersion' => 1, 'input' => (object) ['wrong' => true]];
     data(send('POST', '/drafts', ['id' => $id, 'kind' => 'receipt', 'input' => $valid], $actor));
     assertError(send('PUT', $path, ['expectedVersion' => 1, 'input' => []]), 422, 'INVALID_FIELD', '/input');
+    assertError(send('PUT', $path, $bad, headers: ['Idempotency-Key' => 'invalid']), 422, 'INVALID_FIELD');
     $opaque = send('PUT', '/drafts/'.uid(549), $bad);
     assertError($opaque, 404, 'NOT_FOUND');
     expect(array_slice(send('PUT', $path, $bad), 0, 2))->toBe(array_slice($opaque, 0, 2));
@@ -1497,8 +1500,15 @@ test('R1-03 checks draft update envelope then stored visibility then kind and su
     assertError(send('PUT', $path, $update, $actor, $key), 404, 'NOT_FOUND');
     fixtureDb()->prepare("DELETE FROM kufang.capability WHERE account_id=? AND name='read' AND place_id=?")->execute([uid($actor), uid(41)]);
     assertError(send('PUT', $path, ['expectedVersion' => 1, 'input' => ['lines' => [line(['to' => uid(549)])]]], $actor), 404, 'NOT_FOUND');
-    data(send('DELETE', $path, ['expectedVersion' => 2], $actor), 200);
+    data(send('PUT', $path, ['expectedVersion' => 2, 'input' => ['lines' => [line(['to' => uid(40)])]]], $actor), 200);
+    data(send('DELETE', $path, ['expectedVersion' => 3], $actor), 200);
+    grantFixture($actor, 'read', uid(40), 'deny');
     expect(array_slice(send('PUT', $path, $bad, $actor), 0, 2))->toBe(array_slice($opaque, 0, 2));
+    $replay = send('PUT', $path, $update, $actor, $key);
+    expect(data($replay, 200))->toEqual($updated);
+    expect(array_map('strtolower', $replay[2]))->toContain('idempotency-replayed: true');
+    assertError(send('PUT', $path, $update, 80, $key), 404, 'NOT_FOUND');
+    grantFixture($actor, 'read', uid(41), 'deny');
     assertError(send('PUT', $path, $update, $actor, $key), 404, 'NOT_FOUND');
 });
 
@@ -1517,30 +1527,81 @@ test('R1-04 checks image headers before decoding and admits one decoder across r
     expect(data(sendUpload($png))['bytes'])->toBe(strlen($png));
 });
 
-function uploadSocket(int $length)
+function uploadSocket(int $length, string $type = 'image/png', bool $chunked = false)
 {
     $socket = stream_socket_client('tcp://127.0.0.1:8310', timeout: 3);
-    stream_set_timeout($socket, 9);
-    fwrite($socket, "POST /api/v1/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: image/png\r\nContent-Length: $length\r\n\r\n");
+    stream_set_timeout($socket, 18);
+    $framing = $chunked ? 'Transfer-Encoding: chunked' : "Content-Length: $length";
+    fwrite($socket, "POST /api/v1/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: $type\r\n$framing\r\n\r\n");
 
     return $socket;
 }
 
-test('R1-04 bounds unauthenticated nginx body size, concurrent staging and idle body reads', function (): void {
-    $oversized = uploadSocket(16 * 1024 * 1024 + 1);
-    expect(fgets($oversized))->toContain(' 413 ');
-    fclose($oversized);
+test('CI-B checks case-insensitive bare media type before size, image headers and decoding', function (): void {
+    foreach (['image/png; charset=utf-8' => 415, 'image/jpeg; profile=fixture' => 415, 'Image/PNG' => 413] as $type => $status) {
+        $oversized = uploadSocket(16 * 1024 * 1024 + 1, $type);
+        try {
+            expect(fgets($oversized))->toContain(" $status ");
+        } finally {
+            fclose($oversized);
+        }
+    }
+    $png = fixturePng(9, 3);
+    $headers = ['Content-Type' => 'ImAgE/PnG', 'X-Content-Sha256' => hash('sha256', $png)];
+    expect(data(send('POST', '/uploads', $png, headers: $headers))['bytes'])->toBe(strlen($png));
+    assertError(send('POST', '/uploads', $png, headers: ['Content-Type' => 'image/png; x=1']), 415, 'UNSUPPORTED_MEDIA');
+    assertError(sendUpload(str_repeat('SYNTHETIC', 8)), 415, 'UNSUPPORTED_MEDIA');
+});
+
+test('R2-01 slow fixed and chunked bodies time out while another address can upload', function (): void {
     $slow = uploadSocket(1024);
-    fwrite($slow, 'partial body');
-    usleep(100_000);
+    // These 127/8 addresses stand in for different observed clients in the
+    // same isolated network namespace. nginx does not trust a request header.
+    $alternate = stream_context_create(['socket' => ['bindto' => '127.0.0.2:0']]);
+    $chunked = stream_socket_client('tcp://127.0.0.1:8310', timeout: 3, context: $alternate);
+    fwrite($chunked, "POST /api/v1/uploads HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\n\r\n");
+    $started = hrtime(true);
     try {
+        fwrite($slow, 'a');
+        fwrite($chunked, "1\r\na\r\n");
+        usleep(100_000);
         assertError(sendUpload(fixturePng(9, 3), 180), 503, 'RETRYABLE');
-        expect(fgets($slow))->toBeFalse();
-        expect(stream_get_meta_data($slow)['timed_out'])->toBeFalse();
+        $png = fixturePng(9, 3);
+        [$status] = sendRaw('POST', '/api/v1/uploads', $png, headers: [
+            'Content-Type' => 'image/png', 'X-Content-Sha256' => hash('sha256', $png),
+        ], source: '127.0.0.3');
+        expect($status)->toBe(201);
+
+        stream_set_blocking($slow, false);
+        stream_set_blocking($chunked, false);
+        do {
+            $read = [];
+            foreach ([$slow, $chunked] as $socket) {
+                if (! feof($socket)) {
+                    $read[] = $socket;
+                }
+            }
+            if ($read === []) {
+                break;
+            }
+            $write = $except = null;
+            stream_select($read, $write, $except, 1);
+            foreach ($read as $socket) {
+                fread($socket, 1024);
+            }
+            if (! feof($slow)) {
+                fwrite($slow, 'b');
+            }
+            if (! feof($chunked)) {
+                fwrite($chunked, "1\r\nb\r\n");
+            }
+        } while ((hrtime(true) - $started) < 16_000_000_000);
+        expect(feof($slow))->toBeTrue()->and(feof($chunked))->toBeTrue();
+        expect((hrtime(true) - $started) / 1_000_000_000)->toBeGreaterThan(10)->toBeLessThan(16);
     } finally {
         fclose($slow);
+        fclose($chunked);
     }
-    assertError(sendUpload(fixturePng(9, 3), 180), 401, 'UNAUTHENTICATED');
     data(sendUpload(fixturePng(9, 3)));
 });
 
@@ -1580,8 +1641,8 @@ test('R1-05 account commands revoke sessions, stale jobs fail, and only a new lo
     $audit = $db->prepare("SELECT action, evidence->>'reason' AS reason, evidence->>'operator' AS operator FROM kufang.audit WHERE object_type='account' AND object_key=? AND actor_id IS NULL ORDER BY id");
     $audit->execute([$account]);
     expect($audit->fetchAll(PDO::FETCH_ASSOC))->toBe([
-        ['action' => 'account_disable', 'reason' => 'Synthetic operator request', 'operator' => 'fixture_owner'],
-        ['action' => 'account_enable', 'reason' => 'Synthetic operator request', 'operator' => 'fixture_owner'],
+        ['action' => 'account_disable', 'reason' => 'Synthetic operator request', 'operator' => 'php_operator'],
+        ['action' => 'account_enable', 'reason' => 'Synthetic operator request', 'operator' => 'php_operator'],
     ]);
     expect(data(send('POST', '/session', $login, headers: $origin), 200)['accountId'])->toBe($account);
 });
@@ -1779,4 +1840,237 @@ test('D-041 count review, confirmation and replay belong to the creating account
     assertError(send('GET', $path, actor: $owner), 404, 'NOT_FOUND');
     assertError(send('POST', $path.'/confirm', $body, $owner, $confirmKey), 404, 'NOT_FOUND');
     assertError(send('POST', '/counts', $preview, $owner, $previewKey), 404, 'NOT_FOUND');
+});
+
+test('R2-02 the receipt guard precedes the draft guard during an update', function (): void {
+    $id = uid(580);
+    $draft = ['lines' => [line(['to' => uid(41)])]];
+    data(send('POST', '/drafts', ['id' => $id, 'kind' => 'receipt', 'input' => $draft]));
+    $gate = 92220;
+    $db = fixtureDb();
+    $db->exec("SELECT pg_advisory_lock(1345536257, $gate)");
+    $stream = sendPending('/drafts/'.$id, ['expectedVersion' => 1, 'input' => $draft],
+        ['X-P3A-Gate-After-Claim' => (string) $gate], method: 'PUT');
+    try {
+        gatePid($db, $gate);
+        $db->beginTransaction();
+        $query = $db->prepare('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))');
+        $query->execute(['draft:'.$id]);
+        expect($query->fetchColumn())->toBeTrue();
+        $db->rollBack();
+    } finally {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        $db->exec("SELECT pg_advisory_unlock(1345536257, $gate)");
+    }
+    expect(data(pendingResponse($stream), 200)['version'])->toBe(2);
+});
+
+test('R2-03 the web role cannot alter enablement or password material or become an operator', function (): void {
+    $actor = 95;
+    seedSessionActor($actor);
+    $dsn = 'pgsql:host=db;dbname=kufang';
+    $web = new PDO($dsn, 'php_runtime', '');
+    $web->exec('SET ROLE kufang_app');
+    $id = uid($actor);
+    foreach ([
+        "UPDATE kufang.account SET enabled=false WHERE id='$id'",
+        "UPDATE kufang.account SET enabled=true WHERE id='$id'",
+        "UPDATE kufang.account SET password_hash='synthetic hash' WHERE id='$id'",
+        'SET ROLE php_operator',
+        'SET ROLE fixture_owner',
+    ] as $sql) {
+        try {
+            $web->exec($sql);
+            test()->fail('The web role performed an operator operation');
+        } catch (PDOException $error) {
+            expect($error->getCode())->toBe('42501');
+        }
+    }
+    foreach (['fixture_owner', 'php_operator'] as $role) {
+        expect(fn () => new PDO($dsn, $role, ''))->toThrow(PDOException::class, 'no password supplied');
+    }
+    foreach (['account-disable', 'account-enable', 'password-reset'] as $command) {
+        $process = proc_open(['env', '-u', 'KUFANG_OPERATOR_DB_PASSWORD', PHP_BINARY, 'docker/console.php',
+            $command, '--account', $id, '--reason', 'Synthetic operator check'], [2 => ['pipe', 'w']], $pipes);
+        expect(trim(stream_get_contents($pipes[2])))->toBe('FORBIDDEN');
+        fclose($pipes[2]);
+        expect(proc_close($process))->toBe(1);
+    }
+
+    expect(operatorCommand('account-disable', $actor))->toBe([0, '']);
+    assertError(send('GET', '/session', actor: $actor), 401, 'UNAUTHENTICATED');
+    expect(operatorCommand('account-enable', $actor))->toBe([0, '']);
+    $password = trim((string) fixtureDb()->query("SELECT pg_read_file(current_setting('data_directory') || '/kufang-operator-password')")->fetchColumn());
+    $operator = new PDO($dsn, 'php_operator', $password);
+    expect($operator->prepare("UPDATE kufang.account SET password_hash='synthetic hash' WHERE id=?")->execute([$id]))->toBeTrue();
+    expect(fn () => $operator->query('SELECT * FROM kufang.event'))->toThrow(PDOException::class, 'permission denied');
+});
+
+test('R2-04 report replay checks the saved serial independently from the frozen leaf and new filter', function (): void {
+    $actor = 96;
+    seedSessionActor($actor);
+    grantFixture($actor, 'catalog_read');
+    grantFixture($actor, 'read', uid(40));
+    grantFixture($actor, 'read', uid(41));
+    grantFixture($actor, 'report', uid(40));
+    $db = fixtureDb();
+    $unit = $db->prepare('INSERT INTO kufang.tracked_unit (id,item_id,asset_tag) VALUES (?,?,?)');
+    $unit->execute([uid(581), uid(5), 'R2-FIXTURE-SERIAL']);
+    $unit->execute([uid(589), uid(5), 'R2-FIXTURE-VISIBLE-SERIAL']);
+    data(receive(41, item: 5, unit: 581));
+    data(receive(40, item: 5, unit: 589));
+    $key = ['Idempotency-Key' => uid(582)];
+    $changed = ['filters' => ['placeId' => uid(40), 'itemId' => uid(5)]];
+    $original = ['filters' => $changed['filters'] + ['unitId' => uid(581)]];
+    $report = data(send('POST', '/reports', $original, $actor, $key), 202);
+    assertError(send('POST', '/reports', $changed, $actor, $key), 409, 'KEY_CONFLICT');
+    $db->prepare("DELETE FROM kufang.capability WHERE account_id=? AND name='read' AND place_id=?")->execute([uid($actor), uid(41)]);
+    data(send('GET', '/reports/'.$report['id'], actor: $actor), 200);
+    data(send('GET', '/items/'.uid(5), actor: $actor), 200);
+    data(send('POST', '/reports', $changed, $actor), 202);
+    assertError(send('POST', '/reports', $changed, $actor, $key), 404, 'NOT_FOUND');
+    assertError(send('POST', '/reports', $original, $actor, $key), 404, 'NOT_FOUND');
+    grantFixture($actor, 'read', uid(41));
+    expect(data(send('POST', '/reports', $original, $actor, $key), 202))->toEqual($report);
+});
+
+test('CI-C distinguishes wrong digests, changed scope and completed or superseded counts', function (): void {
+    $preview = static fn (int $id): array => data(send('POST', '/counts', [
+        'id' => uid($id), 'placeIds' => [uid(40)], 'observations' => [['key' => holdingKey(40, 8), 'qty' => '0']],
+    ]));
+    $confirm = static fn (array $count, array $headers = []): array => send('POST', '/counts/'.$count['id'].'/confirm',
+        ['reviewDigest' => $count['reviewDigest']], headers: $headers);
+    $pending = $preview(583);
+    $key = ['Idempotency-Key' => uid(587)];
+    assertError($confirm(array_replace($pending, ['reviewDigest' => str_repeat('0', 64)]), $key),
+        409, 'REVIEW_REQUIRED', '/reviewDigest');
+    $stale = $preview(584);
+    data(receive(40));
+    assertError($confirm($stale), 409, 'REVIEW_REQUIRED');
+
+    $pending = $preview(585);
+    $older = $preview(586);
+    $posted = data($confirm($pending, $key));
+    expect(data($confirm($pending, $key)))->toEqual($posted);
+    assertError($confirm($pending), 409, 'STALE_VERSION');
+    assertError($confirm($older), 409, 'STALE_VERSION');
+});
+
+test('CI-D deletion retains the queued owner scope and makes the job terminal without posting', function (): void {
+    $actor = 97;
+    seedSessionActor($actor);
+    grantFixture($actor, 'catalog_read');
+    foreach ([uid(40), uid(41)] as $place) {
+        grantFixture($actor, 'read', $place);
+        grantFixture($actor, 'receipt', $place);
+    }
+    $path = '/drafts/'.uid(588);
+    data(send('POST', '/drafts', ['id' => uid(588), 'kind' => 'receipt', 'input' => ['lines' => [line(['to' => uid(41)])]]], $actor));
+    $id = data(send('POST', $path.'/queue', ['expectedVersion' => 1], $actor), 202)['jobId'];
+    data(send('PUT', $path, ['expectedVersion' => 1, 'input' => ['lines' => [line(['to' => uid(40)])]]], $actor), 200);
+    data(send('DELETE', $path, ['expectedVersion' => 2], $actor), 200);
+    $db = fixtureDb();
+    $revoke = $db->prepare("DELETE FROM kufang.capability WHERE account_id=? AND name='read' AND place_id=?");
+    $revoke->execute([uid($actor), uid(40)]);
+    $job = '/jobs/'.$id;
+    expect(data(send('GET', $job, actor: $actor), 200)['status'])->toBe('ready');
+    assertError(send('GET', $job), 404, 'NOT_FOUND');
+    $before = counts();
+    workerOnce($id);
+    expect(data(send('GET', $job, actor: $actor), 200))->toBe([
+        'id' => $id, 'status' => 'failed', 'eventId' => null, 'errorCode' => 'STALE_VERSION',
+    ]);
+    expect(counts())->toBe($before);
+    $revoke->execute([uid($actor), uid(41)]);
+    assertError(send('GET', $job, actor: $actor), 404, 'NOT_FOUND');
+});
+
+test('CI-D expired and handled failures share the same five-attempt budget', function (): void {
+    $report = data(send('POST', '/reports', ['filters' => ['placeId' => uid(41)]]), 202);
+    $db = fixtureDb();
+    $lookup = $db->prepare('SELECT id FROM kufang.outbox WHERE report_id = ?');
+    $lookup->execute([$report['id']]);
+    $id = (string) $lookup->fetchColumn();
+    $state = static fn () => $db->query('SELECT state, tries, error_code FROM kufang.outbox WHERE id='.(int) $id)->fetch(PDO::FETCH_ASSOC);
+    $clock = static fn (int $seconds): string => '2026-10-15T16:00:'.sprintf('%02d', $seconds).'.000000Z';
+    workerOnce($id, ['P3B_WORKER_FAULT' => 'transient-before-publish']);
+    expect($state())->toBe(['state' => 'ready', 'tries' => 1, 'error_code' => null]);
+    $gate = 92221;
+    foreach ([1, 3, 7, 15] as $index => $second) {
+        $db->exec("SELECT pg_advisory_lock(1345536257, $gate)");
+        $process = proc_open([PHP_BINARY, 'docker/console.php', 'worker-once', $id], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, env_vars: [
+            'P3B_WORKER_CLOCK' => $clock($second), 'P3B_WORKER_LEASE_SECONDS' => '1',
+            'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate,
+        ] + getenv());
+        try {
+            $pid = gatePid($db, $gate);
+            expect($state())->toBe(['state' => 'leased', 'tries' => $index + 2, 'error_code' => null]);
+            $db->query('SELECT pg_terminate_backend('.$pid.')');
+        } finally {
+            $db->exec("SELECT pg_advisory_unlock(1345536257, $gate)");
+            stream_get_contents($pipes[1]);
+            $error = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            expect(proc_close($process))->toBe(0, $error);
+        }
+    }
+    workerOnce($id, ['P3B_WORKER_CLOCK' => $clock(15)]);
+    expect($state()['state'])->toBe('leased');
+    workerOnce($id, ['P3B_WORKER_CLOCK' => $clock(16)]);
+    workerOnce($id, ['P3B_WORKER_CLOCK' => $clock(30)]);
+    expect($state())->toBe(['state' => 'failed', 'tries' => 5, 'error_code' => 'RETRYABLE']);
+    $status = data(send('GET', '/reports/'.$report['id']), 200);
+    expect($status)->toMatchArray(['status' => 'failed', 'attachmentId' => null, 'manifest' => null]);
+    expect($db->query('SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id='.(int) $id)->fetchColumn())->toBe(0);
+});
+
+test('D-043 catalog read, current holdings and open loan origins grant item metadata visibility', function (): void {
+    $actor = 98;
+    $item = uid(590);
+    $a = uid(40);
+    $b = uid(41);
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES (?,'D-043 synthetic item','ea','none')")->execute([$item]);
+    $db->prepare("INSERT INTO kufang.item_code VALUES ('R2-D043-ITEM',?,true)")->execute([$item]);
+    data(receive(41, item: 590));
+    seedSessionActor($actor);
+    grantFixture($actor, 'read', $a);
+    grantFixture($actor, 'report', $a);
+    grantFixture($actor, 'catalog_read');
+    $path = '/items/'.$item;
+    $holdings = '/holdings?placeId='.$a.'&itemId='.$item;
+    $report = ['filters' => ['placeId' => $a, 'itemId' => $item]];
+    expect(data(send('GET', $path, actor: $actor), 200)['id'])->toBe($item);
+    expect(data(send('GET', $holdings, actor: $actor), 200)['rows'])->toBe([]);
+    data(send('POST', '/reports', $report, $actor), 202);
+
+    $db->prepare("UPDATE kufang.capability SET mode='deny' WHERE account_id=? AND name='catalog_read'")->execute([uid($actor)]);
+    assertError(send('GET', $path, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('GET', $holdings, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('POST', '/reports', $report, $actor), 404, 'NOT_FOUND');
+    grantFixture($actor, 'read', $b);
+    data(send('GET', $path, actor: $actor), 200);
+
+    $loan = uid(591);
+    $member = uid(592);
+    $db->prepare("INSERT INTO kufang.member VALUES (?,'D-043 synthetic borrower',true)")->execute([$member]);
+    data(send('POST', '/loans', ['memberId' => $member, 'lines' => [
+        line(['from' => $b, 'loanAllocationIds' => [$loan]], item: 590),
+    ]]));
+    $stock = $db->prepare('SELECT qty FROM kufang.holding WHERE place_id=? AND item_id=?');
+    $stock->execute([$b, $item]);
+    expect(Wire::decimal($stock->fetchColumn()))->toBe('0');
+    data(send('GET', $path, actor: $actor), 200);
+    data(send('GET', $holdings, actor: $actor), 200);
+    data(send('POST', '/reports', $report, $actor), 202);
+
+    data(send('POST', '/settlements', ['lines' => [[
+        'loanAllocationId' => $loan, 'memberId' => $member, 'qty' => '1', 'outcome' => 'lost',
+    ]]]));
+    assertError(send('GET', $path, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('GET', $holdings, actor: $actor), 404, 'NOT_FOUND');
+    assertError(send('POST', '/reports', $report, $actor), 404, 'NOT_FOUND');
 });

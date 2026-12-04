@@ -9,6 +9,16 @@ case "$P3B_PROFILE" in
     *) echo 'P3B_PROFILE must be dev, production-test or production' >&2; exit 2 ;;
 esac
 
+# Refuse an unsafe start before resolving mounts or reaching Docker.
+if [[ $P3B_PROFILE == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
+    case "${1:-}" in
+        up|reset)
+            echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
+            exit 2
+            ;;
+    esac
+fi
+
 compose=(docker compose -f compose.yml)
 if [[ -n ${P3B_CLIENT_DIST:-} ]]; then
     P3B_CLIENT_DIST=$(realpath -- "$P3B_CLIENT_DIST")
@@ -22,17 +32,16 @@ if [[ $artifact == production-test ]]; then
 fi
 export P3B_ARTIFACT=$artifact
 
-require_safe_start() {
-    if [[ $P3B_PROFILE == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
-        echo 'Production requires KUFANG_P3A_TEST_HOOKS to be unset' >&2
-        exit 2
-    fi
-}
-
 build() {
     DOCKER_BUILDKIT=0 /usr/bin/time -f 'docker-build wall=%e sec' \
         docker build --force-rm --memory=768m --memory-swap=768m --cpu-quota=100000 \
         --target "$artifact" "$@" -t "kufang2-p3b-s1-app:$artifact" .
+}
+
+database_secret() {
+    # Only the runner that owns Docker can read the database-local files.
+    # shellcheck disable=SC2016
+    "${compose[@]}" exec -T db sh -c 'cat "$PGDATA/$1"' secret "$1"
 }
 
 target=${1:-}
@@ -44,7 +53,6 @@ case "$target" in
         build "$@"
         ;;
     up)
-        require_safe_start
         build
         "${compose[@]}" up --wait --no-build
         ;;
@@ -54,7 +62,10 @@ case "$target" in
         else
             test_profile=(--exclude-group=production)
         fi
-        "${compose[@]}" exec -T -u www-data app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
+        KUFANG_FIXTURE_DB_PASSWORD=$(database_secret kufang-fixture-password)
+        export KUFANG_FIXTURE_DB_PASSWORD
+        "${compose[@]}" run --rm --no-deps -T --name kufang2-p3b-s1-test -u www-data \
+            -e KUFANG_FIXTURE_DB_PASSWORD test /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
             php -d sys_temp_dir=/app/storage vendor/bin/pest "${test_profile[@]}" "$@"
         ;;
     probes)
@@ -71,21 +82,24 @@ case "$target" in
     contract)
         export P3B_ENGINE_RUN=${P3B_ENGINE_RUN:-$PWD/run}
         cd ../..
-        uv run --locked --project prototypes/shared python -m p3a contract \
+        exec uv run --locked --project prototypes/shared python -m p3a contract \
             --base-url "${BASE_URL:-http://127.0.0.1:${P3A_HTTP_PORT:-8310}}" \
             --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" \
             --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" "$@"
         ;;
     reset)
-        require_safe_start
         "${compose[@]}" down --volumes --remove-orphans
         "${compose[@]}" up --wait --no-build
         ;;
-    password-reset)
-        "${compose[@]}" exec -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console.php password-reset "$@"
-        ;;
-    account-disable|account-enable)
-        "${compose[@]}" exec -T app php docker/console.php "$target" "$@"
+    password-reset|account-disable|account-enable)
+        KUFANG_OPERATOR_DB_PASSWORD=$(database_secret kufang-operator-password)
+        export KUFANG_OPERATOR_DB_PASSWORD
+        if [[ $target == password-reset ]]; then
+            "${compose[@]}" exec -u root -e KUFANG_OPERATOR_DB_PASSWORD \
+                -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console.php "$target" "$@"
+        else
+            "${compose[@]}" exec -T -u root -e KUFANG_OPERATOR_DB_PASSWORD app php docker/console.php "$target" "$@"
+        fi
         ;;
     test-media)
         "${compose[@]}" exec -T -u www-data app php docker/console.php test-media "$@"

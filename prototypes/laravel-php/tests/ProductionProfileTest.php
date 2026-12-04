@@ -14,9 +14,19 @@ test('R1-01 production startup rejects the presence of hooks and accepts an unse
         fclose($pipes[2]);
         expect(proc_close($process))->toBe($hooks === null ? 0 : 2);
         if ($hooks !== null) {
-            expect($output)->toContain('Production requires KUFANG_P3A_TEST_HOOKS to be unset');
+            expect($output)->toContain('production refuses KUFANG_P3A_TEST_HOOKS');
         }
     }
+})->group('production');
+
+test('R2-08 the production wrapper refuses hooks before resolving a client mount', function (): void {
+    $command = ['env', 'P3B_PROFILE=production', 'KUFANG_P3A_TEST_HOOKS=0',
+        'P3B_CLIENT_DIST=/no-synthetic-client-directory/dist', './run', 'up'];
+    $process = proc_open($command, [2 => ['pipe', 'w']], $pipes);
+    $output = stream_get_contents($pipes[2]);
+    fclose($pipes[2]);
+    expect(proc_close($process))->toBe(2);
+    expect($output)->toContain('production refuses KUFANG_P3A_TEST_HOOKS');
 })->group('production');
 
 test('R1-01 hooks-off production ignores source, clock, fault and gate headers', function (): void {

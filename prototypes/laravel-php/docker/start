@@ -3,7 +3,7 @@ set -eu
 case "${P3B_PROFILE:-production}" in
     production)
         if [ "${KUFANG_P3A_TEST_HOOKS+x}" = x ]; then
-            echo 'Production requires KUFANG_P3A_TEST_HOOKS to be unset' >&2
+            echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
             exit 2
         fi
         ;;

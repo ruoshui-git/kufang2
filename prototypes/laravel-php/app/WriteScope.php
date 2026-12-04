@@ -198,7 +198,7 @@ final class WriteScope
         ApiError::require($row !== null, 'NOT_FOUND');
         if (isset($row->item_id)) {
             if ($table === 'tracked_unit') {
-                $this->access->visibleItem($row->item_id, $id);
+                $this->access->visibleTraceItem($row->item_id, $id);
             } else {
                 $this->access->visibleCatalogReference($row->item_id);
             }
