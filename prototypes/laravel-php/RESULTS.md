@@ -59,3 +59,42 @@ docker compose up --wait --no-build
 
 - **Verified gap.** Benchmarks and query plans at the shared scale/depth fixtures, and runtime compatibility on PHP 8.4.1, have no local measurements here. The locked dependencies require PHP 8.4.1 or later. [P3a brief](../../docs/project/briefs/P3a-orchestrator.md), [Composer lock](composer.lock).
 - **Verified scope.** Seeded sessions and direct grants drive P3a. Approval-mode requests return `APPROVAL_REQUIRED`. Password login, approval publication, private evidence bytes and background effects belong to P3b. WAL/media recovery and timed scale workloads belong to P3c. [P3a brief](../../docs/project/briefs/P3a-orchestrator.md), [posting](app/Posting.php), [access](app/Access.php).
+
+# P3b S1 Laravel PHP results
+
+**Verified.** S1 implements password login and operator reset, current-grant authorization, drafts and approvals, queued posting and CSV exports, private media and thumbnail delivery, and the shared Inertia pages. The prototype runs on PHP 8.5.13, Laravel 13.45.0 and PostgreSQL 18.7. Dev uses four PHP CLI server workers. The production-mode profile uses nginx and PHP-FPM with OPcache enabled and timestamp validation disabled. This keeps the PHP interpreter, locked packages and HTTP routes consistent while giving the production-mode run a FastCGI process pool and persistent opcode cache. Both profiles mount the same optional shared client build. [Contract v1.0.16](../../docs/project/CONTRACTS.md), [Compose](compose.yml), [Dockerfile](Dockerfile), [nginx](docker/nginx.conf), [FPM configuration](docker/fpm.ini).
+
+## Framework and application work
+
+| Area | Verified implementation |
+| --- | --- |
+| HTTP and database | Laravel supplies routing, request and response handling, the PostgreSQL query builder, parameter binding, transactions and row-lock helpers. The engine controls the canonical roles, transaction isolation, advisory guards, wire error order and whole-command retry semantics. [API routes](routes/api.php), [API](app/Api.php), [store](app/Store.php). |
+| Authentication and write authorization | Laravel's Argon2id hasher supplies PHC encoding and password verification. Symfony's cookie class supplies serialization. The application owns the canonical SQL session digests, cookie rotation, CSRF and origin rules, the two locked attempt buckets, operator reset and the account/session guards kept through commit. [Session](app/Session.php), [access](app/Access.php), [operator entry](docker/console.php). |
+| Draft and approval workflows | The application owns version checks, stored draft scope, approval basis, role decisions and receipts. Direct, approved and queued commands reuse the posting implementation and the canonical ledger. [Drafts](app/Drafts.php), [approvals](app/Approvals.php), [posting](app/Posting.php), [worker](app/Worker.php). |
+| Jobs and media | The application uses the canonical outbox tables for claims, lease tokens, backoff and atomic effect publication. PHP GD supplies image decode, resize and encode. The application owns private file paths, durability order, content verification, scoped delivery and the CSV manifest. [Worker](app/Worker.php), [media](app/Media.php), [reports](app/Reports.php). |
+| Inertia | Laravel supplies the page routes and response types. The application builds the Inertia v2 page object and escaped shell, checks asset versions, filters partial props and checks scope before returning private no-store responses. The same scoped read handles API and page data. [Page routes](routes/api.php), [page adapter](app/Pages.php), [API reads](app/Api.php). |
+
+## Locked dependencies and size
+
+**Verified.** Composer's lock contains 74 runtime packages and 47 dev packages. The runtime graph has 67 MIT-only packages, four BSD-3-Clause-only packages, one Apache-2.0 package and two packages with BSD-3-Clause and GPL license options (nette/schema and nette/utils). The dev graph adds 23 MIT and 24 BSD-3-Clause packages. Laravel, Brick Math, Pest, PHPUnit, Larastan and Pint are pinned by the unchanged P3a lock. `./run audit` validates the manifest and installed platform requirements, scans the locked graph and prints the license summary. [Composer manifest](composer.json), [lockfile](composer.lock), [launcher](run).
+
+**Verified.** Physical application PHP grew from 3,186 lines at `dcca71c` to 4,845 (+1,659). Pest tests grew from 1,149 to 1,370 (+221). These counts include comments and blanks across tracked PHP source under app, bootstrap, config, docker, public and routes, and tracked PHP tests under tests. SQL, shell and dependencies are excluded. [Application](app/), [CLI entry](docker/console.php), [tests](tests/InventoryTest.php).
+
+## Reproduce
+
+**Verified.** On WSL2 x86-64, the engine wrapper uses capped disposable containers and loopback bindings. Run one profile at a time, setting `P3B_PROFILE` to `dev` or `production`. Reset recreates the database and media before the independent runner. The S1 qualification uses test hooks for the deterministic gates. The integrated launcher also mounts the shared build, runs Chromium and records separate browser artifacts. [Engine wrapper](run), [integrated gate](../p3b-gate.sh).
+
+```sh
+export P3B_PROFILE=dev KUFANG_P3A_TEST_HOOKS=1
+./run build --no-cache
+./run build
+./run up
+./run test
+./run test
+./run check
+./run audit
+./run probes
+./run reset
+./run contract --phase p3b --engine 'Laravel PHP 13.45.0' --report-dir ../../scratch/php-contract
+./run down
+```
