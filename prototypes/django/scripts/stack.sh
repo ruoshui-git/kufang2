@@ -24,6 +24,7 @@ compose() {
 
 load_credentials() {
     # The file contains local hex credentials generated above.
+    # shellcheck source=/dev/null
     source "$credentials"
 }
 

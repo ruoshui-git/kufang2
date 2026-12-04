@@ -20,6 +20,8 @@ run() {
 builder=kufang2-p3a-gate-builder
 build_images() (
     local container_created=false builder_created=false
+    # ShellCheck does not trace the nested EXIT trap.
+    # shellcheck disable=SC2317
     cleanup_builder() {
         if "$builder_created"; then docker buildx rm "$builder"; fi
         if "$container_created"; then docker rm -fv "$builder"; fi
