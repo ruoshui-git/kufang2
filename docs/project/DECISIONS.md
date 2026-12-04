@@ -219,3 +219,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - A retired item in a new line → 409 `DEPENDENCY` at `/lines/{n}/itemId`. This is stage 8, immediately after the D-033 conversion check. It matches D-029, where a reference in the wrong state is a `DEPENDENCY`.
   - A database session terminated before commit (57P*/08*) → 503 `RETRYABLE`, with no write and the key unclaimed.
 - **Approved by:** root.
+
+## D-035: Corrections cannot target a count confirmation (2026-12-04)
+- From review P3A-R3. The shared case accepted either `COUNT_BOUNDARY` or `DEPENDENCY`, and Rust rejected the request before checking action authorization.
+- Contract 1.0.14: a correction of any mode aimed at a count-confirmation event fails at stage 8 with 409 `DEPENDENCY` and field null. The normal 404 (stage 4) and 403 (stage 6) checks come first.
+- Rationale: confirmed counts are immutable (D-016/D-020), and a real difference is recorded by a fresh count.
+- **Approved by:** root.
