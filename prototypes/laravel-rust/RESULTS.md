@@ -1,0 +1,43 @@
+# P3a Laravel Rust results
+
+**Verified.** S2 implements the inventory prototype under `prototypes/laravel-rust/`. The application uses Laravel Rust **0.2.0**, Rust **1.100.1**, SQLx **0.9.0** and PostgreSQL **18.7**. The committed dependency graph is in [Cargo.lock](Cargo.lock). Builds ran on x86-64 WSL2 with Clippy 0.1.100, rustfmt 1.11.0 and sccache 0.4.0-pre.6. The compile container was capped at 2 CPUs and 2,800 MiB. The app and database were capped at 192 MiB and 384 MiB. [Cargo.toml](Cargo.toml), [Dockerfile](Dockerfile), [compose.yaml](compose.yaml).
+
+**Verified.** The frozen SQL was mounted directly into PostgreSQL. Its SHA-256 is `32fbe095c2113f67017bf2ebf3df7561d400700bedbcab589bb5d5d449b5070b`, identical at the harness base and at the contract v1.0.10 amendment. The app sets the canonical runtime role on each connection. Test setup and reconciliation have separate logins. [Canonical schema](../../docs/project/contract/schema.sql), [roles](scripts/roles.sh), [connection setup](src/db.rs).
+
+## Coverage
+
+- **Verified.** INV-01–07, 10, 12–14, 20 and 22. Atomic receipt, issue, transfer, checkout, settlement, damage, repair, correction and recovery writes retain individual signed legs. Guarded validation checks gross stock, effective prefixes, damage portions, loan obligations, and tagged custody. SQL rebuilds the serial presence spans from effective order. [Posting service](src/ledger.rs), [corrections and recovery](src/corrections.rs).
+- **Verified.** INV-08–11 and the commissioning portion of INV-21. Count preview retains effective zero rows, preserves submitted error pointers and produces the D-021 review digest. Count confirmation rechecks the retained scope, revisions and serial custody. Commissioning retains positive before and target rows and supports versioned go-live. [Count and room workflows](src/workflows.rs), [stack checks](tests/stack.py).
+- **Verified.** INV-06, 11, 15, 18 and 20. The API resolves submitted and stored receipt targets independently, enforces scoped document reads, filters scan candidates before ambiguity, and provides authenticated cursor pagination, history and loss reads. Test hooks cover advisory barriers, a lost acknowledgement, rollback and retry. [HTTP transaction](src/http.rs), [authorization and hooks](src/db.rs), [reads](src/reads.rs).
+- **Verified.** The stack tests cover the root amendments through D-031, including room-phase and stale-version precedence, literal site-date cutoff, no serial relocation by count, current-custody scan visibility, deactivated borrowers, and exact settlement and damaged-source denial fields. [Wire normalization](src/wire.rs), [stack cases](tests/stack.py).
+
+## Checks on WSL2
+
+| Command | Result |
+| --- | --- |
+| `./scripts/run.sh unit` | **Verified.** 5 passed, 0 failed. 93 explicit assertions across 26 request digests, date and instant validation, decimal syntax and cursor goldens. |
+| `./scripts/run.sh stack` | **Verified.** 15 groups, 439 assertions, 126 allowed HTTP outcomes, 86 denied, and 6 independent SQL assertions. |
+| `./scripts/run.sh probes` | **Verified.** 87/87 canonical SQL probes passed. 24 allowed, 56 denied and 7 assertions. |
+| Shared `uv run --locked --project prototypes/shared python -m p3a contract` | **Verified.** 40 passed, 0 failed, 3 phase skips. 1,201 allowed, 735 denied, 15,965 assertions, 1 retry and 0 reconciliation failures. |
+| `./scripts/run.sh lint` | **Verified.** Clippy with warnings denied and rustfmt passed. ShellCheck 0.10.0, Ruff 0.14.10 check and format check, and Gitleaks 8.24.3 also passed. |
+| `./scripts/run.sh audit` | **Verified.** Cargo Audit 0.22.1 returned 1 vulnerability and 3 warnings across 417 locked dependencies. See below. |
+
+**Verified.** The engine verification used commit `ba659fa3d354a719499b8cdb3a8fea0a75d6a2b2`. The shared runner used a fresh database and commit `0a217800244d8dc901e6fa8f2186b09fd475f211` from `integration/p3a`. The `./scripts/run.sh contract` wrapper invoked the shared CLI using loopback DSNs. The three declared skips cover media and WAL recovery, draft/report/private-file branches, and the approval/upload/draft/report HTTP vectors. These belong to P3b or P3c. The P3a gate hashes the relevant frozen vectors offline. [Shared harness](../P3A-HARNESS.md), [command wrapper](scripts/run.sh).
+
+**Verified.** Cargo Audit flagged [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459) for `libsqlite3-sys` 0.37.0 in the lockfile. `cargo tree --locked --target x86_64-unknown-linux-gnu -e normal,build -i libsqlite3-sys` reported no dependent package in the compiled PostgreSQL graph. The other findings were maintenance warnings for [chrono](https://rustsec.org/advisories/RUSTSEC-2026-0543) and [chrono-tz](https://rustsec.org/advisories/RUSTSEC-2026-0555), and the [Tokio AsyncFd warning](https://rustsec.org/advisories/RUSTSEC-2026-0386). [Dependency lock](Cargo.lock).
+
+## Build and test timings
+
+**Verified.** `./scripts/run.sh timings` used an empty Cargo target directory with downloaded dependencies. It turned off the compiler result cache for these measurements and kept that target for the warm passes. GNU `time -v` supplied wall time and maximum resident set size for each command. The first test invocation built the test executable using the dependencies built by the preceding build. The shared correctness run overlapped the cold build. The HTTP test client reports its own peak RSS with `getrusage` and measures elapsed time with a monotonic clock. This client measurement covers the scenario run after fixture setup. [Timing script](scripts/timings.sh), [stack driver](tests/stack.py).
+
+| Operation | Wall time (s) | Peak RSS (KiB) |
+| --- | ---: | ---: |
+| Cold build, downloaded dependencies | 144.00 | 887,588 |
+| Warm unchanged build | 0.74 | 86,988 |
+| First unit test run after build | 3.62 | 601,800 |
+| Warm unit test rerun | 0.29 | 87,376 |
+| HTTP stack scenarios, client process | 3.969 | 32,112 |
+
+**Verified.** Physical line counts, including blank lines and comments, are 5,307 lines of application Rust, 172 lines of Rust unit tests, 1,371 lines of Python stack tests and 103 lines of stack SQL fixture and reconciliation checks. These counts exclude the Cargo lockfile and infrastructure scripts. [Rust source](src), [stack tests](tests).
+
+**Verified.** P3b password login, approval execution, media publication and queued work, and P3c scaled query plans, benchmarking and recovery remain outside this verification. The results here use synthetic fixtures. [Phase gates](../../docs/project/CONTRACTS.md#5-p3-phase-gates-and-deliverables).
