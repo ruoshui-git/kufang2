@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${P3B_PROFILE:-dev}" == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
+    case "${1:-}" in
+        up|reset|worker-once|password-reset|account-disable|account-enable)
+            printf '%s\n' 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
+            exit 2
+            ;;
+    esac
+fi
 if [[ -n "${P3B_CLIENT_DIST:-}" && "${1:-}" != down ]]; then
     P3B_CLIENT_DIST="$(realpath -e "$P3B_CLIENT_DIST")"
     export P3B_CLIENT_DIST
@@ -61,6 +69,9 @@ stack() {
     sql kufang < tests/seed.sql
     compose run --rm --no-deps --name kufang2-p3b-s2-tests tests python -u p3b_r1.py
     sql kufang < tests/reconcile.sql
+    sql kufang < tests/seed.sql
+    compose run --rm --no-deps --name kufang2-p3b-s2-tests tests python -u p3b_r2.py
+    sql kufang < tests/reconcile.sql
 }
 
 test_hooks() {
@@ -77,14 +88,6 @@ licenses() {
 
 task=${1:-}
 if [[ -n "$task" ]]; then shift; fi
-if [[ "$P3B_PROFILE" == production && -v KUFANG_P3A_TEST_HOOKS ]]; then
-    case "$task" in
-        up|reset|worker-once|password-reset|account-disable|account-enable)
-            printf '%s\n' 'Production refuses KUFANG_P3A_TEST_HOOKS' >&2
-            exit 2
-            ;;
-    esac
-fi
 case "$task" in
     build) build ;;
     up)

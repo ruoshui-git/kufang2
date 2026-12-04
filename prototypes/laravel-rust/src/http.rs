@@ -306,16 +306,17 @@ async fn mutate(state: &State, command: &'static str, request: Request) -> Resul
 }
 
 pub fn json_transport(headers: &HeaderMap) -> Result<()> {
-    let good_media = headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| {
-            let mut parts = s.split(';');
-            parts
-                .next()
-                .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
-                && parts.all(|param| param.trim().eq_ignore_ascii_case("charset=utf-8"))
-        });
+    let good_media = headers.get_all(header::CONTENT_TYPE).iter().count() == 1
+        && headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| {
+                let mut parts = s.split(';');
+                parts
+                    .next()
+                    .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json"))
+                    && parts.all(|param| param.trim().eq_ignore_ascii_case("charset=utf-8"))
+            });
     if !good_media {
         return Err(Error::code("UNSUPPORTED_MEDIA"));
     }
@@ -393,10 +394,12 @@ impl Receipt {
 }
 
 pub fn request_key(headers: &HeaderMap) -> Result<Uuid> {
-    headers
-        .get("Idempotency-Key")
+    let mut keys = headers.get_all("Idempotency-Key").iter();
+    let key = keys
+        .next()
         .and_then(|header| header.to_str().ok())
-        .and_then(wire::id)
+        .and_then(wire::id);
+    key.filter(|_| keys.next().is_none())
         .ok_or_else(|| Error::invalid("/Idempotency-Key"))
 }
 
@@ -461,7 +464,12 @@ impl Mutation {
         db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, true).await?;
         let mut input = wire::normalize(self.command, self.parsed.clone())?;
         let target = candidate?;
-        let key = request_key(&self.headers)?;
+        let edit_draft = self.command == "PUT /drafts/{id}";
+        let key = if edit_draft {
+            request_key(&self.headers).map_err(|_| Error::code("INVALID_FIELD"))?
+        } else {
+            request_key(&self.headers)?
+        };
         db::advisory(
             &mut tx,
             "request-receipt",
@@ -472,7 +480,7 @@ impl Mutation {
         self.hooks.gate(&mut tx, 0).await?;
         let mut acl = Acl::load(&mut tx, actor).await?;
         let receipt = Receipt::load(&mut tx, actor, self.command, key).await?;
-        let update = if self.command == "PUT /drafts/{id}" {
+        let update = if edit_draft {
             let update =
                 drafts::prepare_update(&mut tx, &acl, actor, target.uuid("id"), receipt.as_ref())
                     .await?;
@@ -522,6 +530,8 @@ impl Mutation {
             };
             return match outcome {
                 Outcome::Replay(response) => {
+                    db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, false)
+                        .await?;
                     tx.commit().await?;
                     Ok(response)
                 }
@@ -612,11 +622,10 @@ impl Mutation {
                     return Err(Error::code("NOT_FOUND"));
                 }
             }
-            if receipt.digest != digest {
-                return Err(Error::code("KEY_CONFLICT"));
-            }
+            let replay = receipt.replay(&digest)?;
+            db::verify_session(&mut tx, &self.credentials, self.hooks.now(), actor, false).await?;
             tx.commit().await?;
-            return Ok(response(receipt.http_status as u16, receipt.response, true));
+            return Ok(replay);
         }
         if self.command == "POST /counts/{id}/confirm" {
             sqlx::query("SELECT id FROM count_session WHERE id=$1 FOR UPDATE")

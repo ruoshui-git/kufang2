@@ -40,15 +40,12 @@ async fn main() -> io::Result<()> {
         };
     }
     let url = config("KUFANG_DB_URL")?;
-    let cursor = config("KUFANG_CURSOR_KEY_HEX")?;
-    let mut cursor_key = [0; 32];
-    if cursor
-        .bytes()
-        .any(|b| !b.is_ascii_digit() && !(b'a'..=b'f').contains(&b))
-    {
-        return Err(io::Error::other("invalid cursor key encoding"));
-    }
-    hex::decode_to_slice(cursor, cursor_key.as_mut_slice()).map_err(io::Error::other)?;
+    let setting = match env::var("KUFANG_CURSOR_KEY_HEX") {
+        Ok(key) => Some(key),
+        Err(env::VarError::NotPresent) => None,
+        Err(_) => return Err(io::Error::other("invalid cursor key encoding")),
+    };
+    let cursor_key = cursor_key(setting.as_deref(), hooks)?;
     let pool = db::pool(&url)
         .await
         .map_err(|err| io::Error::other(format!("database setup failed: {err:?}")))?;
@@ -90,12 +87,31 @@ async fn main() -> io::Result<()> {
         .await
 }
 
+fn cursor_key(setting: Option<&str>, hooks: bool) -> io::Result<[u8; 32]> {
+    let mut key = [0; 32];
+    if let Some(encoded) = setting {
+        if encoded
+            .bytes()
+            .any(|b| !b.is_ascii_digit() && !(b'a'..=b'f').contains(&b))
+        {
+            return Err(io::Error::other("invalid cursor key encoding"));
+        }
+        hex::decode_to_slice(encoded, &mut key).map_err(io::Error::other)?;
+        if !hooks && key == [0; 32] {
+            return Err(io::Error::other("cursor fixture key requires test hooks"));
+        }
+    } else if !hooks {
+        getrandom::fill(&mut key).map_err(|_| io::Error::other("could not generate cursor key"))?;
+    }
+    Ok(key)
+}
+
 fn test_hooks(profile: &str, setting: Option<&std::ffi::OsStr>) -> io::Result<bool> {
     match profile {
         "dev" => Ok(setting == Some(std::ffi::OsStr::new("1"))),
         "production-test" => Ok(true),
         "production" if setting.is_none() => Ok(false),
-        "production" => Err(io::Error::other("Production refuses KUFANG_P3A_TEST_HOOKS")),
+        "production" => Err(io::Error::other("production refuses KUFANG_P3A_TEST_HOOKS")),
         _ => Err(io::Error::other(
             "P3B_PROFILE must be dev, production-test or production",
         )),
@@ -106,7 +122,22 @@ fn test_hooks(profile: &str, setting: Option<&std::ffi::OsStr>) -> io::Result<bo
 mod tests {
     use std::ffi::OsStr;
 
-    use super::test_hooks;
+    use super::{cursor_key, test_hooks};
+
+    #[test]
+    fn cursor_fixture_key_requires_hooks() {
+        let fixture = "00".repeat(32);
+        assert_eq!(cursor_key(None, true).unwrap(), [0; 32]);
+        assert_eq!(cursor_key(Some(&fixture), true).unwrap(), [0; 32]);
+        assert!(cursor_key(Some(&fixture), false).is_err());
+        assert!(cursor_key(Some("invalid"), false).is_err());
+        assert_eq!(cursor_key(Some(&"01".repeat(32)), false).unwrap(), [1; 32]);
+        assert_ne!(cursor_key(None, false).unwrap(), [0; 32]);
+        assert_ne!(
+            cursor_key(None, false).unwrap(),
+            cursor_key(None, false).unwrap()
+        );
+    }
 
     #[test]
     fn production_rejects_any_presence_of_the_hook_setting() {

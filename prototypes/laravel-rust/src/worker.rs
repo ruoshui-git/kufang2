@@ -39,26 +39,55 @@ impl Clock {
     }
 }
 
-async fn claim(pool: &PgPool, id: i64, now: Instant) -> Result<Option<(Job, bool)>> {
-    let mut tx = pool.begin().await?;
-    #[derive(FromRow)]
-    struct Claim {
-        #[sqlx(flatten)]
-        job: Job,
-        exhausted: bool,
-    }
-    let job: Option<Claim> = sqlx::query_as("WITH candidate AS (
-        SELECT id, tries >= $5 AS exhausted FROM outbox WHERE id=$1 AND schema_version=1 AND topic IN('thumbnail','holdings_csv','draft_post')
-        AND ((state='ready' AND run_after<=$2) OR (state='leased' AND lease_until<=$2))
+async fn claim(pool: &PgPool, id: i64, now: Instant) -> Result<Option<Job>> {
+    Ok(sqlx::query_as("WITH candidate AS (
+        SELECT id FROM outbox WHERE id=$1 AND schema_version=1 AND topic IN('thumbnail','holdings_csv','draft_post')
+        AND tries<$5 AND ((state='ready' AND run_after<=$2) OR (state='leased' AND lease_until<=$2))
         FOR UPDATE SKIP LOCKED)
-        UPDATE outbox o SET state='leased',tries=CASE WHEN candidate.exhausted THEN o.tries ELSE o.tries+1 END,
-            lease_token=$3,lease_until=$4
+        UPDATE outbox o SET state='leased',tries=o.tries+1,lease_token=$3,lease_until=$4
         FROM candidate WHERE o.id=candidate.id
-        RETURNING o.id,topic,actor_id,report_id,event_id,payload,state,o.tries,error_code,lease_token AS token,candidate.exhausted")
+        RETURNING o.id,topic,actor_id,report_id,event_id,payload,state,tries,error_code,lease_token AS token")
         .bind(id).bind(now).bind(Uuid::new_v4()).bind(now+Duration::seconds(60)).bind(MAX_TRIES)
-        .fetch_optional(&mut *tx).await?;
+        .fetch_optional(pool).await?)
+}
+
+async fn settle_exhausted(pool: &PgPool, id: i64, now: Instant) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    let Some(job): Option<Job> = sqlx::query_as(
+        "SELECT id,topic,actor_id,report_id,event_id,payload,state,tries,error_code,lease_token AS token
+         FROM outbox WHERE id=$1 AND schema_version=1 AND topic IN('thumbnail','holdings_csv','draft_post')
+           AND tries>=$3 AND ((state='ready' AND run_after<=$2) OR (state='leased' AND lease_until<=$2))",
+    )
+    .bind(id).bind(now).bind(MAX_TRIES).fetch_optional(&mut *tx).await? else {
+        return Ok(false);
+    };
+    let error = publication_error(&mut tx, &job, Error::code("RETRYABLE")).await?;
+    let exhausted = sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM outbox WHERE id=$1 AND tries=$2
+           AND ((state='ready' AND run_after<=$3) OR (state='leased' AND lease_until<=$3))
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(id)
+    .bind(job.tries)
+    .bind(now)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if exhausted.is_none() {
+        return Ok(false);
+    }
+    if job.state == "ready" {
+        // The canonical outbox guard requires the ready-to-leased transition.
+        // Repair a previously exhausted ready row without another claim.
+        sqlx::query("UPDATE outbox SET state='leased',lease_token=$2,lease_until=$3 WHERE id=$1")
+            .bind(id)
+            .bind(Uuid::new_v4())
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let terminal = failed(&mut tx, &job, now, error).await?;
     tx.commit().await?;
-    Ok(job.map(|claim| (claim.job, claim.exhausted)))
+    Ok(terminal)
 }
 
 async fn prepare<T>(
@@ -149,7 +178,7 @@ pub async fn read(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: i64) -> Res
         reads::event_scope(db, acl, event).await?;
     }
     if job.topic == "draft_post" {
-        drafts::visible(db, acl, actor, job.payload.uuid("draftId"), true).await?;
+        drafts::check_job_scope(db, acl, &job).await?;
     }
     let event: Option<String> = sqlx::query_scalar(
         "SELECT outcome->>'eventId' FROM outbox_effect
@@ -211,17 +240,13 @@ pub async fn once(args: &[String], hooks: bool) -> Result<()> {
 
     let url = env::var("KUFANG_WORKER_URL").map_err(|_| Error::code("INTERNAL"))?;
     let pool = db::connect(&url, "SET ROLE kufang_worker;", 2).await?;
-    let Some((job, exhausted)) = claim(&pool, id, clock.now()).await? else {
-        return Ok(());
-    };
-    let result = if exhausted {
-        Err(Error::code("RETRYABLE"))
+    let committed = if let Some(job) = claim(&pool, id, clock.now()).await? {
+        match run(&pool, &job, &clock, before, fault).await {
+            Ok(committed) => committed,
+            Err(error) => record_failure(&pool, &job, &clock, error).await?,
+        }
     } else {
-        run(&pool, &job, &clock, before, fault).await
-    };
-    let committed = match result {
-        Ok(committed) => committed,
-        Err(error) => record_failure(&pool, &job, &clock, error).await?,
+        settle_exhausted(&pool, id, clock.now()).await?
     };
     if committed && let Some(key) = after {
         db::pause(&pool, key).await?;
@@ -289,16 +314,7 @@ async fn before_publish(pool: &PgPool, gate: Option<i32>, fault: bool) -> Result
 
 async fn record_failure(pool: &PgPool, job: &Job, clock: &Clock, error: Error) -> Result<bool> {
     let mut tx = pool.begin().await?;
-    let error = if let Some(id) = job.report_id {
-        // Keep the account and report guards ahead of the outbox row.
-        if reports::guard(&mut tx, job.actor_id, id).await? {
-            error
-        } else {
-            Error::code("FORBIDDEN")
-        }
-    } else {
-        error
-    };
+    let error = publication_error(&mut tx, job, error).await?;
     let now = clock.now();
     if !fence(&mut tx, job, now).await? {
         return Ok(false);
@@ -306,6 +322,16 @@ async fn record_failure(pool: &PgPool, job: &Job, clock: &Clock, error: Error) -
     let terminal = failed(&mut tx, job, now, error).await?;
     tx.commit().await?;
     Ok(terminal)
+}
+
+async fn publication_error(db: &mut PgConnection, job: &Job, error: Error) -> Result<Error> {
+    // Keep the account and report guards ahead of the outbox row.
+    if let Some(id) = job.report_id
+        && !reports::guard(db, job.actor_id, id).await?
+    {
+        return Ok(Error::code("FORBIDDEN"));
+    }
+    Ok(error)
 }
 
 enum Publication {

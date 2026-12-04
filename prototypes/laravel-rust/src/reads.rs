@@ -402,8 +402,8 @@ pub async fn browse(
     if let Some(place) = filter.place {
         acl.visible_place(place)?;
     }
-    if fefo {
-        catalog::visible_item(db, acl, filter.item.unwrap()).await?;
+    if let Some(item) = filter.item {
+        catalog::visible_item(db, acl, item).await?;
     }
     let cutoff = filter.cutoff.unwrap_or(now);
     let mut rows = holdings(

@@ -72,10 +72,10 @@ pub async fn visible_item(db: &mut PgConnection, acl: &Acl, item: Uuid) -> Resul
     if acl.mode("catalog_read", None) != Mode::Direct {
         let visible: bool = sqlx::query_scalar(
             "SELECT EXISTS(
-            SELECT 1 FROM holding WHERE item_id=$1 AND place_id=ANY($2)
+            SELECT 1 FROM holding WHERE item_id=$1 AND place_id=ANY($2) AND qty>0
             UNION ALL SELECT 1 FROM loan_allocation la JOIN allocation a ON
                 (a.event_id,a.line_no,a.allocation_no)=(la.checkout_id,la.line_no,la.allocation_no)
-                WHERE a.item_id=$1 AND la.source_place_id=ANY($2))",
+                WHERE a.item_id=$1 AND la.source_place_id=ANY($2) AND la.remaining>0)",
         )
         .bind(item)
         .bind(Vec::from_iter(acl.visible_leaves(None)))

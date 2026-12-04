@@ -104,6 +104,13 @@ fn decoder(path: &Path, format: ImageFormat) -> Result<ImageReader<BufReader<fs:
 }
 
 fn decode(path: &Path, format: ImageFormat) -> Result<DynamicImage> {
+    let (width, height) = decoder(path, format)?
+        .into_dimensions()
+        .map_err(|_| Error::code("UNSUPPORTED_MEDIA"))?;
+    if u64::from(width) * u64::from(height) > 50_000_000 {
+        return Err(Error::code("LIMIT"));
+    }
+
     // The decoder can finish a frame before consuming the file terminator.
     let end: &[u8] = match format {
         ImageFormat::Png => b"\x00\x00\x00\x00IEND\xaeB`\x82",
@@ -121,22 +128,18 @@ fn decode(path: &Path, format: ImageFormat) -> Result<DynamicImage> {
         return Err(Error::code("UNSUPPORTED_MEDIA"));
     }
 
-    let (width, height) = decoder(path, format)?
-        .into_dimensions()
-        .map_err(|_| Error::code("UNSUPPORTED_MEDIA"))?;
-    if u64::from(width) * u64::from(height) > 50_000_000 {
-        return Err(Error::code("LIMIT"));
-    }
     decoder(path, format)?
         .decode()
         .map_err(|_| Error::code("UNSUPPORTED_MEDIA"))
 }
 
 fn format(media: &str) -> Result<ImageFormat> {
-    match media {
-        "image/jpeg" => Ok(ImageFormat::Jpeg),
-        "image/png" => Ok(ImageFormat::Png),
-        _ => Err(Error::code("UNSUPPORTED_MEDIA")),
+    if media.eq_ignore_ascii_case("image/jpeg") {
+        Ok(ImageFormat::Jpeg)
+    } else if media.eq_ignore_ascii_case("image/png") {
+        Ok(ImageFormat::Png)
+    } else {
+        Err(Error::code("UNSUPPORTED_MEDIA"))
     }
 }
 
@@ -243,12 +246,13 @@ async fn stream(mut body: Body, limit: usize) -> Result<(NamedTempFile, String, 
 
 pub async fn upload(state: &State, request: Request) -> Result<Response> {
     let (parts, body) = request.into_parts();
-    let media = parts
-        .headers
-        .get(header::CONTENT_TYPE)
+    let mut types = parts.headers.get_all(header::CONTENT_TYPE).iter();
+    let kind = types
+        .next()
         .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| Error::code("UNSUPPORTED_MEDIA"))?;
-    let kind = format(media)?;
+        .filter(|_| types.next().is_none())
+        .ok_or_else(|| Error::code("UNSUPPORTED_MEDIA"))
+        .and_then(format);
     let limit = parts
         .headers
         .get(header::CONTENT_LENGTH)
@@ -260,8 +264,10 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
         {
             let _ = tokio::time::timeout(READ_DEADLINE, discard_oversized_prefix(body)).await;
         }
-        return Err(Error::code("LIMIT"));
+        return Err(kind.err().unwrap_or_else(|| Error::code("LIMIT")));
     }
+    let kind = kind?;
+    let media = kind.to_mime_type();
     let admission = Admission::take(limit)?;
     let (file, actual, size) = tokio::time::timeout(READ_DEADLINE, stream(body, limit))
         .await
@@ -309,7 +315,10 @@ pub async fn upload(state: &State, request: Request) -> Result<Response> {
     if let Some(receipt) = http::Receipt::load(&mut tx, actor, command, key).await? {
         let acl = Acl::load(&mut tx, actor).await?;
         receipt.targets.check(&mut tx, &acl, actor).await?;
-        return receipt.replay(&digest);
+        let replay = receipt.replay(&digest)?;
+        db::verify_session(&mut tx, &credentials, hooks.now(), actor, false).await?;
+        tx.commit().await?;
+        return Ok(replay);
     }
     let id = Uuid::new_v4();
     db::advisory(&mut tx, "blob", &actual, true).await?;

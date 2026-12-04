@@ -294,24 +294,6 @@ pub async fn mutate(
     ))
 }
 
-async fn count_superseded(db: &mut PgConnection, id: Uuid) -> Result<bool> {
-    // A confirmed count supersedes overlapping pending reviews at its
-    // effective instant or earlier when it was outside their review snapshot.
-    Ok(sqlx::query_scalar(
-        "SELECT c.event_id IS NOT NULL OR EXISTS (
-            SELECT 1 FROM count_scope observed
-            JOIN count_scope overlap USING (place_id)
-            JOIN count_session later ON later.id=overlap.count_id
-            JOIN event e ON e.id=later.event_id
-            WHERE observed.count_id=c.id AND e.effective_at>=c.observed_at
-              AND NOT pg_visible_in_snapshot(e.record_tx,c.review_snapshot)
-        ) FROM count_session c WHERE c.id=$1",
-    )
-    .bind(id)
-    .fetch_one(db)
-    .await?)
-}
-
 fn basis_error(error: Error) -> Error {
     match error {
         Error::Wire("RETRYABLE" | "INTERNAL", _) => error,
@@ -353,7 +335,7 @@ async fn approve(
     }
     workflow.hooks.gate(db, 1).await?;
     if let Some(count) = count
-        && count_superseded(db, count).await?
+        && workflows::count_superseded(db, count).await?
     {
         return Err(Error::code("STALE_VERSION"));
     }
@@ -381,7 +363,7 @@ async fn approve(
             db,
             &proposer_acl,
             proposal.proposer_id,
-            workflow.hooks.now(),
+            effective,
             &resources,
             operation.input,
             Some((effective, explicit)),
@@ -408,6 +390,11 @@ async fn approve(
         });
     }
     proposer_acl.approval_capabilities_checked()?;
+    let now = workflow.hooks.now();
+    if plan.effective > now {
+        return Err(Error::code("INVALID_TIME"));
+    }
+    plan.recorded = now;
     plan.approver = Some(actor);
     plan.workflow = json!({"approvalId":proposal.id,"basisDigest":proposal.basis_digest,"inputDigest":proposal.input_digest});
     let posted = if let Some(count) = count {

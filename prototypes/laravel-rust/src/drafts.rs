@@ -102,6 +102,31 @@ pub async fn visible(
     Ok((draft, resources))
 }
 
+pub async fn check_job_scope(db: &mut PgConnection, acl: &Acl, job: &Job) -> Result<()> {
+    let id = job.payload.uuid("draftId");
+    let draft = load(db, id).await?;
+    if draft.owner_id != job.actor_id {
+        return Err(Error::code("NOT_FOUND"));
+    }
+    if draft.removed {
+        let scope: sqlx::types::Json<Scope> = sqlx::query_scalar(
+            "SELECT targets FROM request_receipt
+             WHERE actor_id=$1 AND command='POST /drafts/{id}/queue'
+               AND response #>> '{data,jobId}'=$2
+             ORDER BY request_key LIMIT 1",
+        )
+        .bind(job.actor_id)
+        .bind(job.id.to_string())
+        .fetch_optional(&mut *db)
+        .await?
+        .ok_or_else(|| Error::code("NOT_FOUND"))?;
+        scope.check(db, acl, job.actor_id).await?;
+        return http::check_items(db, acl, &scope).await;
+    }
+    discover(db, acl, job.actor_id, draft.command(), &draft.input).await?;
+    Ok(())
+}
+
 pub async fn read(db: &mut PgConnection, acl: &Acl, actor: Uuid, id: Uuid) -> Result<Value> {
     let (draft, _) = visible(db, acl, actor, id, false).await?;
     Ok(draft.data(true))
@@ -404,8 +429,12 @@ pub async fn queued(job: &Job, clock: &worker::Clock) -> Result<bool> {
     .await?;
     let acl = Acl::load(&mut tx, actor).await?;
     guard(&mut tx, id).await?;
-    let (draft, resources) = visible(&mut tx, &acl, actor, id, true).await?;
+    let draft = load(&mut tx, id).await?;
+    if draft.owner_id != actor {
+        return Err(Error::code("NOT_FOUND"));
+    }
     draft.version(job.payload.integer("expectedVersion"), false)?;
+    let resources = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;
     resources.lock(&mut tx, &acl, draft.command()).await?;
     let acl = Acl::load(&mut tx, actor).await?;
     let checked = discover(&mut tx, &acl, actor, draft.command(), &draft.input).await?;
