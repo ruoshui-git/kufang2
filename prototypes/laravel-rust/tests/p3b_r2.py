@@ -531,9 +531,9 @@ def main():
                 draft_headers_and_removed_replay,
                 upload_precedence,
                 direct_count_stage_five,
-                approval_execution_clock,
                 deleted_queued_draft,
                 retry_budget,
+                approval_execution_clock,
             )
         for check in checks:
             check(db)
