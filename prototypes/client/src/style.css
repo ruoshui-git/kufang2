@@ -1,0 +1,96 @@
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  color-scheme: light dark;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 1rem;
+  overflow-wrap: anywhere;
+}
+
+nav, .actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+button, input, select {
+  font: inherit;
+  min-height: 2.75rem;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+input, select, button {
+  padding-inline: 0.5rem;
+}
+
+label {
+  display: block;
+  font-weight: 600;
+}
+
+fieldset {
+  min-width: 0;
+}
+
+form > *, fieldset > * {
+  margin-block: 0.5rem;
+}
+
+dt {
+  font-weight: 600;
+}
+
+dd {
+  margin: 0 0 0.5rem;
+}
+
+.table-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+td, th {
+  padding: 0.5rem;
+  border-bottom: 1px solid currentColor;
+  text-align: start;
+  vertical-align: top;
+}
+
+.skip:not(:focus) {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+[aria-invalid="true"] {
+  border: 2px solid currentColor;
+}
+
+@media print {
+  :root {
+    color-scheme: light;
+  }
+
+  header, .skip, .print-action {
+    display: none;
+  }
+
+  body {
+    padding: 0;
+  }
+}
