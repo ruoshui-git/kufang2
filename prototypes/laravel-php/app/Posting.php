@@ -19,6 +19,7 @@ final class Posting
         private readonly array $evidenceIndices = [],
         private readonly ?string $reviewer = null,
         private readonly ?array $pin = null,
+        private readonly bool $proposal = false,
     ) {
         $this->ledger = new Ledger($store, $access, $damageIndices);
     }
@@ -99,9 +100,11 @@ final class Posting
     {
         $purpose = $input['purpose'] ?? $kind;
         $operation = self::operation($kind, $purpose);
-        $this->access->action($operation, $places, $this->pin !== null && in_array($operation, ['adjust', 'dispose'], true));
-        foreach (($input['evidence'] ?? []) === [] ? [] : $places as $place) {
-            ApiError::require($this->access->mode('attach', $place) === 'direct', 'FORBIDDEN');
+        $this->access->action($operation, $places, ($this->proposal || $this->pin !== null) && in_array($operation, ['adjust', 'dispose'], true));
+        if (($input['evidence'] ?? []) !== []) {
+            foreach ($places as $place) {
+                ApiError::require($this->access->mode('attach', $place) === 'direct', 'FORBIDDEN');
+            }
         }
         $this->live($places);
         [$effective] = $this->time($input['effectiveAt'], $places);
@@ -370,12 +373,12 @@ final class Posting
             $this->access->action('count', $places);
         } else {
             if ($kind === 'correction' || ($kind === 'reverse' && $this->store->table('stock_delta')->where('event_id', $id)->exists())) {
-                $this->access->action('adjust', $places, $this->pin !== null);
+                $this->access->action('adjust', $places, $this->proposal || $this->pin !== null);
             }
             if ($kind === 'reverse') {
                 foreach ($this->store->table('event_line')->where('event_id', $id)->distinct()->pluck('purpose') as $purpose) {
                     $operation = self::operation($original->kind, $purpose);
-                    $this->access->action($operation, $places, $this->pin !== null && in_array($operation, ['adjust', 'dispose'], true));
+                    $this->access->action($operation, $places, ($this->proposal || $this->pin !== null) && in_array($operation, ['adjust', 'dispose'], true));
                 }
             }
         }

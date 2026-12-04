@@ -14,6 +14,8 @@ final class Access
 
     private array $itemVisibility = [];
 
+    private bool $basisPreview = false;
+
     private function __construct(private readonly Store $store, public readonly string $actor, private readonly string $expiresAt)
     {
         $this->places = $store->table('place')->get()->keyBy('id')->all();
@@ -91,8 +93,19 @@ final class Access
         return $this->grants[$name][''] ?? 'deny';
     }
 
+    public function forBasisPreview(): self
+    {
+        $preview = clone $this;
+        $preview->basisPreview = true;
+
+        return $preview;
+    }
+
     public function action(string $name, array $places = [], bool $allowProposal = false): void
     {
+        if ($this->basisPreview) {
+            return;
+        }
         $needsApproval = false;
         foreach ($places === [] ? [null] : $places as $place) {
             $mode = $this->mode($name, $place);

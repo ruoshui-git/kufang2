@@ -61,13 +61,20 @@ final class Approvals
         ApiError::require(! $this->store->table('approval')->where('id', $id)->exists(), 'IDENTITY_CONFLICT');
         $command = $input['command'];
         $body = $input['input'];
-        $pin = $this->pin($command, $body, $places, $locks, $now);
+        $pin = null;
+        if ($command === 'count_confirm') {
+            $count = $this->store->table('count_session')->where('id', $body['countId'])->first();
+            $pin = ['effectiveAt' => Wire::instant($count->observed_at), 'explicitBackdate' => $count->explicit_backdate];
+        }
         $inputDigest = Wire::digest(['command' => $command, 'input' => $body]);
         $basis = $this->store->preview(function () use ($command, $body, $places, $locks, $now, $pin, $inputDigest): array {
             $event = $this->post($this->access, $command, $body, $places, $locks, $now, $pin, null);
+            $effective = Wire::instant($this->store->table('event')->where('id', $event)->value('effective_at'));
 
-            return $this->capture($event, $inputDigest, $places, $locks, $pin['effectiveAt']);
+            return $this->capture($event, $inputDigest, $places, $locks, $effective);
         });
+        $supplied = $body['correction']['effectiveAt'] ?? $body['effectiveAt'] ?? null;
+        $explicit = $pin['explicitBackdate'] ?? ($supplied !== null && $supplied < $now);
         $digest = Wire::digest($basis);
         $this->store->table('approval')->insert([
             'id' => $id, 'proposer_id' => $this->access->actor, 'command' => $command,
@@ -76,7 +83,7 @@ final class Approvals
         ]);
 
         $this->store->audit($this->access->actor, $now, 'approval', $id, 'propose',
-            ['explicitBackdate' => $pin['explicitBackdate'], 'basisDigest' => $digest]);
+            ['explicitBackdate' => $explicit, 'basisDigest' => $digest]);
 
         return ['id' => $id, 'basisDigest' => $digest, 'status' => 'pending'];
     }
@@ -89,7 +96,8 @@ final class Approvals
         $basis = self::basis($row);
         if ($row->command === 'count_confirm') {
             $count = $this->store->table('count_session')->where('id', $body['countId'])->first();
-            ApiError::require($count->event_id === null && hash_equals($count->review_digest, $body['reviewDigest']), 'REVIEW_REQUIRED');
+            ApiError::require($count !== null && $count->event_id === null && ! $this->countSuperseded($count), 'STALE_VERSION');
+            ApiError::require(hash_equals($count->review_digest, $body['reviewDigest']), 'REVIEW_REQUIRED');
         }
         $evidence = $this->store->table('audit')->where([
             'object_type' => 'approval', 'object_key' => $row->id, 'action' => 'propose',
@@ -99,9 +107,26 @@ final class Approvals
         $current = $this->refresh($basis, $locks);
         ApiError::require(hash_equals($digest, Wire::digest($current)), 'REVIEW_REQUIRED');
 
+        $proposer = Access::principal($this->store, $row->proposer_id);
+        try {
+            // Stage 5 recomputes the signed effect in a rollback-only savepoint.
+            // Current proposer authority is checked when executing at stage 6.
+            $rebuilt = $this->store->preview(function () use ($proposer, $row, $body, $places, $locks, $now, $pin): array {
+                $event = $this->post($proposer->forBasisPreview(), $row->command, $body, $places, $locks,
+                    max($now, $pin['effectiveAt']), $pin, $this->access->actor);
+
+                return $this->capture($event, $row->input_digest, $places, $locks, $pin['effectiveAt']);
+            });
+        } catch (ApiError $error) {
+            if ($error->error === 'RETRYABLE') {
+                throw $error;
+            }
+            throw new ApiError('REVIEW_REQUIRED');
+        }
+        ApiError::require(hash_equals($digest, Wire::digest($rebuilt)), 'REVIEW_REQUIRED');
+
         ApiError::require($row->proposer_id !== $this->access->actor
             && $this->store->table('account')->where('id', $row->proposer_id)->where('enabled', true)->exists(), 'FORBIDDEN');
-        $proposer = Access::principal($this->store, $row->proposer_id);
         [$command, $input, $target] = self::operation($row->command, $body);
         try {
             (new WriteScope($this->store, $proposer))->discover($command, $input, $target);
@@ -117,35 +142,24 @@ final class Approvals
         return (new InventoryRead($this->store, $this->access, $now))->posted($event);
     }
 
-    private function pin(string $command, array $body, array $places, array $locks, string $now): array
+    private function countSuperseded(stdClass $count): bool
     {
-        if ($command === 'count_confirm') {
-            $count = $this->store->table('count_session')->where('id', $body['countId'])->first();
-
-            return ['effectiveAt' => Wire::instant($count->observed_at), 'explicitBackdate' => $count->explicit_backdate];
-        }
-        $operation = match ($command) {
-            'dispose' => 'dispose',
-            'stock_loss' => 'adjust',
-            'correction' => 'correct',
-            default => throw new ApiError('INVALID_FIELD', '/command'),
-        };
-        $this->access->action($operation, $places, allowProposal: true);
-        $supplied = $command === 'correction' ? $body['correction']['effectiveAt'] : $body['effectiveAt'];
-        [$effective, $explicit] = (new Posting($this->store, $this->access, $locks, $now))->time($supplied, $places);
-
-        return ['effectiveAt' => $effective, 'explicitBackdate' => $explicit];
+        return $this->store->table('count_scope as pending')
+            ->join('count_scope as newer', 'newer.place_id', '=', 'pending.place_id')
+            ->join('count_session as confirmed', 'confirmed.id', '=', 'newer.count_id')
+            ->where('pending.count_id', $count->id)->whereNotNull('confirmed.event_id')
+            ->whereColumn('newer.place_revision', '>=', 'pending.place_revision')
+            ->where('confirmed.observed_at', '>=', $count->observed_at)->exists();
     }
 
-    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, array $pin, ?string $reviewer): string
+    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer): string
     {
-        $posting = new Posting($this->store, $proposer, $locks, $now, reviewer: $reviewer, pin: $pin);
+        $posting = new Posting($this->store, $proposer, $locks, $now, reviewer: $reviewer, pin: $pin, proposal: true);
         if ($command === 'count_confirm') {
             return (new Workflows($this->store, $proposer, $locks, $now, $reviewer, $pin))->confirm($body['countId'], $body['reviewDigest']);
         }
         if ($command === 'correction') {
             $input = $body['correction'];
-            ApiError::require($input['mode'] !== 'provenance', 'INVALID_FIELD', '/input/correction/mode');
             $indices = [];
             foreach ($input['adjustments'] as $index => $adjustment) {
                 $indices[Wire::canonical($adjustment['key'])] = $index;

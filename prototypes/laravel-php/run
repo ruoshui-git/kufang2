@@ -89,6 +89,8 @@ case "$target" in
         "${compose[@]}" exec -T -u www-data \
             -e "P3B_WORKER_FAULT=${P3B_WORKER_FAULT:-}" \
             -e "P3B_WORKER_CLOCK=${P3B_WORKER_CLOCK:-}" \
+            -e "P3B_WORKER_LEASE_SECONDS=${P3B_WORKER_LEASE_SECONDS:-}" \
+            -e "P3B_WORKER_GATE_DURING_PREPARE=${P3B_WORKER_GATE_DURING_PREPARE:-}" \
             -e "P3B_WORKER_GATE_BEFORE_PUBLISH=${P3B_WORKER_GATE_BEFORE_PUBLISH:-}" \
             -e "P3B_WORKER_GATE_AFTER_COMMIT=${P3B_WORKER_GATE_AFTER_COMMIT:-}" app php docker/console.php worker-once "$@"
         ;;
