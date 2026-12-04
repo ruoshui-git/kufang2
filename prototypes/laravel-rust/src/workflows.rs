@@ -98,11 +98,8 @@ pub async fn preview(
     }
     acl.require("count", selected)?;
     acl.eligible(selected, "live")?;
-    let (observed_at, explicit) = db::effective(
-        now,
-        input.opt_text("observedAt").and_then(wire::instant),
-        "/observedAt",
-    )?;
+    let (observed_at, explicit) =
+        db::effective(now, input.opt_text("observedAt").and_then(wire::instant))?;
     if explicit {
         acl.require("backdate", selected)?;
     }

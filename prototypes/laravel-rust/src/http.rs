@@ -213,6 +213,14 @@ async fn mutate(state: &State, command: &'static str, request: Request) -> Resul
     if !good_media {
         return Err(Error::code("UNSUPPORTED_MEDIA"));
     }
+    if parts
+        .headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok())
+        .is_some_and(|length| length > BODY_LIMIT as u64)
+    {
+        return Err(Error::code("LIMIT"));
+    }
     let parsed = wire::parse(&read_body(body).await?)?;
     let credentials = Credentials::extract(&parts.headers)?;
     let hooks = Hooks::parse(&parts.headers, state.hooks)?;
@@ -486,11 +494,8 @@ async fn dispatch(
             };
             acl.require(cap, places)?;
             acl.eligible(places, "live")?;
-            let (at, explicit) = db::effective(
-                now,
-                input.opt_text("effectiveAt").and_then(wire::instant),
-                "/effectiveAt",
-            )?;
+            let (at, explicit) =
+                db::effective(now, input.opt_text("effectiveAt").and_then(wire::instant))?;
             if explicit {
                 acl.require("backdate", places)?;
             }

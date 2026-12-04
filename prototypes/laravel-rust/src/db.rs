@@ -468,13 +468,9 @@ impl Scope {
     }
 }
 
-pub fn effective(
-    now: Instant,
-    supplied: Option<Instant>,
-    field: &'static str,
-) -> Result<(Instant, bool)> {
+pub fn effective(now: Instant, supplied: Option<Instant>) -> Result<(Instant, bool)> {
     match supplied {
-        Some(value) if value > now + Duration::minutes(5) => Err(Error::at("INVALID_TIME", field)),
+        Some(value) if value > now + Duration::minutes(5) => Err(Error::code("INVALID_TIME")),
         Some(value) if value < now => Ok((value, true)),
         _ => Ok((now, false)),
     }

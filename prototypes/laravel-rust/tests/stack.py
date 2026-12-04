@@ -3,6 +3,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+import http.client
 import json
 import os
 import resource
@@ -200,9 +201,7 @@ def counts_and_wire(db):
     deny(call("/receipts", historical), 409, "COUNT_BOUNDARY")
     wire_key = str(uuid4())
     historical["effectiveAt"] = "2026-10-15T16:05:00.000001Z"
-    deny(
-        call("/receipts", historical, key=wire_key), 422, "INVALID_TIME", "/effectiveAt"
-    )
+    deny(call("/receipts", historical, key=wire_key), 422, "INVALID_TIME")
     historical["effectiveAt"] = "2026-10-15T16:05:00Z"
     eq(allow(call("/receipts", historical, key=wire_key))["effectiveAt"], NOW)
 
@@ -320,6 +319,22 @@ def counts_and_wire(db):
             }
         ],
     )
+
+
+def body_limit(db):
+    target = urlsplit(URL)
+    before = state(db)
+    with closing(
+        http.client.HTTPConnection(target.hostname, target.port, timeout=5)
+    ) as conn:
+        conn.putrequest("POST", target.path + "/receipts")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(16 * 1024 * 1024 + 1))
+        conn.putheader("Expect", "100-continue")
+        conn.endheaders()
+        with conn.getresponse() as response:
+            deny((response.status, json.load(response), response.headers), 413, "LIMIT")
+    eq(state(db), before)
 
 
 def count_wire_scope(db):
@@ -1328,6 +1343,7 @@ def main():
         start = time.monotonic()
         for check in (
             counts_and_wire,
+            body_limit,
             count_wire_scope,
             site_date_floor,
             holdings_and_permissions,

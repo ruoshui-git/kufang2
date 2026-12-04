@@ -11,6 +11,8 @@ mod workflows;
 
 use std::{env, io};
 
+use laravel::http::middleware::{LimitBody, LimitUploads, SpoofMethods};
+
 #[tokio::main]
 async fn main() -> io::Result<()> {
     let config = |name| env::var(name).map_err(io::Error::other);
@@ -33,6 +35,13 @@ async fn main() -> io::Result<()> {
         cursor_key,
     };
     let application = laravel::Application::configure()
+        .with_middleware(|middleware, _| {
+            // The API applies the body limit with the contract's JSON error.
+            middleware
+                .append(LimitBody::none())
+                .append(LimitUploads::none())
+                .remove::<SpoofMethods>();
+        })
         .with_routing(move |routing, _| {
             routing.routes(move |router| http::routes(router, state.clone()));
         })

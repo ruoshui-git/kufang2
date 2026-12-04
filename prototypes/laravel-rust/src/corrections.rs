@@ -86,7 +86,6 @@ pub async fn correction(
     let (at, explicit) = db::effective(
         plan.recorded,
         input.opt_text("effectiveAt").and_then(wire::instant),
-        "/effectiveAt",
     )?;
     plan.effective = at;
     if explicit {
@@ -279,7 +278,6 @@ pub async fn recovery(
     let (at, explicit) = db::effective(
         plan.recorded,
         input.opt_text("effectiveAt").and_then(wire::instant),
-        "/effectiveAt",
     )?;
     plan.effective = at;
     if explicit {
