@@ -266,19 +266,21 @@ def _damage_arrivals(leg: Leg, event: int, at: datetime, used: dict[int, Decimal
     return allocations
 
 
+def validate_damage_allocation(portions: list[Portion], required: Decimal, path: str) -> None:
+    if (not required and portions) or sum((portion.qty for portion in portions), ZERO) != required:
+        raise Error("ALLOCATION_MISMATCH", path + "/damageFrom")
+
+
 def _validate_damage(post: Posting, event: int) -> set[int]:
     arrivals = set()
     used: dict[int, Decimal] = defaultdict(Decimal)
     for _, _, allocation, leg in post.legs():
-        field = allocation.path + "/damageFrom"
-        if leg.key.condition != "damaged" or (leg.qty > 0 and post.kind != "reverse"):
-            if leg.damage:
-                raise Error("ALLOCATION_MISMATCH", field)
-            continue
         if leg.automatic:
             leg.damage = _damage_arrivals(leg, event, post.effective, used)
-        if sum((p.qty for p in leg.damage), ZERO) != -leg.qty and (leg.qty < 0 or leg.damage):
-            raise Error("ALLOCATION_MISMATCH", field)
+        if post.kind == "reverse":
+            # These portions come from the original ledger, not from the request.
+            reversing_damage = leg.key.condition == "damaged" and (leg.qty < 0 or leg.damage)
+            validate_damage_allocation(leg.damage, -leg.qty if reversing_damage else ZERO, allocation.path)
         for portion in leg.damage:
             source = db.one(
                 """
@@ -649,6 +651,9 @@ def adjustment_line(
     lot = trace(item, key.lot, key.unit, delta, path, zero_allowed=True)
     if not delta or item["retired"]:
         raise Error("INVALID_FIELD", path)
+    if not automatic:
+        damaged_withdrawal = -delta if key.condition == "damaged" and delta < 0 else ZERO
+        validate_damage_allocation(damage, damaged_withdrawal, path)
     allocation = Allocation(abs(delta), key.lot, lot["revision"] if lot else None, key.unit, path)
     allocation.legs.append(Leg(key, delta, damage, automatic))
     return Line(key.item, item["base_unit"], abs(delta), Decimal(1), abs(delta), purpose, [allocation], path)

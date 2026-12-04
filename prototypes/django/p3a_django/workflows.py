@@ -183,17 +183,14 @@ def _count_observation(key: Key, qty: Decimal, path: str, *, custody_field: str 
     ledger.trace(item, key.lot, key.unit, qty, path, zero_allowed=True)
     if qty and key.unit:
         physical = db.one(
-            "SELECT place_id, condition FROM holding WHERE tracked_unit_id = %s AND qty > 0", (key.unit,)
-        )
-        previously_active = db.value(
-            "SELECT EXISTS (SELECT 1 FROM serial_presence WHERE tracked_unit_id = %s)",
+            "SELECT place_id, item_id, condition, lot_id, tracked_unit_id FROM holding "
+            "WHERE tracked_unit_id = %s AND qty > 0",
             (key.unit,),
         )
-        if physical is None and previously_active:
+        if physical is not None and Key.row(physical) != key:
             raise Error("DEPENDENCY", custody_field)
-        if physical is not None and (physical["place_id"], physical["condition"]) != (
-            key.place,
-            key.condition,
+        if physical is None and db.value(
+            "SELECT EXISTS (SELECT 1 FROM serial_presence WHERE tracked_unit_id = %s)", (key.unit,)
         ):
             raise Error("DEPENDENCY", custody_field)
 
