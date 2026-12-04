@@ -30,6 +30,7 @@ CASES = (
     ("nul-and-same-place-wire", tagged(4, 5, 6, 12, 15), wire_cases.nul_and_same_place),
     ("receipt-identity", ids(1, 4, 6, 15, 20), schedules.replay),
     ("interrupted-ledger-effect", ids(2, 4, 6, 18, 20), schedules.lost_response_and_fault),
+    ("retry-exhaustion-and-terminated-writer", ids(2, 4, 6, 20), schedules.retry_and_terminated_connection),
     ("split-lot-concurrent-issue", ids(3, 1, 2, 14, 20), schedules.gross_race),
     ("retirement-and-rollback", ids(4, 4, 5, 20, 22), schedules.retirement_race),
     ("opposite-transfer", ids(5, 1, 4, 6, 20), schedules.opposite),
@@ -40,6 +41,7 @@ CASES = (
     ("borrower-and-donor-eligibility", ids(9, 13, 15), domain.party_eligibility),
     ("serial-checkout-race", ids(10, 3, 4, 13, 20), schedules.serial_race),
     ("serial-count-identity", ids(11, 3, 8, 9, 22), counts.serial_count),
+    ("confirm-count-custody-conflict", ids(11, 3, 8, 9), counts.confirm_custody_conflict),
     ("expiry-and-fefo", ids(12, 10, 14), domain.expiry),
     ("catalog-lot-and-serial-wire", tagged(10, 14, 15, 22), domain.catalog_resources),
     ("conversion-and-aliases", ids(13, 7, 12, 15, 22), domain.conversion_and_catalog),
@@ -52,8 +54,10 @@ CASES = (
     ("effective-and-recorded-history", ids(23, 1, 10, 11, 14), domain.time_and_history),
     ("fixed-model-trace", ids(24, 1, 2, 4, 6, 8, 9), generated.smoke),
     ("seeded-model-histories", ids(24, 1, 2, 4, 10, 12), generated.run),
+    ("seeded-custody-and-count-histories", ids(24, 3, 7, 8, 9, 11, 13), generated.custody_workflows),
     ("commissioning-complete-target", (*ids(25, 3, 4, 6, 21), "ADV-15"), counts.open_replacement),
     ("commissioning-active-history", ids(25, 5, 21), counts.active_opening_history),
+    ("empty-opening-provenance-scope", ids(25, 7, 15, 21), counts.empty_opening_provenance),
     ("commissioning-closure-race", ids(25, 4, 5, 6, 20, 21), schedules.opening_race),
     ("settlement-remainder-race", ids(26, 4, 13, 20), schedules.settlement_race),
     ("historical-and-gross-prefixes", ids(28, 1, 2, 10, 11, 14), domain.prefixes),
@@ -102,7 +106,7 @@ def contract(args):
                 action(Case(entry, client, reader, seed, args.seed_dsn))
             except (AssertionError, ValueError, LookupError, TypeError, AttributeError, RuntimeError, OSError, http.client.HTTPException, psycopg.Error) as error:
                 entry.failure = f"{type(error).__name__}: {error}"
-            print(f"{'FAIL' if entry.failure else 'PASS'} {name}", file=sys.stderr, flush=True)
+            print(f"{'FAIL' if entry.error else 'PASS'} {name}", file=sys.stderr, flush=True)
         for name, requirements, reason in DEFERRED:
             report.cases.append(CaseReport(name, requirements, skip=reason))
     except (ValueError, OSError, psycopg.Error) as error:

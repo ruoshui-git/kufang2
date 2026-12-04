@@ -11,11 +11,11 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from .oracle import Event, Interval, Key, Loan, Obligation, Stock, Use, at_scale, fold, minor, require
+from .oracle import MICRO, Event, Interval, Key, Loan, Obligation, Recovery, Stock, Use, at_scale, fold, minor, require
 from .wire import SITE
 
 BUSINESS = (
-    "account", "auth_session", "place", "capability", "item", "item_code", "conversion", "lot",
+    "account", "auth_session", "member", "donor", "place", "capability", "item", "item_code", "conversion", "lot",
     "lot_revision", "tracked_unit", "event", "event_place", "event_line", "allocation", "holding",
     "stock_delta", "damage_use", "loan", "loan_allocation", "loan_delta", "custody_recovery",
     "serial_presence", "count_session", "count_scope", "count_row", "opening_revision", "audit",
@@ -177,11 +177,13 @@ def read_ledger(reader):
         holdings[row["id"]] = k, qty
 
     charges = defaultdict(list)
+    losses = defaultdict(list)
     allocated_charges = defaultdict(list)
     ids = {}
     for row in reader.rows("""
-        SELECT d.*, a.item_id, a.lot_id, a.tracked_unit_id
+        SELECT d.*, a.item_id, a.lot_id, a.tracked_unit_id, l.purpose
         FROM stock_delta d JOIN allocation a USING (event_id,line_no,allocation_no)
+        JOIN event_line l USING (event_id,line_no)
     """):
         k, _ = holdings[row["holding_id"]]
         qty = minor(row["qty"])
@@ -191,6 +193,8 @@ def read_ledger(reader):
         require(at_scale(qty, items[k.item]["quantity_scale"]), f"delta scale mismatch: {row['id']}")
         leg = Stock(k, qty, row["id"])
         charges[row["event_id"]].append(leg)
+        if k.unit is not None and row["purpose"] == "loss" and qty == -MICRO:
+            losses[row["event_id"]].append(k)
         allocated_charges[row["event_id"], row["line_no"], row["allocation_no"]].append(leg)
         ids[row["id"]] = row["event_id"]
 
@@ -216,9 +220,9 @@ def read_ledger(reader):
                 (row["item_id"], row["lot_id"], row["tracked_unit_id"]))),
                 f"loan delta {row['event_id']} disagrees with its original allocation")
         require(at_scale(qty, items[loan.key.item]["quantity_scale"]), "loan delta scale mismatch")
-        obligations[row["event_id"]].append(Obligation(loan.id, qty))
         physical = allocated_charges[row["event_id"], row["line_no"], row["allocation_no"]]
         outcome = row["outcome"]
+        obligations[row["event_id"]].append(Obligation(loan.id, qty, outcome))
         if outcome == "checkout":
             require(len(physical) == 1 and physical[0].key == loan.key and physical[0].qty == -qty,
                     "checkout did not debit the exact original holding")
@@ -233,25 +237,31 @@ def read_ledger(reader):
     for row in reader.rows("SELECT * FROM damage_use"):
         uses[ids[row["effect_id"]]].append(Use(row["effect_id"], row["arrival_id"], minor(row["qty"]),
                                                row["reverses_debit_id"]))
+    opening_rooms = {row["event_id"]: str(row["room_id"])
+                     for row in reader.rows("SELECT event_id,room_id FROM opening_revision")}
+    room_places = defaultdict(set)
+    for id_, row in places.items():
+        if row["storable"]:
+            room_places[str(row["room_id"])].add(id_)
+    recoveries = {row["event_id"]: Recovery(str(row["tracked_unit_id"]), row["source_event_id"],
+                                           optional_id(row["loan_allocation_id"]), str(row["origin_id"]),
+                                           str(row["destination_id"]), row["from_state"])
+                  for row in reader.rows("SELECT * FROM custody_recovery")}
+    event_places = defaultdict(set)
+    for row in reader.rows("SELECT event_id,place_id FROM event_place JOIN custody_recovery USING (event_id)"):
+        event_places[row["event_id"]].add(str(row["place_id"]))
     events = []
     for row in reader.rows("SELECT * FROM event"):
         id_ = row["id"]
         require(row["effective_at"] <= row["recorded_at"]
                 and row["business_date"] == row["effective_at"].astimezone(SITE).date(),
                 f"effective/recorded date mismatch at event {id_}")
+        opening = opening_rooms.get(id_)
         events.append(Event(id_, row["effective_at"], tuple(charges[id_]), tuple(obligations[id_]),
-                            tuple(uses[id_]), row["kind"], row["original_id"]))
+                            tuple(uses[id_]), row["kind"], row["original_id"], opening_room=opening,
+                            opening_places=frozenset(room_places.get(opening, ())), loss_keys=tuple(losses.get(id_, ())),
+                            recovery=recoveries.get(id_), places=frozenset(event_places.get(id_, ()))))
     by_event = {event.id: event for event in events}
-    for event in events:
-        if event.kind == "reverse":
-            original = by_event[event.original]
-            for field, subject in (("stock", "key"), ("loans", "id")):
-                balance = Counter()
-                for leg in (*getattr(event, field), *getattr(original, field)):
-                    balance[getattr(leg, subject)] += leg.qty
-                require(not any(balance.values()), f"reverse {event.id} is not the exact inverse")
-        elif event.kind == "provenance":
-            require(not event.stock and not event.loans, f"provenance {event.id} changed quantities")
 
     rebuilt = fold(events, definitions)
     stored_stock = Counter({k: qty for k, qty in holdings.values()})

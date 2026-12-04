@@ -1,5 +1,8 @@
 """Two HTTP writers and a PostgreSQL controller. Schedules use lock observations."""
 
+import http.client
+from urllib.parse import urlencode
+
 from .commands import (at, checkout, confirm, count_preview, effects, expect_balance, from_line, issue,
                        line, move, observation, receipt, settle, time_at)
 from .counts import recovery_body
@@ -105,6 +108,69 @@ def lost_response_and_fault(case):
     case.equal(recovered, stored["response"]["data"], "replay after losing acknowledgement")
     case.equal(case.db.state_hash(), before, "lost response retry leaves committed business state unchanged")
     expect_balance(case, item, f.a, "6")
+
+
+def retry_and_terminated_connection(case):
+    f = case.fixture()
+    item = f.item()
+    body = receipt(item, f.a, "2")
+    route = "/receipts"
+    actor = principal("admin").id
+
+    def last_event_identity():
+        return case.seed.execute("""
+            SELECT pg_sequence_last_value(pg_get_serial_sequence('kufang.event','id')::regclass)
+        """).fetchone()[0]
+
+    def check_success(key, result):
+        case.posted(result, kind="receipt", effects=effects((f.stock_key(item), "2")), line_count=1)
+        case.equal(case.mutate(route, body, request_key=key, replay=True), result, "one finalized keyed receipt")
+
+    base = case.mutate(route, body)
+    deadlock_key = case.request_key()
+    recovered = case.mutate(route, body, request_key=deadlock_key,
+                            headers={"X-P3A-Fault": "deadlock-once-before-commit"})
+    case.equal(int(recovered["eventId"]), int(base["eventId"]) + 2,
+               "one staged 40P01 attempt rolled back before retry committed")
+    case.result.retries += 1
+    check_success(deadlock_key, recovered)
+    expect_balance(case, item, f.a, "4")
+
+    exhausted_key = case.request_key()
+    initial = last_event_identity()
+    case.mutate(route, body, request_key=exhausted_key, status=503, code="RETRYABLE",
+                headers={"X-P3A-Fault": "serialization-always-before-commit"})
+    case.equal(last_event_identity(), initial + 3, "serialization exhausted one attempt and two full retries")
+    case.result.retries += 2
+    case.equal(case.db.receipt(actor, exhausted_key, "POST /receipts"), None, "exhaustion leaves key unclaimed")
+    check_success(exhausted_key, case.mutate(route, body, request_key=exhausted_key))
+    expect_balance(case, item, f.a, "6")
+
+    terminated_key = case.request_key()
+    initial = last_event_identity()
+    before = case.db.state_hash()
+    with Gates(case.controller_dsn, case) as gates:
+        gate = gates.hold("Before-Commit")
+        conn = case.client.start("POST", route, body, request_key=terminated_key, headers=gate)
+        try:
+            try:
+                pid = gates.arrived(gate)
+                case.equal(last_event_identity(), initial + 1, "interrupted request staged an event identity")
+                case.equal(case.db.state_hash(), before, "staged effects are still invisible")
+                gates.terminate_staged_writer(gate, pid)
+            finally:
+                gates.release(gate)
+            try:
+                response = conn.getresponse()
+                case.check(500 <= response.status < 600, "terminated request returned a server error")
+            except (ConnectionError, http.client.HTTPException):
+                case.check(True, "terminated request lost its HTTP connection")
+        finally:
+            conn.close()
+    case.equal(case.db.state_hash(), before, "backend termination rolled back every staged effect")
+    case.equal(case.db.receipt(actor, terminated_key, "POST /receipts"), None, "termination leaves key unclaimed")
+    check_success(terminated_key, case.mutate(route, body, request_key=terminated_key))
+    expect_balance(case, item, f.a, "8")
 
 
 def gross_race(case):
@@ -368,6 +434,17 @@ def concurrent_batch(case):
         if not receipt_first:
             commands.reverse()
 
+        scope = {"placeId": f.temple_a, "limit": 200}
+        holdings_path = "/holdings?" + urlencode(scope)
+
+        def check_http_page(page, at_a, received):
+            expected = [(f.a, item, str(at_a))]
+            if received:
+                expected.extend((f.c, bulk, "1") for bulk in items)
+            case.equal([(row["placeId"], row["itemId"], row["qty"]) for row in page["rows"]],
+                       sorted(expected)[:200], "HTTP page reflects one authorized snapshot")
+            case.equal(page["nextCursor"] is not None, len(expected) > 200, "HTTP snapshot lookahead")
+
         def read_snapshot(a, b, n):
             with case.db.snapshot():
                 rows = case.db.rows("""
@@ -387,15 +464,23 @@ def concurrent_batch(case):
             b = launch(gates, commands[1], second_gate)
             case.check(gates.arrived(second_gate) != pid, "disjoint writers can stage independently")
             read_snapshot(5, 3, 0)
+            snapshot_gate = gates.hold("Read-Snapshot")
+            snapshot_read = gates.start("GET", holdings_path, headers=snapshot_gate)
+            gates.arrived(snapshot_gate)
             gates.release(first_gate)
             first = case.expect(a.result(timeout=25), 201)
+            gates.release(snapshot_gate)
+            check_http_page(case.expect(snapshot_read.result(timeout=25), 200), 5, False)
             if receipt_first:
                 read_snapshot(5, 3, 1000)
+                check_http_page(case.get("/holdings", **scope), 5, True)
             else:
                 read_snapshot(3, 5, 0)
+                check_http_page(case.get("/holdings", **scope), 3, False)
             gates.release(second_gate)
             second = case.expect(b.result(timeout=25), 201)
         read_snapshot(3, 5, 1000)
+        check_http_page(case.get("/holdings", **scope), 3, True)
         for posted, (method, path, _, options) in zip((first, second), commands):
             stored = case.db.receipt(principal(options["actor"]).id, options["request_key"], f"{method} {path}")
             case.equal(stored["response"], {"data": posted}, "exact bulk or transfer identity persisted")

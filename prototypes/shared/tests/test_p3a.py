@@ -1,17 +1,19 @@
 import hashlib
 import io
 import json
+import tempfile
 import unittest
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from p3a import goldens
+from p3a import __main__ as cli, goldens
 from p3a.__main__ import CASES
 from p3a.counts import opening_evidence
 from p3a.db import validate_url
-from p3a.generated import SEEDS, trace
-from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Stock, StockModel, Use,
+from p3a.generated import SEEDS, WORKFLOW_COHORTS, trace, workflow
+from p3a.oracle import (Event, Interval, Key, LegacyRow, Loan, Obligation, Recovery, Stock, StockModel, Use,
                         Violation, converted, fold, legacy_balance, minor, ordinal, quantity)
 from p3a.runner import ADV, INV, Case, CaseReport, Client, Report, Response
 from p3a.seeds import arena, cohort, history, key, manifest, png
@@ -69,6 +71,9 @@ class WireTests(Checks):
         for qty in ("1", "1.5", "-2"):
             with self.subTest(qty=qty), self.assertRaisesRegex(Violation, "UNREPRESENTABLE_QTY"):
                 converted(qty, "1.005", 0, 2)
+        self.assertEqual(converted("2", "2", 0, 0), minor(4))
+        with self.assertRaisesRegex(Violation, "UNREPRESENTABLE_QTY"):
+            converted("1.5", "2", 0, 0)
 
     def test_d025_opening_evidence_detects_shape_and_order_drift(self):
         first = key(goldens.P, goldens.ITEM)
@@ -154,16 +159,119 @@ class OracleTests(Checks):
     def test_serial_intervals_check_both_custody_kinds(self):
         k = Key("A", "tracked", unit="unit")
         l = Loan("loan", k, minor(1), 2)
-        start = Event(1, self.at, (Stock(k, minor(1)),))
-        check = Event(2, self.at, (Stock(k, minor(-1)),), (Obligation("loan", minor(1)),), kind="checkout")
-        done = Event(3, self.at, (), (Obligation("loan", minor(-1)),), kind="settle")
+        start = Event(1, self.at, (Stock(k, minor(1)),), kind="receipt")
+        check = Event(2, self.at, (Stock(k, minor(-1)),),
+                      (Obligation("loan", minor(1), "checkout"),), kind="checkout")
+        done = Event(3, self.at, (), (Obligation("loan", minor(-1), "lost"),), kind="settle")
         first, second, third = [ordinal(self.at, i) for i in (1, 2, 3)]
         self.assertEqual(fold([done, check, start], [l]).intervals,
                          [Interval("unit", k, 1, 2, first, second), Interval("unit", "loan", 2, 3, second, third)])
         with self.assertRaisesRegex(Violation, "simultaneous serial custody"):
-            fold([start, Event(2, self.at, (), check.loans)], [l])
+            fold([start, replace(check, stock=())], [l])
         with self.assertRaisesRegex(Violation, "no prior checkout"):
             fold([start, done], [l])
+
+    def test_forged_serial_counts_and_out_of_custody_credits(self):
+        k = Key("A", "tracked", unit="unit")
+        elsewhere = k._replace(place="B")
+        damaged = k._replace(condition="damaged")
+        received = Event(1, self.at, (Stock(k, minor(1)),), kind="receipt")
+        debit = Stock(k, minor(-1))
+        first_count = replace(received, kind="count")
+        self.assertEqual(fold([first_count]).stock[k], minor(1))
+        distributed = Event(2, self.at, (debit,), kind="issue")
+        lost = replace(distributed, loss_keys=(k,))
+        counted_zero = replace(distributed, kind="count")
+        loan = Loan("loan", k, minor(1), 2)
+        checked = Event(2, self.at, (debit,), (Obligation(loan.id, minor(1), "checkout"),), kind="checkout")
+        lost_loan = Event(3, self.at, loans=(Obligation(loan.id, minor(-1), "lost"),), kind="settle")
+        added = Event(4, self.at, (Stock(elsewhere, minor(1)),), kind="count")
+        for history in ((received, distributed), (received, lost), (received, counted_zero),
+                        (received, checked), (received, checked, lost_loan)):
+            with self.subTest(history=history), self.assertRaisesRegex(Violation, "serial custody"):
+                fold([*history, added], [loan])
+        for kind in ("receipt", "correction", "transfer"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(Violation, "serial custody"):
+                fold([received, distributed, replace(added, kind=kind)])
+        reconditioned = Event(2, self.at, (debit, Stock(damaged, minor(1), id=11)), kind="count")
+        with self.assertRaisesRegex(Violation, "serial custody"):
+            fold([received, reconditioned])
+        self.assertEqual(fold([received, replace(reconditioned, kind="damage")]).stock[damaged], minor(1))
+
+    def test_serial_commissioning_and_exact_issue_inverse(self):
+        a = Key("A", "tracked", unit="unit")
+        b = a._replace(place="B")
+        room = {"kind": "opening", "opening_room": "AB", "opening_places": frozenset({"A", "B"})}
+        opening = Event(1, self.at, (Stock(a, minor(1)),), **room)
+        relocation = Event(2, self.at, (Stock(a, minor(-1)), Stock(b, minor(1))), **room)
+        removed = Event(3, self.at, (Stock(b, minor(-1)),), **room)
+        restored = Event(4, self.at, (Stock(a, minor(1)),), **room)
+        issue = Event(5, self.at, (Stock(a, minor(-1)),), kind="issue")
+        inverse = Event(6, self.at, (Stock(a, minor(1)),), kind="reverse", original=5)
+        self.assertEqual(fold([inverse, removed, opening, issue, restored, relocation]).stock[a], minor(1))
+        forged = replace(restored, opening_room="A", opening_places=frozenset({"A"}))
+        with self.assertRaisesRegex(Violation, "serial custody"):
+            fold([opening, relocation, removed, forged])
+        with self.assertRaisesRegex(Violation, "exact inverse"):
+            fold([opening, relocation, removed, restored, issue, replace(inverse, stock=(Stock(b, minor(1)),))])
+        with self.assertRaisesRegex(Violation, "serial custody"):
+            fold([opening, relocation, removed, restored, issue, replace(restored, id=6)])
+        undone_receipt = Event(2, self.at, (Stock(a, minor(-1)),), kind="reverse", original=1)
+        initial_receipt = replace(opening, kind="receipt", opening_room=None, opening_places=frozenset())
+        redo = replace(initial_receipt, id=3)
+        self.assertEqual(fold([initial_receipt, undone_receipt, redo]).stock[a], minor(1))
+
+    def test_recovery_rebuild_checks_source_destination_and_exact_effects(self):
+        a = Key("A", "tracked", unit="unit")
+        b = a._replace(place="B")
+        loan = Loan("loan", a, minor(1), 2)
+        received = Event(1, self.at, (Stock(a, minor(1)),), kind="receipt")
+        lent = Event(2, self.at, (Stock(a, minor(-1)),), (Obligation(loan.id, minor(1), "checkout"),),
+                     kind="checkout")
+        lost_loan = Event(3, self.at, loans=(Obligation(loan.id, minor(-1), "lost"),), kind="settle")
+        physical_loss = Event(2, self.at, (Stock(a, minor(-1)),), kind="issue", loss_keys=(a,))
+        credit = Stock(b, minor(1))
+        for history, state, allocation, obligations in (
+            ((received, lent), "on_loan", loan.id, (Obligation(loan.id, minor(-1), "recovered_by_staff"),)),
+            ((received, lent, lost_loan), "lost", loan.id, ()),
+            ((received, physical_loss), "lost", None, ()),
+        ):
+            source = history[-1].id
+            row = Recovery(a.unit, source, allocation, a.place, b.place, state)
+            recovered = Event(4, self.at, (credit,), obligations, kind="custody_recovery", original=source,
+                              recovery=row, places=frozenset({a.place, b.place}))
+            definitions = [loan] if allocation else []
+            with self.subTest(state=state, allocation=allocation):
+                projection = fold([*history, recovered], definitions)
+                self.assertEqual((projection.stock[b], projection.loans[loan.id]), (minor(1), 0))
+                reversal_loans = tuple(Obligation(leg.id, -leg.qty, "reverse") for leg in obligations)
+                reversed_event = Event(5, self.at, (Stock(b, minor(-1)),), reversal_loans, kind="reverse", original=4)
+                again = replace(recovered, id=6, original=5, recovery=replace(row, source=5))
+                replayed = fold([*history, recovered, reversed_event, again], definitions)
+                self.assertEqual((replayed.stock[b], replayed.loans[loan.id]), (minor(1), 0))
+                for forged in (None, replace(row, unit="other"), replace(row, source=1),
+                               replace(row, loan="other"), replace(row, origin="B"), replace(row, destination="A"),
+                               replace(row, state="lost" if state == "on_loan" else "on_loan")):
+                    with self.subTest(forged=forged), self.assertRaisesRegex(Violation, "recovery"):
+                        fold([*history, replace(recovered, recovery=forged)], definitions)
+                with self.assertRaisesRegex(Violation, "recovery"):
+                    fold([*history, replace(recovered, original=1)], definitions)
+                with self.assertRaisesRegex(Violation, "recovery"):
+                    fold([*history, replace(recovered, stock=(credit, Stock(self.a, minor(1))))], definitions)
+                with self.assertRaisesRegex(Violation, "custody|recovery"):
+                    fold([*history, recovered, reversed_event, replace(recovered, id=6)], definitions)
+        physical_recovery = Event(4, self.at, (credit,), kind="custody_recovery", original=2,
+                                  recovery=Recovery(a.unit, 2, None, "A", "B", "lost"),
+                                  places=frozenset({"A", "B"}))
+        with self.assertRaisesRegex(Violation, "lost custody"):
+            fold([received, replace(physical_loss, loss_keys=()), physical_recovery])
+        with self.assertRaisesRegex(Violation, "recovery|custody"):
+            no_loan_debit = replace(physical_recovery, recovery=Recovery(a.unit, 2, loan.id, "A", "B", "on_loan"))
+            fold([received, lent, no_loan_debit], [loan])
+        undo_recovery = Event(5, self.at, (Stock(b, minor(-1)),), kind="reverse", original=4)
+        undo_loss = Event(6, self.at, (Stock(a, minor(1)),), kind="reverse", original=2)
+        restored = fold([received, physical_loss, physical_recovery, undo_recovery, undo_loss])
+        self.assertEqual((restored.stock[a], restored.stock[b]), (minor(1), 0))
 
     def test_damage_conservation_and_exact_undo(self):
         k = Key("A", "item", "damaged")
@@ -207,8 +315,38 @@ class OracleTests(Checks):
         self.assertGreater(allowed, 0)
         self.assertGreater(denied, 0)
 
+    def test_generated_workflows_are_bounded_and_cover_both_settlement_conditions(self):
+        plans = [workflow(seed, cohort) for seed in SEEDS for cohort in range(WORKFLOW_COHORTS)]
+        self.assertEqual(len(plans), 8)
+        self.assertEqual(plans, [workflow(seed, cohort) for seed in SEEDS for cohort in range(WORKFLOW_COHORTS)])
+        self.assertEqual({plan.damaged_return for plan in plans}, {False, True})
+        self.assertEqual({plan.count_difference for plan in plans}, {-1, 0, 1})
+        for plan in plans:
+            self.assertTrue(0 < plan.partial < plan.lent and 0 < plan.repaired <= plan.damage)
+
 
 class RunnerTests(Checks):
+    def test_empty_active_case_fails_report_and_contract_exit(self):
+        empty = CaseReport("empty", ("INV-06",))
+        skipped = CaseReport("declared skip", ("INV-06",), skip="later phase")
+        report = Report(cases=[empty, skipped]).results()
+        self.assertEqual((report["passed"], report["failed"], report["skipped"]), (0, 1, 1))
+        self.assertEqual(report["coverage"]["INV-06"]["failed"], ["empty"])
+        self.assertEqual(report["cases"][0]["failure"], "Active case completed without assertions")
+        with tempfile.TemporaryDirectory() as directory, (
+            patch.multiple(cli, CASES=(("empty", (*INV, *ADV), lambda _: None),), DEFERRED=(), Client=MagicMock(),
+                           Reader=MagicMock(), connect=MagicMock(), prepare=MagicMock(),
+                           server_identity=MagicMock(return_value=()))
+        ), patch("sys.stderr", new_callable=io.StringIO) as stderr, patch("sys.stdout", new_callable=io.StringIO):
+            cli.Reader.return_value.version = "180007"
+            self.assertEqual(cli.main([
+                "contract", "--base-url", "http://localhost", "--read-dsn", "read", "--seed-dsn", "seed",
+                "--report-dir", directory,
+            ]), 1)
+            self.assertEqual(stderr.getvalue(), "FAIL empty\n")
+            results = json.loads((Path(directory) / "contract.json").read_text())
+            self.assertEqual((results["passed"], results["failed"]), (0, 1))
+
     def test_coverage_registry(self):
         self.assertEqual(set((*INV, *ADV)), {item for _, covers, _ in CASES for item in covers})
         self.assertEqual(len({name for name, _, _ in CASES}), len(CASES))
