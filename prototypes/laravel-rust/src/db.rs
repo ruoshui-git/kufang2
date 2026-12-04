@@ -1,0 +1,536 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use axum::http::{HeaderMap, header::COOKIE};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::{FromRow, PgConnection, PgPool, Row, postgres::PgPoolOptions};
+use subtle::ConstantTimeEq;
+use uuid::Uuid;
+
+use crate::{
+    error::{Error, Result},
+    wire::{self, Instant},
+};
+
+pub async fn pool(url: &str) -> Result<PgPool> {
+    Ok(PgPoolOptions::new()
+        .max_connections(12)
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                sqlx::raw_sql(
+                    "SET ROLE kufang_app; SET search_path = kufang, public; SET timezone = 'UTC';",
+                )
+                .execute(connection)
+                .await?;
+                Ok(())
+            })
+        })
+        .connect(url)
+        .await?)
+}
+
+#[derive(Clone, Default)]
+pub struct Hooks {
+    pub enabled: bool,
+    clock: Option<Instant>,
+    gates: [Option<i32>; 4],
+    fault: Option<Fault>,
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    Rollback,
+    Serialization,
+}
+
+impl Hooks {
+    pub fn parse(headers: &HeaderMap, enabled: bool) -> Result<Self> {
+        if !enabled {
+            return Ok(Self::default());
+        }
+        let clock = headers
+            .get("X-P3A-Clock")
+            .map(|v| {
+                let text = v.to_str().map_err(|_| Error::invalid("/X-P3A-Clock"))?;
+                wire::instant(text)
+                    .filter(|time| wire::timestamp(*time) == text)
+                    .ok_or_else(|| Error::invalid("/X-P3A-Clock"))
+            })
+            .transpose()?;
+        let mut gates = [None; 4];
+        for (index, name) in [
+            "X-P3A-Gate-After-Claim",
+            "X-P3A-Gate-After-Guards",
+            "X-P3A-Gate-Before-Commit",
+            "X-P3A-Gate-After-Commit",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(value) = headers.get(name) {
+                gates[index] = Some(
+                    value
+                        .to_str()
+                        .ok()
+                        .and_then(|text| {
+                            text.parse::<i32>()
+                                .ok()
+                                .filter(|id| *id > 0 && id.to_string() == text)
+                        })
+                        .ok_or_else(|| Error::invalid(format!("/{name}")))?,
+                );
+            }
+        }
+        let fault = match headers.get("X-P3A-Fault").map(|value| value.as_bytes()) {
+            None => None,
+            Some(b"rollback-before-commit") => Some(Fault::Rollback),
+            Some(b"serialization-once-before-commit") => Some(Fault::Serialization),
+            _ => return Err(Error::invalid("/X-P3A-Fault")),
+        };
+        Ok(Self {
+            enabled,
+            clock,
+            gates,
+            fault,
+        })
+    }
+
+    pub fn now(&self) -> Instant {
+        if self.enabled {
+            return self
+                .clock
+                .unwrap_or_else(|| wire::instant("2026-10-15T16:00:00Z").unwrap());
+        }
+        Instant::from_timestamp_micros(Utc::now().timestamp_micros()).unwrap()
+    }
+
+    pub async fn gate(&self, db: &mut PgConnection, index: usize) -> Result<()> {
+        if let Some(key) = self.gates[index] {
+            sqlx::query("SELECT pg_advisory_xact_lock(1345536257, $1)")
+                .bind(key)
+                .execute(db)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub fn after_commit(&self) -> bool {
+        self.gates[3].is_some()
+    }
+
+    pub async fn before_commit(&self, db: &mut PgConnection, attempt: usize) -> Result<()> {
+        self.gate(db, 2).await?;
+        match self.fault {
+            Some(Fault::Rollback) => Err(Error::code("RETRYABLE")),
+            Some(Fault::Serialization) if attempt == 0 => {
+                sqlx::query("DO $$ BEGIN RAISE serialization_failure USING MESSAGE = 'P3a injected retry'; END $$")
+                    .execute(db).await?;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+fn token_digest(text: &str) -> Option<String> {
+    let raw = URL_SAFE_NO_PAD.decode(text).ok()?;
+    (raw.len() == 32 && URL_SAFE_NO_PAD.encode(&raw) == text).then(|| wire::digest(&raw))
+}
+
+pub struct Credentials {
+    session: String,
+    csrf: Option<String>,
+}
+
+impl Credentials {
+    pub fn extract(headers: &HeaderMap) -> Result<Self> {
+        let mut cookies = headers
+            .get_all(COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|text| text.split(';'))
+            .filter_map(|cookie| cookie.trim().strip_prefix("kufang_session="));
+        let session = cookies
+            .next()
+            .and_then(token_digest)
+            .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
+        if cookies.next().is_some() {
+            return Err(Error::code("UNAUTHENTICATED"));
+        }
+        let csrf = headers
+            .get("X-CSRF-Token")
+            .and_then(|v| v.to_str().ok())
+            .and_then(token_digest);
+        Ok(Self { session, csrf })
+    }
+}
+
+pub struct Principal {
+    pub id: Uuid,
+    pub expires: Instant,
+}
+
+pub async fn authenticate(
+    db: &mut PgConnection,
+    credentials: &Credentials,
+    now: Instant,
+    write: bool,
+    update_account: Option<Uuid>,
+) -> Result<Principal> {
+    let actor: Uuid =
+        sqlx::query_scalar("SELECT account_id FROM auth_session WHERE token_digest = $1")
+            .bind(&credentials.session)
+            .fetch_optional(&mut *db)
+            .await?
+            .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
+    if write {
+        let accounts = BTreeSet::from_iter(std::iter::once(actor).chain(update_account));
+        for id in accounts {
+            let sql = if Some(id) == update_account {
+                "SELECT id FROM account WHERE id = $1 FOR UPDATE"
+            } else {
+                "SELECT id FROM account WHERE id = $1 FOR SHARE"
+            };
+            sqlx::query(sql).bind(id).execute(&mut *db).await?;
+        }
+        sqlx::query("SELECT token_digest FROM auth_session WHERE token_digest = $1 FOR SHARE")
+            .bind(&credentials.session)
+            .execute(&mut *db)
+            .await?;
+    }
+    let row = sqlx::query("SELECT s.expires_at, s.csrf_digest::text FROM auth_session s JOIN account a ON a.id=s.account_id
+        WHERE s.token_digest=$1 AND s.account_id=$2 AND a.enabled AND a.auth_rev=s.auth_rev AND s.expires_at>$3")
+        .bind(&credentials.session).bind(actor).bind(now).fetch_optional(&mut *db).await?
+        .ok_or_else(|| Error::code("UNAUTHENTICATED"))?;
+    if write {
+        let expected: String = row.try_get("csrf_digest")?;
+        if !credentials
+            .csrf
+            .as_ref()
+            .is_some_and(|actual| bool::from(actual.as_bytes().ct_eq(expected.as_bytes())))
+        {
+            return Err(Error::code("CSRF"));
+        }
+    }
+    Ok(Principal {
+        id: actor,
+        expires: row.try_get("expires_at")?,
+    })
+}
+
+pub async fn advisory(
+    db: &mut PgConnection,
+    class: &str,
+    key: &str,
+    exclusive: bool,
+) -> Result<()> {
+    let sql = if exclusive {
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+    } else {
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+    };
+    sqlx::query(sql)
+        .bind(format!("kufang:{class}:{key}"))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct Place {
+    pub id: Uuid,
+    pub parent_id: Option<Uuid>,
+    pub room_id: Option<Uuid>,
+    pub code: String,
+    pub label: String,
+    pub kind: String,
+    pub storable: bool,
+    pub retired: bool,
+    pub phase: Option<String>,
+    pub revision: i64,
+    pub live_at: Option<Instant>,
+}
+
+impl Place {
+    pub fn wire(&self) -> Value {
+        json!({"id":self.id,"parentId":self.parent_id,"roomId":self.room_id,"code":self.code,
+            "label":self.label,"kind":self.kind,"storable":self.storable,"retired":self.retired,
+            "phase":self.phase,"revision":self.revision,"liveAt":self.live_at.map(wire::timestamp)})
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Deny,
+    Direct,
+    Approval,
+}
+
+pub struct Acl {
+    pub places: BTreeMap<Uuid, Place>,
+    grants: BTreeMap<(String, Option<Uuid>), Mode>,
+}
+
+impl Acl {
+    pub async fn load(db: &mut PgConnection, actor: Uuid) -> Result<Self> {
+        let places = sqlx::query_as::<_, Place>("SELECT * FROM place")
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .map(|place| (place.id, place))
+            .collect();
+        let grants = sqlx::query_as::<_, (String, Option<Uuid>, String)>(
+            "SELECT name,place_id,mode FROM capability WHERE account_id=$1",
+        )
+        .bind(actor)
+        .fetch_all(&mut *db)
+        .await?
+        .into_iter()
+        .map(|(name, place, mode)| {
+            let mode = match mode.as_str() {
+                "direct" => Mode::Direct,
+                "approval" => Mode::Approval,
+                _ => Mode::Deny,
+            };
+            ((name, place), mode)
+        })
+        .collect();
+        Ok(Self { places, grants })
+    }
+
+    pub fn ancestry(&self, key: Uuid) -> Vec<Uuid> {
+        let mut ids = Vec::new();
+        let mut current = Some(key);
+        while let Some(id) = current {
+            if ids.contains(&id) {
+                break;
+            }
+            let Some(place) = self.places.get(&id) else {
+                break;
+            };
+            ids.push(id);
+            current = place.parent_id;
+        }
+        ids
+    }
+
+    pub fn mode(&self, capability: &str, id: Option<Uuid>) -> Mode {
+        let ancestry = id
+            .into_iter()
+            .flat_map(|id| self.ancestry(id))
+            .map(Some)
+            .chain(std::iter::once(None));
+        ancestry
+            .filter_map(|ancestor| self.grants.get(&(capability.to_owned(), ancestor)).copied())
+            .next()
+            .unwrap_or(Mode::Deny)
+    }
+
+    pub fn can_read(&self, id: Uuid) -> bool {
+        self.places.contains_key(&id) && self.mode("read", Some(id)) == Mode::Direct
+    }
+
+    pub fn visible_place(&self, id: Uuid) -> Result<&Place> {
+        self.places
+            .get(&id)
+            .filter(|p| {
+                self.can_read(id) || (!p.storable && !self.visible_leaves(Some(id)).is_empty())
+            })
+            .ok_or_else(|| Error::code("NOT_FOUND"))
+    }
+
+    pub fn leaves(&self, root: Option<Uuid>) -> BTreeSet<Uuid> {
+        self.places
+            .values()
+            .filter(|p| p.storable && root.is_none_or(|root| self.ancestry(p.id).contains(&root)))
+            .map(|p| p.id)
+            .collect()
+    }
+
+    pub fn visible_leaves(&self, root: Option<Uuid>) -> BTreeSet<Uuid> {
+        self.leaves(root)
+            .into_iter()
+            .filter(|id| self.can_read(*id))
+            .collect()
+    }
+
+    pub fn require(&self, capability: &str, places: &BTreeSet<Uuid>) -> Result<()> {
+        let mut needs_approval = false;
+        for place in places
+            .iter()
+            .copied()
+            .map(Some)
+            .chain(places.is_empty().then_some(None))
+        {
+            match self.mode(capability, place) {
+                Mode::Deny => return Err(Error::code("FORBIDDEN")),
+                Mode::Approval if matches!(capability, "adjust" | "dispose") => {
+                    needs_approval = true
+                }
+                Mode::Approval => return Err(Error::code("FORBIDDEN")),
+                Mode::Direct => (),
+            }
+        }
+        if needs_approval {
+            Err(Error::code("APPROVAL_REQUIRED"))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn eligible(&self, places: &BTreeSet<Uuid>, phase: &str) -> Result<()> {
+        for id in places {
+            let place = &self.places[id];
+            if !place.storable
+                || self
+                    .ancestry(*id)
+                    .iter()
+                    .any(|ancestor| self.places[ancestor].retired)
+            {
+                return Err(Error::code("PLACE_INELIGIBLE"));
+            }
+        }
+        for id in places {
+            let room = self.places[id].room_id.and_then(|id| self.places.get(&id));
+            if room.and_then(|room| room.phase.as_deref()) != Some(phase) {
+                return Err(Error::code("ROOM_PHASE"));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn guard_places(&self, db: &mut PgConnection, update: &BTreeSet<Uuid>) -> Result<()> {
+        let ancestors: BTreeSet<_> = update.iter().flat_map(|id| self.ancestry(*id)).collect();
+        let rooms: BTreeSet<_> = update
+            .iter()
+            .filter_map(|id| self.places.get(id)?.room_id)
+            .collect();
+        let mut keys: Vec<_> = ancestors.union(&rooms).copied().collect();
+        keys.sort_by_key(|id| (self.ancestry(*id).len(), *id));
+        for id in keys {
+            let sql = if update.contains(&id) || rooms.contains(&id) {
+                "SELECT id FROM place WHERE id=$1 FOR UPDATE"
+            } else {
+                "SELECT id FROM place WHERE id=$1 FOR SHARE"
+            };
+            sqlx::query(sql).bind(id).execute(&mut *db).await?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Scope {
+    pub place_ids: BTreeSet<Uuid>,
+    pub item_ids: BTreeSet<Uuid>,
+    pub upload_ids: BTreeSet<Uuid>,
+    pub attachment_ids: BTreeSet<Uuid>,
+    pub resources: BTreeSet<Resource>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resource {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: Uuid,
+    pub owner_id: Uuid,
+}
+
+impl Scope {
+    pub async fn check(&self, db: &mut PgConnection, acl: &Acl, actor: Uuid) -> Result<()> {
+        if self.place_ids.iter().any(|id| !acl.can_read(*id)) {
+            return Err(Error::code("NOT_FOUND"));
+        }
+        if self
+            .resources
+            .iter()
+            .any(|resource| resource.owner_id != actor)
+        {
+            return Err(Error::code("NOT_FOUND"));
+        }
+        for id in &self.upload_ids {
+            let owned: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM staged_upload WHERE id=$1 AND actor_id=$2)",
+            )
+            .bind(id)
+            .bind(actor)
+            .fetch_one(&mut *db)
+            .await?;
+            if !owned {
+                return Err(Error::code("NOT_FOUND"));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn effective(
+    now: Instant,
+    supplied: Option<Instant>,
+    field: &'static str,
+) -> Result<(Instant, bool)> {
+    match supplied {
+        Some(value) if value > now + Duration::minutes(5) => Err(Error::at("INVALID_TIME", field)),
+        Some(value) if value < now => Ok((value, true)),
+        _ => Ok((now, false)),
+    }
+}
+
+pub async fn check_boundary(
+    db: &mut PgConnection,
+    places: &BTreeSet<Uuid>,
+    time: Instant,
+    original: Option<(Instant, i64)>,
+) -> Result<()> {
+    let places: Vec<_> = places.iter().copied().collect();
+    let last: Option<(Instant, i64)> = sqlx::query_as(
+        "SELECT e.effective_at,e.id FROM count_scope cs
+        JOIN count_session c ON c.id=cs.count_id JOIN event e ON e.id=c.event_id
+        WHERE cs.place_id=ANY($1) ORDER BY e.effective_at DESC,e.id DESC LIMIT 1",
+    )
+    .bind(places)
+    .fetch_optional(db)
+    .await?;
+    if last.is_some_and(|boundary| {
+        time < boundary.0 || original.is_some_and(|original| original <= boundary)
+    }) {
+        return Err(Error::code("COUNT_BOUNDARY"));
+    }
+    Ok(())
+}
+
+pub async fn bump_places(db: &mut PgConnection, acl: &Acl, ids: &BTreeSet<Uuid>) -> Result<()> {
+    bump_places_except(db, acl, ids, None).await
+}
+
+pub async fn bump_places_except(
+    db: &mut PgConnection,
+    acl: &Acl,
+    ids: &BTreeSet<Uuid>,
+    transitioned: Option<Uuid>,
+) -> Result<()> {
+    let keys: BTreeSet<_> = ids
+        .iter()
+        .copied()
+        .chain(ids.iter().filter_map(|id| acl.places[id].room_id))
+        .collect();
+    if keys
+        .iter()
+        .any(|id| acl.places[id].revision >= i64::from(i32::MAX))
+    {
+        return Err(Error::code("STALE_VERSION"));
+    }
+    let bumped: Vec<_> = keys
+        .into_iter()
+        .filter(|id| Some(*id) != transitioned)
+        .collect();
+    sqlx::query("UPDATE place SET revision=revision+1 WHERE id=ANY($1)")
+        .bind(bumped)
+        .execute(db)
+        .await?;
+    Ok(())
+}
