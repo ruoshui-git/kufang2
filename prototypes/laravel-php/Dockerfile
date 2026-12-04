@@ -14,8 +14,10 @@ COPY composer.json composer.lock ./
 RUN /usr/bin/time -f 'composer-install wall=%e sec max-process-rss=%M KiB' composer install --no-interaction --prefer-dist --no-progress \
     && if [ -r /sys/fs/cgroup/memory.peak ]; then printf 'dependencies-run cgroup-peak-bytes='; cat /sys/fs/cgroup/memory.peak; fi
 COPY . .
-RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufang/private vendor/pestphp/pest-plugin-mutate/.temp \
-    && chown -R www-data:www-data bootstrap/cache storage /var/lib/kufang/private vendor/pestphp/pest-plugin-mutate/.temp
+RUN mkdir -p bootstrap/cache storage/framework/views storage/logs /var/lib/kufang/private \
+        vendor/pestphp/pest/.temp vendor/pestphp/pest-plugin-mutate/.temp \
+    && chown -R www-data:www-data bootstrap/cache storage /var/lib/kufang/private \
+        vendor/pestphp/pest/.temp vendor/pestphp/pest-plugin-mutate/.temp
 
 ENTRYPOINT ["docker/start"]
 
