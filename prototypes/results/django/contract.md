@@ -4,25 +4,25 @@
 
 | Passed | Failed | Skipped | Allowed | Denied | Assertions | Retries | Reconciliation failures |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 50 | 0 | 3 | 3128 | 782 | 25288 | 5 | 0 |
+| 53 | 0 | 3 | 4615 | 795 | 34162 | 5 | 0 |
 
 | Requirement | Passed cases | Failed cases | Skipped cases |
 | --- | --- | --- | --- |
-| INV-01 | split-lot-concurrent-issue, opposite-transfer, matched-blank-and-zero-counts, effective-and-recorded-history, fixed-model-trace, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, database-detected-deadlock, projection-rebuild |  |  |
+| INV-01 | split-lot-concurrent-issue, opposite-transfer, matched-blank-and-zero-counts, effective-and-recorded-history, current-read-server-cutoff, fixed-model-trace, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, database-detected-deadlock, projection-rebuild |  |  |
 | INV-02 | split-lot-concurrent-issue, reversal-dependencies, fixed-model-trace, seeded-model-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
 | INV-03 | serial-checkout-race, serial-count-identity, confirm-count-custody-conflict, scan-catalog-and-custody, seeded-custody-and-count-histories, commissioning-complete-target, open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
 | INV-04 | nul-and-same-place-wire, receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, retirement-and-rollback, opposite-transfer, multi-borrower-and-damage, serial-checkout-race, retired-item-line-precedence, atomic-thousand-line-receipt, fixed-model-trace, seeded-model-histories, commissioning-complete-target, commissioning-closure-race, settlement-remainder-race, bulk-and-transfer-overlap, database-detected-deadlock, projection-rebuild |  |  |
 | INV-05 | nul-and-same-place-wire, retirement-and-rollback, atomic-thousand-line-receipt, scope-and-cross-temple-traces, commissioning-active-history, commissioning-closure-race, projection-rebuild |  |  |
 | INV-06 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, opposite-transfer, reversal-dependencies, unconfigured-entry-unit, retired-item-line-precedence, atomic-thousand-line-receipt, fixed-model-trace, commissioning-complete-target, commissioning-closure-race, bulk-and-transfer-overlap, database-detected-deadlock, open-loan-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery |  |  |
-| INV-07 | count-boundary-and-provenance, reversal-dependencies, multi-borrower-and-damage, conversion-and-aliases, seeded-custody-and-count-histories, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
-| INV-08 | frozen-digests, wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, serial-count-identity, confirm-count-custody-conflict, count-clock-clamp, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
-| INV-09 | wire-goldens, serial-count-identity, confirm-count-custody-conflict, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, projection-rebuild |  |  |
-| INV-10 | transport-and-bindings, site-instant-floor, count-with-movement, count-boundary-and-provenance, expiry-and-fefo, catalog-lot-and-serial-wire, count-clock-clamp, effective-and-recorded-history, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
-| INV-11 | wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, count-clock-clamp, matched-blank-and-zero-counts, effective-and-recorded-history, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, open-loan-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
+| INV-07 | count-boundary-and-provenance, count-correction-immutability, loan-only-inverse-authorization, reversal-dependencies, multi-borrower-and-damage, conversion-and-aliases, seeded-custody-and-count-histories, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
+| INV-08 | frozen-digests, wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, count-correction-immutability, serial-count-identity, confirm-count-custody-conflict, count-clock-clamp, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
+| INV-09 | wire-goldens, count-correction-immutability, serial-count-identity, confirm-count-custody-conflict, matched-blank-and-zero-counts, fixed-model-trace, seeded-custody-and-count-histories, projection-rebuild |  |  |
+| INV-10 | transport-and-bindings, site-instant-floor, count-with-movement, count-boundary-and-provenance, expiry-and-fefo, catalog-lot-and-serial-wire, count-clock-clamp, effective-and-recorded-history, current-read-server-cutoff, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, projection-rebuild |  |  |
+| INV-11 | wire-goldens, site-instant-floor, count-with-movement, count-boundary-and-provenance, count-clock-clamp, matched-blank-and-zero-counts, effective-and-recorded-history, current-read-server-cutoff, seeded-model-histories, seeded-custody-and-count-histories, historical-and-gross-prefixes, open-loan-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
 | INV-12 | transport-and-bindings, nul-and-same-place-wire, conversion-and-aliases, unconfigured-entry-unit, retired-item-line-precedence, seeded-model-histories, projection-rebuild |  |  |
-| INV-13 | reversal-dependencies, multi-borrower-and-damage, borrower-and-donor-eligibility, serial-checkout-race, scope-and-cross-temple-traces, seeded-custody-and-count-histories, settlement-remainder-race, open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
+| INV-13 | loan-only-inverse-authorization, reversal-dependencies, multi-borrower-and-damage, borrower-and-donor-eligibility, serial-checkout-race, scope-and-cross-temple-traces, seeded-custody-and-count-histories, settlement-remainder-race, open-loan-recovery, recovery-unit-visibility, concurrent-return-recovery, recorded-loss-recovery, reversed-physical-loss-rediscovery, projection-rebuild |  |  |
 | INV-14 | split-lot-concurrent-issue, multi-borrower-and-damage, expiry-and-fefo, catalog-lot-and-serial-wire, effective-and-recorded-history, historical-and-gross-prefixes, projection-rebuild |  |  |
-| INV-15 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, borrower-and-donor-eligibility, catalog-lot-and-serial-wire, conversion-and-aliases, scope-and-cross-temple-traces, scan-catalog-and-custody, closest-grant-and-global-fallback, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, open-loan-recovery, recovery-unit-visibility, recorded-loss-recovery, reversed-physical-loss-rediscovery |  |  |
+| INV-15 | frozen-digests, wire-goldens, transport-and-bindings, site-instant-floor, nul-and-same-place-wire, receipt-identity, count-correction-immutability, loan-only-inverse-authorization, borrower-and-donor-eligibility, catalog-lot-and-serial-wire, conversion-and-aliases, scope-and-cross-temple-traces, scan-catalog-and-custody, closest-grant-and-global-fallback, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, open-loan-recovery, recovery-unit-visibility, recorded-loss-recovery, reversed-physical-loss-rediscovery |  |  |
 | INV-18 | interrupted-ledger-effect |  | durable-media-and-WAL-restore |
 | INV-20 | receipt-identity, interrupted-ledger-effect, retry-exhaustion-and-terminated-writer, split-lot-concurrent-issue, retirement-and-rollback, opposite-transfer, count-with-movement, serial-checkout-race, atomic-thousand-line-receipt, commissioning-closure-race, settlement-remainder-race, bulk-and-transfer-overlap, database-detected-deadlock, concurrent-return-recovery |  |  |
 | INV-21 | wire-goldens, commissioning-complete-target, commissioning-active-history, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, commissioning-closure-race, legacy-running-balance |  |  |
@@ -33,8 +33,8 @@
 | ADV-04 | retirement-and-rollback |  |  |
 | ADV-05 | opposite-transfer |  |  |
 | ADV-06 | count-with-movement |  |  |
-| ADV-07 | count-boundary-and-provenance |  |  |
-| ADV-08 | reversal-dependencies |  |  |
+| ADV-07 | count-boundary-and-provenance, count-correction-immutability |  |  |
+| ADV-08 | loan-only-inverse-authorization, reversal-dependencies |  |  |
 | ADV-09 | multi-borrower-and-damage, borrower-and-donor-eligibility |  |  |
 | ADV-10 | serial-checkout-race |  |  |
 | ADV-11 | serial-count-identity, confirm-count-custody-conflict |  |  |
@@ -42,9 +42,9 @@
 | ADV-13 | conversion-and-aliases, unconfigured-entry-unit, retired-item-line-precedence |  |  |
 | ADV-14 | atomic-thousand-line-receipt |  |  |
 | ADV-15 | wire-goldens, commissioning-complete-target |  | durable-media-and-WAL-restore |
-| ADV-18 | scope-and-cross-temple-traces, scan-catalog-and-custody |  | draft-report-and-private-file-branches |
+| ADV-18 | loan-only-inverse-authorization, scope-and-cross-temple-traces, scan-catalog-and-custody |  | draft-report-and-private-file-branches |
 | ADV-22 | matched-blank-and-zero-counts |  |  |
-| ADV-23 | effective-and-recorded-history |  | draft-report-and-private-file-branches |
+| ADV-23 | effective-and-recorded-history, current-read-server-cutoff |  | draft-report-and-private-file-branches |
 | ADV-24 | fixed-model-trace, seeded-model-histories, seeded-custody-and-count-histories |  |  |
 | ADV-25 | commissioning-complete-target, commissioning-active-history, empty-opening-provenance-scope, nonstorable-opening-provenance-scope, commissioning-closure-race |  |  |
 | ADV-26 | settlement-remainder-race |  |  |
@@ -57,55 +57,58 @@
 ## Case details
 
 - **Passed** frozen-digests — 88 assertions, 0 allowed, 0 denied (0.007 s)
-- **Passed** wire-goldens — 87 assertions, 9 allowed, 5 denied (0.613 s)
-- **Passed** transport-and-bindings — 184 assertions, 5 allowed, 22 denied (0.621 s)
-- **Passed** site-instant-floor — 114 assertions, 5 allowed, 11 denied (0.328 s)
-- **Passed** nul-and-same-place-wire — 81 assertions, 4 allowed, 7 denied (0.249 s)
-- **Passed** receipt-identity — 72 assertions, 7 allowed, 5 denied (0.378 s)
-- **Passed** interrupted-ledger-effect — 24 assertions, 3 allowed, 1 denied (0.164 s)
-- **Passed** retry-exhaustion-and-terminated-writer — 96 assertions, 10 allowed, 2 denied (0.456 s)
-- **Passed** split-lot-concurrent-issue — 59 assertions, 10 allowed, 2 denied (0.384 s)
-- **Passed** retirement-and-rollback — 71 assertions, 10 allowed, 4 denied (0.424 s)
-- **Passed** opposite-transfer — 75 assertions, 15 allowed, 0 denied (0.397 s)
-- **Passed** count-with-movement — 111 assertions, 21 allowed, 3 denied (0.662 s)
-- **Passed** count-boundary-and-provenance — 64 assertions, 7 allowed, 2 denied (0.220 s)
-- **Passed** reversal-dependencies — 87 assertions, 11 allowed, 3 denied (0.338 s)
-- **Passed** multi-borrower-and-damage — 110 assertions, 14 allowed, 8 denied (0.667 s)
-- **Passed** borrower-and-donor-eligibility — 48 assertions, 4 allowed, 5 denied (0.288 s)
-- **Passed** serial-checkout-race — 62 assertions, 11 allowed, 2 denied (0.442 s)
-- **Passed** serial-count-identity — 101 assertions, 11 allowed, 5 denied (0.549 s)
-- **Passed** confirm-count-custody-conflict — 49 assertions, 6 allowed, 1 denied (0.191 s)
-- **Passed** expiry-and-fefo — 88 assertions, 15 allowed, 4 denied (0.471 s)
-- **Passed** catalog-lot-and-serial-wire — 56 assertions, 9 allowed, 3 denied (0.279 s)
-- **Passed** conversion-and-aliases — 155 assertions, 19 allowed, 8 denied (0.608 s)
-- **Passed** unconfigured-entry-unit — 28 assertions, 1 allowed, 2 denied (0.176 s)
-- **Passed** retired-item-line-precedence — 95 assertions, 6 allowed, 6 denied (0.397 s)
-- **Passed** atomic-thousand-line-receipt — 63 assertions, 9 allowed, 2 denied (2.492 s)
-- **Passed** scope-and-cross-temple-traces — 120 assertions, 15 allowed, 11 denied (0.641 s)
-- **Passed** scan-catalog-and-custody — 68 assertions, 9 allowed, 6 denied (0.168 s)
-- **Passed** closest-grant-and-global-fallback — 25 assertions, 6 allowed, 1 denied (0.094 s)
-- **Passed** count-clock-clamp — 27 assertions, 3 allowed, 1 denied (0.255 s)
-- **Passed** matched-blank-and-zero-counts — 126 assertions, 16 allowed, 7 denied (1.301 s)
-- **Passed** effective-and-recorded-history — 98 assertions, 16 allowed, 2 denied (0.508 s)
-- **Passed** fixed-model-trace — 44 assertions, 7 allowed, 1 denied (0.437 s)
-- **Passed** seeded-model-histories — 18726 assertions, 2264 allowed, 571 denied (115.884 s)
-- **Passed** seeded-custody-and-count-histories — 2801 assertions, 424 allowed, 16 denied (11.207 s)
-- **Passed** commissioning-complete-target — 101 assertions, 8 allowed, 5 denied (1.317 s)
-- **Passed** commissioning-active-history — 8 assertions, 0 allowed, 1 denied (0.194 s)
-- **Passed** empty-opening-provenance-scope — 64 assertions, 6 allowed, 2 denied (0.507 s)
-- **Passed** nonstorable-opening-provenance-scope — 55 assertions, 4 allowed, 3 denied (0.472 s)
-- **Passed** commissioning-closure-race — 77 assertions, 14 allowed, 3 denied (0.747 s)
-- **Passed** settlement-remainder-race — 80 assertions, 16 allowed, 2 denied (0.503 s)
-- **Passed** historical-and-gross-prefixes — 33 assertions, 6 allowed, 2 denied (0.495 s)
-- **Passed** bulk-and-transfer-overlap — 80 assertions, 12 allowed, 0 denied (4.419 s)
-- **Passed** database-detected-deadlock — 46 assertions, 5 allowed, 0 denied (2.231 s)
-- **Passed** open-loan-recovery — 186 assertions, 21 allowed, 13 denied (6.948 s)
-- **Passed** recovery-unit-visibility — 41 assertions, 5 allowed, 2 denied (0.945 s)
-- **Passed** concurrent-return-recovery — 56 assertions, 10 allowed, 2 denied (0.431 s)
-- **Passed** recorded-loss-recovery — 186 assertions, 22 allowed, 12 denied (6.113 s)
-- **Passed** reversed-physical-loss-rediscovery — 166 assertions, 17 allowed, 6 denied (3.391 s)
+- **Passed** wire-goldens — 87 assertions, 9 allowed, 5 denied (0.649 s)
+- **Passed** transport-and-bindings — 184 assertions, 5 allowed, 22 denied (0.713 s)
+- **Passed** site-instant-floor — 114 assertions, 5 allowed, 11 denied (0.377 s)
+- **Passed** nul-and-same-place-wire — 81 assertions, 4 allowed, 7 denied (0.257 s)
+- **Passed** receipt-identity — 72 assertions, 7 allowed, 5 denied (0.377 s)
+- **Passed** interrupted-ledger-effect — 24 assertions, 3 allowed, 1 denied (0.169 s)
+- **Passed** retry-exhaustion-and-terminated-writer — 96 assertions, 10 allowed, 2 denied (0.463 s)
+- **Passed** split-lot-concurrent-issue — 59 assertions, 10 allowed, 2 denied (0.415 s)
+- **Passed** retirement-and-rollback — 71 assertions, 10 allowed, 4 denied (0.375 s)
+- **Passed** opposite-transfer — 75 assertions, 15 allowed, 0 denied (0.436 s)
+- **Passed** count-with-movement — 111 assertions, 21 allowed, 3 denied (0.695 s)
+- **Passed** count-boundary-and-provenance — 64 assertions, 7 allowed, 2 denied (0.232 s)
+- **Passed** count-correction-immutability — 157 assertions, 10 allowed, 12 denied (0.828 s)
+- **Passed** loan-only-inverse-authorization — 76 assertions, 9 allowed, 2 denied (0.282 s)
+- **Passed** reversal-dependencies — 87 assertions, 11 allowed, 3 denied (0.385 s)
+- **Passed** multi-borrower-and-damage — 110 assertions, 14 allowed, 8 denied (0.716 s)
+- **Passed** borrower-and-donor-eligibility — 48 assertions, 4 allowed, 5 denied (0.296 s)
+- **Passed** serial-checkout-race — 62 assertions, 11 allowed, 2 denied (0.515 s)
+- **Passed** serial-count-identity — 101 assertions, 11 allowed, 5 denied (0.609 s)
+- **Passed** confirm-count-custody-conflict — 49 assertions, 6 allowed, 1 denied (0.230 s)
+- **Passed** expiry-and-fefo — 88 assertions, 15 allowed, 4 denied (0.560 s)
+- **Passed** catalog-lot-and-serial-wire — 56 assertions, 9 allowed, 3 denied (0.300 s)
+- **Passed** conversion-and-aliases — 155 assertions, 19 allowed, 8 denied (0.738 s)
+- **Passed** unconfigured-entry-unit — 28 assertions, 1 allowed, 2 denied (0.165 s)
+- **Passed** retired-item-line-precedence — 95 assertions, 6 allowed, 6 denied (0.458 s)
+- **Passed** atomic-thousand-line-receipt — 63 assertions, 9 allowed, 2 denied (3.203 s)
+- **Passed** scope-and-cross-temple-traces — 120 assertions, 15 allowed, 11 denied (0.697 s)
+- **Passed** scan-catalog-and-custody — 68 assertions, 9 allowed, 6 denied (0.184 s)
+- **Passed** closest-grant-and-global-fallback — 25 assertions, 6 allowed, 1 denied (0.108 s)
+- **Passed** count-clock-clamp — 27 assertions, 3 allowed, 1 denied (0.317 s)
+- **Passed** matched-blank-and-zero-counts — 119 assertions, 16 allowed, 6 denied (1.361 s)
+- **Passed** effective-and-recorded-history — 98 assertions, 16 allowed, 2 denied (0.642 s)
+- **Passed** current-read-server-cutoff — 51 assertions, 10 allowed, 0 denied (0.128 s)
+- **Passed** fixed-model-trace — 44 assertions, 7 allowed, 1 denied (0.509 s)
+- **Passed** seeded-model-histories — 23187 assertions, 2794 allowed, 571 denied (144.439 s)
+- **Passed** seeded-custody-and-count-histories — 6937 assertions, 1352 allowed, 16 denied (17.923 s)
+- **Passed** commissioning-complete-target — 101 assertions, 8 allowed, 5 denied (1.432 s)
+- **Passed** commissioning-active-history — 8 assertions, 0 allowed, 1 denied (0.192 s)
+- **Passed** empty-opening-provenance-scope — 64 assertions, 6 allowed, 2 denied (0.467 s)
+- **Passed** nonstorable-opening-provenance-scope — 55 assertions, 4 allowed, 3 denied (0.531 s)
+- **Passed** commissioning-closure-race — 77 assertions, 14 allowed, 3 denied (0.710 s)
+- **Passed** settlement-remainder-race — 80 assertions, 16 allowed, 2 denied (0.571 s)
+- **Passed** historical-and-gross-prefixes — 33 assertions, 6 allowed, 2 denied (0.531 s)
+- **Passed** bulk-and-transfer-overlap — 80 assertions, 12 allowed, 0 denied (4.249 s)
+- **Passed** database-detected-deadlock — 46 assertions, 5 allowed, 0 denied (2.091 s)
+- **Passed** open-loan-recovery — 186 assertions, 21 allowed, 13 denied (5.725 s)
+- **Passed** recovery-unit-visibility — 41 assertions, 5 allowed, 2 denied (0.816 s)
+- **Passed** concurrent-return-recovery — 56 assertions, 10 allowed, 2 denied (0.342 s)
+- **Passed** recorded-loss-recovery — 186 assertions, 22 allowed, 12 denied (5.491 s)
+- **Passed** reversed-physical-loss-rediscovery — 166 assertions, 17 allowed, 6 denied (3.121 s)
 - **Passed** legacy-running-balance — 5 assertions, 0 allowed, 0 denied (0.000 s)
-- **Passed** projection-rebuild — 1 assertions, 0 allowed, 0 denied (0.174 s)
+- **Passed** projection-rebuild — 1 assertions, 0 allowed, 0 denied (0.152 s)
 - **Skipped** durable-media-and-WAL-restore — P3b/P3c publish required evidence and verify physical WAL/media cutoffs. P3a covers the ledger checkpoints.
 - **Skipped** draft-report-and-private-file-branches — P3b owns draft authorization, saved reports, and private files. P3c owns the timed backup/receipt peak.
 - **Skipped** approval-upload-draft-report-http-vectors — P3b HTTP scope. P3a hashes the frozen request and basis vectors offline.

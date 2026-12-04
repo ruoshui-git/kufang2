@@ -2,12 +2,12 @@
   "engine": "Laravel Rust 0.2.0",
   "postgres": "180007",
   "clock": "2026-10-15T16:00:00.000000Z",
-  "allowed": 3128,
-  "denied": 782,
-  "assertions": 25288,
+  "allowed": 4615,
+  "denied": 795,
+  "assertions": 34162,
   "retries": 5,
   "reconciliationFailures": 0,
-  "passed": 50,
+  "passed": 53,
   "failed": 0,
   "skipped": 3,
   "coverage": {
@@ -17,6 +17,7 @@
         "opposite-transfer",
         "matched-blank-and-zero-counts",
         "effective-and-recorded-history",
+        "current-read-server-cutoff",
         "fixed-model-trace",
         "seeded-model-histories",
         "seeded-custody-and-count-histories",
@@ -124,6 +125,8 @@
     "INV-07": {
       "passed": [
         "count-boundary-and-provenance",
+        "count-correction-immutability",
+        "loan-only-inverse-authorization",
         "reversal-dependencies",
         "multi-borrower-and-damage",
         "conversion-and-aliases",
@@ -143,6 +146,7 @@
         "site-instant-floor",
         "count-with-movement",
         "count-boundary-and-provenance",
+        "count-correction-immutability",
         "serial-count-identity",
         "confirm-count-custody-conflict",
         "count-clock-clamp",
@@ -158,6 +162,7 @@
     "INV-09": {
       "passed": [
         "wire-goldens",
+        "count-correction-immutability",
         "serial-count-identity",
         "confirm-count-custody-conflict",
         "matched-blank-and-zero-counts",
@@ -178,6 +183,7 @@
         "catalog-lot-and-serial-wire",
         "count-clock-clamp",
         "effective-and-recorded-history",
+        "current-read-server-cutoff",
         "seeded-model-histories",
         "seeded-custody-and-count-histories",
         "historical-and-gross-prefixes",
@@ -195,6 +201,7 @@
         "count-clock-clamp",
         "matched-blank-and-zero-counts",
         "effective-and-recorded-history",
+        "current-read-server-cutoff",
         "seeded-model-histories",
         "seeded-custody-and-count-histories",
         "historical-and-gross-prefixes",
@@ -221,6 +228,7 @@
     },
     "INV-13": {
       "passed": [
+        "loan-only-inverse-authorization",
         "reversal-dependencies",
         "multi-borrower-and-damage",
         "borrower-and-donor-eligibility",
@@ -259,6 +267,8 @@
         "site-instant-floor",
         "nul-and-same-place-wire",
         "receipt-identity",
+        "count-correction-immutability",
+        "loan-only-inverse-authorization",
         "borrower-and-donor-eligibility",
         "catalog-lot-and-serial-wire",
         "conversion-and-aliases",
@@ -377,13 +387,15 @@
     },
     "ADV-07": {
       "passed": [
-        "count-boundary-and-provenance"
+        "count-boundary-and-provenance",
+        "count-correction-immutability"
       ],
       "failed": [],
       "skipped": []
     },
     "ADV-08": {
       "passed": [
+        "loan-only-inverse-authorization",
         "reversal-dependencies"
       ],
       "failed": [],
@@ -447,6 +459,7 @@
     },
     "ADV-18": {
       "passed": [
+        "loan-only-inverse-authorization",
         "scope-and-cross-temple-traces",
         "scan-catalog-and-custody"
       ],
@@ -464,7 +477,8 @@
     },
     "ADV-23": {
       "passed": [
-        "effective-and-recorded-history"
+        "effective-and-recorded-history",
+        "current-read-server-cutoff"
       ],
       "failed": [],
       "skipped": [
@@ -553,7 +567,7 @@
       "denied": 0,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.018,
+      "elapsed_seconds": 0.007,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -575,7 +589,7 @@
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.41,
+      "elapsed_seconds": 0.391,
       "checkpoints": [],
       "opening_evidence": [
         {
@@ -600,7 +614,7 @@
       "denied": 22,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.679,
+      "elapsed_seconds": 0.656,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -620,7 +634,7 @@
       "denied": 11,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.317,
+      "elapsed_seconds": 0.31,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -640,7 +654,7 @@
       "denied": 7,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.266,
+      "elapsed_seconds": 0.251,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -660,7 +674,7 @@
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.38,
+      "elapsed_seconds": 0.394,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 629932265",
@@ -696,7 +710,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.174,
+      "elapsed_seconds": 0.169,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 356372510",
@@ -723,7 +737,7 @@
       "denied": 2,
       "retries": 3,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.517,
+      "elapsed_seconds": 0.545,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 1542439773",
@@ -751,7 +765,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.443,
+      "elapsed_seconds": 0.409,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 1655328421",
@@ -763,7 +777,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -778,7 +792,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -793,7 +807,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -817,7 +831,7 @@
       "denied": 4,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.384,
+      "elapsed_seconds": 0.389,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 671926367",
@@ -829,7 +843,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -844,7 +858,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -868,7 +882,7 @@
       "denied": 0,
       "retries": 1,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.446,
+      "elapsed_seconds": 0.411,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 136272226",
@@ -880,7 +894,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -919,7 +933,7 @@
       "denied": 3,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.722,
+      "elapsed_seconds": 0.701,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 1071835060",
@@ -931,7 +945,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -939,12 +953,12 @@
         {
           "checkpoint": "actual gate wait 1690267103",
           "observation": [
-            145,
+            139,
             "advisory"
           ]
         },
         {
-          "checkpoint": "peer blocked by writer 145",
+          "checkpoint": "peer blocked by writer 139",
           "observation": [
             153,
             "Lock",
@@ -970,7 +984,47 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.254,
+      "elapsed_seconds": 0.279,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "count-correction-immutability",
+      "coverage": [
+        "ADV-07",
+        "INV-07",
+        "INV-08",
+        "INV-09",
+        "INV-15"
+      ],
+      "assertions": 157,
+      "allowed": 10,
+      "denied": 12,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.83,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "loan-only-inverse-authorization",
+      "coverage": [
+        "ADV-08",
+        "INV-07",
+        "INV-13",
+        "INV-15",
+        "ADV-18"
+      ],
+      "assertions": 76,
+      "allowed": 9,
+      "denied": 2,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.3,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -990,7 +1044,7 @@
       "denied": 3,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.384,
+      "elapsed_seconds": 0.486,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1010,7 +1064,7 @@
       "denied": 8,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.779,
+      "elapsed_seconds": 0.756,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1028,7 +1082,7 @@
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.362,
+      "elapsed_seconds": 0.322,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1048,7 +1102,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.484,
+      "elapsed_seconds": 0.532,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 592256082",
@@ -1075,7 +1129,7 @@
         {
           "checkpoint": "peer blocked by writer 127",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -1114,7 +1168,7 @@
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.582,
+      "elapsed_seconds": 0.637,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1133,7 +1187,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.239,
+      "elapsed_seconds": 0.272,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1151,7 +1205,7 @@
       "denied": 4,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.527,
+      "elapsed_seconds": 0.704,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1170,7 +1224,7 @@
       "denied": 3,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.312,
+      "elapsed_seconds": 0.399,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1190,7 +1244,7 @@
       "denied": 8,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.738,
+      "elapsed_seconds": 0.761,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1208,7 +1262,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.159,
+      "elapsed_seconds": 0.151,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1228,7 +1282,7 @@
       "denied": 6,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.542,
+      "elapsed_seconds": 0.667,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1248,7 +1302,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 4.368,
+      "elapsed_seconds": 4.041,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 271570393",
@@ -1277,7 +1331,7 @@
       "denied": 11,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.904,
+      "elapsed_seconds": 0.664,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1296,7 +1350,7 @@
       "denied": 6,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.242,
+      "elapsed_seconds": 0.187,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1312,7 +1366,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.171,
+      "elapsed_seconds": 0.144,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1330,7 +1384,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.376,
+      "elapsed_seconds": 0.277,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1345,12 +1399,12 @@
         "INV-09",
         "INV-11"
       ],
-      "assertions": 126,
+      "assertions": 119,
       "allowed": 16,
-      "denied": 7,
+      "denied": 6,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 1.888,
+      "elapsed_seconds": 1.228,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1370,7 +1424,26 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.733,
+      "elapsed_seconds": 0.605,
+      "checkpoints": [],
+      "opening_evidence": [],
+      "failure": null,
+      "skip": null
+    },
+    {
+      "name": "current-read-server-cutoff",
+      "coverage": [
+        "ADV-23",
+        "INV-01",
+        "INV-10",
+        "INV-11"
+      ],
+      "assertions": 51,
+      "allowed": 10,
+      "denied": 0,
+      "retries": 0,
+      "reconciliation_failures": 0,
+      "elapsed_seconds": 0.132,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1392,7 +1465,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.68,
+      "elapsed_seconds": 0.517,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1409,12 +1482,12 @@
         "INV-11",
         "INV-12"
       ],
-      "assertions": 18726,
-      "allowed": 2264,
+      "assertions": 23187,
+      "allowed": 2794,
       "denied": 571,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 119.159,
+      "elapsed_seconds": 116.46,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1433,12 +1506,12 @@
         "INV-11",
         "INV-13"
       ],
-      "assertions": 2801,
-      "allowed": 424,
+      "assertions": 6937,
+      "allowed": 1352,
       "denied": 16,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 10.129,
+      "elapsed_seconds": 37.773,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1459,7 +1532,7 @@
       "denied": 5,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 1.237,
+      "elapsed_seconds": 1.381,
       "checkpoints": [],
       "opening_evidence": [
         {
@@ -1498,7 +1571,7 @@
       "denied": 1,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.186,
+      "elapsed_seconds": 0.203,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1517,7 +1590,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.539,
+      "elapsed_seconds": 0.564,
       "checkpoints": [],
       "opening_evidence": [
         {
@@ -1547,7 +1620,7 @@
       "denied": 3,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.463,
+      "elapsed_seconds": 0.493,
       "checkpoints": [],
       "opening_evidence": [
         {
@@ -1574,7 +1647,7 @@
       "denied": 3,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.775,
+      "elapsed_seconds": 0.834,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 15474126",
@@ -1586,7 +1659,7 @@
         {
           "checkpoint": "peer blocked by writer 153",
           "observation": [
-            145,
+            139,
             "Lock",
             "transactionid"
           ]
@@ -1624,7 +1697,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.514,
+      "elapsed_seconds": 0.524,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 888040589",
@@ -1691,7 +1764,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.521,
+      "elapsed_seconds": 0.546,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1710,7 +1783,7 @@
       "denied": 0,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 5.197,
+      "elapsed_seconds": 5.316,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 2049876749",
@@ -1722,7 +1795,7 @@
         {
           "checkpoint": "actual gate wait 2052007761",
           "observation": [
-            145,
+            139,
             "advisory"
           ]
         },
@@ -1736,7 +1809,7 @@
         {
           "checkpoint": "actual gate wait 225970998",
           "observation": [
-            145,
+            139,
             "advisory"
           ]
         },
@@ -1773,21 +1846,21 @@
       "denied": 0,
       "retries": 1,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 1.981,
+      "elapsed_seconds": 2.098,
       "checkpoints": [
         {
           "checkpoint": "writer waiting on the second place row",
           "observation": [
             127,
-            "2682"
+            "2738"
           ]
         },
         {
           "checkpoint": "two-way PostgreSQL place-row deadlock",
           "observation": [
             127,
-            1317,
-            "2682"
+            1518,
+            "2738"
           ]
         },
         {
@@ -1823,7 +1896,7 @@
       "denied": 13,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 5.147,
+      "elapsed_seconds": 5.251,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1842,7 +1915,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.786,
+      "elapsed_seconds": 0.766,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1861,7 +1934,7 @@
       "denied": 2,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.475,
+      "elapsed_seconds": 0.359,
       "checkpoints": [
         {
           "checkpoint": "actual gate wait 308003709",
@@ -1913,7 +1986,7 @@
       "denied": 12,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 4.92,
+      "elapsed_seconds": 4.871,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1936,7 +2009,7 @@
       "denied": 6,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 3.072,
+      "elapsed_seconds": 3.016,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,
@@ -1980,7 +2053,7 @@
       "denied": 0,
       "retries": 0,
       "reconciliation_failures": 0,
-      "elapsed_seconds": 0.16,
+      "elapsed_seconds": 0.153,
       "checkpoints": [],
       "opening_evidence": [],
       "failure": null,

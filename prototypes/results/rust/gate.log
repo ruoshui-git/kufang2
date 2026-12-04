@@ -1,4 +1,4 @@
-P3a rust gate at b987f32c0a64e72f435980399e5ca66328acad8a
+P3a rust gate at 9bbb8bd6180b91c997d9aee8c5fc5f0051efbce4
 cwd ./prototypes/laravel-rust
 + docker run -d --name kufang2-p3a-gate-builder --memory=768m --memory-swap=768m --cpus=1 --privileged moby/buildkit:v0.27.1
 exit 0
@@ -7,15 +7,15 @@ cwd ./prototypes/laravel-rust
 exit 0
 cwd ./prototypes/laravel-rust
 + /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target toolchain --tag kufang2-p3a-s2-toolchain .
-image-build wall=82.03 sec
+image-build wall=69.21 sec
 exit 0
 cwd ./prototypes/laravel-rust
 + /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target runtime --tag kufang2-p3a-s2-runtime .
-image-build wall=8.16 sec
+image-build wall=5.90 sec
 exit 0
 cwd ./prototypes/laravel-rust
 + /usr/bin/time -f image-build\ wall=%e\ sec docker buildx build --builder kufang2-p3a-gate-builder --progress=plain --load --target test-client --tag kufang2-p3a-s2-tests .
-image-build wall=19.54 sec
+image-build wall=13.64 sec
 exit 0
 cwd ./prototypes/laravel-rust
 + docker buildx rm kufang2-p3a-gate-builder
@@ -25,18 +25,18 @@ cwd ./prototypes/laravel-rust
 exit 0
 cwd ./prototypes/laravel-rust
 + docker compose run --rm --no-deps --name kufang2-p3a-s2-compile toolchain /usr/bin/time -v cargo build --locked
-	User time (seconds): 28.89
-	System time (seconds): 19.62
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 3:16.43
-	Maximum resident set size (kbytes): 669280
+	User time (seconds): 22.66
+	System time (seconds): 12.17
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 2:34.95
+	Maximum resident set size (kbytes): 670140
 exit 0
 cwd ./prototypes/laravel-rust
 + docker compose run --rm --no-deps --name kufang2-p3a-s2-compile toolchain /usr/bin/time -v cargo test --locked
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
-	User time (seconds): 4.16
-	System time (seconds): 0.85
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:05.28
-	Maximum resident set size (kbytes): 599340
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+	User time (seconds): 3.58
+	System time (seconds): 0.59
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:03.89
+	Maximum resident set size (kbytes): 602792
 exit 0
 cwd ./prototypes/laravel-rust
 + ./scripts/run.sh lint
@@ -49,8 +49,8 @@ cwd ./prototypes/laravel-rust
 exit 0
 cwd ./prototypes/laravel-rust
 + docker compose run --rm --no-deps --pull never --name kufang2-p3a-s2-tests tests
-stack groups=20 {"assertions": 579, "allowed": 162, "denied": 110}
-stack wall_seconds=9.724 client_peak_rss_kib=33856
+stack groups=22 {"assertions": 639, "allowed": 178, "denied": 126}
+stack wall_seconds=8.313 client_peak_rss_kib=33972
 exit 0
 cwd ./prototypes/laravel-rust
 + rust_sql tests/reconcile.sql p3a_owner
@@ -70,9 +70,9 @@ cwd ./prototypes/laravel-rust
 + docker compose up -d --wait --no-build db app
 exit 0
 cwd ./prototypes/laravel-rust
-+ /usr/bin/time -f shared-runner\ wall=%e\ sec ./scripts/run.sh contract --engine Laravel\ Rust\ 0.2.0 --report-dir \<repo\>/scratch/p3a-r2/after/rust
-{"passed": 50, "failed": 0, "skipped": 3, "allowed": 3128, "denied": 782, "assertions": 25288, "retries": 5, "reconciliationFailures": 0}
-shared-runner wall=175.12 sec
++ /usr/bin/time -f shared-runner\ wall=%e\ sec ./scripts/run.sh contract --engine Laravel\ Rust\ 0.2.0 --report-dir \<repo\>/scratch/p3a-r3/after/rust
+{"passed": 53, "failed": 0, "skipped": 3, "allowed": 4615, "denied": 795, "assertions": 34162, "retries": 5, "reconciliationFailures": 0}
+shared-runner wall=200.41 sec
 exit 0
 cwd ./prototypes/laravel-rust
 + count_digest kufang2-p3a-s2-db p3a_reader
