@@ -1,8 +1,8 @@
-name: kufang2-p3a-s1
+name: kufang2-p3b-s1
 services:
   db:
     image: postgres:18.7-bookworm
-    container_name: kufang2-p3a-s1-db
+    container_name: kufang2-p3b-s1-db
     cpus: 0.75
     mem_limit: 384m
     memswap_limit: 384m
@@ -23,20 +23,23 @@ services:
       timeout: 2s
       retries: 30
   app:
-    image: kufang2-p3a-s1-app
-    container_name: kufang2-p3a-s1-app
+    image: kufang2-p3b-s1-app:${P3B_PROFILE:-dev}
+    container_name: kufang2-p3b-s1-app
     stop_grace_period: 3s
     cpus: 1
     mem_limit: 768m
     memswap_limit: 768m
     environment:
       KUFANG_DB_HOST: db
-      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-1}
+      KUFANG_P3A_TEST_HOOKS: ${KUFANG_P3A_TEST_HOOKS:-0}
       KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-0000000000000000000000000000000000000000000000000000000000000000}
     ports:
       - "127.0.0.1:${P3A_HTTP_PORT:-8310}:8310"
+    volumes:
+      - media:/var/lib/kufang/private
     depends_on:
       db:
         condition: service_healthy
 volumes:
   data:
+  media:

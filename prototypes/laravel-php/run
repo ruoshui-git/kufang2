@@ -2,10 +2,23 @@
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 
+export P3B_PROFILE=${P3B_PROFILE:-dev}
+case "$P3B_PROFILE" in
+    dev|production) ;;
+    *) echo 'P3B_PROFILE must be dev or production' >&2; exit 2 ;;
+esac
+
+compose=(docker compose -f compose.yml)
+if [[ -n ${P3B_CLIENT_DIST:-} ]]; then
+    P3B_CLIENT_DIST=$(realpath -- "$P3B_CLIENT_DIST")
+    export P3B_CLIENT_DIST
+    compose+=(-f compose.client.yml)
+fi
+
 build() {
     DOCKER_BUILDKIT=0 /usr/bin/time -f 'docker-build wall=%e sec' \
         docker build --memory=768m --memory-swap=768m --cpu-quota=100000 \
-        "$@" -t kufang2-p3a-s1-app .
+        --target "$P3B_PROFILE" "$@" -t "kufang2-p3b-s1-app:$P3B_PROFILE" .
 }
 
 target=${1:-}
@@ -18,14 +31,14 @@ case "$target" in
         ;;
     up)
         build
-        docker compose up --wait --no-build
+        "${compose[@]}" up --wait --no-build
         ;;
     test)
-        docker compose exec -T app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
+        "${compose[@]}" exec -T app /usr/bin/time -f 'test wall=%e sec max-process-rss=%M KiB' \
             vendor/bin/pest "$@"
         ;;
     probes)
-        docker compose exec -T db sh -eu -c '
+        "${compose[@]}" exec -T db sh -eu -c '
             probe_db="kufang_probe_$$"
             createdb -U fixture_owner --template=template0 "$probe_db"
             trap "dropdb -U fixture_owner --if-exists $probe_db" EXIT
@@ -40,26 +53,47 @@ case "$target" in
             --read-dsn "${READ_DSN:-postgresql://oracle_reader@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" \
             --seed-dsn "${SEED_DSN:-postgresql://fixture_owner@127.0.0.1:${P3A_DB_PORT:-8311}/kufang}" "$@"
         ;;
+    reset)
+        "${compose[@]}" down --volumes --remove-orphans
+        "${compose[@]}" up --wait --no-build
+        ;;
+    password-reset)
+        "${compose[@]}" exec -e "P3B_RESET_GATE_BEFORE_COMMIT=${P3B_RESET_GATE_BEFORE_COMMIT:-}" app php docker/console password-reset "$@"
+        ;;
+    test-media)
+        "${compose[@]}" exec -T -u www-data app php docker/console test-media "$@"
+        ;;
+    worker-once)
+        "${compose[@]}" exec -T -u www-data \
+            -e "P3B_WORKER_CLOCK=${P3B_WORKER_CLOCK:-}" \
+            -e "P3B_WORKER_GATE_BEFORE_PUBLISH=${P3B_WORKER_GATE_BEFORE_PUBLISH:-}" \
+            -e "P3B_WORKER_GATE_AFTER_COMMIT=${P3B_WORKER_GATE_AFTER_COMMIT:-}" app php docker/console worker-once "$@"
+        ;;
     down)
-        docker compose down --volumes --remove-orphans
+        "${compose[@]}" down --volumes --remove-orphans
         ;;
     lint)
-        docker compose exec -T app find app bootstrap config public routes tests -name '*.php' -print0 \
-            | docker compose exec -T app xargs -0 -n1 php -l
+        "${compose[@]}" exec -T app find app bootstrap config public routes tests -name '*.php' -print0 \
+            | "${compose[@]}" exec -T app xargs -0 -n1 php -l
         ;;
     static)
-        docker compose exec -T app vendor/bin/phpstan analyse --memory-limit=512M --no-progress
+        "${compose[@]}" exec -T app vendor/bin/phpstan analyse --memory-limit=512M --no-progress
         ;;
     format)
-        docker compose exec -T app vendor/bin/pint --test
+        "${compose[@]}" exec -T app vendor/bin/pint --test
+        ;;
+    check)
+        "$0" lint
+        "$0" static
+        "$0" format
         ;;
     audit)
-        docker compose exec -T app composer validate --strict
-        docker compose exec -T app composer check-platform-reqs
-        docker compose exec -T app composer audit --locked
+        "${compose[@]}" exec -T app composer validate --strict
+        "${compose[@]}" exec -T app composer check-platform-reqs
+        "${compose[@]}" exec -T app composer audit --locked
         ;;
     *)
-        echo "Usage: $0 {build|up|test|probes|contract|down|lint|static|format|audit}" >&2
+        echo "Usage: $0 {build|up|test|probes|contract|reset|down|check|lint|static|format|audit|password-reset|worker-once|test-media}" >&2
         exit 2
         ;;
 esac

@@ -2,6 +2,8 @@ CREATE ROLE php_runtime LOGIN NOINHERIT;
 GRANT kufang_app TO php_runtime;
 CREATE ROLE php_worker LOGIN NOINHERIT;
 GRANT kufang_worker TO php_worker;
+CREATE ROLE php_draft_worker LOGIN INHERIT;
+GRANT kufang_app, kufang_worker TO php_draft_worker;
 CREATE ROLE oracle_reader LOGIN;
 GRANT USAGE ON SCHEMA kufang TO oracle_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA kufang TO oracle_reader;

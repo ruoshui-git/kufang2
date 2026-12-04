@@ -11,9 +11,9 @@ final class Store
 {
     public readonly Connection $db;
 
-    public function __construct()
+    public function __construct(string $connection = 'pgsql')
     {
-        $this->db = DB::connection();
+        $this->db = DB::connection($connection);
     }
 
     public function table(string $table): Builder
@@ -73,6 +73,16 @@ final class Store
     {
         return $this->table('lot as l')->join('lot_revision as r', 'r.lot_id', '=', 'l.id')
             ->where('l.id', $id)->orderByDesc('r.revision')->first();
+    }
+
+    public function enqueue(string $topic, string $effect, string $actor, string $now, array $payload, ?string $event = null, ?string $report = null): string
+    {
+        $this->table('outbox')->insertOrIgnore([
+            'topic' => $topic, 'schema_version' => 1, 'effect_key' => $effect, 'event_id' => $event, 'report_id' => $report,
+            'actor_id' => $actor, 'payload' => Wire::canonical($payload), 'state' => 'ready', 'run_after' => $now,
+        ]);
+
+        return (string) $this->table('outbox')->where('topic', $topic)->where('effect_key', $effect)->value('id');
     }
 
     public function audit(string $actor, string $now, string $type, string $key, string $action, array $evidence, ?string $event = null): void

@@ -594,9 +594,9 @@ test('a 1000-line command remains atomic across a late line failure and before c
     expect(counts())->toBe($posted);
 });
 
-test('invalid auth revision or expired session cannot post and approval mode denies a new disposal', function (): void {
+test('revoked or expired session cannot post and approval mode denies a new disposal', function (): void {
     $db = fixtureDb();
-    $db->prepare('UPDATE kufang.account SET auth_rev=2 WHERE id=?')->execute([uid(84)]);
+    $db->prepare('UPDATE kufang.account SET enabled=false WHERE id=?')->execute([uid(84)]);
     assertError(send('GET', '/holdings', actor: 84), 401, 'UNAUTHENTICATED');
     assertError(send('GET', '/holdings', headers: ['X-P3A-Clock' => '2027-01-01T00:00:00.000000Z']), 401, 'UNAUTHENTICATED');
     $db->prepare("UPDATE kufang.capability SET mode='approval' WHERE name='dispose' AND account_id=?")->execute([uid(80)]);

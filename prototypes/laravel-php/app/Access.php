@@ -22,16 +22,22 @@ final class Access
         }
     }
 
-    public static function authenticate(Store $store, Request $request, Harness $harness, bool $write, ?string $grantTarget): self
+    public static function authenticate(Store $store, Request $request, Harness $harness, bool $write, ?string $grantTarget = null, bool $revoke = false, array $participants = []): self
     {
-        $token = Wire::decode64((string) $request->cookie('kufang_session'));
-        ApiError::require($token !== null && strlen($token) === 32, 'UNAUTHENTICATED');
-        $digest = hash('sha256', $token);
+        $digest = Session::tokenDigest($request);
+        ApiError::require($digest !== null, 'UNAUTHENTICATED');
+
+        return self::fromSession($store, $harness, $digest, $write, $grantTarget, $revoke, $participants, $write ? (string) $request->header('X-CSRF-Token') : null);
+    }
+
+    public static function fromSession(Store $store, Harness $harness, string $digest, bool $write, ?string $grantTarget = null, bool $revoke = false, array $participants = [], ?string $csrfToken = null): self
+    {
         $session = $store->table('auth_session')->where('token_digest', $digest)->first();
         ApiError::require($session !== null, 'UNAUTHENTICATED');
         $actor = $session->account_id;
         if ($write) {
-            $accounts = array_unique(array_filter([$actor, $grantTarget]));
+            $harness->gate('Before-Account-Lock');
+            $accounts = array_unique(array_filter([$actor, $grantTarget, ...$participants]));
             sort($accounts, SORT_STRING);
             $account = null;
             foreach ($accounts as $id) {
@@ -41,21 +47,32 @@ final class Access
                     $account = $found;
                 }
             }
-            $session = $store->table('auth_session')->where('token_digest', $digest)->sharedLock()->first();
+            $query = $store->table('auth_session')->where('token_digest', $digest);
+            $session = ($revoke ? $query->lockForUpdate() : $query->sharedLock())->first();
         } else {
             $account = $store->table('account')->where('id', $actor)->first();
         }
         ApiError::require($account !== null && $account->enabled && $session !== null
-            && $session->account_id === $actor && $session->auth_rev === $account->auth_rev, 'UNAUTHENTICATED');
+            && $session->account_id === $actor, 'UNAUTHENTICATED');
         $access = new self($store, $actor, Wire::instant($session->expires_at));
         $access->assertSessionAt($harness->now());
-        if ($write) {
-            $csrf = Wire::decode64((string) $request->header('X-CSRF-Token'));
+        if ($csrfToken !== null) {
+            $csrf = Wire::decode64($csrfToken);
             ApiError::require($csrf !== null && strlen($csrf) === 32
                 && hash_equals($session->csrf_digest, hash('sha256', $csrf)), 'CSRF');
         }
 
         return $access;
+    }
+
+    public function session(): array
+    {
+        return ['accountId' => $this->actor, 'expiresAt' => $this->expiresAt];
+    }
+
+    public static function principal(Store $store, string $id): self
+    {
+        return new self($store, $id, '9999-12-31T23:59:59.999999Z');
     }
 
     public function assertSessionAt(string $now): void

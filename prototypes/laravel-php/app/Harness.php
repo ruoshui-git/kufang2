@@ -47,6 +47,22 @@ final class Harness
         $this->wait((int) $key);
     }
 
+    public static function cli(Store $store, string $name, bool $inside = false): void
+    {
+        $value = getenv($name);
+        if (! config('kufang.test_hooks') || $value === false || $value === '') {
+            return;
+        }
+        ApiError::require(preg_match('/\A[1-9][0-9]{0,9}\z/', $value) === 1
+            && (int) $value <= 2147483647, 'INVALID_FIELD');
+        $hook = new self($store, new Request);
+        if ($inside) {
+            $hook->wait((int) $value);
+        } else {
+            $store->db->transaction(fn () => $hook->wait((int) $value));
+        }
+    }
+
     private function wait(int $key): void
     {
         // ADV-30 can stage a thousand-line peer while this test transaction waits.

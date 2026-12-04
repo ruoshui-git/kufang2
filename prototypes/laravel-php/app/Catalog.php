@@ -246,6 +246,7 @@ final class Catalog
                 'name' => $grant['name'], 'mode' => $grant['mode'],
             ]);
         }
+        $this->store->table('account')->where('id', $input['accountId'])->increment('auth_rev');
         $this->store->audit($this->access->actor, $now, 'account', $input['accountId'], 'replace_grants', $input);
 
         return $input;

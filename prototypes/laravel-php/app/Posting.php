@@ -16,6 +16,7 @@ final class Posting
         private readonly array $locks,
         public readonly string $now,
         array $damageIndices = [],
+        private readonly array $evidenceIndices = [],
     ) {
         $this->ledger = new Ledger($store, $access, $damageIndices);
     }
@@ -105,12 +106,12 @@ final class Posting
             $this->event($kind, $effective, $input, null, $expired), $places, $lines, $this->locks,
             ['input' => $input], $kind === 'checkout' ? $input : null,
         );
-        ApiError::require(($input['evidence'] ?? []) === [], 'FILE_REQUIRED');
+        (new Media($this->store))->attach($input['evidence'] ?? [], $id, $this->access, $this->now, $this->evidenceIndices);
 
         return $id;
     }
 
-    private static function operation(string $kind, string $purpose): string
+    public static function operation(string $kind, string $purpose): string
     {
         return match ($kind) {
             'checkout' => 'lend',

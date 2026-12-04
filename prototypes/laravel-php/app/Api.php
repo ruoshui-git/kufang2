@@ -13,7 +13,7 @@ final class Api
 {
     public const READS = [
         '/items/{id}', '/scan', '/places/{id}', '/loans/{E}', '/events/{E}',
-        '/balances', '/fefo', '/losses', '/holdings',
+        '/balances', '/fefo', '/losses', '/holdings', '/session',
     ];
 
     public const WRITES = [
@@ -22,14 +22,14 @@ final class Api
         'POST /loans', 'POST /settlements', 'POST /damage', 'POST /repairs',
         'POST /custody-recoveries', 'POST /events/{E}/corrections', 'POST /counts',
         'POST /counts/{id}/confirm', 'POST /openings/replace', 'POST /rooms/{id}/go-live',
-        'PUT /admin/grants',
+        'PUT /admin/grants', 'POST /session', 'DELETE /session',
     ];
 
     public function handle(Request $request, string $command): JsonResponse
     {
         try {
             $write = ! str_starts_with($command, 'GET ');
-            $body = $write ? $this->transport($request) : null;
+            $body = $write && $command !== 'DELETE /session' ? $this->transport($request) : null;
             $grantTarget = $command === 'PUT /admin/grants' ? $this->tentativeAccount($body) : null;
             $store = new Store;
             $hooks = new Harness($store, $request);
@@ -43,7 +43,13 @@ final class Api
                             $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
                         }
                         $store->db->statement('SET LOCAL ROLE kufang_app');
-                        $access = Access::authenticate($store, $request, $hooks, $write, $grantTarget);
+                        if ($command === 'POST /session') {
+                            return (new Session($store, $hooks))->login($request, $body);
+                        }
+                        $access = Access::authenticate($store, $request, $hooks, $write, $grantTarget, $command === 'DELETE /session');
+                        if ($command === 'DELETE /session') {
+                            return (new Session($store, $hooks))->logout($request, $access);
+                        }
                         $target = [];
                         foreach ($request->route()->parameters() as $key => $value) {
                             $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
@@ -161,7 +167,7 @@ final class Api
         ApiError::require($count <= 5000, 'LIMIT');
     }
 
-    private function read(Store $store, Access $access, string $command, array $target, Request $request, string $now): array
+    public function read(Store $store, Access $access, string $command, array $target, Request $request, string $now): array
     {
         $catalog = new Catalog($store, $access);
         $inventory = new InventoryRead($store, $access, $now);
@@ -173,6 +179,7 @@ final class Api
             ? $this->filter($command, $request) : [];
 
         return match ($command) {
+            'GET /session' => $access->session(),
             'GET /items/{id}' => $catalog->item($target['id']),
             'GET /places/{id}' => $catalog->place($target['id']),
             'GET /scan' => $catalog->scan($query),
