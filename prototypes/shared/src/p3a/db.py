@@ -106,6 +106,12 @@ class Reader:
             return self.rows("SELECT id, qty FROM holding WHERE place_id=%s AND item_id=%s ORDER BY id",
                              (place, item))
 
+    def event_scope(self, event):
+        with self.snapshot():
+            return [str(row["place_id"]) for row in self.rows(
+                "SELECT place_id FROM event_place WHERE event_id=%s ORDER BY place_id", (event,)
+            )]
+
     def event_counts(self, event):
         with self.snapshot():
             return self.one("""
