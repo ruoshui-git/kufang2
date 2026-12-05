@@ -377,6 +377,11 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await scanCode(lotCode)
   const lotLine = page.getByRole('group', { name: '第 2 项' })
   await expect(quantity(2)).toHaveValue('1')
+  await staged.click()
+  await expect(lotLine).toHaveCount(0)
+  await expect(staged).toHaveCount(0)
+  await scanCode(lotCode)
+  await expect(quantity(2)).toHaveValue('1')
   await scanCode(lotCode)
   await expect(quantity(2)).toHaveValue('2')
   await expect(lotLine.getByLabel('分配数量（基本单位）')).toHaveCount(2)
@@ -400,8 +405,10 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await expect(quantity(1)).toHaveValue('8')
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page).toHaveURL(/\/events\/\d+\/print$/)
-  await expect(staged).toHaveCount(0)
   expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({ status: 'posted', input: { lines: [{ qty: '8' }] } })
+  await page.goto(`/drafts/${draft.id}`)
+  await expect(page.getByText('已入账', { exact: true })).toBeVisible()
+  await expect(staged).toHaveCount(0)
 })
 
 for (const kind of ['transfer', 'receipt'] as const) {

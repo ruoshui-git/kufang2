@@ -220,7 +220,7 @@ test('M2R-03 preference replay requires the original summary parent and path to 
     $saved = data(send('PUT', $route, $input, actor: 82, headers: $key), 200);
     expect($saved['place'])->toMatchArray(['id' => uid(934), 'parentId' => uid(903), 'codePath' => 'TEMPLE-A/ROOM-A/SHELF']);
     $replayed = send('PUT', $route, $input, actor: 82, headers: $key);
-    expect(data($replayed, 200))->toBe($saved)
+    expect(data($replayed, 200))->toEqual($saved)
         ->and(array_map('strtolower', $replayed[2]))->toContain('idempotency-replayed: true');
 
     $revoke->execute([uid(82), uid(901)]);

@@ -237,11 +237,11 @@ function stageItem(row: Row, item: ReceiptItem) {
   if (existing) {
     const previous = existing.line.qty
     const previousAllocations = existing.line.allocations
-    const decimal = /^(0|[1-9]\d{0,14})(\.\d{1,6})?$/.exec(previous)
+    const decimal = /^(0|[1-9]\d{0,14})(\.\d+)?$/.exec(previous)
     const factor = existing.line.entryUnit === item.baseUnit ? '1'
       : item.conversions.find(unit => unit.entryUnit === existing.line.entryUnit)?.factor
     const increment = factor && baseQuantity('1', factor)
-    const quantity = decimal && `${BigInt(decimal[1]!) + 1n}${decimal[2] ?? ''}`
+    const quantity = decimal && baseQuantity(`${BigInt(decimal[1]!) + 1n}${decimal[2] ?? ''}`, '1')
     if (!quantity || !factor || !increment || baseQuantity(quantity, factor) === null) {
       scanStatus.value = '无法增加数量，请检查数量和录入单位。'
       return

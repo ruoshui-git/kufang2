@@ -144,8 +144,8 @@ test('M2R-02 grant API and account page require read on every scope in the docum
     accessGrant(uid(82), 'catalog_read');
     accessGrant(uid(82), 'receipt', uid(995));
     accessGrant(uid(82), 'transfer', uid(996));
-    $page = '/admin/accounts/'.uid(82);
-    $url = $page.'/grants';
+    $page = '/admin/access/'.uid(82);
+    $url = '/admin/accounts/'.uid(82).'/grants';
     assertError(send('GET', $url), 404, 'NOT_FOUND');
     [$status, $body] = sendRaw('GET', $page, headers: ['X-Inertia' => 'true']);
     expect($status)->toBe(404)->and($body)->not->toContain(uid(995), uid(996), 'grants');
