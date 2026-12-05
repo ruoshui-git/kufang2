@@ -358,3 +358,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   So a changed revision combined with a wrong digest gives `REVIEW_REQUIRED` with field `null`. The `count_confirm` approval path applies the same order.
 - **Verification.** Native tests in the production app cover each state alone and every pair. Each assertion fails if the order is reversed. The shared runner and its baseline counts stay unchanged. This replaces D-047's request for a runner-side check.
 - **Approved by:** root under D-046.
+
+## D-050: Unit visibility is custody-only (contract 1.0.23, corrects D-047 R3-08) — root decision under D-046 (2026-12-04)
+- **CONTRACT ISSUE M1-02.** D-047's R3-08 also let global `catalog_read` authorize a serial/unit filter. That contradicts D-028, under which `/scan` shows a tracked unit only by its custody scope. It also contradicts the runner case `report-replay-serial-filter-visibility`, which both P3b engines passed.
+- **Ruling.** A tracked unit is visible to an actor only when its current position, or the origin of its open loan, is at a place where the actor holds `read`. Global `catalog_read` covers plain items (D-028, D-043), never tracked units. A retained zero-quantity holding row never grants visibility. This applies to scan, holdings browse, unit filters, and replay of a report whose filter names a unit; such a replay returns 404 once custody read is lost.
+- The shared runner and its baseline counts stay unchanged.
+- **Approved by:** root under D-046.
