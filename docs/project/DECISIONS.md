@@ -497,3 +497,25 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   5. **No silent cancellation:** cancelling a pending lookup (for example by switching pickers) shows a message in the editor.
 - **Loop bound:** one fix round for M2R5-01..06 under these rules, then a check limited to those findings. Any further editor finding goes to the M3 backlog (operator workflows RCV/UX hardening) rather than blocking M2. This is safe because v2 on staging is not the system of record: ERPNext stays authoritative (D-055), and production cutover is paused. Backend, authorization, contract or data-integrity findings still block.
 - **Approved by:** root under D-046.
+
+## D-063: M5 intake freeze rulings (CONTRACT ISSUES M5-01..04) — root decision under D-046 (2026-12-05)
+- **Freezes** `docs/project/contracts/M5.md` at `integration/m5` `8b496f4` plus these rulings.
+- **M5-01 · serials and opening times: accepted as recommended.**
+  - Commissioning intake takes exact serial targets under the native same-room custody rules. Cross-room serial moves, guessed units and active-loan or terminal units are rejected.
+  - Live serial intake movements wait for a separately reviewed M3 contract.
+  - The native ledger instant stays the guarded apply instant (D-016), one per plan. The reviewed source opening time (the approved batch instant for a first opening, kept through later replacements, emptying and reopening while commissioning) is stored in intake lineage, not as a backdated ledger event.
+  - This answers the open INTK-07/08 question in `REQUIREMENTS.md`. INTK-08's "retain existing opening times" is read as retaining the reviewed source opening instant.
+- **M5-02 · legacy reconstruction: accepted.**
+  - Older reviewed uploads batches (including those without `stock_mode`) may be projected offline into complete commissioning targets for a fresh v2, using the uploads initial-count projection order.
+  - Source moves and dates are kept as evidence. ERPNext database documents are never translated, and legacy history folds are never recreated.
+  - A gap that prevents complete reconciliation needs a reviewed supplement or is reported as an explained mismatch.
+- **M5-03 · formats and manuals: accepted, intake route only.**
+  - Still WebP and PDF originals are admitted with the stated limits; the core JPEG/PNG upload route and its vectors stay unchanged.
+  - `manual` becomes a private item attachment role. PDFs are never rendered or derived server-side and are delivered as private downloads with `nosniff`.
+  - Reference-only evidence is retained by digest as a durable blob reference. Cover supersession keeps history.
+- **M5-04 · approval trust: attestation by the authorized submitting account.**
+  - An intake token is issued only by the operator CLI, bound to an account and limited to that account's current grants. Its holder attests that the external review approved exactly the normalized review digest, skips and source.
+  - The server records the attestation, the submitting account, the artifact digest and the reference. A changed plan or basis needs a new attestation.
+  - Native second-approver rules still apply to M3 transaction mode.
+  - **Why:** the uploads workflow's review happens outside v2 with the owner, and v2 on staging is not the system of record (D-055). An independently authenticated reviewer or signed artifact is **revisited before production cutover** (M6 hand-off list).
+- **Approved by:** root under D-046.
