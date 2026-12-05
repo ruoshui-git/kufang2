@@ -3,15 +3,25 @@ import { Head } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import ReceiptEditor from '../components/ReceiptEditor.vue'
+import TransferEditor from '../components/TransferEditor.vue'
+import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { conditions, kindName, siteTime, unitName } from '../locale'
-import type { Draft, ItemOption, PlaceOption, Posted, ReceiptInput, Session } from '../wire'
+import type {
+  CatalogOptions, Display, Draft, GeneratedLotGroup, ItemOption, NewDraftLot, PlaceOption,
+  PlaceSummary, Posted, ReceiptInput, Session, TransferInput,
+} from '../wire'
 
-const { data, session, itemOptions, placeOptions } = defineProps<{
+const { data, session, itemOptions, placeOptions, display } = defineProps<{
   data: Draft
   session: Session
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
+  display?: Display
+  rememberedDestination?: PlaceSummary | null
+  generatedLotGroups?: GeneratedLotGroup[]
+  canGenerateLots?: boolean
+  catalogOptions?: CatalogOptions
 }>()
 const { busy, error, showError, submit } = useCommand(() => session)
 const dirty = ref(false)
@@ -25,9 +35,29 @@ const fields = computed(() => {
   }
 })
 
-async function save(input: ReceiptInput) {
-  const result = await submit<Draft>(`/drafts/${data.id}`, { expectedVersion: data.version, input }, 'PUT')
+const pendingPreference = ref<{ placeId: string | null }>()
+async function savePreference() {
+  if (!pendingPreference.value) return
+  const result = await submit(`/preferences/destinations/${data.kind}`, pendingPreference.value, 'PUT')
   if (result) window.location.replace(`/drafts/${data.id}`)
+}
+
+async function save(input: ReceiptInput | TransferInput, newLots: NewDraftLot[], preference?: string | null) {
+  const path = `/drafts/${data.id}`
+  const result = newLots.length
+    ? await submit<Draft>(`${path}/receipt-lots`, { expectedVersion: data.version, input, newLots })
+    : await submit<Draft>(path, { expectedVersion: data.version, input }, 'PUT')
+  if (!result) return
+  if (preference === undefined) {
+    window.location.replace(path)
+    return
+  }
+  pendingPreference.value = { placeId: preference }
+  await savePreference()
+}
+
+function saveTransfer(input: TransferInput, preference?: string | null) {
+  return save(input, [], preference)
 }
 
 async function confirm() {
@@ -73,19 +103,31 @@ async function confirm() {
     <p v-if="error" id="draft-error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error, fields) }}</p>
     <a v-if="error?.code === 'STALE_VERSION'" class="text-link touch" :href="`/drafts/${data.id}`">重新加载草稿</a>
 
-    <ReceiptEditor v-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
+    <div v-if="pendingPreference" class="panel stack">
+      <p>草稿已保存。请完成默认库位设置。</p>
+      <div class="actions">
+        <UButton class="touch" type="button" :disabled="busy" @click="savePreference">重试保存默认库位</UButton>
+        <a class="touch text-link" :href="`/drafts/${data.id}`">返回已保存的草稿</a>
+      </div>
+    </div>
+
+    <ReceiptEditor v-else-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
       v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions"
-      :busy="busy" :error="error" @save="save" @validation="showError" />
+      :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
+      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error" @save="save" @validation="showError" />
+
+    <TransferEditor v-else-if="data.kind === 'transfer' && data.status === 'draft'" v-model:dirty="dirty"
+      :input="data.input" :places="placeOptions ?? []" :display="display" :remembered="rememberedDestination" :busy="busy" @save="saveTransfer" />
 
     <section v-else class="stack" aria-labelledby="draft-lines">
       <h2 id="draft-lines">物品明细</h2>
       <ol class="stack">
         <li v-for="(line, index) in data.input.lines" :key="index" class="panel">
           <dl class="details">
-            <dt>物品编号</dt><dd>{{ line.itemId }}</dd>
+            <dt>物品</dt><dd>{{ display?.items[line.itemId]?.name ?? '—' }}</dd>
             <dt>数量</dt><dd>{{ line.qty }} {{ unitName(line.entryUnit) }}</dd>
-            <template v-if="'from' in line"><dt>来源库位</dt><dd>{{ line.from }}</dd></template>
-            <template v-if="'to' in line"><dt>目标库位</dt><dd>{{ line.to }}</dd></template>
+            <template v-if="'from' in line"><dt>来源库位</dt><dd>{{ placeName(display?.places[line.from]) }}</dd></template>
+            <template v-if="'to' in line"><dt>目标库位</dt><dd>{{ placeName(display?.places[line.to]) }}</dd></template>
             <template v-if="'condition' in line"><dt>状态</dt><dd>{{ conditions[line.condition] }}</dd></template>
             <template v-if="'confirmExpired' in line && line.confirmExpired">
               <dt>过期处理</dt><dd>已确认</dd>
@@ -96,8 +138,8 @@ async function confirm() {
                 <ul>
                   <li v-for="(allocation, number) in line.allocations" :key="number">
                     {{ allocation.qty }}
-                    <span v-if="allocation.lotId"> · 批次 {{ allocation.lotId }}</span>
-                    <span v-if="allocation.unitId"> · 单件 {{ allocation.unitId }}</span>
+                    <span v-if="allocation.lotId"> · 批次 {{ display?.lots[allocation.lotId] ?? '—' }}</span>
+                    <span v-if="allocation.unitId"> · 单件 {{ display?.units[allocation.unitId] ?? '—' }}</span>
                     <ul v-if="allocation.damageFrom?.length">
                       <li v-for="source in allocation.damageFrom" :key="source.deltaId">
                         损坏数量 {{ source.qty }}，来源 {{ source.deltaId }}

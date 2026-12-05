@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
+import { usePage } from '@inertiajs/vue3'
 import { ApiError, api } from './api'
 import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
 import type { Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
+const page = usePage<{ adminSections?: string[] }>()
 const busy = ref(false)
 const logoutError = ref<HTMLElement>()
 const failed = ref(false)
@@ -45,8 +47,9 @@ async function signOut() {
   <header v-if="session" class="site-header">
     <div class="bar">
       <span class="brand">库房</span>
-      <nav aria-label="主导航">
+      <nav aria-label="主导航" class="flex flex-wrap">
         <a class="text-link touch px-2" href="/holdings">库存</a>
+        <a v-if="page.props.adminSections?.length" class="text-link touch px-2" href="/admin">管理</a>
       </nav>
       <UButton class="touch" color="neutral" variant="outline" type="button" :disabled="busy" @click="signOut">
         {{ busy ? '正在退出…' : '退出登录' }}

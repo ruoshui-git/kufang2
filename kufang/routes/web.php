@@ -9,6 +9,14 @@ Route::get('/', static fn () => new Response('', 302, ['Location' => '/holdings'
 
 foreach ([
     '/login' => ['login', 'Login', null],
+    '/admin' => ['admin.index', 'AdminIndex', ''],
+    '/admin/catalog' => ['admin.catalog', 'AdminCatalog', 'GET /catalog/items'],
+    '/admin/catalog/items/{id}' => ['admin.items.show', 'AdminItem', 'GET /catalog/items/{id}'],
+    '/admin/places' => ['admin.places', 'AdminPlaces', 'GET /places'],
+    '/admin/people' => ['admin.people', 'AdminPeople', 'GET /people/members'],
+    '/admin/activities' => ['admin.activities', 'AdminActivities', 'GET /activities'],
+    '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],
+    '/admin/access/{id}' => ['admin.accounts.show', 'AdminAccount', 'GET /admin/accounts/{id}'],
     '/holdings' => ['holdings.index', 'Holdings', 'GET /holdings'],
     '/drafts/{id}' => ['drafts.show', 'DraftReview', 'GET /drafts/{id}'],
     '/counts/{id}' => ['counts.show', 'CountReview', 'GET /counts/{id}'],
