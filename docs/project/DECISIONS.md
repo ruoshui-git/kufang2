@@ -531,3 +531,25 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **Local rehearsal:** the run is on a disposable local stack, so root authorizes the orchestrator to attest approval of each generated plan. The artifact is that plan's private preview report under `kufang2-data/m5-rehearsal/`; its digest goes in the attestation, and the reference reads "local rehearsal, root authorization D-064". Private rows never go into chat or commits.
   - **Staging:** root approves each plan after reviewing it.
 - **Approved by:** root under D-046.
+
+## D-065: Repopulation uses a current-state snapshot, not a replay of history — root decision under D-046 (2026-12-05)
+- **Why:**
+  - The S4 rehearsal replayed the historical uploads batches in order: a baseline, then 55 parts of four oversized batches. 40 parts plan exactly. 15 are blocked on legacy review inputs that only the owner could supply:
+    - 170 observation-to-collection mappings;
+    - 19 conflicting Capture photo records;
+    - 11 original-owner dispositions;
+    - 7 legacy-media retentions;
+    - room renames, a warehouse parent, a stock room and a skip reason.
+  - INTK-09 asks for repopulation from **current** authoritative uploads data. It does not ask for a replay of each historical batch. History-faithful replay would recreate the legacy workflow's own gaps in v2.
+- **Ruling:**
+  - **Seed (INTK-09 and the staging seed):** one approved snapshot plan, split into room-group parts only where the plan bounds require it.
+    - **Room targets:** the current complete target for every room, from the current uploads state (the register's current item × room quantities, cross-checked with the latest batch projections where they exist).
+    - **Catalog:** the current items, with their current codes, titles, notes and units.
+    - **Observations:** the current register rows (Capture entry → item and room), with their current status.
+    - **Evidence:** the current cover and gallery media and the Capture originals that exist by digest.
+  - **History:** historical batches are referenced as source evidence (batch refs and digests in observation and collection provenance), not replayed as stock commands.
+  - **Gaps:** a current-state gap, such as a missing original's bytes, a photo whose owner is ambiguous, or an observation with no current room, becomes an explicit reviewed skip or a reference-only link with a stated reason. Each one is counted as an **explained** mismatch in the report.
+  - **After the seed:** new uploads batches go through the normal per-batch v2 path (S3) in parallel with ERPNext.
+  - **Kept as evidence:** the work already done (the exact baseline, the zero-write replay over 22 business tables, the 40 offline-verified historical parts). It is not required for the exit gate.
+- **Exit gate (M5 brief):** the rehearsal passes when the snapshot seed reconciles item and room totals with the register with zero **unexplained** mismatches, and an identical replay of the whole seed writes zero.
+- **Approved by:** root under D-046.
