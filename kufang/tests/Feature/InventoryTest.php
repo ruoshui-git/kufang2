@@ -2635,8 +2635,11 @@ test('M1 receipt lookup partial props keep the draft and omit unreadable ancesto
         ->and($props['itemOptions'])->toHaveCount(1)
         ->and($props['itemOptions'][0])->toMatchArray([
             'id' => uid(3), 'code' => 'FIXTURE-3', 'baseUnit' => 'ea', 'entryUnits' => ['ea', 'pack'],
-        ])->and($props['placeOptions'])->toBe([
-            ['id' => $place, 'parentId' => null, 'code' => 'M1-811', 'label' => 'Synthetic M1 room 811', 'selectable' => true],
+        ])->and($props['placeOptions'])->toEqual([
+            [
+                'id' => $place, 'parentId' => null, 'code' => 'M1-811', 'codePath' => 'M1-811',
+                'label' => 'Synthetic M1 room 811', 'selectable' => true,
+            ],
         ]);
 });
 

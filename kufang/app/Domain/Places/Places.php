@@ -64,6 +64,7 @@ final class Places
             'code' => $place->code, 'label' => $place->label, 'codePath' => $this->codePath($id),
             'storable' => $place->storable, 'retired' => $place->retired,
         ];
+
         return $summary + [
             'roomId' => $this->visibleReference($place->room_id),
             'kind' => $place->kind, 'phase' => $place->phase, 'revision' => $place->revision,
