@@ -1,0 +1,367 @@
+"""Command-line interface for the S3 uploads wrapper."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import os
+import sys
+import tempfile
+import zipfile
+from collections.abc import Sequence
+from pathlib import Path
+
+from .client import (
+    ENV_TOKEN,
+    APIError,
+    IntakeClient,
+    TransportError,
+    UnknownOutcome,
+    credentials,
+    make_request,
+    preview_bundle,
+    send_apply,
+)
+from .model import (
+    MAX_BODY,
+    InputError,
+    Object,
+    canonical,
+    digest,
+    ident,
+    integer,
+    object_,
+    parse,
+    read_object,
+)
+from .planner import plan_batch
+from .reconcile import reconcile
+from .source import load_inputs, read_limited, register_rows
+
+
+def parser() -> argparse.ArgumentParser:
+    root = argparse.ArgumentParser(prog="kufang-uploads-v2")
+    root.add_argument(
+        "--config-file", type=Path, help="read KUFANG_V2_BASE_URL and KUFANG_V2_TOKEN"
+    )
+    commands = root.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser(
+        "plan", help="build a plan from reviewed local uploads and guarded basis"
+    )
+    plan.add_argument(
+        "--batch",
+        type=Path,
+        required=True,
+        help="batch directory containing batch.json",
+    )
+    plan.add_argument(
+        "--register", type=Path, required=True, help="uploads register CSV"
+    )
+    plan.add_argument(
+        "--mapping",
+        type=Path,
+        required=True,
+        help="reviewed identity/scope mapping JSON",
+    )
+    plan.add_argument(
+        "--version", type=int, required=True, help="positive plan version"
+    )
+    plan.add_argument("--part-ref", help="stable independently reviewed part identity")
+    plan.add_argument(
+        "--photo-store", type=Path, help="local content-addressed uploads photo store"
+    )
+    plan.add_argument(
+        "--basis-file", type=Path, help="verified offline intake basis JSON"
+    )
+
+    preview = commands.add_parser("preview", help="read-only preview of the saved plan")
+    preview.add_argument("--plan-file", type=Path, required=True)
+
+    apply = commands.add_parser(
+        "apply", help="submit an approved plan or recover the exact saved request"
+    )
+    apply.add_argument("--plan-file", type=Path)
+    apply.add_argument("--preview-file", type=Path)
+    apply.add_argument("--approval-file", type=Path)
+    apply.add_argument(
+        "--artifact-file",
+        type=Path,
+        help="external reviewed bytes to hash instead of the attestation",
+    )
+    apply.add_argument(
+        "--request-out",
+        type=Path,
+        help="new private file for the exact apply envelope and key",
+    )
+    apply.add_argument(
+        "--request",
+        type=Path,
+        help="existing saved apply envelope and key for recovery",
+    )
+    apply.add_argument(
+        "--replay",
+        action="store_true",
+        help="POST the exact saved request even if it is already accepted",
+    )
+    apply.add_argument(
+        "--stage-evidence",
+        action="store_true",
+        help="stage approved bytes from --plan-file",
+    )
+
+    status = commands.add_parser("status", help="look up an accepted plan version")
+    status.add_argument("--plan-id", required=True)
+    status.add_argument("--version", type=int, required=True)
+
+    summary = commands.add_parser(
+        "reconcile", help="aggregate exact stock and observation discrepancies"
+    )
+    summary.add_argument("--register", type=Path, required=True)
+    summary.add_argument("--mapping", type=Path, required=True)
+    summary.add_argument(
+        "--accepted",
+        type=Path,
+        action="append",
+        default=[],
+        help="accepted apply/status result JSON, repeat for multiple batches",
+    )
+    summary.add_argument(
+        "--basis-file", type=Path, help="verified offline intake basis JSON"
+    )
+
+    for command in (plan, preview, apply, status, summary):
+        command.add_argument(
+            "--out", type=Path, help="write private JSON to this path instead of stdout"
+        )
+    return root
+
+
+def private_write(path: Path, content: bytes, *, exclusive: bool = False) -> None:
+    handle = tempfile.NamedTemporaryFile(
+        prefix=".uploads-v2-", dir=path.parent, delete=False
+    )
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if exclusive:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+        descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def secret_bytes(token: str) -> bytes:
+    return token.encode("utf-8", errors="ignore")
+
+
+def checked_output(value: Object, token: str) -> bytes:
+    output = canonical(value) + b"\n"
+    if token and secret_bytes(token) in output:
+        raise InputError("output contains the intake credential", "INVALID_OUTPUT")
+    return output
+
+
+def write_output(value: Object, destination: Path | None, token: str) -> None:
+    data = checked_output(value, token)
+    if destination is None:
+        sys.stdout.buffer.write(data)
+    else:
+        private_write(destination, data)
+
+
+def basis_from(path: Path) -> Object:
+    data = read_object(path)
+    return data.get("data", data)
+
+
+def run(
+    args: argparse.Namespace, client: IntakeClient | None, token: str
+) -> tuple[Object, int]:
+    if args.command == "plan":
+        inputs = load_inputs(args.batch, args.register, args.mapping, args.photo_store)
+        basis = basis_from(args.basis_file) if args.basis_file else None
+        return plan_batch(inputs, args.version, args.part_ref, client, basis), 0
+
+    if args.command == "reconcile":
+        basis = basis_from(args.basis_file) if args.basis_file else None
+        result = reconcile(
+            register_rows(args.register.read_bytes()),
+            read_object(args.mapping),
+            [read_object(path) for path in args.accepted],
+            client,
+            basis,
+        )
+        return result, 0 if result["matched"] else 3
+
+    assert client is not None
+    if args.command == "preview":
+        return preview_bundle(client, read_object(args.plan_file)), 0
+
+    if args.command == "status":
+        plan_id = ident(args.plan_id, "plan ID")
+        version = integer(args.version, "plan version", 1)
+        result = client.status(plan_id, version)
+        if result.get("planId") != plan_id or result.get("version") != version:
+            raise TransportError("status response belongs to a different plan version")
+        digest(result.get("reviewDigest"), "accepted plan digest")
+        return {"data": result}, 0
+
+    if args.out is not None:
+        for path in (
+            args.plan_file,
+            args.preview_file,
+            args.approval_file,
+            args.artifact_file,
+            args.request_out,
+            args.request,
+        ):
+            if path is not None and args.out.resolve() == path.resolve():
+                raise InputError(
+                    "apply result output must be separate from the reviewed and recovery files"
+                )
+    if args.replay and (args.request is None or args.stage_evidence):
+        raise InputError(
+            "--replay requires a saved --request and does not stage evidence"
+        )
+    if args.stage_evidence and args.plan_file is None:
+        raise InputError("staging requires the reviewed --plan-file")
+    bundle = read_object(args.plan_file) if args.plan_file else None
+    if args.request is not None:
+        if (
+            args.preview_file
+            or args.approval_file
+            or args.artifact_file
+            or args.request_out
+        ):
+            raise InputError(
+                "recovery takes the saved --request and its optional evidence bundle"
+            )
+        request = read_object(args.request)
+    else:
+        if not (
+            bundle is not None
+            and args.preview_file
+            and args.approval_file
+            and args.request_out
+        ):
+            raise InputError(
+                "apply needs --plan-file, --preview-file, --approval-file and --request-out"
+            )
+        preview_bytes = read_limited(args.preview_file, 2 * MAX_BODY)
+        artifact = None
+        if args.artifact_file is not None:
+            artifact = (
+                preview_bytes
+                if args.artifact_file.resolve() == args.preview_file.resolve()
+                else read_limited(args.artifact_file, 2 * MAX_BODY)
+            )
+        request = make_request(
+            bundle,
+            object_(parse(preview_bytes), "preview report"),
+            read_limited(args.approval_file),
+            artifact,
+        )
+        private_write(args.request_out, checked_output(request, token), exclusive=True)
+    return send_apply(
+        client,
+        request,
+        recovery=args.request is not None and not args.replay,
+        stage_bundle=bundle if args.stage_evidence else None,
+    ), 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    token = os.getenv(ENV_TOKEN, "")
+    try:
+        url, token = credentials(args.config_file)
+        local_basis = (
+            args.command in ("plan", "reconcile") and args.basis_file is not None
+        )
+        client = None if local_basis else IntakeClient(url, token)
+        result, status = run(args, client, token)
+    except APIError as exc:
+        result = {"error": {"code": exc.code, "field": exc.field, "status": exc.status}}
+        status = (
+            4
+            if args.command == "status" and (exc.status, exc.code) == (404, "NOT_FOUND")
+            else 1
+        )
+    except UnknownOutcome:
+        result = {
+            "error": {
+                "code": "APPLY_OUTCOME_UNKNOWN",
+                "field": None,
+                "message": "Use status or recover with the saved exact request.",
+            }
+        }
+        status = 5
+    except TransportError:
+        result = {
+            "error": {
+                "code": "TRANSPORT_ERROR",
+                "field": None,
+                "message": "Intake transport failed or the response was invalid.",
+            }
+        }
+        status = 1
+    except InputError as exc:
+        message = str(exc)
+        if token and token in message:
+            message = "Input or output validation failed."
+        result, status = (
+            {"error": {"code": exc.code, "field": None, "message": message}},
+            1,
+        )
+    except FileExistsError:
+        result, status = (
+            {
+                "error": {
+                    "code": "REQUEST_FILE_EXISTS",
+                    "field": None,
+                    "message": "Recover using the saved --request.",
+                }
+            },
+            1,
+        )
+    except (
+        OSError,
+        UnicodeError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        RecursionError,
+        csv.Error,
+        zipfile.BadZipFile,
+    ):
+        result, status = (
+            {
+                "error": {
+                    "code": "INVALID_INPUT",
+                    "field": None,
+                    "message": "Could not read or validate a local input.",
+                }
+            },
+            1,
+        )
+    try:
+        write_output(result, args.out, token)
+    except (OSError, InputError):
+        sys.stderr.write("Could not write the intake JSON result.\n")
+        return 1
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

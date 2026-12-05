@@ -1,0 +1,107 @@
+# Kufang uploads v2 client
+
+**Verified.** This Python 3.13+ client builds commissioning plans from a local reviewed uploads batch and CSV register. It uses the M5 intake basis, preview, evidence, apply and status routes. The client reads source files as data. [M5 intake contract](../../docs/project/contracts/M5.md), [M5 S2/S3 brief](../../docs/project/briefs/M5-orchestrator.md).
+
+## Wrapper CLI
+
+The examples assume `CLIENT` points to this directory. Add `--out FILE` to any command for a private JSON file. By default each command prints one JSON object on stdout. Use a fresh private run directory for each approval and keep the files referenced by the run.
+
+```sh
+uv run --locked --project "$CLIENT" kufang-uploads-v2 [--config-file FILE] COMMAND
+
+plan --batch DIR --register CSV --mapping JSON --version N \
+     [--part-ref REF] [--photo-store DIR] [--basis-file JSON] [--out FILE]
+preview --plan-file FILE [--out FILE]
+apply --plan-file FILE --preview-file FILE --approval-file FILE --request-out FILE \
+      [--artifact-file FILE] [--stage-evidence] [--out FILE]
+apply --request FILE [--replay | --plan-file FILE --stage-evidence] [--out FILE]
+status --plan-id UUID --version N [--out FILE]
+reconcile --register CSV --mapping JSON [--accepted FILE ...] [--basis-file JSON] [--out FILE]
+```
+
+**Verified.** Set `KUFANG_V2_BASE_URL` to an origin such as `http://127.0.0.1:8320` and `KUFANG_V2_TOKEN` to the operator-issued bearer token. The client adds `/api/v1/intake`. HTTP is available on loopback, and remote origins require HTTPS. Global `--config-file FILE` takes precedence per key over the environment. It accepts one `KEY=value` assignment per line with optional matching quotes, blank lines and full-line comments. The file is read as text and never evaluated. Neither the bearer token nor the URL is written to request artifacts. An offline basis file can contain either the route's `{"data": ...}` envelope or the direct basis result. Supplying it to `plan` or `reconcile` uses local reads and requires no credentials. [Credentials and transport](src/uploads_v2/client.py), [CLI flags](src/uploads_v2/cli.py).
+
+| Command | JSON output |
+| --- | --- |
+| `plan` | `plan`, `reviewDigest`, `roomBasis`, `evidenceFiles` and `inputHashes`. Submit only `plan` to the API. `roomBasis` contains the positive before rows for each covered room. The other fields support private review, local byte resolution and reproduction. |
+| `preview` | `data` with the frozen preview, including the digest, findings, skips and room outcomes. Inspect findings before approval. Evidence not yet staged can have a missing-file blocker. |
+| `apply` | `data` with the accepted result and `meta` with `replayed` and `recoveredByStatus`. A status recovery uses `replayed: null` because status does not say which POST, if any, completed. `--request-out` creates a private `{idempotencyKey,apply:{plan,approval}}` file before sending. |
+| `status` | `data` with the accepted result. A 404 represents the absence of a readable committed result at that instant. |
+| `reconcile` | `schemaVersion`, `matched`, `rooms`, `items`, `stockPairs`, `totalsByUnit`, `observations` and aggregate `gaps`. Quantities are exact decimal strings. The report counts equal repeated item/room quantities once and excludes conflicting pairs from register totals. It contains no row identifiers. |
+
+**Verified.** Exit codes are 0 for a successful command, 1 for an input/API/output failure, 2 for invalid CLI syntax, 3 for a reconciliation report with gaps, 4 for a status 404 with `NOT_FOUND`, and 5 when an apply outcome remains unknown. Tool failures return `{"error":{"code":...,"field":...}}`, with a local `message` or an HTTP `status` when available. CLI usage and an output-write failure appear on stderr. On 5, preserve the saved request. Recover with `apply --request FILE`, which starts with status and can resend the original key and canonical body. If needed, add `--plan-file FILE --stage-evidence` to restage the original approved bytes after status. For a deliberate zero-write replay check, add `--replay` to send the saved POST even if the version already exists. It skips staging; an already accepted version returns `meta.replayed: true`. A stale basis requires a new version, fresh preview and fresh approval. [CLI exit handling](src/uploads_v2/cli.py), [Exact recovery](src/uploads_v2/client.py), [M5 routes](../../docs/project/contracts/M5.md#routes-and-transactional-publication).
+
+### Approval and private run files
+
+**Verified.** `--approval-file` is UTF-8 JSON with the preview's `reviewDigest`, a nonblank external review `reference` and a nonfuture offset-bearing `approvedAt`. The client matches it to the preview and plan and hashes the exact file bytes, including whitespace. `--artifact-file` instead hashes the exact separate reviewed artifact bytes. For the D-064 local rehearsal, pass the same private preview file to `--preview-file` and `--artifact-file`, with `local rehearsal, root authorization D-064` in the separate attestation's `reference`. `--stage-evidence` posts the approved original bytes separately with their approved hashes. Replay or status does not require a new approval. Keep the mapping, reviewed source inputs, plan, preview, artifact and exact request privately alongside the run. [Approval client](src/uploads_v2/client.py), [M5 review and recovery rules](../../docs/project/contracts/M5.md#wire-format-and-review).
+
+```json
+{
+  "reviewDigest": "<digest from preview.data.reviewDigest>",
+  "reference": "Synthetic review reference",
+  "approvedAt": "2026-11-12T17:00:00-05:00"
+}
+```
+
+## Reviewed input mapping
+
+**Verified.** The JSON mapping supplements the existing uploads package and register. It supplies information the legacy format does not encode, such as native UUIDs, stable source keys, reviewed canonical codes, the selected site offset and exact photo links. A change to the mapping, source package, register or selected batch inputs changes the plan digest. New place/category UUIDs use the reviewed `sourceKey`; items use the package seed key. The plan UUID uses the batch reference and optional part reference. Increment `--version` for reviewed changes to an existing plan identity. [Stable IDs and mapping](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs), [Plan builder](src/uploads_v2/planner.py).
+
+```json
+{
+  "schemaVersion": 1,
+  "batchRef": "synthetic-batch",
+  "siteOffset": "-05:00",
+  "unitScales": {"ea": 0, "lb": 6},
+  "places": {
+    "T": {"kind": "temple", "id": "00000000-0000-4000-8000-000000000001"},
+    "T/A": {"kind": "room", "id": "00000000-0000-4000-8000-000000000002"},
+    "T/B": {"kind": "room", "sourceKey": "room-b", "parent": "T", "label": "示例库房"}
+  },
+  "locations": {"A": "T/A", "B": "T/B"},
+  "items": {
+    "NEW-SEED": {"code": "SYNTH-NEW-BATCH-01"},
+    "EARLIER-SEED": {"id": "00000000-0000-4000-8000-000000000003", "code": "SYNTH-EARLIER"}
+  },
+  "categories": {"示例类别": {"sourceKey": "example-category"}},
+  "collections": {"CAPTURE-COLLECTION": {"name": "示例分组", "location": "A"}},
+  "entries": {
+    "CAPTURE-ENTRY": {"collection": "CAPTURE-COLLECTION", "location": "A"}
+  }
+}
+```
+
+**Verified.** Mapping fields are scoped to the reviewed input. [Mapping implementation](src/uploads_v2/basis.py), [Stock mapping](src/uploads_v2/planner.py), [Observation mapping](src/uploads_v2/observations.py), [Evidence mapping](src/uploads_v2/evidence.py).
+
+| Field | Meaning |
+| --- | --- |
+| `batchRef`, `batchInputs`, `siteOffset` | Optional stable batch reference, defaulting to the batch directory name. `batchInputs` lists additional batch-relative files to hash. `siteOffset` selects the actual America/New_York offset at the reviewed posting date/time, including which occurrence of a repeated autumn time. |
+| `places`, `locations`, `sourcePaths` | Full case-sensitive native code paths. Existing places use `id` and `kind`. New places use `sourceKey`, `kind`, `label`, a `parent` path except for temples, and optional `storable`. A shelf also names its `room` path. Map source room aliases with `locations` and full ERPNext paths with `sourcePaths`. For a rename, both old and new aliases resolve to the final path and existing UUID. Optional `previousCode` pins a different native old code. |
+| `items`, `categories` | Maps by exact source reference. New item `code` must be explicitly selected. Optional `aliases`, `barcodes`, `category`, `variant`, `isSet` and `compositionNote` carry reviewed catalog metadata. Existing items bind by UUID and optional canonical/alias code, or by exact code where no UUID is available. For a package new-item row that actually reuses a native item by code, supply `existing: true`. Map categories by label to existing `id` or reviewed new `sourceKey`. |
+| `unitScales`, `lots`, `units` | Record the configured native scales, with `ea: 0` and `lb` at 0–6 as applicable. `lots` maps a legacy lot ref to an existing `id` or an explicit new `sourceKey`, optional `code` and a reviewed `expiry` override. An unknown expiry requires explicit `precision: "unknown"` and can retain ambiguous source text. The serial supplement uses `stock_targets[].units[]` with `source_ref`, `asset_tag`, optional `manufacturer_serial` and `condition`. To relocate an exact serial in one room, add its source location alias as `from`. Existing units use a reviewed `units[ref].id`. |
+| `legacyProjection`, `verifyRooms`, `emptyRooms` | Set `legacyProjection: true` only for reviewed reconstruction of a legacy batch, including missing `stock_mode`. Projection order is transfers and recount/issue movements, opening corrections, targets, and disabled-item removals. `verifyRooms` lists whole-room assertions. `emptyRooms` explicitly replaces whole rooms with zero holdings. A referenced room alone does not authorize emptying it. |
+| `roomScope`, `completeRoomScope`, `serialEvidence` | `roomScope` is the list of reviewed rooms for disable and reconciliation. Set `completeRoomScope: true` after confirming authoritative coverage. `serialEvidence` is an optional reviewed array of `{item,room,units:[UUID,...]}` for exact serial reconciliation. |
+| `collections`, `collectionLocations`, `entries` | Map by stable collection or entry source ID. Collection overrides include `name`, `location`, `sourceRevision`, `deferredReason` and `existing`. Entry overrides include `collection`, `location`, `item`, `status`, `reason`, `sourceRevision`, `observedAt`, `sourceText`, `followUp` and `contributesStock`. Set `existing: true` for prior native source heads so their revisions are pinned. Use `metadataOnly: true` for follow-up evidence without a new stock mapping. A reviewed `resolveReview: true` needs an existing entry, explicit reviewed status and item as applicable, and a matching verify or replace in the same plan. The server validates that the guarded observation was flagged and is eligible. Omitted resolves to false in the digest. |
+| `mediaEvidence`, `priorCoverDigests`, `retainedLegacyMedia` | `mediaEvidence` maps a media ID to a list of reviewed parent objects, each with one `observation`, `collection` or `room` source reference. Resolve external originals locally by digest from `--photo-store`. For existing cover changes, record the reviewed prior hash or explicit null in `priorCoverDigests`. For unsupported legacy file removals, require a per-item reviewed retention reason in `retainedLegacyMedia`. |
+
+**Verified.** Directory packages use the upstream digest-first package tree hash, including indexed external media. Direct ZIPs must match `batch.json` and contain a single package root. For a missing ZIP the client finds one matching `package/*.conversion.json` by original archive name and SHA-256 and checks every converted member and its tree hash. The plan pins the tree hash and includes the conversion record among the retained input hashes. Photo-store rendition paths are `media/<sha[:2]>/<sha>.<ext>`, and original Capture paths are `originals/<sha[:2]>/<sha>.<ext>`. [Source reader](src/uploads_v2/source.py), [Synthetic archive and media tests](tests/test_planner.py).
+
+## Rehearsal and limits
+
+**Verified.** Compare quantities and observations independently from the same privately kept CSV register. Supply accepted `apply` or `status` results with `--accepted`. Each observation status is usable only when its revision still matches the intake basis. The report includes missing/stale status evidence, conflicting register rows, unexplained v2-only quantities, unknown units and exact serial gaps. Run in an isolated rehearsal with no concurrent inventory writes, especially when the read spans several bounded requests. [Reconciliation implementation](src/uploads_v2/reconcile.py), [M5 basis and reconciliation](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
+
+**Verified.** Use the documented historical batch order and a private replay manifest to select the specific reviewed batch inputs for each invocation. A later input can rely on previous reviewed room snapshots or the fresh v2 basis. Supply explicit reviewed inputs for each independent part when bounds require dividing a batch. One inseparable batch beyond the M5 limits requires a contract ruling. [M5 mapping and bounds](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs), [Planner limits](src/uploads_v2/planner.py).
+
+**CONTRACT ISSUE.** The basis has explicit selections and returns source revision metadata. It provides neither observation discovery/status nor a native unit-scale snapshot. Reconciliation therefore needs a reviewed room and source inventory, accepted observation results and the reviewed configured scales. Any stock or observations outside that supplied inventory need an authoritative supplement. [M5 basis shape](../../docs/project/contracts/M5.md#routes-and-transactional-publication).
+
+**CONTRACT ISSUE.** The server evidence route accepts JPEG, PNG, still WebP and PDF. Legacy movement/correction JSON and posting data are bound through `batchDigest` and `inputHashes`, with exact source bytes retained privately in the reviewed inputs. A requirement to retain the raw JSON bytes within v2 itself needs an evidence-type or structured source-lineage ruling. [M5 media and source mapping](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
+
+## Verification
+
+```sh
+uv run --locked --project tools/uploads-v2 pytest -q
+uv run --locked --project tools/uploads-v2 kufang-uploads-v2 --help
+uv run --locked --project tools/uploads-v2 kufang-uploads-v2 apply --help
+```
+
+**Verified.** Tests construct synthetic inputs and include a loopback HTTP protocol fixture on port 8320. The actual M5 service and historical data replay are covered by the separate integration and rehearsal slices. [Synthetic fixture helpers](tests/conftest.py), [HTTP fixture](tests/test_client.py), [M5 slice brief](../../docs/project/briefs/M5-orchestrator.md#suggested-slices-after-the-freeze).
