@@ -18,7 +18,8 @@ const canonical = (value: unknown) => JSON.stringify(value, (_key, part: unknown
 const equal = (a: unknown, b: unknown) => canonical(a) === canonical(b)
 
 export function useDraftEditor(options: {
-  session: Session | (() => Session); initial?: DraftInitial; saved?: Draft; autosaveDelay?: number; onSaved?: (draft: Draft) => Promise<void>
+  session: Session | (() => Session); initial?: DraftInitial; saved?: Draft; autosaveDelay?: number
+  onSaved?: (draft: Draft) => Promise<void | boolean>
 }) {
   const start = (options.saved ?? options.initial)!
   const session = () => typeof options.session === 'function' ? options.session() : options.session
@@ -153,10 +154,10 @@ export function useDraftEditor(options: {
     }
   }
 
-  async function persist(navigate?: EditorNavigate, next: DraftInput = input.value, lots: NewDraftLot[] = newLots) {
+  async function persist(navigate?: EditorNavigate, next: DraftInput = input.value, lots: NewDraftLot[] = newLots, notify = true) {
     if (conflict.value || recovery.value || unavailable.value || saved.value?.status === 'posted') return false
     if (!saved.value && lots.length) {
-      if (!await persist(undefined, next, [])) return false
+      if (!await persist(undefined, next, [], false)) return false
       dirty.value = true
       storeDraftRecovery(openKey(), id.value)
       return persist(navigate, next, lots)
@@ -188,8 +189,8 @@ export function useDraftEditor(options: {
       dirty.value = false
       reviewed.value = undefined
       clear()
-      await options.onSaved?.(saved.value)
-      if (firstSave || lots.length) navigate?.(path(), true)
+      const navigationReady = notify ? await options.onSaved?.(saved.value) : undefined
+      if (navigationReady !== false && (firstSave || lots.length)) navigate?.(path(), true)
       return true
     } catch (errorValue) {
       const problem = errorValue instanceof ApiError ? errorValue : new ApiError(0, 'NETWORK')

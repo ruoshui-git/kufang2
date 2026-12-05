@@ -28,7 +28,8 @@ const props = defineProps<{
   catalogOptions?: CatalogOptions
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
-const workflow = useDraftEditor({ session: () => props.session, initial: props.initial, saved: props.data })
+const workflow = useDraftEditor({ session: () => props.session, initial: props.initial, saved: props.data,
+  onSaved: applyPreference })
 const { error: extraError, showError, submit } = useCommand(() => props.session)
 const { editor, saved, id, input, conflict, recovery, unavailable, ready, local, hasSaveToRetry } = workflow
 const { locked: busy, blocking, notice } = editor
@@ -48,6 +49,8 @@ const title = computed(() => `${currentDraft.value ? '审核' : '新建'}${kindN
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
 const effectiveAt = computed(() => 'effectiveAt' in input.value ? input.value.effectiveAt : undefined)
 const pendingPreference = ref<{ placeId: string | null }>()
+const remembered = ref(props.rememberedDestination?.id ?? null)
+let requestedPreference: { placeId: string | null } | undefined
 const countReview = ref(props.review?.count)
 const approvalReview = ref(props.review?.approval)
 const reviewVersion = ref(props.review?.version)
@@ -64,24 +67,35 @@ const fields = computed(() => {
 
 function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; newLots: NewDraftLot[] }) {
   extraError.value = undefined
+  const destination = localInput.destination || null
+  requestedPreference = destination === remembered.value ? undefined : { placeId: destination }
   workflow.update(next, { valid, local: localInput, newLots: localInput.newLots })
+}
+
+async function applyPreference() {
+  if (!requestedPreference) return
+  const result = await submit(`/preferences/destinations/${kind}`, requestedPreference, 'PUT')
+  if (!result) {
+    pendingPreference.value = requestedPreference
+    return false
+  }
+  remembered.value = requestedPreference.placeId
+  requestedPreference = undefined
+  pendingPreference.value = undefined
 }
 
 async function savePreference(navigate: EditorNavigate) {
   if (!pendingPreference.value) return
-  const result = await submit(`/preferences/destinations/${kind}`, pendingPreference.value, 'PUT')
-  if (result) navigate(`/drafts/${id.value}`, true)
+  if (await applyPreference() !== false) navigate(`/drafts/${id.value}`, true)
 }
 
 async function save(navigate: EditorNavigate, next: ReceiptInput | TransferInput, newLots: NewDraftLot[], preference?: string | null) {
   extraError.value = undefined
   const first = !saved.value
+  if (preference !== undefined && preference !== remembered.value) requestedPreference = { placeId: preference }
   if (!await workflow.persist(navigate, next, newLots)) return false
   dirty.value = false
-  if (preference !== undefined && !first) {
-    pendingPreference.value = { placeId: preference }
-    await savePreference(navigate)
-  } else if (!first) navigate(`/drafts/${id.value}`, true)
+  if (!first && !pendingPreference.value && !newLots.length) navigate(`/drafts/${id.value}`, true)
   return true
 }
 
