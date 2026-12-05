@@ -19,7 +19,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class ApiRequest
 {
-    public function handle(Request $request, string $command): Response
+    /**
+     * @param  null|callable(Store, Access, string, array<string, string>, Request, string): array<array-key, mixed>  $read
+     */
+    public function handle(Request $request, string $command, ?callable $read = null): Response
     {
         try {
             $write = ! str_starts_with($command, 'GET ');
@@ -30,7 +33,7 @@ final class ApiRequest
             $hooks = ExecutionContext::for($store, $request);
             for ($attempt = 0; $attempt < 3; $attempt++) {
                 try {
-                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload): Response {
+                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload, $read): Response {
                         if ($write) {
                             $store->db->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                             $store->db->statement("SET LOCAL lock_timeout = '10s'");
@@ -66,7 +69,9 @@ final class ApiRequest
                                 return (new Media($store))->delivery($target['id'], str_ends_with($command, '/thumbnail'), $access);
                             }
 
-                            return ApiResponse::data(InventoryQueries::read($store, $access, $command, $target, $request, $hooks->now()));
+                            $read ??= InventoryQueries::read(...);
+
+                            return ApiResponse::data($read($store, $access, $command, $target, $request, $hooks->now()));
                         }
                         if ($upload !== null) {
                             $digest = Wire::normalize($request->header('X-Content-Sha256'), 'digest', '/digest');

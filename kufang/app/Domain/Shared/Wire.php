@@ -16,12 +16,12 @@ final class Wire
 
     private const LAST_SITE_INSTANT = '9999-12-31T23:59:59.999999Z';
 
-    public const GLOBAL_GRANTS = ['catalog_read', 'catalog_write', 'manage_grants'];
+    public const GLOBAL_GRANTS = ['catalog_read', 'catalog_write', 'manage_grants', 'manage_people'];
 
     public const SCOPED_GRANTS = [
         'read', 'receipt', 'issue', 'dispose', 'transfer', 'lend', 'settle', 'damage', 'repair',
         'count', 'adjust', 'correct', 'recover_custody', 'backdate', 'commission', 'retire_place',
-        'approve', 'report', 'attach',
+        'approve', 'report', 'attach', 'manage_places', 'open_stock',
     ];
 
     public const FILTER = [
