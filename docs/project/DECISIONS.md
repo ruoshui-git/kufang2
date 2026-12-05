@@ -377,3 +377,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - So a unit physically held at a place the actor can't read stays hidden even with global `catalog_read` (the M1-02 case). D-032's custody-recovery reference rule is unchanged.
 - The shared runner and its counts stay unchanged.
 - **Approved by:** root under D-046.
+
+## D-052: Build/test-only MPL-2.0 tools and one license metadata override — root decision under D-046 (2026-12-04)
+- **Allowed, unmodified, in build/test stages only:** `axe-core` and `@axe-core/playwright` 4.14.1 (browser accessibility audit), and `lightningcss` 1.33.0 with its platform binaries (CSS build tooling), all MPL-2.0. MPL-2.0 is file-level copyleft, which applies only to modified MPL files. We don't modify these files, and D-036 already accepts LGPL for a self-hosted server that is never distributed.
+- **Conditions:**
+  - The license gate lists each excepted package by exact name and version, with its purpose.
+  - The gate verifies that none of their implementation ships in served application artifacts.
+  - The gate stays strict for every other package.
+  - A version bump needs the exception re-checked.
+- **`vaul-vue` 0.4.1:** an exact-version, integrity-pinned metadata override to MIT. The npm `gitHead` and the release tag both resolve to commit `1b1f6dfdba6a775410508884097443d35c9a8690`, whose `LICENSE` is MIT. There is no general allowlist for "Unknown" licenses.
+- **Approved by:** root under D-046.
