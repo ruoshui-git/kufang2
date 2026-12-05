@@ -5,7 +5,13 @@ import { categoryName, textList } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import type { CatalogItem, CatalogOptions, Session } from '../wire'
 
-const props = defineProps<{ session: Session; options: CatalogOptions; item?: CatalogItem }>()
+const props = defineProps<{
+  session: Session
+  options: CatalogOptions
+  item?: CatalogItem
+  disabled?: boolean
+  beginCreate?: () => { apply: (item: CatalogItem) => void; finish: () => void } | undefined
+}>()
 const emit = defineEmits<{ saved: [item: CatalogItem] }>()
 const { busy, error, submit } = useCommand(() => props.session)
 const id = props.item?.id ?? crypto.randomUUID()
@@ -35,6 +41,7 @@ const conversionUnits = computed(() => {
 const labels = { '/code': '物品编码', '/name': '物品名称', '/baseUnit': '基本单位', '/categoryId': '分类', '/aliases': '旧编码和别名' }
 
 async function save() {
+  if (props.disabled || busy.value) return
   const data = {
     ...form,
     variant: form.variant || null,
@@ -48,15 +55,22 @@ async function save() {
   } else {
     const { retired, ...creation } = data
     if (retired) return
-    const created = await submit<CatalogItem>('/items', { id, ...creation })
-    if (created) emit('saved', created)
+    const binding = props.beginCreate?.()
+    if (props.beginCreate && !binding) return
+    try {
+      const created = await submit<CatalogItem>('/items', { id, ...creation })
+      if (created && binding) binding.apply(created)
+      else if (created) emit('saved', created)
+    } finally {
+      binding?.finish()
+    }
   }
 }
 </script>
 
 <template>
   <form class="panel stack" :aria-label="item ? '编辑物品' : '新建物品'" @submit.prevent="save">
-    <fieldset class="stack" :disabled="busy">
+    <fieldset class="stack" :disabled="disabled || busy">
       <legend>{{ item ? '物品资料' : '新建物品' }}</legend>
       <div class="fields">
         <FieldInput :id="field('code')" v-model="form.code" label="物品编码" required />

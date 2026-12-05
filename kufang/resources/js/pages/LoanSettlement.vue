@@ -5,6 +5,7 @@ import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { errorMessage, useCommand } from '../api'
 import { placeName } from '../admin'
+import { useEditorAsync } from '../editorAsync'
 import type { Display, Loan, PlaceOption, Posted, Session } from '../wire'
 
 const { data, session, display, placeOptions } = defineProps<{ data: Loan; session: Session; display?: Display; placeOptions?: PlaceOption[] }>()
@@ -14,7 +15,8 @@ const allocation = computed(() => outstanding.value.find(line => line.id === cho
 const qty = ref(allocation.value?.remaining ?? '')
 const to = ref(allocation.value?.origin ?? '')
 const outcome = ref<'returned' | 'damaged' | 'lost'>('returned')
-const { busy, error, submit } = useCommand(() => session)
+const { error, submit } = useCommand(() => session)
+const { locked: busy, run } = useEditorAsync()
 const fields = { '/lines/0/qty': '数量', '/lines/0/to': '归还库位', '/lines/0/outcome': '结算结果' }
 
 function selectAllocation() {
@@ -22,22 +24,24 @@ function selectAllocation() {
   to.value = allocation.value?.origin ?? ''
 }
 
-async function settle() {
+function settle() {
   const selected = allocation.value
   if (!selected) return
-  const result = await submit<Posted>('/settlements', {
-    effectiveAt: null,
-    lines: [{
-      loanAllocationId: selected.id,
-      memberId: data.memberId,
-      qty: qty.value,
-      lotId: selected.lotId,
-      unitId: selected.unitId,
-      outcome: outcome.value,
-      to: outcome.value === 'lost' ? null : to.value,
-    }],
+  return run(async navigate => {
+    const result = await submit<Posted>('/settlements', {
+      effectiveAt: null,
+      lines: [{
+        loanAllocationId: selected.id,
+        memberId: data.memberId,
+        qty: qty.value,
+        lotId: selected.lotId,
+        unitId: selected.unitId,
+        outcome: outcome.value,
+        to: outcome.value === 'lost' ? null : to.value,
+      }],
+    })
+    if (result) navigate(`/events/${result.eventId}/print`)
   })
-  if (result) window.location.assign(`/events/${result.eventId}/print`)
 }
 </script>
 

@@ -6,6 +6,7 @@ import ReceiptEditor from '../components/ReceiptEditor.vue'
 import TransferEditor from '../components/TransferEditor.vue'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
+import { useEditorAsync, type EditorNavigate } from '../editorAsync'
 import { conditions, kindName, siteTime, unitName } from '../locale'
 import type {
   CatalogOptions, Display, Draft, GeneratedLotGroup, ItemOption, NewDraftLot, PlaceOption,
@@ -23,13 +24,10 @@ const { data, session, itemOptions, placeOptions, display } = defineProps<{
   canGenerateLots?: boolean
   catalogOptions?: CatalogOptions
 }>()
-const { busy, error, showError, submit } = useCommand(() => session)
+const { error, showError, submit } = useCommand(() => session)
+const editor = useEditorAsync()
+const { locked: busy, pending, notice } = editor
 const dirty = ref(false)
-const pendingScans = ref(0)
-function startScan() {
-  pendingScans.value++
-  return () => { pendingScans.value-- }
-}
 const title = computed(() => `审核${kindName(data.kind)}草稿`)
 const fields = computed(() => {
   const match = error.value?.field?.match(/^\/input\/lines\/(\d+)\/(itemId|to|entryUnit|qty|allocations)(?:\/|$)/)
@@ -41,36 +39,37 @@ const fields = computed(() => {
 })
 
 const pendingPreference = ref<{ placeId: string | null }>()
-async function savePreference() {
+async function savePreference(navigate: EditorNavigate) {
   if (!pendingPreference.value) return
   const result = await submit(`/preferences/destinations/${data.kind}`, pendingPreference.value, 'PUT')
-  if (result) window.location.replace(`/drafts/${data.id}`)
+  if (result) navigate(`/drafts/${data.id}`, true)
 }
 
-async function save(input: ReceiptInput | TransferInput, newLots: NewDraftLot[], preference?: string | null) {
-  if (pendingScans.value) return false
+async function save(navigate: EditorNavigate, input: ReceiptInput | TransferInput, newLots: NewDraftLot[], preference?: string | null) {
   const path = `/drafts/${data.id}`
   const result = newLots.length
     ? await submit<Draft>(`${path}/receipt-lots`, { expectedVersion: data.version, input, newLots })
     : await submit<Draft>(path, { expectedVersion: data.version, input }, 'PUT')
   if (!result) return false
   if (preference === undefined) {
-    window.location.replace(path)
+    navigate(path, true)
   } else {
     pendingPreference.value = { placeId: preference }
-    await savePreference()
+    await savePreference(navigate)
   }
   return true
 }
 
 function saveTransfer(input: TransferInput, preference?: string | null) {
-  return save(input, [], preference)
+  return editor.run(async navigate => { await save(navigate, input, [], preference) })
 }
 
-async function confirm() {
-  if (data.status !== 'draft' || dirty.value || pendingScans.value) return
-  const result = await submit<Posted>(`/drafts/${data.id}/confirm`, { expectedVersion: data.version })
-  if (result) window.location.assign(`/events/${result.eventId}/print`)
+function confirm() {
+  if (data.status !== 'draft' || dirty.value || pendingPreference.value) return
+  return editor.run(async navigate => {
+    const result = await submit<Posted>(`/drafts/${data.id}/confirm`, { expectedVersion: data.version })
+    if (result) navigate(`/events/${result.eventId}/print`)
+  })
 }
 </script>
 
@@ -113,7 +112,7 @@ async function confirm() {
     <div v-if="pendingPreference" class="panel stack">
       <p>草稿已保存。请完成默认库位设置。</p>
       <div class="actions">
-        <UButton class="touch" type="button" :disabled="busy" @click="savePreference">重试保存默认库位</UButton>
+        <UButton class="touch" type="button" :disabled="busy" @click="editor.run(savePreference)">重试保存默认库位</UButton>
         <a class="touch text-link" :href="`/drafts/${data.id}`">返回已保存的草稿</a>
       </div>
     </div>
@@ -121,11 +120,11 @@ async function confirm() {
     <ReceiptEditor v-else-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
       v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions"
       :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
-      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error"
-      :pending-scans="pendingScans" :start-scan="startScan" :save-draft="save" @validation="showError" />
+      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
+      :save-draft="save" @validation="showError" />
 
     <TransferEditor v-else-if="data.kind === 'transfer' && data.status === 'draft'" v-model:dirty="dirty"
-      :input="data.input" :places="placeOptions ?? []" :display="display" :remembered="rememberedDestination" :busy="busy" @save="saveTransfer" />
+      :input="data.input" :places="placeOptions ?? []" :display="display" :remembered="rememberedDestination" :editor="editor" @save="saveTransfer" />
 
     <section v-else class="stack" aria-labelledby="draft-lines">
       <h2 id="draft-lines">物品明细</h2>
@@ -163,9 +162,10 @@ async function confirm() {
     </section>
 
     <a v-if="data.eventId" class="text-link touch" :href="`/events/${data.eventId}/print`">查看打印凭证</a>
+    <p v-if="notice && data.kind !== 'receipt'" class="muted" role="status">{{ notice }}</p>
     <form v-if="data.status === 'draft'" class="actions" @submit.prevent="confirm">
-      <UButton class="touch" type="submit" :disabled="busy || dirty || pendingScans > 0">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
-      <small v-if="pendingScans" class="muted">请先完成或取消查找。</small>
+      <UButton class="touch" type="submit" :disabled="busy || dirty || pending > 0 || !!pendingPreference">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
+      <small v-if="pending" class="muted">请先完成当前操作。</small>
       <small v-else-if="dirty" class="muted">请先保存更改。</small>
     </form>
   </Shell>

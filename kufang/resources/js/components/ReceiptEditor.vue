@@ -7,7 +7,8 @@ import DestinationDefault from './DestinationDefault.vue'
 import ItemForm from './ItemForm.vue'
 import OperationAttribution from './OperationAttribution.vue'
 import LotDates from './LotDates.vue'
-import ScanLookup, { type ScanSession } from './ScanLookup.vue'
+import ScanLookup from './ScanLookup.vue'
+import type { EditorAsync, EditorNavigate, ScanSession } from '../editorAsync'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
 import { unitName } from '../locale'
@@ -28,11 +29,9 @@ const props = defineProps<{
   canGenerateLots?: boolean
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
-  busy: boolean
-  pendingScans: number
+  editor: EditorAsync
   error?: ApiError
-  startScan: () => () => void
-  saveDraft: (input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
+  saveDraft: (navigate: EditorNavigate, input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   validation: [error: ApiError]
@@ -93,13 +92,18 @@ const itemQ = ref(new URL(page.url, window.location.origin).searchParams.get('it
 const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
-const disabled = computed(() => props.busy || searching.value || preparing.value)
+const { locked: busy, pending, notice: scanStatus } = props.editor
+const disabled = computed(() => busy.value || searching.value || preparing.value)
 const makingItemFor = ref<number>()
-const scanStatus = ref('')
+const creatingItem = ref(false)
+const createdItems = ref<ItemOption[]>([])
 const activeRow = ref<number | undefined>(rows.value[0]?.key)
 const staged = ref<{ rowKey: number; sourceKey: number }>()
 const allocationPicker = ref<number>()
-const items = computed(() => props.itemOptions ?? [])
+const items = computed(() => {
+  const results = props.itemOptions ?? []
+  return [...createdItems.value.filter(item => !results.some(result => result.id === item.id)), ...results]
+})
 const places = computed(() => props.placeOptions ?? [])
 
 onMounted(() => {
@@ -117,8 +121,11 @@ function destinationFor(row: Row) {
 
 function defaultChanged() {
   defaultRevision++
-  const row = rows.value.find(candidate => candidate.key === staged.value?.rowKey)
-  if (row && !row.line.to) staged.value = undefined
+  for (const row of rows.value) {
+    if (row.line.to) continue
+    row.revision++
+    if (staged.value?.rowKey === row.key) staged.value = undefined
+  }
   updateDirty()
 }
 
@@ -135,6 +142,8 @@ function tracking(row: Row) {
 
 function search(row?: Row) {
   if (disabled.value) return
+  const lookup = props.editor.bind()
+  if (!lookup) return
   if (row) selectedRow.value = row.key
   lookupError.value = ''
   const params = new URLSearchParams()
@@ -145,7 +154,8 @@ function search(row?: Row) {
     preserveState: true,
     preserveScroll: true,
     onStart: () => { searching.value = true },
-    onFinish: () => { searching.value = false },
+    onFinish: () => { searching.value = false; lookup.finish() },
+    onCancel: () => { lookup.cancel('已取消物品搜索。') },
     onHttpException: response => {
       if ([401, 403, 404].includes(response.status)) return
       lookupError.value = '无法搜索物品，请检查搜索内容后重试。'
@@ -170,29 +180,33 @@ async function getItem(id: string, signal?: AbortSignal) {
 }
 
 async function chooseItem(row: Row, event: Event) {
+  if (disabled.value) return
   const picker = event.target as HTMLSelectElement
   const option = items.value.find(item => item.id === picker.value)
   if (!option || option.id === row.line.itemId) return
 
-  const { valid } = bindTarget(row)
-  const finish = props.startScan()
+  const binding = bindTarget(row)
+  if (!binding) return
   preparing.value = true
   try {
     const item = await getItem(option.id)
-    if (!valid()) return
-    if (!item) {
+    if (!binding.valid() || !item) {
       picker.value = row.line.itemId
       return
     }
     selectItem(row, item, option)
   } finally {
     preparing.value = false
-    finish()
+    binding.finish()
   }
 }
 
-function selectItem(row: Row, item: ReceiptItem, option?: ItemOption) {
-  row.option = option ?? { ...item, entryUnits: [item.baseUnit, ...item.conversions.map(unit => unit.entryUnit)] }
+function itemOption(item: ReceiptItem): ItemOption {
+  return { ...item, entryUnits: [item.baseUnit, ...item.conversions.map(unit => unit.entryUnit)] }
+}
+
+function selectItem(row: Row, item: ReceiptItem, option = itemOption(item)) {
+  row.option = option
   row.item = item
   row.line.itemId = item.id
   row.line.entryUnit = item.baseUnit
@@ -217,13 +231,25 @@ function toggleItemForm() {
   makingItemFor.value = makingItemFor.value === undefined ? activeRow.value ?? rows.value[0]?.key : undefined
 }
 
-function created(item: CatalogItem) {
+function beginCreate() {
+  if (disabled.value || creatingItem.value) return
   const row = rows.value.find(candidate => candidate.key === makingItemFor.value)
-  makingItemFor.value = undefined
   if (!row) return
-  selectItem(row, item)
-  itemQ.value = item.code
-  search(row)
+  const binding = bindTarget(row, undefined, '物品已创建，但原明细已变更或移除，请手动选择新物品。')
+  if (!binding) return
+  creatingItem.value = true
+  return {
+    apply(item: CatalogItem) {
+      const option = itemOption(item)
+      createdItems.value = [option, ...createdItems.value]
+      makingItemFor.value = undefined
+      if (binding.valid()) selectItem(row, item, option)
+    },
+    finish() {
+      creatingItem.value = false
+      binding.finish()
+    },
+  }
 }
 
 function placePicked(row: Row, value: string) {
@@ -244,7 +270,7 @@ function removeRow(row: Row) {
   changed(row)
 }
 
-function bindTarget(row: Row, allocation?: Allocation) {
+function bindTarget(row: Row, allocation?: Allocation, staleMessage?: string) {
   // An empty override means this row follows the common default.
   const key = row.key
   const revision = row.revision
@@ -254,29 +280,25 @@ function bindTarget(row: Row, allocation?: Allocation) {
   const defaultVersion = defaultRevision
   scanStatus.value = ''
 
-  function valid() {
+  return props.editor.bind(() => {
     if (!rows.value.some(candidate => candidate.key === key) || row.line.to !== override || destinationFor(row) !== place
       || (!override && defaultVersion !== defaultRevision)) {
-      scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
-      return false
+      return staleMessage ?? '扫描时的明细已移除或库位已变更，请重新扫描。'
     }
     if (row.revision !== revision || (allocationKey !== undefined && !row.line.allocations.some(candidate => candidate.key === allocationKey))) {
-      scanStatus.value = '扫描时的明细或分配已变更，请重新查找。'
-      return false
+      return staleMessage ?? '扫描时的明细或分配已变更，请重新查找。'
     }
-    return true
-  }
-
-  return { valid, place }
+  })
 }
 
 function beginAllocationLookup(row: Row, allocation: Allocation): ScanSession | undefined {
   if (disabled.value) return
-  const { valid } = bindTarget(row, allocation)
+  const binding = bindTarget(row, allocation)
+  if (!binding) return
   return {
-    valid,
+    ...binding,
     apply: match => pickAllocation(row, allocation, match),
-    finish: props.startScan(),
+    needsSelection: match => duplicateLot(row, allocation, match) !== undefined,
   }
 }
 
@@ -290,19 +312,23 @@ function beginScan(): ScanSession | undefined {
   const blankLot = tracking(row) === 'lot'
     ? row.line.allocations.find(candidate => !candidate.lotId && !candidate.unitId && !candidate.dates)
     : undefined
-  const { valid, place } = bindTarget(row, blankLot)
+  const binding = bindTarget(row, blankLot)
+  if (!binding) return
+  const place = destinationFor(row)
   return {
-    valid,
-    apply: (match, signal) => scanned(row, blankLot, match, place, valid, signal),
-    finish: props.startScan(),
+    ...binding,
+    apply: (match, signal) => scanned(row, blankLot, match, place, binding.valid, signal),
   }
 }
 
 async function scanned(row: Row, allocation: Allocation | undefined, match: ScanMatch, place: string, valid: () => boolean, signal: AbortSignal) {
   if (match.type === 'place') {
-    if (places.value.some(place => place.id === match.id && place.selectable)) placePicked(row, match.id)
-    else scanStatus.value = '此库位不可用于入库。'
-    return
+    if (!places.value.some(place => place.id === match.id && place.selectable)) {
+      scanStatus.value = '此库位不可用于入库。'
+      return false
+    }
+    placePicked(row, match.id)
+    return true
   }
   if (match.type === 'lot') {
     if (tracking(row) !== 'lot' || row.line.itemId !== match.itemId) {
@@ -312,56 +338,59 @@ async function scanned(row: Row, allocation: Allocation | undefined, match: Scan
     } else if (allocation) {
       assignAllocation(allocation, match, 'lot')
       changed(row)
+      return true
     } else scanStatus.value = '请先选择对应物品并添加一条批次分配。'
-    return
+    return false
   }
   const itemId = match.type === 'item' ? match.id : match.itemId
-  if (!itemId) return
+  if (!itemId) return false
   try {
     const item = await getItem(itemId, signal)
-    if (signal.aborted || !valid()) return
+    if (signal.aborted || !valid()) return false
     if (!item || item.retired || (match.type === 'unit' && item.tracking !== 'serial')) {
       scanStatus.value = '此物品不可用于入库。'
-      return
+      return false
     }
     if (match.type === 'item' && item.tracking === 'serial') {
       scanStatus.value = '请扫描物品的单件编码。'
-      return
+      return false
     }
     if (match.type === 'unit') {
       if (!places.value.some(candidate => candidate.id === place && candidate.selectable)) {
         scanStatus.value = '请先选择可用的入库库位。'
-        return
+        return false
       }
       const unit = await api<{ state: string }>(`/units/tracked/${match.id}`, { signal })
-      if (signal.aborted || !valid()) return
+      if (signal.aborted || !valid()) return false
       if (unit.state !== 'never_stocked') {
         scanStatus.value = '此单件已有库存履历，无法再次入库。'
-        return
+        return false
       }
     }
 
     if (rows.value.length >= 1000 || rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000) {
       scanStatus.value = '入库明细已满。'
-      return
+      return false
     }
     if (match.type === 'unit' && rows.value.some(candidate => candidate.line.allocations.some(other => other.unitId === match.id))) {
       scanStatus.value = '此单件已在明细中。'
-      return
+      return false
     }
     const added = addRow()
     added.line.to = row.line.to
     selectItem(added, item)
     if (match.type === 'unit') {
       assignAllocation(added.line.allocations[0]!, match, 'unit')
+      changed(added)
     }
     staged.value = { rowKey: added.key, sourceKey: row.key }
     scanStatus.value = '已暂存一件。请保存草稿。'
-    updateDirty()
+    return true
   } catch (failure) {
-    if (signal.aborted || !valid()) return
-    if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
-    scanStatus.value = '无法暂存，请重新扫描。'
+    if (!signal.aborted && valid() && !(failure instanceof ApiError && failure.status === 401 && handleAccessError(failure))) {
+      scanStatus.value = '无法暂存，请重新扫描。'
+    }
+    return false
   }
 }
 
@@ -385,21 +414,24 @@ function assignAllocation(allocation: Allocation, match: ScanMatch, type: 'lot' 
   allocation.dates = undefined
 }
 
+function duplicateLot(row: Row, allocation: Allocation, match: ScanMatch) {
+  if (match.type !== 'lot' || match.itemId !== row.line.itemId) return
+  return row.line.allocations.find(other => other !== allocation && !other.dates && other.lotId === match.id)
+}
+
 function pickAllocation(row: Row, allocation: Allocation, match: ScanMatch) {
   const type = tracking(row) === 'lot' ? 'lot' : 'unit'
   if (match.type !== type || row.line.itemId !== match.itemId
     || (type === 'unit' && rows.value.some(candidate => candidate.line.allocations.some(other => other !== allocation && other.unitId === match.id)))) {
     scanStatus.value = '此批次或单件与当前分配不符，或已选用。'
-    return
+    return false
   }
-  const existing = type === 'lot'
-    ? row.line.allocations.find(other => other !== allocation && !other.dates && other.lotId === match.id)
-    : undefined
+  const existing = duplicateLot(row, allocation, match)
   if (existing) {
     const qty = addQuantity(existing.qty, allocation.qty)
     if (!qty) {
       scanStatus.value = '无法合并批次，请检查分配数量。'
-      return
+      return false
     }
     existing.qty = qty
     row.line.allocations = row.line.allocations.filter(other => other !== allocation)
@@ -409,30 +441,35 @@ function pickAllocation(row: Row, allocation: Allocation, match: ScanMatch) {
   allocationPicker.value = undefined
   scanStatus.value = ''
   changed(row)
+  return true
 }
 
 async function setNewDates(row: Row, allocation: Allocation) {
+  if (disabled.value) return
   if (allocation.dates) {
     allocation.dates = undefined
     changed(row)
     return
   }
   if (allocation.generated) {
-    const { valid } = bindTarget(row, allocation)
-    const finish = props.startScan()
+    const binding = bindTarget(row, allocation)
+    if (!binding) return
     preparing.value = true
     try {
       const dates = await api<LotEvidence>(`/lots/${allocation.generated.lotId}`)
-      if (!valid()) return
+      if (!binding.valid()) return
       allocation.dates = lotEvidence(dates)
     } catch (failure) {
-      if (!valid()) return
+      if (!binding.valid()) return
       const problem = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
       if (problem.status === 404) allocation.dates = emptyLotEvidence()
-      else if (!handleAccessError(problem)) emit('validation', problem)
+      else {
+        if (!handleAccessError(problem)) emit('validation', problem)
+        return
+      }
     } finally {
       preparing.value = false
-      finish()
+      binding.finish()
     }
   } else {
     allocation.dates = emptyLotEvidence()
@@ -451,10 +488,9 @@ function invalid(index: number, field: string) {
   return props.error?.field === `/input/lines/${index}/${field}`
 }
 
-async function save() {
-  if (!dirty.value || disabled.value || props.pendingScans) return
-  preparing.value = true
-  try {
+function save() {
+  if (!dirty.value || disabled.value) return
+  return props.editor.run(async navigate => {
     const lines: ReceiptLine[] = []
     const newLots: NewDraftLot[] = []
     for (const [index, row] of rows.value.entries()) {
@@ -525,10 +561,8 @@ async function save() {
       lines.push({ ...line, allocations: [emptyAllocation(qty)] })
     }
     const preference = destination.value === initialDestination ? undefined : destination.value || null
-    if (await props.saveDraft({ ...props.input, ...attribution.value, lines }, newLots, preference)) staged.value = undefined
-  } finally {
-    preparing.value = false
-  }
+    if (await props.saveDraft(navigate, { ...props.input, ...attribution.value, lines }, newLots, preference)) staged.value = undefined
+  })
 }
 </script>
 
@@ -542,9 +576,9 @@ async function save() {
   </details>
   <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
   <div v-if="catalogOptions" class="stack">
-    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled" :aria-expanded="makingItemFor !== undefined"
+    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || creatingItem" :aria-expanded="makingItemFor !== undefined"
       @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
-    <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" @saved="created" />
+    <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
   </div>
   <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
     <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
@@ -633,11 +667,11 @@ async function save() {
     </fieldset>
 
     <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
-      :disabled="disabled" @update:model-value="updateDirty" />
+      :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
     <div class="actions">
       <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
         @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty || pendingScans > 0">
+      <UButton class="touch" type="submit" :disabled="disabled || !dirty || pending > 0">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
     </div>

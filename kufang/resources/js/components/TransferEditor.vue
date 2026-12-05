@@ -5,9 +5,11 @@ import { operationAttribution } from '../trace'
 import DestinationDefault from './DestinationDefault.vue'
 import { placeName } from '../admin'
 import { conditions, unitName } from '../locale'
+import type { EditorAsync } from '../editorAsync'
 import type { Display, PlaceOption, PlaceSummary, TransferInput } from '../wire'
 
-const props = defineProps<{ input: TransferInput; display?: Display; places: PlaceOption[]; remembered?: PlaceSummary | null; busy: boolean }>()
+const props = defineProps<{ input: TransferInput; display?: Display; places: PlaceOption[]; remembered?: PlaceSummary | null; editor: EditorAsync }>()
+const { locked: busy, pending } = props.editor
 const emit = defineEmits<{ save: [input: TransferInput, preference: string | null | undefined] }>()
 const dirty = defineModel<boolean>('dirty', { required: true })
 const initial = props.remembered?.id ?? ''
@@ -23,7 +25,7 @@ watch([destination, overrides, attribution], () => {
     || JSON.stringify(attribution.value) !== originalAttribution
 }, { deep: true, flush: 'sync' })
 function save() {
-  if (!dirty.value || props.busy) return
+  if (!dirty.value || busy.value || pending.value) return
   emit('save', { ...props.input, ...attribution.value, lines: lines.value }, destination.value === initial ? undefined : destination.value || null)
 }
 </script>
@@ -54,8 +56,8 @@ function save() {
           </select>
         </div>
       </div>
-      <OperationAttribution v-model="attribution" operation="transfer" :place-ids="attributionPlaces" :disabled="busy" />
-      <UButton class="touch w-fit" type="submit" :disabled="busy || !dirty">保存草稿</UButton>
+      <OperationAttribution v-model="attribution" operation="transfer" :place-ids="attributionPlaces" :editor="editor" :disabled="busy" />
+      <UButton class="touch w-fit" type="submit" :disabled="busy || !dirty || pending > 0">保存草稿</UButton>
     </fieldset>
   </form>
 </template>

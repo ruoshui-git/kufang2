@@ -79,6 +79,42 @@ async function delayLookup(page: Page, path: string | RegExp, start: () => Promi
   }
 }
 
+async function emulateCamera(page: Page) {
+  await page.addInitScript(() => {
+    let marks: string[] = []
+    let frames = 0
+    window.addEventListener('test-camera-frame', event => {
+      marks = (event as CustomEvent<string[]>).detail
+      frames = 0
+    })
+    Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: class {
+      detect() {
+        document.documentElement.dataset.testCameraFrames = String(++frames)
+        return Promise.resolve(marks.map(rawValue => ({ rawValue })))
+      }
+    } })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true,
+      value: () => Promise.resolve(new MediaStream()),
+    })
+    HTMLMediaElement.prototype.play = () => Promise.resolve()
+  })
+  async function show(codes: string[]) {
+    await page.evaluate(values => {
+      document.documentElement.dataset.testCameraFrames = '0'
+      window.dispatchEvent(new CustomEvent('test-camera-frame', { detail: values }))
+    }, codes)
+  }
+
+  return {
+    show,
+    async frame(codes: string[]) {
+      await show(codes)
+      await page.waitForFunction(() => Number(document.documentElement.dataset.testCameraFrames) >= 3)
+    },
+    frames: () => page.evaluate(() => Number(document.documentElement.dataset.testCameraFrames)),
+  }
+}
+
 const simpleItem = { name: '合成管理物品', description: '', category: null, variant: null, baseUnit: 'ea',
   isSet: false, compositionNote: null, aliases: [], conversions: [] }
 
@@ -93,7 +129,7 @@ async function lotReceipt(page: Page, baseURL?: string) {
   const line = { ...receiptLine(itemId, seed.origin), allocations: [{ lotId: lots[0]!.id, unitId: null, qty: '1' }] }
   const draft = await write<Draft>('/drafts', { id: randomUUID(), kind: 'receipt', input: { lines: [line] } })
   await page.goto(`/drafts/${draft.id}`)
-  return { row: receiptRow(page, 1), first: lots[0]!, second: lots[1]! }
+  return { row: receiptRow(page, 1), first: lots[0]!, second: lots[1]!, tag: seed.tag }
 }
 
 test('catalog, quantities and barcodes through admin pages', async ({ page, baseURL }) => {
@@ -254,24 +290,7 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   const duplicate = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await write('/items', { ...simpleItem, id: itemId, name: '合成跟踪单件', code: `SERIAL-${seed.tag.toUpperCase()}`, tracking: 'serial' })
   await write('/units/tracked', { id: assetId, itemId, assetTag: `UNIT-${seed.tag}`, manufacturerSerial: duplicate })
-  await page.addInitScript(() => {
-    let marks: string[] = []
-    let frames = 0
-    window.addEventListener('test-camera-frame', event => {
-      marks = (event as CustomEvent<string[]>).detail
-      frames = 0
-    })
-    Object.defineProperty(window, 'BarcodeDetector', { configurable: true, value: class {
-      detect() {
-        document.documentElement.dataset.testCameraFrames = String(++frames)
-        return Promise.resolve(marks.map(rawValue => ({ rawValue })))
-      }
-    } })
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true,
-      value: () => Promise.resolve(new MediaStream()),
-    })
-    HTMLMediaElement.prototype.play = () => Promise.resolve()
-  })
+  const camera = await emulateCamera(page)
   await page.goto(`/drafts/${draft.id}`)
   await page.getByText('扫描入库明细', { exact: true }).click()
   const scan = page.getByLabel('扫描或输入编码')
@@ -292,22 +311,15 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   page.on('request', request => {
     if (new URL(request.url()).pathname === '/api/v1/scan/candidates') cameraRequests++
   })
-  async function cameraFrame(codes: string[]) {
-    await page.evaluate(values => {
-      document.documentElement.dataset.testCameraFrames = '0'
-      window.dispatchEvent(new CustomEvent('test-camera-frame', { detail: values }))
-    }, codes)
-    await page.waitForFunction(() => Number(document.documentElement.dataset.testCameraFrames) >= 3)
-  }
   await page.getByRole('button', { name: '打开相机' }).click()
-  await cameraFrame([`UNIT-${seed.tag}`])
+  await camera.frame([`UNIT-${seed.tag}`])
   await expect(page.getByRole('button', { name: '撤销暂存' })).toBeVisible()
   await page.getByRole('button', { name: '撤销暂存' }).click()
   await page.waitForFunction(() => Number(document.documentElement.dataset.testCameraFrames) >= 6)
   expect(cameraRequests).toBe(1)
   await expect(page.getByLabel('数量', { exact: true })).toHaveCount(1)
-  await cameraFrame([])
-  await cameraFrame([`UNIT-${seed.tag}`])
+  await camera.frame([])
+  await camera.frame([`UNIT-${seed.tag}`])
   await expect(page.getByRole('button', { name: '撤销暂存' })).toBeVisible()
   expect(cameraRequests).toBe(2)
   const stagedLine = page.getByRole('group', { name: '第 2 项' })
@@ -605,11 +617,13 @@ test('M2R2-03 / M2R3-05 choosing the same lot merges allocations with trailing f
   await allocations.nth(1).fill('1.0000001')
   await lookup.fill(lotCode)
   await lookup.press('Enter')
+  await row.getByRole('button', { name: new RegExp(lotCode) }).click()
   await expect(page.getByText('无法合并批次，请检查分配数量。')).toBeVisible()
   await expect(allocations).toHaveCount(2)
   await allocations.nth(1).fill('1.0000000')
   await lookup.fill(lotCode)
   await lookup.press('Enter')
+  await row.getByRole('button', { name: new RegExp(lotCode) }).click()
   await expect(allocations).toHaveCount(1)
   await expect(allocations).toHaveValue('2')
   await capture(page, 'manual-merged-lot')
@@ -948,3 +962,158 @@ for (const kind of ['transfer', 'receipt'] as const) {
     })
   })
 }
+
+test('M2R5-01 a delayed item creation leaves the intervening lot scan intact', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { row, second, tag } = await lotReceipt(page, baseURL)
+  await row.getByRole('button', { name: '添加分配' }).click()
+  await page.getByRole('button', { name: '在入库草稿中创建物品' }).click()
+  const form = page.getByRole('form', { name: '新建物品' })
+  const name = '合成待选物品'
+  const code = `UI-LATE-${tag.toUpperCase()}`
+  await form.getByLabel('物品名称').fill(name)
+  await form.getByLabel('物品编码').fill(code)
+  await form.getByLabel('基本单位').selectOption('ea')
+  await page.getByText('扫描入库明细', { exact: true }).click()
+  await page.getByRole('button', { name: '打开相机' }).click()
+
+  await delayLookup(page, /\/api\/v1\/items$/, () => form.getByRole('button', { name: '创建物品' }).click(), async () => {
+    await camera.frame([second.code])
+    await expect(row.getByText(second.code, { exact: true })).toBeVisible()
+  })
+  await expect(form).toHaveCount(0)
+  await expect(row.getByText(second.code, { exact: true })).toBeVisible()
+  await expect(page.getByText('物品已创建，但原明细已变更或移除，请手动选择新物品。')).toBeVisible()
+  await row.getByRole('button', { name: '合成管理物品', exact: true }).click()
+  const picker = row.getByLabel('搜索结果')
+  await expect(picker.getByRole('option', { name: `${name} · ${code}` })).toBeAttached()
+  await capture(page, 'receipt-created-item-needs-selection')
+  await picker.selectOption({ label: `${name} · ${code}` })
+  await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
+})
+
+test('M2R5-02 collapsing receipt and count scan panels stops the camera and cancels lookups', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { seed, draft, workflows } = await adminFixture(page, baseURL, true)
+  if (!workflows) throw new Error('Count fixture missing.')
+  const code = `SYN-BOWL-${seed.tag.toUpperCase()}`
+
+  for (const view of [
+    { path: `/drafts/${draft.id}`, summary: '扫描入库明细', confirm: '确认入账' },
+    { path: `/counts/${workflows.count.id}`, summary: '扫描定位盘点明细', confirm: '确认盘点' },
+  ]) {
+    await page.goto(view.path)
+    const summary = page.getByText(view.summary, { exact: true })
+    const confirm = page.getByRole('button', { name: view.confirm })
+    await summary.click()
+    await page.getByRole('button', { name: '打开相机' }).click()
+    await delayLookup(page, candidatesPath, () => camera.frame([code]), async () => {
+      await expect(confirm).toBeDisabled()
+      await summary.click()
+      await expect(page.getByText('已取消查找。')).toBeVisible()
+      await expect(confirm).toBeEnabled()
+    })
+    await camera.show([`SYN-LAMP-${seed.tag.toUpperCase()}`])
+    await page.waitForTimeout(350)
+    expect(await camera.frames()).toBe(0)
+    await expect(receiptRow(page, 2)).toHaveCount(0)
+    if (view.path.startsWith('/counts/')) await expect(page.locator('#count-row-0')).not.toBeFocused()
+    await camera.show([])
+    await summary.click()
+    await expect(page.getByRole('button', { name: '打开相机' })).toBeVisible()
+    await capture(page, view.path.startsWith('/counts/') ? 'count-camera-collapsed' : 'receipt-camera-collapsed')
+    await page.getByRole('button', { name: '打开相机' }).click()
+    await camera.frame([code])
+    if (view.path.startsWith('/counts/')) await expect(page.locator('#count-row-0')).toBeFocused()
+    else await expect(receiptRow(page, 2).getByRole('button', { name: bowlName, exact: true })).toBeVisible()
+  }
+})
+
+test('M2R5-03 an exact camera lookup only merges a duplicate lot after explicit selection', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { row, first } = await lotReceipt(page, baseURL)
+  await row.getByRole('button', { name: '添加分配' }).click()
+  await row.getByRole('button', { name: '查找已有批次' }).nth(1).click()
+  await row.getByRole('button', { name: '打开相机' }).click()
+  const amounts = row.getByLabel('分配数量（基本单位）')
+  await delayLookup(page, candidatesPath, () => camera.frame([first.code]), async () => {
+    await expect(amounts).toHaveCount(2)
+  })
+  const match = row.getByLabel('查找结果').getByRole('button', { name: new RegExp(first.code) })
+  await expect(match).toBeVisible()
+  await expect(amounts.nth(0)).toHaveValue('1')
+  await expect(amounts.nth(1)).toHaveValue('1')
+  await capture(page, 'receipt-duplicate-lot-needs-selection')
+  await match.click()
+  await expect(amounts).toHaveCount(1)
+  await expect(amounts).toHaveValue('2')
+})
+
+test('M2R5-04 the camera reports a code that leaves while busy and accepts one that stays', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { seed, draft } = await adminFixture(page, baseURL)
+  await page.goto(`/drafts/${draft.id}`)
+  await page.getByText('扫描入库明细', { exact: true }).click()
+  await page.getByRole('button', { name: '打开相机' }).click()
+  const lamp = `SYN-LAMP-${seed.tag.toUpperCase()}`
+  const bowl = `SYN-BOWL-${seed.tag.toUpperCase()}`
+
+  await delayLookup(page, candidatesPath, () => scanReceipt(page, lamp), async () => {
+    await camera.frame([bowl])
+    await camera.frame([])
+    await expect(page.getByText('编码在完成前离开取景框，请重新扫描。')).toBeVisible()
+    await expect(receiptRow(page, 2)).toHaveCount(0)
+    await capture(page, 'receipt-camera-rescan')
+    await camera.frame([bowl])
+  })
+  await expect(receiptRow(page, 2).getByRole('button', { name: lampName, exact: true })).toBeVisible()
+  await expect(receiptRow(page, 3).getByRole('button', { name: bowlName, exact: true })).toBeVisible()
+  await expect(page.getByText('编码在完成前离开取景框，请重新扫描。')).toHaveCount(0)
+  await camera.frame([bowl])
+  await expect(receiptRow(page, 4)).toHaveCount(0)
+})
+
+test('M2R5-05 switching allocation pickers reports the cancelled lookup', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { row, second } = await lotReceipt(page, baseURL)
+  await row.getByRole('button', { name: '添加分配' }).click()
+  const pickers = row.getByRole('button', { name: '查找已有批次' })
+  await pickers.nth(1).click()
+  await row.getByRole('button', { name: '打开相机' }).click()
+  await delayLookup(page, candidatesPath, () => camera.frame([second.code]), async () => {
+    await pickers.nth(0).click()
+    await expect(page.getByText('已取消查找。')).toBeVisible()
+    await expect(row.getByText('尚未选择', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '取消查找' })).toHaveCount(0)
+  })
+  await expect(row.getByText(second.code, { exact: true })).toHaveCount(0)
+  await capture(page, 'receipt-picker-cancelled')
+})
+
+test('M2R5-06 the receipt editor stays locked between successful save and document reload', async ({ page, baseURL }) => {
+  const camera = await emulateCamera(page)
+  const { seed, draft } = await adminFixture(page, baseURL)
+  const path = `/drafts/${draft.id}`
+  await page.goto(path)
+  await page.getByText('扫描入库明细', { exact: true }).click()
+  await page.getByRole('button', { name: '打开相机' }).click()
+  const qty = receiptRow(page, 1).getByLabel('数量', { exact: true })
+  await qty.fill('3')
+  const code = page.getByLabel('扫描或输入编码')
+  const reloaded = waitForDraftReload(page, draft.id)
+  const documentPath = new RegExp(`^https?://[^/]+${path}$`)
+  await delayLookup(page, documentPath, () => page.getByRole('button', { name: '保存草稿' }).click(), async () => {
+    await expect(qty).toBeDisabled()
+    await expect(code).toBeDisabled()
+    await expect(page.getByRole('button', { name: '确认入账' })).toBeDisabled()
+    await camera.show([`SYN-BOWL-${seed.tag.toUpperCase()}`])
+    await page.waitForTimeout(350)
+    expect(await camera.frames()).toBe(0)
+    await expect(receiptRow(page, 2)).toHaveCount(0)
+    await capture(page, 'receipt-reload-lock')
+  })
+  expect((await reloaded).status()).toBe(200)
+  await expect(qty).toBeEnabled()
+  await expect(qty).toHaveValue('3')
+  await expect(receiptRow(page, 2)).toHaveCount(0)
+})
