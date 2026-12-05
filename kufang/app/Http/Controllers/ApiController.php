@@ -17,6 +17,8 @@ final class ApiController
         '/balances', '/fefo', '/losses', '/holdings', '/session',
         '/counts/{id}', '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
         '/attachments/{id}/original', '/attachments/{id}/thumbnail',
+        '/drafts', '/events', '/events/{E}/record', '/print-jobs/{id}', '/print-jobs/{id}/pdf',
+        '/preferences/display',
     ];
 
     public const WRITES = [
@@ -37,6 +39,8 @@ final class ApiController
         'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}',
         'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue',
         'POST /approvals', 'POST /approvals/{id}/approve', 'POST /uploads', 'POST /reports',
+        'POST /drafts/{id}/review', 'POST /events/{E}/signed-evidence', 'POST /print-jobs',
+        'PUT /preferences/display',
     ];
 
     public function handle(Request $request, string $command, ApiRequest $action): Response

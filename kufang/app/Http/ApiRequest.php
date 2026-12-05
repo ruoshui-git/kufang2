@@ -5,6 +5,7 @@ namespace App\Http;
 use App\Domain\Access\Access;
 use App\Domain\Access\Session;
 use App\Domain\Media\Media;
+use App\Domain\Print\PrintJobs;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\DatabaseFailure;
 use App\Domain\Shared\ExecutionContext;
@@ -73,6 +74,9 @@ final class ApiRequest
 
                             if (str_starts_with($command, 'GET /attachments/')) {
                                 return (new Media($store))->delivery($target['id'], str_ends_with($command, '/thumbnail'), $access);
+                            }
+                            if ($command === 'GET /print-jobs/{id}/pdf') {
+                                return (new PrintJobs($store, $access, $hooks->now()))->download($target['id']);
                             }
 
                             $read ??= InventoryQueries::read(...);

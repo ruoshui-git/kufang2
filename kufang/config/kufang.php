@@ -7,4 +7,5 @@ return [
     'test_hooks' => (string) env('KUFANG_P3A_TEST_HOOKS', '') === '1',
     'public_origin' => env('KUFANG_PUBLIC_ORIGIN', env('APP_URL', 'http://localhost')),
     'cursor_key' => env('KUFANG_CURSOR_KEY_HEX'),
+    'operator_command_prefix' => env('KUFANG_OPERATOR_COMMAND_PREFIX', './kufang/run'),
 ];

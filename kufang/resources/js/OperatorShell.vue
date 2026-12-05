@@ -49,6 +49,7 @@ async function signOut() {
       <span class="brand">库房</span>
       <nav aria-label="主导航" class="flex flex-wrap">
         <a class="text-link touch px-2" href="/holdings">库存</a>
+        <a class="text-link touch px-2" href="/operations">作业</a>
         <a v-if="page.props.adminSections?.length" class="text-link touch px-2" href="/admin">管理</a>
       </nav>
       <UButton class="touch" color="neutral" variant="outline" type="button" :disabled="busy" @click="signOut">

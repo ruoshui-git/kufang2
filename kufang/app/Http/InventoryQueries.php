@@ -65,6 +65,8 @@ final class InventoryQueries
             'GET /fefo' => $inventory->browse($filter, 0, null, true),
             'GET /losses' => $inventory->losses($filter['placeId'], $filter['asOf']),
             'GET /holdings' => $inventory->browse(array_diff_key($filter, ['limit' => 0, 'cursor' => 0]), $filter['limit'], $filter['cursor'], false),
+            'GET /drafts', 'GET /events', 'GET /events/{E}/record', 'GET /print-jobs/{id}',
+            'GET /preferences/display' => M3Records::read($store, $access, $command, $target, $request, $now),
             default => throw new ApiError('NOT_FOUND'),
         };
     }

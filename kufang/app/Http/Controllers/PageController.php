@@ -8,6 +8,7 @@ use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Places\Places;
+use App\Domain\Print\PrintRecords;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
@@ -15,6 +16,7 @@ use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -47,6 +49,17 @@ final class PageController
                 $sections = $this->sections($access);
                 $now = $context->now();
                 $props = ['session' => $access->session(), 'adminSections' => $sections];
+                if ($component === 'Operations') {
+                    return $props + ['data' => $this->operations($store, $access)];
+                }
+                if ($component === 'DraftReview' && $query === '') {
+                    $kind = $request->routeIs('movements.receipt') ? 'receipt' : 'transfer';
+                    ApiError::require($this->operationPlaces($store, $access, $kind) !== [], 'FORBIDDEN');
+                    $initial = ['id' => (string) Str::uuid(), 'kind' => $kind, 'input' => ['effectiveAt' => null, 'lines' => []]];
+
+                    return $props + ['initial' => $initial]
+                        + $this->draftEditor($store, $access, $request, $initial + ['status' => 'draft'], $now);
+                }
                 if (str_starts_with($component, 'Admin')) {
                     return $props + $this->admin($store, $access, $request, $component, $query, $target, $now, $sections);
                 }
@@ -67,9 +80,17 @@ final class PageController
                     $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
                 }
                 if ($component === 'PrintableRecord') {
-                    $props['attribution'] = InventoryQueries::read(
-                        $store, $access, 'GET /events/{E}/attribution', $target, Request::create('/'), $now,
-                    );
+                    $kind = match ($query) {
+                        'GET /drafts/{id}' => 'draft',
+                        'GET /counts/{id}' => 'count',
+                        default => 'event',
+                    };
+                    $props['document'] = (new PrintRecords($store, $access, $now))->read($kind, $target['E'] ?? $target['id']);
+                    if ($kind === 'event') {
+                        $props['attribution'] = InventoryQueries::read(
+                            $store, $access, 'GET /events/{E}/attribution', $target, Request::create('/'), $now,
+                        );
+                    }
                 }
 
                 return $props;
@@ -111,6 +132,40 @@ final class PageController
         return $sections;
     }
 
+    /** @return array{actions:list<string>,rooms:list<array{id:string,label:string,codePath:string}>} */
+    private function operations(Store $store, Access $access): array
+    {
+        $capabilities = [];
+        $storable = $access->readableStorablePlaces();
+        foreach ($storable as $id) {
+            $room = $access->places[$id]->room_id;
+            if (($access->places[$room]->phase ?? null) !== 'live' || ! $access->active($id)) {
+                continue;
+            }
+            foreach (['receipt', 'issue', 'transfer', 'damage', 'repair', 'adjust', 'dispose', 'lend', 'settle', 'count'] as $name) {
+                if ($access->mode($name, $id) !== 'deny') {
+                    $capabilities[$name] = true;
+                }
+            }
+        }
+
+        $places = new Places($store, $access);
+        $rooms = [];
+        foreach ($access->places as $id => $room) {
+            if ($room->phase !== 'commissioning' || ! $access->active($id)) {
+                continue;
+            }
+            $scope = array_unique([$id, ...$access->descendants($id, true, true)]);
+            if (array_all($scope, fn (string $place) => $access->placeVisible($place) && $access->mode('commission', $place) === 'direct')) {
+                $summary = $places->summary($id);
+                $rooms[] = ['id' => $id, 'label' => $summary['label'], 'codePath' => $summary['codePath']];
+            }
+        }
+        usort($rooms, static fn (array $left, array $right) => [$left['codePath'], $left['id']] <=> [$right['codePath'], $right['id']]);
+
+        return ['actions' => array_keys($capabilities), 'rooms' => $rooms];
+    }
+
     /**
      * @param  array<string, string>  $target
      * @param  list<string>  $sections
@@ -133,8 +188,9 @@ final class PageController
 
         if ($section === 'access') {
             $account = AccountQueries::read($store, $access, $query, $target, $request, $now);
+            $prefix = ['operatorCommandPrefix' => config('kufang.operator_command_prefix')];
             if ($component === 'AdminAccess') {
-                return ['data' => $account];
+                return ['data' => $account] + $prefix;
             }
 
             return [
@@ -144,7 +200,7 @@ final class PageController
                     'capabilities' => ['global' => Wire::GLOBAL_GRANTS, 'scoped' => Wire::SCOPED_GRANTS],
                 ],
                 'placeOptions' => $this->visiblePlaces($store, $access),
-            ];
+            ] + $prefix;
         }
 
         if ($section === 'people') {
@@ -213,7 +269,7 @@ final class PageController
         }
         $groups = $kind === 'receipt'
             ? [
-                'generatedLotGroups' => (new Drafts($store, $access))->generatedLotGroups($data['id']),
+                'generatedLotGroups' => isset($data['version']) ? (new Drafts($store, $access))->generatedLotGroups($data['id']) : [],
                 'unitScales' => Inertia::always($access->mode('catalog_read') === 'direct'
                     ? (object) $store->table('unit')->pluck('quantity_scale', 'code')->all() : null),
             ] : [];
@@ -302,7 +358,7 @@ final class PageController
         // These references come from the authorized document or result, never arbitrary request parameters.
         $rows = match ($component) {
             'Holdings' => $data['rows'],
-            'DraftReview' => $data['input']['lines'],
+            'DraftReview' => $data['input']['lines'] ?? [],
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanSettlement' => $data['allocations'],
             'Report' => [$data['manifest']['query'] ?? []],
