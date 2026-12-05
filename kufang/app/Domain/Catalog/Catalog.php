@@ -54,29 +54,7 @@ final class Catalog
         $this->version($create, $old, $input);
         ApiError::require(! $create || ! $this->store->table('deleted_identity')->where(['kind' => 'item', 'id' => $id])->exists(), 'IDENTITY_CONFLICT');
         $this->access->action('catalog_write');
-        $codesInUse = [$input['baseUnit'], ...array_column($input['conversions'], 'entryUnit')];
-        $units = $this->store->table('unit')->whereIn('code', $codesInUse)->get()->keyBy('code');
-        ApiError::require(isset($units[$input['baseUnit']]), 'NOT_FOUND');
-        foreach ($input['conversions'] as $fallback => $conversion) {
-            $unit = $units[$conversion['entryUnit']] ?? null;
-            $index = $indices[Wire::canonical($conversion)] ?? $fallback;
-            ApiError::require($unit !== null && $unit->category_code === $units[$input['baseUnit']]->category_code,
-                'UNREPRESENTABLE_QTY', '/conversions/'.$index.'/entryUnit');
-        }
-        $codes = $this->store->table('item_code')->where('item_id', $id)->pluck('code')->all();
-        $codes = array_unique([...$codes, $input['code'], ...($input['aliases'] ?? [])]);
-        foreach ($this->store->table('item_code')->whereIn('code', $codes)->get() as $code) {
-            ApiError::require($code->item_id === $id, 'IDENTITY_CONFLICT');
-        }
-        ApiError::require(! $this->store->table('scan_reservation')->where('kind', 'item_code')->whereIn('code', $codes)->exists(),
-            'IDENTITY_CONFLICT');
-        if ($old !== null) {
-            $changed = $old->base_unit !== $input['baseUnit'] || $old->tracking !== $input['tracking'];
-            ApiError::require(! $changed || ! $this->store->table('event_line')->where('item_id', $id)->exists(), 'REFERENCE_IN_USE');
-            if ($input['retired']) {
-                (new StockDependencies($this->store))->requireEmpty([$id], []);
-            }
-        }
+        $codes = $this->checkItem($id, $old, $input, $indices);
         $values = [
             'name' => $input['name'], 'description' => $input['description'], 'category' => $input['category'],
             'variant' => $input['variant'], 'base_unit' => $input['baseUnit'], 'tracking' => $input['tracking'],
@@ -99,7 +77,6 @@ final class Catalog
         }
         $this->store->table('conversion')->where('item_id', $id)->delete();
         foreach ($input['conversions'] as $conversion) {
-            ApiError::require($conversion['entryUnit'] !== $input['baseUnit'], 'INVALID_FIELD', '/conversions');
             $this->store->table('conversion')->insert([
                 'item_id' => $id, 'entry_unit' => $conversion['entryUnit'], 'factor' => $conversion['factor'],
             ]);
@@ -108,6 +85,43 @@ final class Catalog
 
         return $this->itemResult($id) + (array_key_exists('categoryId', $input)
             ? ['categoryId' => $input['categoryId']] : []);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  array<string,int>  $indices
+     * @return list<string>
+     */
+    public function checkItem(string $id, ?stdClass $old, array $input, array $indices = [], bool $checkRetirement = true): array
+    {
+        $codesInUse = [$input['baseUnit'], ...array_column($input['conversions'], 'entryUnit')];
+        $units = $this->store->table('unit')->whereIn('code', $codesInUse)->get()->keyBy('code');
+        ApiError::require(isset($units[$input['baseUnit']]), 'NOT_FOUND');
+        foreach ($input['conversions'] as $fallback => $conversion) {
+            $unit = $units[$conversion['entryUnit']] ?? null;
+            $index = $indices[Wire::canonical($conversion)] ?? $fallback;
+            ApiError::require($unit !== null && $unit->category_code === $units[$input['baseUnit']]->category_code,
+                'UNREPRESENTABLE_QTY', '/conversions/'.$index.'/entryUnit');
+        }
+        $codes = $this->store->table('item_code')->where('item_id', $id)->pluck('code')->all();
+        $codes = array_unique([...$codes, $input['code'], ...($input['aliases'] ?? [])]);
+        foreach ($this->store->table('item_code')->whereIn('code', $codes)->get() as $code) {
+            ApiError::require($code->item_id === $id, 'IDENTITY_CONFLICT');
+        }
+        ApiError::require(! $this->store->table('scan_reservation')->where('kind', 'item_code')->whereIn('code', $codes)->exists(),
+            'IDENTITY_CONFLICT');
+        if ($old !== null) {
+            $changed = $old->base_unit !== $input['baseUnit'] || $old->tracking !== $input['tracking'];
+            ApiError::require(! $changed || ! $this->store->table('event_line')->where('item_id', $id)->exists(), 'REFERENCE_IN_USE');
+            if ($checkRetirement && $input['retired']) {
+                (new StockDependencies($this->store))->requireEmpty([$id], []);
+            }
+        }
+        foreach ($input['conversions'] as $conversion) {
+            ApiError::require($conversion['entryUnit'] !== $input['baseUnit'], 'INVALID_FIELD', '/conversions');
+        }
+
+        return array_values($codes);
     }
 
     /** @return array{id:string,deleted:true} */

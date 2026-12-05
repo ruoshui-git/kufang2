@@ -144,3 +144,48 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 ## Outside this verification
 
 **Verified scope.** Separate full `production-test` and `production` gates on the review branch remain root integration checks. Local staging verification used a self-signed certificate and Traefik's file provider. Docker-provider discovery, ACME issuance, deployment to a remote host, production data, the M5 import path and rollback between releases with different schemas are outside this run. [M2 exit gate](../docs/project/briefs/M2-orchestrator.md#exit-gate), [staging runbook](deploy/README.md#reproduce-s4-locally).
+
+# M5 · Intake and uploads
+
+**Verified scope.** M5 uses the frozen intake addendum with D-063 and D-064. D-065 makes the current authoritative uploads snapshot the seed for a fresh v2 database. Subsequent reviewed batches use the parallel v2 importer path. [M5 addendum](../docs/project/contracts/M5.md), [D-063–D-065](../docs/project/DECISIONS.md), [uploads client](../tools/uploads-v2/README.md).
+
+## Verification
+
+**Verified.** The locked `production-test` gate passed on WSL2 with PostgreSQL 18.7. Each Pest pass ran 232 cases and 7,770 assertions. Cold Pest took 335.42 s and warm Pest took 286.73 s. The gate passed 45 shared database tests and 87 SQL probes. The independent runner took 603.28 s and matched the frozen counts of 84 passed, zero failed, three deferred, 5,146 allowed outcomes, 1,073 denied outcomes, 39,747 assertions, 14 retries and zero reconciliation failures. [Gate script](../scripts/m-gate.sh), [independent acceptance cases](tests/Feature/M5Blackbox).
+
+**Verified.** The isolated locked `dev` rerun matched 232 Pest cases and 7,770 assertions in both passes, at 462.90 s cold and 455.35 s warm. It also matched the 45 shared database tests, 87 probes and all independent runner counts, with 988.90 s for the runner. The cold and warm suites in both test profiles each exercised 60 independent intake race trials, for 240 successful trials across the two profiles. [Intake concurrency schedules](tests/Feature/M5Blackbox/RacesTest.php), [gate script](../scripts/m-gate.sh).
+
+**Verified.** The isolated browser run passed 70 Playwright cases across desktop and mobile in 335.78 s, including both receipt reload regression cases. An earlier run passed 69 cases and reported Chromium's `ERR_NETWORK_CHANGED` while loading a JavaScript asset in the desktop reload case. The isolated rerun used the same application code. [Browser acceptance cases](tests/browser/admin.spec.ts), [Playwright configuration](playwright.config.ts).
+
+**Verified.** The locked `production` gate passed, including startup rejection of test hooks and cold and warm HTTP smoke checks at 11.23 s and 1.10 s. The gates passed Pint, PHPStan, Vue type checking, ESLint, the locked dependency and license audits, and the publication scan. [Gate script](../scripts/m-gate.sh), [launcher](run).
+
+**Verified.** The locked Python 3.13 client suite passed all 41 cases and six CLI help invocations. Ruff accepted all 16 files. Six private wrapper commands passed through the actual client against a disposable protocol fixture, including exact-request recovery. [Client tests](../tools/uploads-v2/tests), [client invocation](../tools/uploads-v2/README.md#verification).
+
+## Source size
+
+**Verified.** These counts are physical lines in tracked PHP, SQL and Python sources at the M5 integration head. [Application](app), [migrations](database/migrations), [M5 tests](tests/Feature/M5Blackbox), [client](../tools/uploads-v2/src).
+
+| Area | Files | Lines |
+| --- | ---: | ---: |
+| Backend application and schema | 96 | 14,222 |
+| M5 Pest cases and harnesses | 15 | 2,426 |
+| Python client | 11 | 4,325 |
+| Python tests and fixtures | 4 | 1,557 |
+
+## Current-state snapshot rehearsal
+
+**Verified.** One logical seed applied in 14 independently reviewed groups within the M5 bounds. SQL matched all 49 complete room targets and all 655 positive item-room balances. The register supplied 571 pairs. The current catalog and reviewed count snapshot agreed on 84 supplemental pairs for items without a Capture source. The totals were 4,765 countable units and 187.95 lb, with zero unexplained quantity mismatches. [D-065](../docs/project/DECISIONS.md), [M5 room and observation mapping](../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
+
+**Verified.** The snapshot retained 654 mapped observations, 589 imported and 65 excluded. It recorded 368 explicit skips, including the existing exclusions and the reviewed gaps. There were 76 observations without a reviewed current room, two missing exclusion reasons, 140 Capture photo records without an exact reviewed observation parent, one note difference and the 84 supplemental balances. The 140 photo records resolved to 81 distinct available originals kept privately as reference-only evidence. Another 880 Capture original digests had reviewed links. The source provenance distinguished 1,677 generated image variants from the current catalog originals. [D-065](../docs/project/DECISIONS.md), [client reviewed gaps](../tools/uploads-v2/README.md#reviewed-input-mapping).
+
+**Verified.** PostgreSQL held 538 active and 21 retired catalog items, with 559 covers, 729 gallery associations and 19 manuals. The live acceptance span was 1,239.05 s. Each approval digest matched the exact private preview artifact. With the thumbnail worker paused, all 14 exact saved POSTs returned their original results and left the counts and row hashes of 22 business tables identical. The replay check took 21.01 s. [D-064](../docs/project/DECISIONS.md), [intake apply and replay contract](../docs/project/contracts/M5.md#routes-and-transactional-publication).
+
+## History replay (not required)
+
+**Verified.** The historical baseline applied to a separate disposable stack. Its approved targets matched all 38 positive item-room pairs for 30 items in three rooms, totaling 275 countable units. The apply retained 48 imported observations and associated 44 item media records from 88 originals. Staging took 11.83 s and apply took 2.30 s. The exact saved POST returned the original result. With the thumbnail worker paused, SQL counts and row hashes matched across 22 business tables before and after replay. The private approved artifact was the exact preview report, as required by D-064. [M5 intake and replay](../docs/project/contracts/M5.md#routes-and-transactional-publication), [D-064 and D-065](../docs/project/DECISIONS.md).
+
+**Verified.** Of 55 reviewed historical parts generated from four oversized batches, 40 planned offline. They contained 30 complete room replacements and 429 target rows. The 15 remaining parts required legacy observation mappings, evidence ownership decisions or unresolved place and stock inputs. D-065 superseded historical replay as the repopulation acceptance criterion. [D-065](../docs/project/DECISIONS.md).
+
+## Scope of verification
+
+**Verified.** The rehearsal used a disposable production-profile stack with the locked `production-test` image and hooks off. Verification covers local disposable profiles and the reviewed current-state seed. Staging approvals and deployment belong to root. The live transaction-mode intake cases are scheduled for M3. [M5 brief](../docs/project/briefs/M5-orchestrator.md), [D-064 and D-065](../docs/project/DECISIONS.md).

@@ -20,13 +20,15 @@ final class Media
 
     public const PROFILE = 'thumbnail';
 
+    private const NATIVE_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+
     public function __construct(private readonly Store $store) {}
 
     /** @return array{bytes: string, type: string} */
     public static function upload(Request $request): array
     {
         $type = strtolower((string) $request->header('Content-Type'));
-        ApiError::require(in_array($type, ['image/jpeg', 'image/png'], true), 'UNSUPPORTED_MEDIA');
+        ApiError::require(in_array($type, self::NATIVE_IMAGE_TYPES, true), 'UNSUPPORTED_MEDIA');
         $limit = 16 * 1024 * 1024;
         ApiError::require((int) $request->server('CONTENT_LENGTH') <= $limit, 'LIMIT');
         $stream = $request->getContent(true);
@@ -37,14 +39,18 @@ final class Media
         return ['bytes' => $bytes, 'type' => $type];
     }
 
-    private static function image(string $bytes, string $type): GdImage
+    public static function image(string $bytes, string $type): GdImage
     {
         $info = @getimagesizefromstring($bytes);
         ApiError::require($info !== false && $info['mime'] === $type, 'UNSUPPORTED_MEDIA');
         ApiError::require($info[0] > 0 && $info[1] > 0, 'UNSUPPORTED_MEDIA');
         ApiError::require($info[0] <= intdiv(50_000_000, $info[1]), 'LIMIT');
-        $end = $type === 'image/jpeg' ? "\xff\xd9" : "\0\0\0\0IEND\xae\x42\x60\x82";
-        ApiError::require(str_ends_with($bytes, $end), 'UNSUPPORTED_MEDIA');
+        if ($type === 'image/webp') {
+            self::stillWebp($bytes);
+        } else {
+            $end = $type === 'image/jpeg' ? "\xff\xd9" : "\0\0\0\0IEND\xae\x42\x60\x82";
+            ApiError::require(str_ends_with($bytes, $end), 'UNSUPPORTED_MEDIA');
+        }
         // One GD decoder across HTTP requests and thumbnail workers. The OS
         // releases the permit even if the process exits during decoding.
         $permit = fopen(self::ROOT.'/.decode-lock', 'c');
@@ -58,6 +64,30 @@ final class Media
         } finally {
             fclose($permit);
         }
+    }
+
+    private static function stillWebp(string $bytes): void
+    {
+        $length = strlen($bytes);
+        ApiError::require($length >= 20 && substr($bytes, 0, 4) === 'RIFF' && substr($bytes, 8, 4) === 'WEBP'
+            && unpack('V', $bytes, 4)[1] === $length - 8, 'UNSUPPORTED_MEDIA');
+        $offset = 12;
+        $images = 0;
+        while ($offset < $length) {
+            ApiError::require($length - $offset >= 8, 'UNSUPPORTED_MEDIA');
+            $chunk = substr($bytes, $offset, 4);
+            $size = unpack('V', $bytes, $offset + 4)[1];
+            ApiError::require(! in_array($chunk, ['ANIM', 'ANMF'], true)
+                && $size <= $length - $offset - 8, 'UNSUPPORTED_MEDIA');
+            if ($chunk === 'VP8X') {
+                ApiError::require($offset === 12 && $size === 10 && (ord($bytes[$offset + 8]) & 2) === 0, 'UNSUPPORTED_MEDIA');
+            }
+            if ($chunk === 'VP8 ' || $chunk === 'VP8L') {
+                $images++;
+            }
+            $offset += 8 + $size + ($size % 2);
+        }
+        ApiError::require($offset === $length && $images === 1, 'UNSUPPORTED_MEDIA');
     }
 
     private static function decode(string $bytes): GdImage
@@ -95,7 +125,11 @@ final class Media
         imagecopyresampled($result, $source, 0, 0, 0, 0, $w, $h, $width, $height);
         ob_start();
         try {
-            $written = $type === 'image/png' ? imagepng($result) : imagejpeg($result);
+            $written = match ($type) {
+                'image/png' => imagepng($result),
+                'image/webp' => imagewebp($result),
+                default => imagejpeg($result),
+            };
             if (! $written) {
                 throw new RuntimeException('Unable to encode thumbnail');
             }
@@ -211,7 +245,9 @@ final class Media
         foreach ($evidence as $entry) {
             $upload = $uploads[$entry['uploadId']];
             $pointer = '/evidence/'.$indices[$upload->id].'/uploadId';
+            $type = $this->store->table('blob')->where('digest', $upload->digest)->value('media_type');
             ApiError::require($upload->actor_id === $access->actor && Wire::instant($upload->expires_at) > $now
+                && in_array($type, self::NATIVE_IMAGE_TYPES, true)
                 && self::read($upload->digest) !== null, 'FILE_REQUIRED', $pointer);
             $this->store->table('attachment')->insert([
                 'id' => (string) Str::uuid(), 'digest' => $upload->digest, 'event_id' => $event,
@@ -228,8 +264,10 @@ final class Media
         ApiError::require($attachment !== null, 'NOT_FOUND');
         $this->authorize($attachment, $access);
         $digest = $attachment->digest;
+        $blob = $this->store->table('blob')->where('digest', $digest)->first();
+        $pdf = $blob?->media_type === 'application/pdf';
         if ($thumbnail) {
-            ApiError::require($attachment->report_id === null, 'NOT_FOUND');
+            ApiError::require($attachment->report_id === null && $attachment->role !== 'manual' && ! $pdf, 'NOT_FOUND');
             $derivative = $this->store->table('derivative')->where('original_digest', $digest)->where('profile', self::PROFILE)->value('digest');
             if ($derivative === null) {
                 $state = $this->store->table('outbox')->where('topic', 'thumbnail')
@@ -237,15 +275,19 @@ final class Media
                 throw new ApiError($state === 'failed' ? 'NOT_FOUND' : 'FILE_PENDING');
             }
             $digest = $derivative;
+            $blob = $this->store->table('blob')->where('digest', $digest)->first();
         }
-        $blob = $this->store->table('blob')->where('digest', $digest)->first();
         $bytes = self::read($digest);
         ApiError::require($blob !== null && $bytes !== null, 'FILE_REQUIRED');
 
         return new Response($bytes, 200, [
             'Cache-Control' => 'private, no-store', 'Content-Type' => $blob->media_type,
             'Content-Length' => (string) strlen($bytes), 'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => $attachment->report_id === null ? 'inline' : 'attachment; filename="holdings.csv"',
+            'Content-Disposition' => match (true) {
+                $blob->media_type === 'application/pdf' || $attachment->role === 'manual' => 'attachment; filename="manual.pdf"; filename*=UTF-8\'\''.rawurlencode($attachment->filename),
+                $attachment->report_id !== null => 'attachment; filename="holdings.csv"',
+                default => 'inline',
+            },
         ]);
     }
 

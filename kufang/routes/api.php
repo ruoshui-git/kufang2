@@ -1,8 +1,10 @@
 <?php
 
 use App\Domain\Access\AccountQueries;
+use App\Domain\Intake\IntakePlans;
 use App\Http\ApiRequest;
 use App\Http\Controllers\ApiController;
+use App\Http\IntakeRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -15,4 +17,16 @@ foreach (ApiController::READS as $route) {
 foreach (ApiController::WRITES as $command) {
     [$method, $route] = explode(' ', $command, 2);
     Route::match([$method], $route, static fn (Request $request, ApiController $controller, ApiRequest $action) => $controller->handle($request, $command, $action));
+}
+
+foreach ([
+    'POST /intake/basis',
+    'POST /intake/preview',
+    IntakeRequest::EVIDENCE,
+    IntakePlans::APPLY,
+    IntakeRequest::STATUS,
+    IntakeRequest::GO_LIVE,
+] as $command) {
+    [$method, $route] = explode(' ', $command, 2);
+    Route::match([$method], $route, static fn (Request $request, IntakeRequest $action) => $action->handle($request, $command));
 }

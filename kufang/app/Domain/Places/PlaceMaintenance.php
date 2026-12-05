@@ -38,7 +38,7 @@ final class PlaceMaintenance
      * @param  array<array-key, mixed>  $input
      * @return list<string>
      */
-    private function affected(string $id, array $input): array
+    public function affected(string $id, array $input): array
     {
         $old = $this->access->places[$id];
         $affected = [$id];
@@ -48,7 +48,7 @@ final class PlaceMaintenance
             $affected = $this->access->descendants($id, false);
         }
         if ($move) {
-            $newRoom = $newParent === null ? null : $this->access->places[$newParent]->room_id;
+            $newRoom = $newParent === null ? null : ($this->access->places[$newParent]->room_id ?? null);
             $affected = [...$affected, $old->parent_id, $newParent, $old->room_id, $newRoom];
         }
 
@@ -139,7 +139,7 @@ final class PlaceMaintenance
         }
     }
 
-    private function validateTree(string $id, string $kind, bool $storable, ?stdClass $parent, ?stdClass $old): void
+    public function validateTree(string $id, string $kind, bool $storable, ?stdClass $parent, ?stdClass $old): void
     {
         $permittedParents = match ($kind) {
             'temple' => [null],
@@ -195,7 +195,7 @@ final class PlaceMaintenance
     }
 
     /** @param list<string> $ids */
-    private function requireNoStockHistory(array $ids): void
+    public function requireNoStockHistory(array $ids): void
     {
         (new StockDependencies($this->store))->requireEmpty([], $ids);
         foreach (['holding' => 'place_id', 'event_place' => 'place_id', 'count_scope' => 'place_id',

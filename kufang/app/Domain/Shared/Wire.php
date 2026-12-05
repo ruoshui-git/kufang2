@@ -37,7 +37,10 @@ final class Wire
 
     private int $offset = 0;
 
-    private function __construct(private readonly string $raw) {}
+    private function __construct(
+        private readonly string $raw,
+        private readonly ?\Closure $arrayLimit = null,
+    ) {}
 
     public static function parse(string $raw): mixed
     {
@@ -50,7 +53,13 @@ final class Wire
         return (new self($raw))->value();
     }
 
-    private function value(): mixed
+    /** The caller has checked JSON syntax before authorizing and decoding the shape. */
+    public static function parseBounded(string $raw, \Closure $arrayLimit): mixed
+    {
+        return (new self($raw, $arrayLimit))->value();
+    }
+
+    private function value(string $path = ''): mixed
     {
         $token = $this->token();
         if ($token === '{') {
@@ -62,9 +71,11 @@ final class Wire
             }
             do {
                 $key = json_decode($this->token(), false, 512, JSON_THROW_ON_ERROR);
-                ApiError::require(! array_key_exists($key, $members), 'BAD_JSON');
+                $pointer = $path.'/'.str_replace(['~', '/'], ['~0', '~1'], $key);
+                ApiError::require(! array_key_exists($key, $members), $this->arrayLimit === null ? 'BAD_JSON' : 'INVALID_FIELD',
+                    $this->arrayLimit === null ? null : $pointer);
                 $this->token();
-                $members[$key] = $this->value();
+                $members[$key] = $this->value($pointer);
             } while ($this->token() === ',');
 
             return (object) $members;
@@ -77,7 +88,11 @@ final class Wire
                 return $values;
             }
             do {
-                $values[] = $this->value();
+                $index = count($values);
+                if ($this->arrayLimit !== null) {
+                    ($this->arrayLimit)($path, $index + 1);
+                }
+                $values[] = $this->value($path.'/'.$index);
             } while ($this->token() === ',');
 
             return $values;
