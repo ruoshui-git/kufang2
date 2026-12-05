@@ -1,7 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import type { Draft, LoginResult } from '../../resources/js/wire.ts'
-import { connectFixtureDb, fixtureOrigin, seedScenario, synthetic, wire } from './fixtures.ts'
+import type { Draft, LoginResult, Posted } from '../../resources/js/wire.ts'
+import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
 
@@ -251,4 +252,62 @@ test('saved event detail and Letter print show stable scope and do not wrap quan
   await expect(page.getByRole('button', { name: '生成 PDF' })).toBeHidden()
   await expect(page.locator('.page-mark')).toBeVisible()
   await capture(page, 'letter-event')
+})
+
+test('correct a saved receipt and download its cancelled Letter PDF', async ({ page, baseURL }) => {
+  const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
+  const db = await connectFixtureDb()
+  try {
+    await db.query(`INSERT INTO kufang.capability (account_id,name,place_id,mode)
+      SELECT $1,name,$2,'direct' FROM unnest(ARRAY['correct', 'adjust']) AS name`,
+    [seed.principal.accountId, seed.origin])
+    await login(page, seed.principal)
+    const original = `/events/${receipt.eventId}`
+    await page.goto(original)
+    await page.getByRole('link', { name: '更正凭证', exact: true }).click()
+    await page.getByLabel('更正方式').selectOption('reverse')
+    const reason = '合成撤销入库凭证'
+    await page.getByLabel('更正原因').fill(reason)
+    const confirm = page.getByRole('button', { name: '确认入账' })
+    await expect(confirm).toBeEnabled()
+    const posted = page.waitForResponse(response => /[/]api[/]v1[/]drafts[/][^/]+[/]confirm$/.test(response.url())
+      && response.request().method() === 'POST')
+    await confirm.click()
+    const response = await posted
+    expect(response.ok()).toBe(true)
+    const { data: correction } = await response.json() as { data: Posted }
+    await expect(page).toHaveURL(`/events/${correction.eventId}/print`)
+
+    await page.goto(`/events/${correction.eventId}`)
+    await expect(page.getByText(reason, { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: `原始凭证 ${receipt.eventId}` }).click()
+    await expect(page).toHaveURL(original)
+    await expect(page.getByText('已撤销', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: `撤销 ${correction.eventId}` })).toBeVisible()
+    await capture(page, 'cancelled-receipt-with-correction')
+
+    await page.getByRole('link', { name: '打印凭证', exact: true }).click()
+    const queued = page.waitForResponse(response => response.url().endsWith('/api/v1/print-jobs')
+      && response.request().method() === 'POST')
+    await page.getByRole('button', { name: '生成 PDF' }).click()
+    const jobResponse = await queued
+    expect(jobResponse.ok()).toBe(true)
+    const { data: job } = await jobResponse.json() as { data: { id: string; status: string } }
+    expect(job.status).toBe('queued')
+    await expect(page.getByRole('status').filter({ hasText: 'PDF 正在生成。' })).toBeVisible()
+    const { rows } = await db.query<{ id: string }>('SELECT outbox_id::text AS id FROM kufang.record_pdf WHERE id = $1', [job.id])
+    expect(rows).toHaveLength(1)
+    await runFixtureWorker(rows[0]!.id)
+
+    const file = page.waitForEvent('download')
+    await page.getByRole('link', { name: '下载 PDF' }).click()
+    const download = await file
+    expect(download.suggestedFilename()).toBe(`kufang-${job.id}.pdf`)
+    const bytes = await readFile(await download.path(), 'latin1')
+    expect(bytes.startsWith('%PDF-')).toBe(true)
+    expect(bytes).toMatch(/[/]MediaBox\s*\[\s*0\s+0\s+612\s+792\s*\]/)
+    await capture(page, 'cancelled-letter-pdf-ready')
+  } finally {
+    await db.end()
+  }
 })
