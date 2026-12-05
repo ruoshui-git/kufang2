@@ -29,7 +29,7 @@ final class IntakeRequest
 
     public const GO_LIVE = 'POST /intake/rooms/{id}/go-live';
 
-    public const STATUS = 'GET /intake/plans/{id}/versions/{version}';
+    public const STATUS = 'GET /intake/plans/{planId}/versions/{version}';
 
     public function handle(Request $request, string $command): Response
     {
@@ -68,7 +68,7 @@ final class IntakeRequest
                             $data = match ($command) {
                                 'POST /intake/basis' => $plans->basis(IntakeInput::basis($body)),
                                 'POST /intake/preview' => $plans->preview(IntakeInput::parse($body, false), $hooks->now()),
-                                self::STATUS => $plans->status(Wire::normalize($request->route('id'), 'uuid', '/id'),
+                                self::STATUS => $plans->status(Wire::normalize($request->route('planId'), 'uuid', '/planId'),
                                     $this->version($request->route('version'))),
                             };
 

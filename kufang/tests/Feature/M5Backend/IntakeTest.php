@@ -126,6 +126,8 @@ test('M5 bounds are inclusive, preserve submitted pointers and reject compressed
     assertError($f->send('/apply', ['plan' => $plan]), 413, 'LIMIT', '/plan/rooms');
     assertError($f->send('/preview', '{"schemaVersion":1,"schemaVersion":1}'), 422, 'INVALID_FIELD', '/schemaVersion');
     assertError($f->send('/preview', 'broken JSON'), 400, 'BAD_JSON');
+    assertError($f->send('/plans/malformed/versions/1'), 422, 'INVALID_FIELD', '/planId');
+    assertError($f->send('/plans/'.uid(520).'/versions/0'), 422, 'INVALID_FIELD', '/version');
     assertError($f->send('/preview', '{}', ['Content-Encoding' => 'gzip']), 415, 'UNSUPPORTED_MEDIA');
     foreach ([16 * 1024 * 1024 - 1, 16 * 1024 * 1024, 16 * 1024 * 1024 + 1] as $size) {
         $result = $f->send('/preview', str_repeat(' ', $size - 1).'{');
