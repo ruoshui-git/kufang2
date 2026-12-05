@@ -59,9 +59,7 @@ final class Fixture
         if ($this->db->query("SELECT to_regnamespace('kufang_disposable')::text")->fetchColumn() !== 'kufang_disposable') {
             throw new RuntimeException('The M2 black-box suite requires a disposable PostgreSQL database.');
         }
-        if ($this->db->query("SELECT to_regclass('scan_identifier')::text")->fetchColumn() !== null) {
-            $this->db->exec('TRUNCATE scan_identifier');
-        }
+        $this->db->exec('TRUNCATE scan_identifier, scan_reservation, deleted_identity, retained_reference');
         $this->db->exec(<<<'SQL'
             TRUNCATE account, place, unit, item, member, donor, auth_limit, blob, event, holding, audit, outbox
                 RESTART IDENTITY CASCADE;
@@ -141,7 +139,8 @@ final class Fixture
             'lot_revision', 'tracked_unit', 'serial_presence', 'event', 'event_place', 'event_line',
             'allocation', 'stock_delta', 'holding', 'damage_use', 'loan', 'loan_allocation', 'loan_delta',
             'draft', 'report', 'opening_revision', 'count_session', 'count_scope', 'count_row',
-            'request_receipt', 'audit', 'outbox', 'outbox_effect', 'scan_identifier',
+            'request_receipt', 'audit', 'outbox', 'outbox_effect', 'scan_identifier', 'scan_reservation',
+            'deleted_identity', 'retained_reference', 'opening_declaration', 'draft_generated_lot',
         ];
 
         $snapshot = [];
