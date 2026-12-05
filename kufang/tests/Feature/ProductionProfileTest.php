@@ -3,6 +3,7 @@
 use App\Domain\Access\Session;
 use App\Domain\Shared\Wire;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Assert;
 
 test('R1-01 production startup rejects the presence of hooks and accepts an unset flag', function (): void {
     foreach ([null, '', '0', '1'] as $hooks) {
@@ -25,8 +26,9 @@ test('R2-08 production has no test command registered', function (): void {
     $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
     fclose($pipes[1]);
     fclose($pipes[2]);
-    expect(proc_close($process))->toBe(0)
-        ->and($output)->toContain('kufang:worker-once')->not->toContain('kufang:test-media');
+    expect(proc_close($process))->toBe(0);
+    expect($output)->toContain('kufang:worker-once');
+    Assert::assertStringNotContainsString('kufang:test-media', $output);
 })->group('production');
 
 test('R1-01 hooks-off production ignores source, clock, fault and gate headers', function (): void {

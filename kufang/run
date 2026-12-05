@@ -22,7 +22,7 @@ case "$P3B_PROFILE" in
         default_disposable=0
         export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production
         case "$action" in
-            up|reset|test|password-reset|account-disable|account-enable|worker-once)
+            up|reset|test|password-reset|account-create|account-disable|account-enable|worker-once)
                 if [[ -v KUFANG_P3A_TEST_HOOKS ]]; then
                     echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
                     exit 2
@@ -49,9 +49,9 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
     export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
 fi
 case "$KUFANG_STACK" in
-    kufang2-m1-*[!a-z0-9_-]*|kufang2-m1-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m1-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-' >&2; exit 2 ;;
+    kufang2-m[12]-*[!a-z0-9_-]*|kufang2-m[12]-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m[12]-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1- or kufang2-m2-' >&2; exit 2 ;;
 esac
 if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
@@ -316,7 +316,11 @@ tool() {
 }
 
 php_tool() {
-    tool php-tool --memory=768m --memory-swap=768m "$KUFANG_STACK-app:dev" "$@"
+    local mounts=()
+    if [[ $action == check ]]; then
+        mounts=(--mount "type=volume,source=$KUFANG_STACK-quality,target=/app/storage/framework/cache/quality")
+    fi
+    tool php-tool --memory=768m --memory-swap=768m "${mounts[@]}" "$KUFANG_STACK-app:dev" "$@"
 }
 
 frontend_tool() {
@@ -379,7 +383,7 @@ case "$action" in
     check)
         dev_tools
         status=0
-        php_tool php vendor/bin/pint --test || status=1
+        php_tool php vendor/bin/pint --test --cache-file=/app/storage/framework/cache/quality/pint.json || status=1
         php_tool php vendor/bin/phpstan analyse --memory-limit=512M --no-progress || status=1
         frontend_tool pnpm check || status=1
         frontend_tool pnpm lint || status=1
@@ -550,7 +554,7 @@ case "$action" in
         pnpm exec playwright install chromium
         pnpm test:browser "$@"
         ;;
-    password-reset|account-disable|account-enable)
+    password-reset|account-create|account-disable|account-enable)
         load_secrets
         operator_flags=()
         if [[ $action != password-reset ]]; then operator_flags+=(-T); fi
@@ -575,7 +579,7 @@ case "$action" in
         "${compose[@]}" exec -T app php artisan "kufang:$action" "$@"
         ;;
     *)
-        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-disable|account-enable|worker-once|test-media}" >&2
+        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-create|account-disable|account-enable|worker-once|test-media}" >&2
         exit 2
         ;;
 esac

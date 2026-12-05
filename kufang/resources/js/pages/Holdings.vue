@@ -3,18 +3,20 @@ import { Head, router, usePage } from '@inertiajs/vue3'
 import { computed, nextTick, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
+import ScanLookup from '../components/ScanLookup.vue'
+import { placeName } from '../admin'
 import { conditions, expiries, unitName } from '../locale'
-import type { HoldingsData, Session } from '../wire'
+import type { HoldingsData, ScanMatch, Session } from '../wire'
 
 const { data, session } = defineProps<{ data: HoldingsData; session: Session }>()
 const page = usePage()
 const query = computed(() => new URL(page.url, window.location.origin).searchParams)
 
 const extraFilters = {
-  placeId: '库位编号', itemId: '物品编号', lotId: '批次编号', unitId: '单件编号', asOf: '库存截止时间',
+  placeId: '库位', itemId: '物品', lotId: '批次', unitId: '单件',
 } as const
 const extraKeys = Object.keys(extraFilters) as (keyof typeof extraFilters)[]
-const filterKeys = ['q', 'condition', 'expiry', ...extraKeys] as const
+const filterKeys = ['q', 'condition', 'expiry', 'asOf', ...extraKeys] as const
 const filters = ref(Object.fromEntries(filterKeys.map(key => [key, query.value.get(key) ?? ''])) as
   Record<typeof filterKeys[number], string>)
 
@@ -26,6 +28,23 @@ const busy = ref(false)
 const error = ref('')
 const alert = ref<HTMLElement>()
 const hasPendingFilters = computed(() => filterKeys.some(key => filters.value[key] !== (query.value.get(key) ?? '')))
+
+const selections = ref<Partial<Record<keyof typeof extraFilters, string>>>({})
+const scanKeys = { place: 'placeId', item: 'itemId', lot: 'lotId', unit: 'unitId' } as const
+function choose(match: ScanMatch) {
+  const key = scanKeys[match.type]
+  filters.value[key] = match.id
+  selections.value[key] = match.codePath ? `${match.label} · ${match.codePath}` : match.label
+}
+function label(key: keyof typeof extraFilters) {
+  const id = filters.value[key]
+  const display = data.display
+  const value = {
+    itemId: display?.items[id]?.name, placeId: display?.places[id] ? placeName(display.places[id]) : undefined,
+    lotId: display?.lots[id], unitId: display?.units[id],
+  }[key]
+  return selections.value[key] ?? value ?? '已选择'
+}
 
 async function showError(message: string) {
   error.value = message
@@ -109,12 +128,18 @@ function changePage(cursor?: string) {
       </fieldset>
       <details :open="extraKeys.some(key => Boolean(filters[key])) || undefined">
         <summary class="touch w-fit cursor-pointer py-3">更多筛选条件</summary>
-        <fieldset :disabled="busy" class="fields">
-          <FieldInput v-for="key in extraKeys" :id="key" :key="key" v-model="filters[key]"
-            :label="extraFilters[key]" :aria-describedby="key === 'asOf' ? 'as-of-help' : undefined">
-            <small v-if="key === 'asOf'" id="as-of-help">请填写带时区的时间，例如 2026-12-04T12:00:00-05:00。</small>
+        <div class="stack">
+          <ScanLookup browse :disabled="busy" @pick="choose" />
+          <ul v-if="extraKeys.some(key => filters[key])" class="stack" aria-label="当前筛选项">
+            <li v-for="key in extraKeys.filter(key => filters[key])" :key="key" class="actions">
+              <span class="break-anywhere">{{ extraFilters[key] }} · {{ label(key) }}</span>
+              <UButton type="button" class="touch" color="neutral" variant="outline" :disabled="busy" @click="filters[key] = ''; delete selections[key]">移除{{ extraFilters[key] }}筛选</UButton>
+            </li>
+          </ul>
+          <FieldInput id="asOf" v-model="filters.asOf" label="库存截止时间" aria-describedby="as-of-help" :disabled="busy">
+            <small id="as-of-help">请填写带时区的时间，例如 2026-12-04T12:00:00-05:00。</small>
           </FieldInput>
-        </fieldset>
+        </div>
       </details>
       <div class="actions">
         <UButton class="touch" type="submit" :disabled="busy">筛选</UButton>
@@ -137,7 +162,7 @@ function changePage(cursor?: string) {
                 {{ label }}<span v-if="currentSort === column" aria-hidden="true">{{ direction === 'asc' ? ' ↑' : ' ↓' }}</span>
               </button>
             </th>
-            <th scope="col">库位编号</th>
+            <th scope="col">库位</th>
             <th scope="col">状态</th>
             <th scope="col">批次或单件编号</th>
             <th scope="col">有效期</th>
@@ -148,9 +173,9 @@ function changePage(cursor?: string) {
             <th scope="row">{{ row.itemName }}</th>
             <td>{{ row.itemCode }}</td>
             <td class="numeric">{{ row.qty }} {{ unitName(row.baseUnit) }}</td>
-            <td class="identifier">{{ row.placeId }}</td>
+            <td class="identifier">{{ placeName(data.display?.places[row.placeId]) }}</td>
             <td>{{ conditions[row.condition] }}</td>
-            <td>{{ row.lotId ?? row.unitId ?? '—' }}</td>
+            <td>{{ (row.lotId ? data.display?.lots[row.lotId] : row.unitId ? data.display?.units[row.unitId] : null) ?? '—' }}</td>
             <td>{{ expiries[row.expiry] }}</td>
           </tr>
         </tbody>

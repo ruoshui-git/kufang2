@@ -7,7 +7,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 case "${1:-all}" in
     all) profiles=(dev production-test production) ;;
     dev|production-test|production) profiles=("$1") ;;
-    *) echo "Usage: $0 [all|dev|production-test|production]" >&2; exit 2 ;;
+    staging) shift; exec kufang/deploy/verify-local.sh "$@" ;;
+    *) echo "Usage: $0 [all|dev|production-test|production|staging PRODUCTION_IMAGE [PREVIOUS_IMAGE]]" >&2; exit 2 ;;
 esac
 
 repo=$PWD
@@ -27,6 +28,14 @@ for project in "$KUFANG_STACK" "$KUFANG_STACK-disposable" "$KUFANG_STACK-disposa
         exit 1
     fi
 done
+# KUFANG_USE_EXISTING_IMAGE=1 below reuses this stack's images inside the run, so
+# an image left by an earlier run at another commit must never survive into it.
+stale_images=$(docker images -q --filter "reference=$KUFANG_STACK-*" | sort -u)
+if [[ -n $stale_images ]]; then
+    printf 'Removing images left by an earlier %s run\n' "$KUFANG_STACK"
+    # shellcheck disable=SC2086
+    docker image rm -f $stale_images >/dev/null
+fi
 
 destination=${KUFANG_GATE_REPORTS:-${TMPDIR:-/tmp}}
 mkdir -p -- "$destination"

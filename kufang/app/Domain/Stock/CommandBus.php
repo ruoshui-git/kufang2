@@ -6,10 +6,15 @@ use App\Domain\Access\Access;
 use App\Domain\Access\GrantReplacement;
 use App\Domain\Approvals\Approvals;
 use App\Domain\Catalog\Catalog;
+use App\Domain\Catalog\CatalogMaintenance;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Commissioning\Commissioning;
 use App\Domain\Counts\Counts;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Media\Media;
+use App\Domain\People\People;
+use App\Domain\Places\Destinations;
+use App\Domain\Places\PlaceMaintenance;
 use App\Domain\Places\Places;
 use App\Domain\Reports\Reports;
 use App\Domain\Shared\ApiError;
@@ -36,6 +41,7 @@ final class CommandBus
         $receiptRow = $store->table('request_receipt')->where($receipt)->first();
         $storedTargets = $receiptRow === null ? null : json_decode($receiptRow->targets, true, 512, JSON_THROW_ON_ERROR);
         if ($receiptRow !== null && in_array($command, ['POST /drafts', 'POST /drafts/{id}/queue'], true)) {
+            $access->lockTopology();
             WriteScope::visibleStored($store, $access, $storedTargets);
             $this->requireMatchingReceipt($receiptRow, $command, $target, $input, 'IDEMPOTENCY_CONFLICT');
             $access->assertSessionAt($hooks->now());
@@ -60,6 +66,9 @@ final class CommandBus
             $store->guard('draft', $id);
             if ($command !== 'POST /drafts') {
                 $store->table('draft')->where('id', $id)->lockForUpdate()->first();
+            }
+            $access->lockTopology();
+            if ($command !== 'POST /drafts') {
                 $sameDraft = array_any($storedTargets['resources'] ?? [],
                     static fn ($resource) => $resource['type'] === 'draft' && $resource['id'] === $id);
                 $draft = $drafts->visible($id, retainedScope: $sameDraft ? $storedTargets : null);
@@ -82,6 +91,7 @@ final class CommandBus
                 $store->table('count_session')->where('id', $innerTarget['id'])->lockForUpdate()->first();
             }
             $store->guard('approval', $id);
+            $access->lockTopology();
             $scope->discover($innerCommand, $innerInput, $innerTarget);
         } elseif ($command === 'POST /approvals/{id}/approve') {
             $tentative = $store->table('approval')->where('id', $id)->first();
@@ -93,16 +103,21 @@ final class CommandBus
             }
             $store->guard('approval', $id);
             $store->table('approval')->where('id', $id)->lockForUpdate()->first();
+            $access->lockTopology();
             $approval = $approvals->visible($id, $scope);
         } elseif ($command === 'POST /reports') {
+            $access->lockTopology();
             $filter = $input['filters'];
             $reportPlaces = (new InventoryRead($store, $access, $hooks->now()))->filterScope($filter);
             $scope->place($filter['placeId'], false);
             if ($filter['itemId'] !== null) {
-                $scope->items[$filter['itemId']] = true;
+                $scope->ref('item', $filter['itemId']);
             }
         } else {
-            $scope->discover($command, $input, $target);
+            $access->lockTopology(in_array($command, ['POST /places', 'PUT /places/{id}', 'DELETE /places/{id}'], true));
+            if (! ($receiptRow !== null && isset($storedTargets['deleted']))) {
+                $scope->discover($command, $input, $target);
+            }
         }
         $digest = self::digest($command, $target, $input);
         if ($receiptRow !== null) {
@@ -118,6 +133,14 @@ final class CommandBus
                 ApiError::require($unit !== null, 'NOT_FOUND');
                 $access->visibleUnit($unit);
             }
+            if ($command === 'PUT /admin/grants') {
+                $access->action('manage_grants');
+            } elseif (str_contains($command, ' /people/') || str_contains($command, ' /activities')) {
+                $access->action('manage_people');
+            }
+            if (isset($storedTargets['deleted'])) {
+                ApiError::require(($target['id'] ?? null) === $storedTargets['deleted']['id'], 'NOT_FOUND');
+            }
             ApiError::require(hash_equals($receiptRow->digest, $digest), 'KEY_CONFLICT');
             $access->assertSessionAt($hooks->now());
 
@@ -132,6 +155,7 @@ final class CommandBus
             $scope->includeExistingInventory($places);
         }
         $scope->guardMasters();
+        $scope->recheckMasters();
         $access->clearItemVisibility();
         WriteScope::visibleStored($store, $access, $scope->targets());
         if ($command === 'POST /custody-recoveries') {
@@ -146,15 +170,27 @@ final class CommandBus
         $inventory = new InventoryRead($store, $access, $now);
         $result = match ($command) {
             'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $session, $evidenceIndices),
+            'POST /drafts/{id}/receipt-lots' => $drafts->receiptLots($id, $input, $draft, $locks, $places, $now, $evidenceIndices, $submittedIndices),
             'POST /approvals' => $approvals->propose($input, $places, $locks, $now),
             'POST /approvals/{id}/approve' => $approvals->approve($approval, $input['basisDigest'], $places, $locks, $now),
             'POST /uploads' => (new Media($store))->stage($input['digest'], $input['mediaType'], $upload, $access, $now),
             'POST /reports' => (new Reports($store, $access))->request($input['filters'], $reportPlaces, $now),
-            'POST /items' => $catalog->saveItem($input['id'], $input, $now, true),
-            'PUT /items/{id}' => $catalog->saveItem($target['id'], $input, $now, false),
+            'POST /items' => $catalog->saveItem($input['id'], $input, $now, true, $submittedIndices),
+            'PUT /items/{id}' => $catalog->saveItem($target['id'], $input, $now, false, $submittedIndices),
+            'DELETE /items/{id}' => $catalog->deleteItem($id, $input['expectedVersion'], $now),
+            'POST /catalog/categories', 'PUT /catalog/categories/{id}', 'DELETE /catalog/categories/{id}' => (new CatalogMaintenance($store, $access))->category($command, $id, $input, $now),
+            'POST /catalog/unit-categories', 'PUT /catalog/unit-categories/{code}', 'POST /catalog/units', 'PUT /catalog/units/{code}' => (new CatalogMaintenance($store, $access))->unit($command, $target['code'] ?? $input['code'], $input, $now),
             'POST /lots' => $catalog->saveLot($input['id'], $input, $now, true),
             'PUT /lots/{id}' => $catalog->saveLot($target['id'], $input, $now, false),
             'POST /units/tracked' => $catalog->saveUnit($input, $now),
+            'PUT /units/tracked/{id}' => (new Identifiers($store, $access))->updateSerial($id, $input, $now),
+            'PUT /identifiers/{kind}/{id}/barcodes' => (new Identifiers($store, $access))->replaceBarcodes($target['kind'], $id, $input['barcodes'], $now),
+            'POST /places', 'PUT /places/{id}', 'DELETE /places/{id}' => (new PlaceMaintenance($store, $access))->write($command, $id, $input, $locks, $now),
+            'POST /people/members', 'PUT /people/members/{id}', 'POST /people/attributions', 'PUT /people/attributions/{id}',
+            'POST /activities/types', 'PUT /activities/types/{id}', 'DELETE /activities/types/{id}',
+            'POST /activities', 'PUT /activities/{id}', 'DELETE /activities/{id}' => (new People($store, $access))->write($command, $id, $input, $now),
+            'PUT /preferences/destinations/{kind}' => (new Destinations($store, $access))->save($target['kind'], $input['placeId'], $locks, $now),
+            'POST /openings/declare' => $inventory->posted($posting->declareOpening($input)),
             'POST /places/{id}/retire' => (new Places($store, $access))->retire($target['id'], $places, $locks, $input['expectedRevision'], $now),
             'POST /rooms/{id}/go-live' => (new Commissioning($store, $access, $locks, $now))->goLive($target['id'], $input['expectedRevision'], $places),
             'POST /openings/replace' => (new Commissioning($store, $access, $locks, $now))->opening($input, $places, $submittedIndices),
@@ -168,11 +204,43 @@ final class CommandBus
         $status = match (true) {
             in_array($command, ['POST /drafts/{id}/queue', 'POST /reports'], true) => 202,
             str_starts_with($command, 'PUT '), str_starts_with($command, 'DELETE '),
-            in_array($command, ['POST /places/{id}/retire', 'POST /rooms/{id}/go-live'], true) => 200,
+            in_array($command, ['POST /places/{id}/retire', 'POST /rooms/{id}/go-live', 'POST /drafts/{id}/receipt-lots'], true) => 200,
             default => 201,
         };
 
         $targets = $scope->targets();
+        if (($result['deleted'] ?? false) && in_array($command, [
+            'DELETE /items/{id}', 'DELETE /places/{id}', 'DELETE /catalog/categories/{id}', 'DELETE /activities/types/{id}', 'DELETE /activities/{id}',
+        ], true)) {
+            $targets['deleted'] = ['kind' => match ($command) {
+                'DELETE /items/{id}' => 'item', 'DELETE /places/{id}' => 'place',
+                'DELETE /catalog/categories/{id}' => 'category', 'DELETE /activities/types/{id}' => 'activity_type',
+                default => 'activity',
+            }, 'id' => $id];
+            $targets['placeIds'] = array_values(array_diff($targets['placeIds'], [$id]));
+            $targets['itemIds'] = array_values(array_diff($targets['itemIds'], [$id]));
+            $targets['resourceRefs'] = array_values(array_filter($targets['resourceRefs'] ?? [],
+                static fn ($ref) => $ref['id'] !== $id));
+        }
+        $summary = match ($command) {
+            'POST /places', 'PUT /places/{id}' => $result,
+            'PUT /preferences/destinations/{kind}' => $result['place'],
+            default => null,
+        };
+        if ($summary !== null) {
+            $visiblePath = (new Places($store, $access))->visiblePath($summary['id']);
+            $disclosed = array_filter([$summary['id'], $summary['parentId'], $summary['roomId'] ?? null, ...$visiblePath]);
+            $targets['placeIds'] = array_values(array_unique([...$targets['placeIds'], ...$disclosed]));
+            sort($targets['placeIds'], SORT_STRING);
+        }
+        $createdKind = match ($command) {
+            'POST /catalog/categories' => 'category',
+            'POST /people/members', 'POST /people/attributions', 'POST /activities/types', 'POST /activities' => People::table($command),
+            default => null,
+        };
+        if ($createdKind !== null) {
+            $targets['resourceRefs'][] = ['kind' => $createdKind, 'id' => $id];
+        }
         if (isset($result['attachmentIds'])) {
             $targets['attachmentIds'] = $result['attachmentIds'];
         }
@@ -184,6 +252,15 @@ final class CommandBus
             $targets['placeIds'] = array_values(array_unique([...$targets['placeIds'], ...Reports::places($report)]));
             sort($targets['placeIds'], SORT_STRING);
             $targets['resources'][] = ['type' => 'report', 'id' => $result['id'], 'ownerId' => $access->actor];
+        }
+        if ($command === 'POST /drafts/{id}/receipt-lots') {
+            foreach ($result['input']['lines'] as $line) {
+                foreach ($line['allocations'] as $allocation) {
+                    if ($allocation['lotId'] !== null) {
+                        $targets['resourceRefs'][] = ['kind' => 'lot', 'id' => $allocation['lotId']];
+                    }
+                }
+            }
         }
         if ($command === 'POST /items') {
             $targets['itemIds'][] = $input['id'];

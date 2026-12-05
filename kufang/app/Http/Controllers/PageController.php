@@ -3,7 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Domain\Access\Access;
+use App\Domain\Access\AccountQueries;
 use App\Domain\Catalog\ReceiptOptions;
+use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Drafts\Drafts;
+use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
@@ -35,30 +39,37 @@ final class PageController
                 if ($access === null || $query === null) {
                     return ['session' => $access?->session(), 'data' => null];
                 }
+
                 $target = [];
                 foreach ($request->route()?->parameters() ?? [] as $key => $value) {
                     $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
                 }
+                $sections = $this->sections($access);
                 $now = $context->now();
-                $props = [
-                    'session' => $access->session(),
-                    'data' => $component === 'Holdings'
-                        ? InventoryQueries::pageHoldings($store, $access, $request, $now)
-                        : InventoryQueries::read($store, $access, $query, $target, $request, $now),
-                ];
-                if ($component === 'DraftReview' && $props['data']['kind'] === 'receipt'
-                    && $request->header('X-Inertia') === 'true'
-                    && $request->header('X-Inertia-Partial-Component') === 'DraftReview') {
-                    $requested = explode(',', (string) $request->header('X-Inertia-Partial-Data'));
-                    $except = explode(',', (string) $request->header('X-Inertia-Partial-Except'));
-                    $options = new ReceiptOptions($store, $access);
-                    foreach (array_diff($requested, $except) as $prop) {
-                        if ($prop === 'itemOptions') {
-                            $props[$prop] = $options->items(Wire::normalize(InventoryQueries::query($request)['itemQ'] ?? null, '?query', '/itemQ'));
-                        } elseif ($prop === 'placeOptions') {
-                            $props[$prop] = $options->places();
-                        }
-                    }
+                $props = ['session' => $access->session(), 'adminSections' => $sections];
+                if (str_starts_with($component, 'Admin')) {
+                    return $props + $this->admin($store, $access, $request, $component, $query, $target, $now, $sections);
+                }
+
+                $data = $component === 'Holdings'
+                    ? InventoryQueries::pageHoldings($store, $access, $request, $now)
+                    : InventoryQueries::read($store, $access, $query, $target, $request, $now);
+                $display = $this->display($component, $data, $store, $access);
+                if ($component === 'Holdings') {
+                    // Stock sort, filter and pagination already reload this prop together.
+                    return $props + ['data' => $data + ['display' => $display]];
+                }
+                $props += ['data' => $data, 'display' => $display];
+                if ($component === 'DraftReview') {
+                    $props += $this->draftEditor($store, $access, $request, $data, $now);
+                }
+                if ($component === 'LoanSettlement') {
+                    $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
+                }
+                if ($component === 'PrintableRecord') {
+                    $props['attribution'] = InventoryQueries::read(
+                        $store, $access, 'GET /events/{E}/attribution', $target, Request::create('/'), $now,
+                    );
                 }
 
                 return $props;
@@ -76,5 +87,266 @@ final class PageController
         Inertia::encryptHistory();
 
         return Inertia::render($component, $props)->toResponse($request);
+    }
+
+    /** @return list<string> */
+    private function sections(Access $access): array
+    {
+        $sections = [];
+        if ($access->mode('catalog_read') === 'direct') {
+            $sections[] = 'catalog';
+        }
+        if ($access->mode('manage_places') === 'direct' || array_any(array_keys($access->places),
+            fn (string $id) => $access->mode('read', $id) === 'direct' && $access->mode('manage_places', $id) === 'direct')) {
+            $sections[] = 'places';
+        }
+        if ($access->mode('manage_people') === 'direct') {
+            $sections[] = 'people';
+            $sections[] = 'activities';
+        }
+        if ($access->mode('manage_grants') === 'direct') {
+            $sections[] = 'access';
+        }
+
+        return $sections;
+    }
+
+    /**
+     * @param  array<string, string>  $target
+     * @param  list<string>  $sections
+     * @return array<string, mixed>
+     */
+    private function admin(Store $store, Access $access, Request $request, string $component, string $query, array $target, string $now, array $sections): array
+    {
+        $section = match ($component) {
+            'AdminCatalog', 'AdminItem' => 'catalog',
+            'AdminPlaces' => 'places',
+            'AdminPeople' => 'people',
+            'AdminActivities' => 'activities',
+            'AdminAccess', 'AdminAccount' => 'access',
+            default => null,
+        };
+        if ($section === null) {
+            return ['data' => ['sections' => $sections]];
+        }
+        ApiError::require(in_array($section, $sections, true), 'FORBIDDEN');
+
+        if ($section === 'access') {
+            $account = AccountQueries::read($store, $access, $query, $target, $request, $now);
+            if ($component === 'AdminAccess') {
+                return ['data' => $account];
+            }
+
+            return [
+                'data' => [
+                    'account' => $account,
+                    'grants' => AccountQueries::read($store, $access, 'GET /admin/accounts/{id}/grants', $target, $request, $now)['grants'],
+                    'capabilities' => ['global' => Wire::GLOBAL_GRANTS, 'scoped' => Wire::SCOPED_GRANTS],
+                ],
+                'placeOptions' => $this->visiblePlaces($store, $access),
+            ];
+        }
+
+        if ($section === 'people') {
+            $filters = InventoryQueries::query($request);
+            $view = Wire::normalize($filters['view'] ?? 'members', 'members|attributions', '/view');
+            unset($filters['view']);
+            $other = array_intersect_key($filters, ['q' => true]);
+
+            return [
+                'data' => [
+                    'members' => InventoryQueries::read($store, $access, 'GET /people/members', [],
+                        Request::create('/', 'GET', $view === 'members' ? $filters : $other), $now),
+                    'attributions' => InventoryQueries::read($store, $access, 'GET /people/attributions', [],
+                        Request::create('/', 'GET', $view === 'attributions' ? $filters : $other), $now),
+                ],
+                'placeOptions' => $this->visiblePlaces($store, $access),
+            ];
+        }
+
+        $data = InventoryQueries::read($store, $access, $query, $target, $request, $now);
+
+        return match ($section) {
+            'catalog' => ['data' => $data, 'catalogOptions' => $this->catalogOptions($store, $access, $now),
+                'writable' => $access->mode('catalog_write') === 'direct'],
+            'places' => ['data' => $data, 'placeOptions' => $this->visiblePlaces($store, $access),
+                'createTemple' => $access->mode('manage_places') === 'direct'],
+            'activities' => ['data' => ['activities' => $data, 'types' => $this->options($store, $access, '/activities/types', $now)],
+                'placeOptions' => $this->visiblePlaces($store, $access)],
+        };
+    }
+
+    /** @return array<string, mixed> */
+    private function catalogOptions(Store $store, Access $access, string $now): array
+    {
+        return [
+            'categories' => $this->options($store, $access, '/catalog/categories', $now),
+            'unitCategories' => $this->options($store, $access, '/catalog/unit-categories', $now),
+            'units' => $this->options($store, $access, '/catalog/units', $now),
+        ];
+    }
+
+    /** @return list<mixed> */
+    private function options(Store $store, Access $access, string $path, string $now): array
+    {
+        $rows = [];
+        $cursor = null;
+        do {
+            $params = ['limit' => 200, 'cursor' => $cursor];
+            $page = InventoryQueries::read($store, $access, 'GET '.$path, [], Request::create('/', 'GET', $params), $now);
+            array_push($rows, ...$page['rows']);
+            $cursor = $page['nextCursor'];
+        } while ($cursor !== null);
+
+        return $rows;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function draftEditor(Store $store, Access $access, Request $request, array $data, string $now): array
+    {
+        $kind = $data['kind'];
+        if (! in_array($kind, ['receipt', 'transfer'], true)) {
+            return [];
+        }
+        $groups = $kind === 'receipt'
+            ? [
+                'generatedLotGroups' => (new Drafts($store, $access))->generatedLotGroups($data['id']),
+                'unitScales' => Inertia::always($access->mode('catalog_read') === 'direct'
+                    ? (object) $store->table('unit')->pluck('quantity_scale', 'code')->all() : null),
+            ] : [];
+        if ($data['status'] !== 'draft') {
+            return $groups;
+        }
+        $options = $groups + [
+            'rememberedDestination' => InventoryQueries::read(
+                $store, $access, 'GET /preferences/destinations/{kind}', ['kind' => $kind], Request::create('/'), $now,
+            )['place'],
+        ];
+        if ($kind === 'transfer') {
+            return $options + ['placeOptions' => $this->operationPlaces($store, $access, 'transfer')];
+        }
+        $partial = $request->header('X-Inertia') === 'true'
+            && $request->header('X-Inertia-Partial-Component') === 'DraftReview';
+        if (! $partial) {
+            $options['canGenerateLots'] = $access->mode('catalog_write') === 'direct';
+            if ($access->mode('catalog_read') === 'direct' && $options['canGenerateLots']) {
+                $options['catalogOptions'] = $this->catalogOptions($store, $access, $now);
+            }
+
+            return $options;
+        }
+
+        $requested = explode(',', (string) $request->header('X-Inertia-Partial-Data'));
+        $except = explode(',', (string) $request->header('X-Inertia-Partial-Except'));
+        $receipt = new ReceiptOptions($store, $access);
+        foreach (array_diff($requested, $except) as $prop) {
+            if ($prop === 'itemOptions') {
+                $options[$prop] = $receipt->items(Wire::normalize(InventoryQueries::query($request)['itemQ'] ?? null, '?query', '/itemQ'));
+            } elseif ($prop === 'placeOptions') {
+                $places = new Places($store, $access);
+                $options[$prop] = array_map(fn ($place) => $place + [
+                    'codePath' => $places->summary($place['id'])['codePath'],
+                ], $receipt->places());
+            }
+        }
+
+        return $options;
+    }
+
+    /** @return list<array<array-key, mixed>> */
+    private function visiblePlaces(Store $store, Access $access): array
+    {
+        $places = new Places($store, $access);
+        $options = [];
+        foreach ($access->places as $id => $place) {
+            if ($access->mode('read', $id) !== 'direct') {
+                continue;
+            }
+            $options[] = $places->summary($id) + [
+                'kind' => $place->kind,
+                'manageable' => $access->mode('manage_places', $id) === 'direct',
+                'retirable' => $access->mode('retire_place', $id) === 'direct',
+                'active' => $access->active($id),
+            ];
+        }
+        usort($options, static fn ($a, $b) => strcmp($a['codePath'], $b['codePath']));
+
+        return $options;
+    }
+
+    /** @return list<array<array-key, mixed>> */
+    private function operationPlaces(Store $store, Access $access, string $operation): array
+    {
+        $places = new Places($store, $access);
+        $options = [];
+        foreach ($access->readableStorablePlaces() as $id) {
+            if ($access->mode($operation, $id) === 'direct' && $access->active($id)
+                && $access->places[$access->places[$id]->room_id]->phase === 'live') {
+                $options[] = $places->summary($id) + ['selectable' => true];
+            }
+        }
+        usort($options, static fn ($a, $b) => strcmp($a['codePath'], $b['codePath']));
+
+        return $options;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function display(string $component, array $data, Store $store, Access $access): array
+    {
+        // These references come from the authorized document or result, never arbitrary request parameters.
+        $rows = match ($component) {
+            'Holdings' => $data['rows'],
+            'DraftReview' => $data['input']['lines'],
+            'CountReview' => array_column($data['rows'], 'key'),
+            'LoanSettlement' => $data['allocations'],
+            'Report' => [$data['manifest']['query'] ?? []],
+            default => [],
+        };
+        $placeIds = array_fill_keys($data['placeIds'] ?? [], true);
+        $itemIds = $unitIds = [];
+        $lotIds = array_fill_keys($data['expiredLotIds'] ?? [], true);
+        foreach ($rows as $row) {
+            if (isset($row['itemId'])) {
+                $itemIds[$row['itemId']] = true;
+            }
+            foreach (['placeId', 'from', 'to', 'origin'] as $field) {
+                if (isset($row[$field])) {
+                    $placeIds[$row[$field]] = true;
+                }
+            }
+            foreach ($row['allocations'] ?? [$row] as $allocation) {
+                if (isset($allocation['lotId'])) {
+                    $lotIds[$allocation['lotId']] = true;
+                }
+                if (isset($allocation['unitId'])) {
+                    $unitIds[$allocation['unitId']] = true;
+                }
+            }
+        }
+        $places = new Places($store, $access);
+        $summaries = [];
+        foreach (array_keys($placeIds) as $id) {
+            if ($access->mode('read', $id) === 'direct') {
+                $summaries[$id] = $places->summary($id);
+            }
+        }
+        $items = $store->table('item as i')->join('item_code as c', 'c.item_id', '=', 'i.id')
+            ->whereIn('i.id', array_keys($itemIds))->where('c.canonical', true)
+            ->get(['i.id', 'i.name', 'c.code', 'i.base_unit'])->keyBy('id')
+            ->map(static fn ($item) => ['name' => $item->name, 'code' => $item->code, 'baseUnit' => $item->base_unit])->all();
+        $units = $store->table('tracked_unit')->whereIn('id', array_keys($unitIds));
+        (new UnitVisibility($store, $access))->apply($units, 'tracked_unit.id');
+
+        return [
+            'places' => (object) $summaries, 'items' => (object) $items,
+            'lots' => (object) $store->table('lot')->whereIn('id', array_keys($lotIds))->pluck('code', 'id')->all(),
+            'units' => (object) $units->pluck('asset_tag', 'id')->all(),
+        ];
     }
 }

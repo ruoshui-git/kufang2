@@ -3,6 +3,7 @@
 namespace App\Domain\Loans;
 
 use App\Domain\Access\Access;
+use App\Domain\People\Attribution;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
@@ -19,7 +20,7 @@ final class LoanQuery
             ->where('l.checkout_id', $id)->where('e.effective_at', '<=', $this->now)->first(['l.*']);
         ApiError::require($loan !== null, 'NOT_FOUND');
 
-        return [
+        $result = [
             'checkoutId' => $id, 'memberId' => $loan->member_id, 'dueOn' => $loan->due_on,
             'allocations' => $this->store->loan()->where('la.checkout_id', $id)->orderBy('la.line_no')->orderBy('la.allocation_no')
                 ->addSelect(['remaining_at_cutoff' => $this->store->table('loan_delta as d')
@@ -31,5 +32,12 @@ final class LoanQuery
                         'lent' => Wire::decimal($row->lent), 'remaining' => Wire::decimal($row->remaining_at_cutoff),
                     ])->all(),
         ];
+
+        $activity = (new Attribution($this->store, $this->access))->read($id)['activity'];
+        if ($activity !== null) {
+            $result['activity'] = $activity;
+        }
+
+        return $result;
     }
 }

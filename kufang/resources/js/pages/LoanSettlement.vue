@@ -4,39 +4,44 @@ import { computed, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { errorMessage, useCommand } from '../api'
-import type { Loan, Posted, Session } from '../wire'
+import { placeName } from '../admin'
+import { useEditorAsync } from '../editorAsync'
+import type { Display, Loan, PlaceOption, Posted, Session } from '../wire'
 
-const { data, session } = defineProps<{ data: Loan; session: Session }>()
+const { data, session, display, placeOptions } = defineProps<{ data: Loan; session: Session; display?: Display; placeOptions?: PlaceOption[] }>()
 const outstanding = computed(() => data.allocations.filter(allocation => allocation.remaining !== '0'))
 const chosen = ref(outstanding.value[0]?.id ?? '')
 const allocation = computed(() => outstanding.value.find(line => line.id === chosen.value))
 const qty = ref(allocation.value?.remaining ?? '')
 const to = ref(allocation.value?.origin ?? '')
 const outcome = ref<'returned' | 'damaged' | 'lost'>('returned')
-const { busy, error, submit } = useCommand(() => session)
-const fields = { '/lines/0/qty': '数量', '/lines/0/to': '归还库位编号', '/lines/0/outcome': '结算结果' }
+const { error, submit } = useCommand(() => session)
+const { locked: busy, run } = useEditorAsync()
+const fields = { '/lines/0/qty': '数量', '/lines/0/to': '归还库位', '/lines/0/outcome': '结算结果' }
 
 function selectAllocation() {
   qty.value = allocation.value?.remaining ?? ''
   to.value = allocation.value?.origin ?? ''
 }
 
-async function settle() {
+function settle() {
   const selected = allocation.value
   if (!selected) return
-  const result = await submit<Posted>('/settlements', {
-    effectiveAt: null,
-    lines: [{
-      loanAllocationId: selected.id,
-      memberId: data.memberId,
-      qty: qty.value,
-      lotId: selected.lotId,
-      unitId: selected.unitId,
-      outcome: outcome.value,
-      to: outcome.value === 'lost' ? null : to.value,
-    }],
+  return run(async navigate => {
+    const result = await submit<Posted>('/settlements', {
+      effectiveAt: null,
+      lines: [{
+        loanAllocationId: selected.id,
+        memberId: data.memberId,
+        qty: qty.value,
+        lotId: selected.lotId,
+        unitId: selected.unitId,
+        outcome: outcome.value,
+        to: outcome.value === 'lost' ? null : to.value,
+      }],
+    })
+    if (result) navigate(`/events/${result.eventId}/print`)
   })
-  if (result) window.location.assign(`/events/${result.eventId}/print`)
 }
 </script>
 
@@ -61,16 +66,16 @@ async function settle() {
             <label for="allocation">借用明细</label>
             <select id="allocation" v-model="chosen" class="touch" @change="selectAllocation">
               <option v-for="line in outstanding" :key="line.id" :value="line.id">
-                物品 {{ line.itemId }} · 未还 {{ line.remaining }} · {{ line.id }}
+                {{ display?.items[line.itemId]?.name ?? '物品' }} · {{ placeName(display?.places[line.origin]) }} · 未还 {{ line.remaining }}
               </option>
             </select>
           </div>
           <dl v-if="allocation" class="details">
-            <dt>借出库位</dt><dd>{{ allocation.origin }}</dd>
+            <dt>借出库位</dt><dd>{{ placeName(display?.places[allocation.origin]) }}</dd>
             <dt>借出数量</dt><dd>{{ allocation.lent }}</dd>
             <dt>未还数量</dt><dd>{{ allocation.remaining }}</dd>
-            <template v-if="allocation.lotId"><dt>批次</dt><dd>{{ allocation.lotId }}</dd></template>
-            <template v-if="allocation.unitId"><dt>单件编号</dt><dd>{{ allocation.unitId }}</dd></template>
+            <template v-if="allocation.lotId"><dt>批次</dt><dd>{{ display?.lots[allocation.lotId] ?? '—' }}</dd></template>
+            <template v-if="allocation.unitId"><dt>单件编号</dt><dd>{{ display?.units[allocation.unitId] ?? '—' }}</dd></template>
           </dl>
           <div class="fields">
             <FieldInput id="quantity" v-model="qty" label="数量（基本单位）" inputmode="decimal" required
@@ -87,9 +92,18 @@ async function settle() {
               </select>
             </div>
           </div>
-          <FieldInput v-if="outcome !== 'lost'" id="destination" v-model="to" label="归还库位编号" required
-            :invalid="error?.field === '/lines/0/to'"
-            :aria-describedby="error?.field === '/lines/0/to' ? 'settlement-error' : undefined" />
+          <div v-if="outcome !== 'lost'" class="field">
+            <label for="destination">归还库位</label>
+            <select id="destination" v-model="to" class="touch" required
+              :aria-invalid="error?.field === '/lines/0/to' || undefined"
+              :aria-describedby="error?.field === '/lines/0/to' ? 'settlement-error' : undefined">
+              <option value="" disabled>选择库位</option>
+              <option v-if="allocation && !placeOptions?.some(place => place.id === allocation?.origin)" :value="allocation.origin">
+                {{ placeName(display?.places[allocation.origin]) }}
+              </option>
+              <option v-for="place in placeOptions" :key="place.id" :value="place.id">{{ place.label }} · {{ place.codePath ?? place.code }}</option>
+            </select>
+          </div>
           <UButton class="touch w-fit" type="submit" :disabled="busy">{{ busy ? '正在登记…' : '登记结算' }}</UButton>
         </fieldset>
       </form>

@@ -68,6 +68,10 @@ const messages: Record<string, string> = {
   INSUFFICIENT_STOCK: '可用库存不足。',
   PLACE_INELIGIBLE: '所选库位不符合此操作的要求。',
   COUNT_BOUNDARY: '此操作跨越了已确认的盘点时间。',
+  IDENTITY_CONFLICT: '该编码或名称已被使用。',
+  REFERENCE_IN_USE: '此记录仍被使用，无法完成更改。',
+  DEPENDENCY: '关联记录的状态不允许此操作。',
+  ROOM_PHASE: '库房当前阶段不允许此操作。',
   FILE_REQUIRED: '缺少必需的附件。',
 }
 
@@ -104,7 +108,7 @@ export function useCommand(session: () => Session) {
     errorSummary.value?.focus()
   }
 
-  async function submit<T>(path: string, input: object, method: 'POST' | 'PUT' = 'POST'): Promise<T | undefined> {
+  async function submit<T>(path: string, input: object, method: 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T | undefined> {
     if (busy.value) return
     const csrf = csrfToken(session())
     if (!csrf) {
