@@ -232,3 +232,18 @@ Verdict: don't merge. Root accepted all seven; rulings in D-060.
 | M2R-05 | Medium | Item scan doesn't stage one unit with undo (SCN-02) | Fix: quantity-one staging and guarded undo; repeat-scan test |
 | M2R-06 | Medium | An explicit destination override follows the default after reopen | Fix (D-060): reopened lines keep their concrete `to` |
 | M2R-07 | Medium | M1-valid codes containing `/` can collide in the M2 path backfill | Fix (D-060): migration refuses with a diagnostic; `/` forbidden in new codes |
+
+### Root UI notes from the M2 screenshots (`85e3a3e`; for M3 UX-01/02)
+- **RN-M2-01 · Low:** on desktop, the holdings `状态` and `有效期` columns are squeezed until each character wraps onto its own line. Give short columns `white-space: nowrap` and a minimum width.
+- **RN-M2-02 · Low:** the account page shows `./kufang/run …` operator commands. On staging and production the operator runs the deploy script's `operator` verb, so the page should show the command for the running profile (configurable).
+
+## Review M2R2 (M2R fixes `85e3a3e..eaa1da4`, reviewer codex_ws5, task `142fa802`)
+Verdict: don't merge. M2R-01, 02, 03, 04, 06 and 07 fixed; M2R-05 partially fixed. Five new receipt-editor scan defects, all accepted by root:
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M2R2-01 | High | An item scan increments a row for another destination (match by item only) | Fix: reuse a row only when item and active destination match; otherwise a new row at the active destination |
+| M2R2-02 | High | A scan adds one entry unit (e.g. a box of 10) on an existing row but one base unit on a new row | Fix: always stage one base unit; use a separate base-unit row when the entry unit can't represent it exactly |
+| M2R2-03 | Medium | A repeat lot scan appends a blank allocation; choosing the same lot duplicates it and confirmation fails `ALLOCATION_MISMATCH` | Fix: merge into the existing allocation for the same lot; test save and confirm |
+| M2R2-04 | Medium | Undo is cleared before a save succeeds; a rejected save loses it | Fix: disable undo while saving; discard only after success |
+| M2R2-05 | Medium | A serial-scan row freezes the active row's resolved destination even when that row uses the default | Fix: carry default-vs-explicit; resolve `to` at save |
