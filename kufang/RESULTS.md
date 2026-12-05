@@ -108,8 +108,15 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 | `kufang/run test` | 162 passed, 0 failed, 3,628 assertions | 258.18 s |
 | `kufang/run probes` | 87 passed, 0 failed, including 24 allowed, 56 denied and seven assertion probes | |
 | `kufang/run shared-tests --database` | 45 passed, 0 failed | 2.164 s inside unittest |
+| `kufang/run browser --grep M2R-05` | 2 passed, 0 failed | 18.96 s |
+| `kufang/run browser` | 24 passed, 0 failed, including 12 cases at each viewport | 158.59 s |
+| `kufang/run contract --report-dir "$reports/contract"` | 84 passed, 0 failed, 3 deferred | 1,033.97 s |
 
 **Verified.** The full Pest run included 32 M2 black-box cases. Each of the five LOC-02 schedules ran ten times per commit order, for 100 place race repetitions. [M2 black-box cases](tests/Feature/M2Blackbox), [race schedules](tests/Feature/M2Blackbox/RacesTest.php).
+
+**Verified.** Playwright ran at 1440 × 900 and 390 × 844. The suite produced 24 traces, 998 top-level `expect` calls and 48 screenshot captures after axe checks, with zero serious or critical violations. Playwright reported 151.31 s internally. The focused rerun and full suite used draft-read snapshots and verified that local staging left holdings unchanged before save. `pnpm check` and `pnpm lint` also passed against the final browser test sources in 9.37 s. [Playwright configuration](playwright.config.ts), [admin cases](tests/browser/admin.spec.ts), [operator cases](tests/browser/operator.spec.ts).
+
+**Verified.** The independent dev runner matched the frozen baseline exactly. It recorded 5,146 allowed outcomes, 1,073 denied outcomes, 39,747 assertions, 14 retries and zero reconciliation failures. All worker containers, volumes, networks and local image tags were removed after the runs. [Runner invocation](run), [runner and parity check](../scripts/m-gate.sh), [M2 exit gate](../docs/project/briefs/M2-orchestrator.md#exit-gate).
 
 ## Source size
 
@@ -121,8 +128,8 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 | Frontend, views and service worker | 47 | 3,783 |
 | **Application total** | **130** | **14,783** |
 | Pest and harnesses | 16 | 5,080 |
-| Browser tests and fixtures | 4 | 1,536 |
-| **Test total** | **20** | **6,616** |
+| Browser tests and fixtures | 4 | 1,541 |
+| **Test total** | **20** | **6,621** |
 
 ## Uploads handoff
 
@@ -133,3 +140,7 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 ## Local staging profile
 
 **Verified.** The cached `P3B_PROFILE=production kufang/run build` took 4.24 s. The local `verify-local.sh PRODUCTION_IMAGE` run passed all 11 checks in 116.42 s. The verifier checked startup and migration, first-admin bootstrap, TLS login and secure cookies, rejection of test hooks, forwarding from trusted and untrusted peers, a synthetic backup and restore into a fresh project, image rollback, and cleanup. A temporary verifier copy used the assigned loopback port and project prefix, separate disposable bridge ranges and a capped rollback image build. The run used two image IDs with identical application code and database schema. [Staging fixture](deploy/verify-local.sh), [Compose profile](deploy/compose.staging.yml), [reproduction](deploy/README.md#reproduce-s4-locally).
+
+## Outside this verification
+
+**Verified scope.** Separate full `production-test` and `production` gates on the review branch remain root integration checks. Local staging verification used a self-signed certificate and Traefik's file provider. Docker-provider discovery, ACME issuance, deployment to a remote host, production data, the M5 import path and rollback between releases with different schemas are outside this run. [M2 exit gate](../docs/project/briefs/M2-orchestrator.md#exit-gate), [staging runbook](deploy/README.md#reproduce-s4-locally).
