@@ -32,7 +32,10 @@ final class IntakeScope
 
     public function discover(IntakeLineage $lineage, bool $fresh): void
     {
-        foreach ($this->input->plan['rooms'] as $row) {
+        if ($this->input->transaction()) {
+            $this->transactions();
+        }
+        foreach ($this->input->plan['rooms'] ?? [] as $row) {
             $room = $row['roomId'];
             $replacing = $fresh && $row['action'] === 'replace';
             $this->reference('place', $room);
@@ -136,6 +139,46 @@ final class IntakeScope
             $this->guards->master('item', $row['itemId'], true);
         }
         $this->catalog->masters($this->guards);
+    }
+
+    private function transactions(): void
+    {
+        foreach ($this->input->plan['roomBasis'] as $row) {
+            $this->reference('place', $row['roomId']);
+        }
+        foreach ($this->input->plan['placeBasis'] as $row) {
+            $this->reference('place', $row['placeId']);
+        }
+        foreach ($this->input->plan['operations'] as $operation) {
+            $id = $operation['id'];
+            $native = $operation['input'];
+            $places = $this->input->operationDetails[$id]['places'];
+            $this->guards->discover(TransactionInput::COMMANDS[$operation['kind']], $native + ['id' => $id], []);
+            foreach (TransactionInput::keys($operation) as $key) {
+                $this->holding($key);
+            }
+            foreach ($native['lines'] ?? [] as $line) {
+                $this->reference('item', $line['itemId']);
+            }
+            if ($operation['kind'] === 'recount') {
+                $cutoff = $native['observedAt'];
+                foreach ($this->store->table('holding as h')->whereIn('h.place_id', $places)
+                    ->whereExists($this->store->table('stock_delta as d')->whereColumn('d.holding_id', 'h.id')
+                        ->when($cutoff !== null, static fn ($query) => $query->where('d.effective_at', '<=', $cutoff)))
+                    ->cursor() as $holding) {
+                    $this->holding(Store::key($holding));
+                }
+            }
+            $rows = $native['observations'] ?? array_merge(...array_column($native['lines'] ?? [], 'allocations'));
+            foreach ($rows as $row) {
+                foreach ($row['damageFrom'] as $use) {
+                    $source = $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
+                        ->where('d.id', $use['deltaId'])->first(['h.*']);
+                    ApiError::require($source !== null, 'NOT_FOUND');
+                    $this->holding(Store::key($source));
+                }
+            }
+        }
     }
 
     /** @param array<array-key,mixed> $row */
@@ -291,12 +334,27 @@ final class IntakeScope
             sort($ids, SORT_STRING);
         }
 
+        if ($this->input->transaction()) {
+            $targets = $this->guards->targets();
+            $scope['place'] = array_values(array_unique([...($scope['place'] ?? []), ...$targets['placeIds']]));
+            sort($scope['place'], SORT_STRING);
+            if (isset($targets['resourceRefs'])) {
+                $scope['_native'] = $targets['resourceRefs'];
+            }
+        }
+
         return $scope;
     }
 
     /** @param array<array-key, mixed> $scope */
     public static function visibleStored(Access $access, Store $store, array $scope): void
     {
+        if (isset($scope['_native'])) {
+            WriteScope::visibleStored($store, $access, [
+                'resourceRefs' => $scope['_native'], 'placeIds' => [], 'itemIds' => [], 'uploadIds' => [], 'resources' => [],
+            ]);
+            unset($scope['_native']);
+        }
         foreach ($scope as $entity => $ids) {
             foreach ($ids as $id) {
                 IntakeCatalog::visibleReference($store, $access, $entity, $id);
