@@ -2211,11 +2211,11 @@ test('D-051 uses the same custody predicate for scan, holdings and report filter
     foreach ([762, 763, 764] as $unit) {
         $insert->execute([uid($unit), uid(5), 'M1-UNIT-'.$unit]);
     }
-    $state = static function (int $unit, bool $allowed) use ($actor, $a): void {
+    $state = static function (int $unit, bool $allowed, ?string $filterPlace = null) use ($actor, $a): void {
         $checks = [
             send('GET', '/scan?code=M1-UNIT-'.$unit, actor: $actor),
             send('GET', '/holdings?unitId='.uid($unit), actor: $actor),
-            send('POST', '/reports', ['filters' => ['placeId' => $a, 'unitId' => uid($unit)]], $actor),
+            send('POST', '/reports', ['filters' => ['placeId' => $filterPlace ?? $a, 'unitId' => uid($unit)]], $actor),
         ];
         if ($allowed) {
             expect(array_column($checks, 0))->toBe([200, 200, 202]);
@@ -2243,23 +2243,29 @@ test('D-051 uses the same custody predicate for scan, holdings and report filter
     assertError(send('POST', '/reports', $reportBody, $actor, $key), 404, 'NOT_FOUND');
     assertError(send('POST', '/reports', ['filters' => ['placeId' => $a]], $actor, $key), 404, 'NOT_FOUND');
     grantFixture($actor, 'read', $b);
+    grantFixture($actor, 'report', $b);
     expect(data(send('POST', '/reports', $reportBody, $actor, $key), 202))->toEqual($report);
 
+    $member = uid(767);
+    $db->prepare("INSERT INTO kufang.member VALUES (?, 'Synthetic D-051 borrower', true)")->execute([$member]);
+    $readA = $db->prepare("UPDATE kufang.capability SET mode = ? WHERE name = 'read' AND account_id = ? AND place_id = ?");
     data(receive(760, item: 5, unit: 764));
-    data(send('POST', '/loans', ['memberId' => uid(47), 'lines' => [
+    data(send('POST', '/loans', ['memberId' => $member, 'lines' => [
         line(['from' => $a], item: 5, unit: 764) + ['loanAllocationIds' => [uid(766)]],
     ]]));
     $state(764, true); // Open loan origin is readable.
+    $readA->execute(['deny', uid($actor), $a]);
+    $state(764, false, $b);
+    $readA->execute(['direct', uid($actor), $a]);
     data(send('POST', '/settlements', ['lines' => [[
-        'loanAllocationId' => uid(766), 'memberId' => uid(47), 'qty' => '1',
+        'loanAllocationId' => uid(766), 'memberId' => $member, 'qty' => '1',
         'lotId' => null, 'unitId' => uid(764), 'outcome' => 'lost', 'to' => null,
     ]]]));
     $state(764, true); // Terminal custody resolves to the last physical place.
-    $db->prepare("UPDATE kufang.capability SET mode = 'deny' WHERE name = 'read' AND account_id = ? AND place_id = ?")
-        ->execute([uid($actor), $a]);
-    $state(764, false);
+    $readA->execute(['deny', uid($actor), $a]);
+    $state(764, false, $b);
     $db->prepare("DELETE FROM kufang.capability WHERE name = 'catalog_read' AND account_id = ?")->execute([uid($actor)]);
-    $state(762, false);
+    $state(762, false, $b);
 });
 
 test('R3-07 rechecks draft source and authorization before retrying a transient failure', function (bool $stale, bool $denied, bool $exhausted): void {
