@@ -95,8 +95,16 @@ require_disposable() {
 }
 
 verify_stack_volumes() {
-    local existing key name labels
+    local existing key name labels labeled
     existing=$(docker volume ls --format '{{.Name}}') || return
+    # Compose also selects volumes by project and volume labels, so refuse any
+    # project-labeled volume other than the two expected names (M1R3-01).
+    labeled=$(docker volume ls -q --filter "label=com.docker.compose.project=$compose_project") || return
+    while IFS= read -r name; do
+        if [[ -z $name || $name == "${compose_project}_postgres" || $name == "${compose_project}_media" ]]; then continue; fi
+        printf 'Refusing unexpected volume %s labeled for project %s\n' "$name" "$compose_project" >&2
+        return 2
+    done <<< "$labeled"
     for key in postgres media; do
         name=${compose_project}_$key
         if [[ $'\n'$existing$'\n' != *$'\n'"$name"$'\n'* ]]; then continue; fi
@@ -241,22 +249,34 @@ verify_database_marker() {
         if ($db->query("SELECT to_regnamespace(\x27kufang_disposable\x27) IS NULL")->fetchColumn() !== true) {
             exit(1);
         }
-        try {
-            $db->exec("CREATE SCHEMA kufang_disposable AUTHORIZATION kufang_bootstrap");
-        } catch (PDOException $error) {
-            exit($error->getCode() === "42501" ? 0 : 1);
+        // Neither the runtime login nor the canonical app role may create the
+        // marker, with or without naming the bootstrap owner (M1R3-02).
+        foreach (["", "SET ROLE kufang_app"] as $role) {
+            foreach (["CREATE SCHEMA kufang_disposable", "CREATE SCHEMA kufang_disposable AUTHORIZATION kufang_bootstrap"] as $sql) {
+                $db->exec("RESET ROLE");
+                if ($role !== "") { $db->exec($role); }
+                try {
+                    $db->exec($sql);
+                    exit(1);
+                } catch (PDOException $error) {
+                    if ($error->getCode() !== "42501") { exit(1); }
+                }
+            }
         }
-        exit(1);
+        exit(0);
     '
     echo 'PASS the runtime login reaches the persistent database and cannot create its marker'
     local entrypoint
     for entrypoint in /usr/local/bin/start php; do
-        local command=(php /app/artisan env --no-ansi)
-        if [[ $entrypoint == php ]]; then command=(/app/artisan env --no-ansi); fi
+        # The entrypoint probe runs a child that succeeds without booting Laravel,
+        # so only the entrypoint's own check can produce the refusal (M1R3-02).
+        local command=(true)
+        local expected=2
+        if [[ $entrypoint == php ]]; then command=(/app/artisan env --no-ansi); expected=nonzero; fi
         status=0
         output=$(compose_with_volumes run --rm --no-deps -T --entrypoint "$entrypoint" \
             -e DB_DATABASE=kufang_probe -e KUFANG_DISPOSABLE=1 app "${command[@]}" 2>&1) || status=$?
-        if [[ $status == 0 || $output != *"$diagnostic"* ]]; then
+        if [[ $status == 0 || ( $expected == 2 && $status != 2 ) || $output != *"$diagnostic"* ]]; then
             printf 'Expected %s to reject the persistent database, got exit %s\n' "$entrypoint" "$status" >&2
             return 1
         fi
@@ -469,6 +489,19 @@ case "$action" in
             echo "PASS the $ownership volume survived both refusals"
             docker volume rm "$guard_volume" >/dev/null
         done
+        # M1R3-01: a legacy-named volume that carries the project's labels must
+        # also be refused, because Compose can select it by label.
+        legacy_volume=${guard_project}_legacy_postgres
+        trap 'docker volume rm "$legacy_volume" >/dev/null' EXIT
+        docker volume create --label "com.docker.compose.project=$guard_project" \
+            --label com.docker.compose.volume=postgres --label net.kufang.disposable=1 "$legacy_volume" >/dev/null
+        for operation in up down; do
+            expect_refusal "Refusing unexpected volume $legacy_volume labeled for project $guard_project" "$operation" \
+                P3B_PROFILE=dev KUFANG_DISPOSABLE=1 "KUFANG_STACK=$guard_stack"
+        done
+        docker volume inspect "$legacy_volume" >/dev/null
+        echo 'PASS the legacy-named project volume survived both refusals'
+        docker volume rm "$legacy_volume" >/dev/null
         trap - EXIT
         ;;
     metrics)
