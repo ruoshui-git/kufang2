@@ -6,7 +6,10 @@ import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
 import type { Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
-const page = usePage<{ adminSections?: string[] }>()
+const page = usePage<{
+  adminSections?: string[]
+  displayPreferences?: { density: 'comfortable' | 'compact'; textSize: 'normal' | 'large' }
+}>()
 const busy = ref(false)
 const logoutError = ref<HTMLElement>()
 const failed = ref(false)
@@ -60,7 +63,8 @@ async function signOut() {
       无法确认是否已退出，请重试。
     </p>
   </header>
-  <main id="main" class="content" tabindex="-1">
+  <main id="main" class="content" tabindex="-1"
+    :data-density="page.props.displayPreferences?.density" :data-text-size="page.props.displayPreferences?.textSize">
     <p v-if="accessDenied" class="error" role="alert">当前账号无权执行此操作。</p>
     <slot />
   </main>

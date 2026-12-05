@@ -48,7 +48,13 @@ final class PageController
                 }
                 $sections = $this->sections($access);
                 $now = $context->now();
-                $props = ['session' => $access->session(), 'adminSections' => $sections];
+                $props = [
+                    'session' => $access->session(),
+                    'adminSections' => $sections,
+                    'displayPreferences' => InventoryQueries::read(
+                        $store, $access, 'GET /preferences/display', [], Request::create('/'), $now,
+                    ),
+                ];
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];
                 }

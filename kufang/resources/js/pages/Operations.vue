@@ -2,11 +2,13 @@
 import { Head } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
+import DisplayPreferences from '../components/DisplayPreferences.vue'
 import type { Session } from '../wire'
 
 const { data } = defineProps<{
   session: Session
   data: { actions: string[]; rooms: { id: string; label: string; codePath: string }[] }
+  displayPreferences?: { density: 'comfortable' | 'compact'; textSize: 'normal' | 'large' }
 }>()
 
 const entries = [
@@ -47,5 +49,6 @@ const visible = computed(() => entries.filter(
         </li>
       </ul>
     </section>
+    <DisplayPreferences :session="session" :initial="displayPreferences" />
   </Shell>
 </template>
