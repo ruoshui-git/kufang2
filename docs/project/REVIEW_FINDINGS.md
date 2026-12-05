@@ -300,3 +300,19 @@ Verdict: hold, static review only. M2R5-01..05 fixed; M2R5-06 fixed for a naviga
 | M2R6-05 | Medium | A stale attribution binding returns before 401 handling, skipping the login redirect | M3 backlog: handle 401 before the stale guard (one-line fix). Client-side only; the next request still gets 401 |
 
 **Also M3 backlog (pre-existing, from M2R6):** attribution choices can populate for a superseded query; a stationary camera code seen with no active row isn't retried after a row is selected.
+
+## Review M5R (intake `main...5c406c8`, uploads `v2-path` e667e94; reviewer codex personal, task `9d6bb9c5`)
+Verdict: don't merge. All ten accepted. Server fixes go to the ws4 worker; client and uploads fixes to the ws3 worker.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M5R-01 | High | An intake-staged PDF or WebP can be attached as native event evidence, get a thumbnail job and be served inline | Fix: native evidence admits JPEG/PNG only; PDFs are always download-only (second check at delivery) |
+| M5R-02 | High | Replay authorizes the latest opening before the accepted-version lookup, so a later opening with hidden scope blocks an authorized exact replay | Fix: replay reauthorizes the submitted and retained document only; current-holdings discovery only for a fresh apply |
+| M5R-03 | High | Predecessor checks include unscoped item media from the prior plan without authorizing it (FILE_REQUIRED leaks a hidden item) | Fix: keep exact media dependencies per opening; authorize item/place scope before checking bytes |
+| M5R-04 | High | The uploads wrapper accepts `--env production` once a credential file exists | Fix: refuse production outright in this milestone; when allowed later, require the exact production plan approval on apply and recovery |
+| M5R-05 | Medium | An intervening native replacement resets the reviewed source opening time | Fix: resolve the room-level source anchor independently of the immediate predecessor |
+| M5R-06 | Medium | An imported observation can link to another room's target for the same item | Fix: check reviewed keys against the observation's own room target; two-room test |
+| M5R-07 | Medium | A catalog dependency cycle can return INVALID_FIELD before APPROVAL_REQUIRED | Fix: compute order at its business stage; combined test |
+| M5R-08 | Medium | Reconciliation fails when the register has both an item's canonical code and an alias | Fix: coalesce resolved aliases to one item UUID; test |
+| M5R-09 | Medium | The staging runbook's reconcile example omits `--accepted` and would exit 3 | Fix: show the accepted artifacts in the example |
+| M5R-10 | Medium | No reusable procedure builds the snapshot seed from current uploads data | Fix: reusable snapshot builder in the client with synthetic tests, plus the private cross-check procedure in the runbook |
