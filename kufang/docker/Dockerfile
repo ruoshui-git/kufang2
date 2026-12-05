@@ -47,7 +47,7 @@ CMD ["web"]
 
 FROM base AS dev
 ENV P3B_PROFILE=dev
-RUN /usr/bin/time -f 'composer-install-dev wall=%e sec max-process-rss=%M KiB' \
+RUN COMPOSER_MAX_PARALLEL_HTTP=4 /usr/bin/time -f 'composer-install-dev wall=%e sec max-process-rss=%M KiB' \
     composer install --no-scripts --no-interaction --prefer-dist --no-progress
 COPY . .
 COPY --from=frontend /app/public/build public/build
