@@ -448,3 +448,16 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **C2 · The original `/scan` keeps its M1 resolution set exactly** (item codes and their aliases, a unit's current asset tag and current manufacturer serial; D-028 counts). *(Clarified for CONTRACT ISSUE M2-05: root's first list left out the current manufacturer serial, which the runner case `scan-catalog-and-custody` relies on.)* Barcodes, printable `KF:` codes, old place paths and manufacturer-serial aliases resolve only through `/scan/candidates`, which the M2 UI uses.
 - **C3 · Authorization follows the current tree.** Grants resolve by closest current ancestor (CONTRACTS §2), so after a move a place's history, including its earlier events, is visible under its new ancestry and no longer under the old one. `path_at_post` keeps the old path text. A move that changes the temple needs `manage_places` at both temples, and the admin UI states this consequence before confirming.
 - **Approved by:** root under D-046.
+
+## D-059: First-administrator bootstrap (CONTRACT ISSUE M2-06) — root decision under D-046 (2026-12-04)
+- **Problem:** on a fresh stack no account can call `PUT /admin/grants`, and the operator CLI can't write grants.
+- **Ruling:** the operator CLI gets `account-create --first-admin`. It succeeds only when the account table is empty, and it serializes with every other operator account creation.
+  - In the same transaction, it creates the account and gives it direct global grants for every frozen M1 and M2 capability, including `manage_grants` and `approve`. It writes one operator audit entry.
+  - It is implemented as one narrow `SECURITY DEFINER` routine owned by the migration role, with `EXECUTE` granted only to `kufang_operator` and a fixed `search_path`. The operator role gains no general write on `capability`.
+  - It fails with a clear message once any account exists.
+- Ordinary `account-create` makes an account with no grants. An administrator then grants it through `PUT /admin/grants`.
+- **Tests:**
+  - the first-admin path works on an empty table and is denied on a non-empty one, including a race between two first-admin calls;
+  - the runtime and operator roles can't call the routine's internals directly;
+  - the new administrator can log in, grant another account, and post.
+- **Approved by:** root under D-046.
