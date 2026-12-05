@@ -226,7 +226,8 @@ test('M2R-03 preference replay requires the original summary parent and path to 
     $revoke->execute([uid(82), uid(901)]);
     assertError(send('PUT', $route, $input, actor: 82, headers: $key), 404, 'NOT_FOUND');
     $grant->execute([uid(82), uid(901)]);
-    $revoke->execute([uid(82), uid(903)]);
+    $db->prepare("UPDATE kufang.capability SET mode = 'deny' WHERE account_id = ? AND name = 'read' AND place_id = ?")
+        ->execute([uid(82), uid(903)]);
     expect(data(send('GET', $route, actor: 82), 200)['place'])
         ->toMatchArray(['id' => uid(934), 'parentId' => null, 'codePath' => 'SHELF']);
     assertError(send('PUT', $route, $input, actor: 82, headers: $key), 404, 'NOT_FOUND');
