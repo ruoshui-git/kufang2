@@ -1,5 +1,32 @@
 SET LOCAL search_path TO kufang, public;
 
+DO $$
+DECLARE
+    bad_place record;
+    collision record;
+BEGIN
+    SELECT id, code INTO bad_place FROM place WHERE strpos(code, '/') > 0 ORDER BY id LIMIT 1;
+    WITH RECURSIVE paths(id,path) AS (
+        SELECT id,code COLLATE "C" FROM place WHERE parent_id IS NULL
+        UNION ALL
+        SELECT p.id, paths.path || '/' || p.code FROM place p JOIN paths ON paths.id = p.parent_id
+    )
+    SELECT path, array_agg(id ORDER BY id) AS ids INTO collision FROM paths
+    GROUP BY path HAVING count(*) > 1 ORDER BY path LIMIT 1;
+    IF collision.path IS NOT NULL THEN
+        RAISE check_violation USING
+            MESSAGE = format('M2 place path collision for %L (place IDs %s)', collision.path, collision.ids),
+            HINT = 'Rename the conflicting M1 local place codes to distinct slash-free segments, then retry the migration.';
+    END IF;
+    IF bad_place.id IS NOT NULL THEN
+        RAISE check_violation USING
+            MESSAGE = format('M2 local place code %L contains / (place ID %s)', bad_place.code, bad_place.id),
+            HINT = 'Rename M1 local place codes containing / to slash-free segments, then retry the migration.';
+    END IF;
+END;
+$$;
+ALTER TABLE place ADD CONSTRAINT place_code_no_slash CHECK (strpos(code, '/') = 0);
+
 CREATE TABLE category (
     id uuid PRIMARY KEY, parent_id uuid REFERENCES category, label text NOT NULL,
     version bigint NOT NULL DEFAULT 1 CHECK (version BETWEEN 1 AND 2147483647),
@@ -42,12 +69,14 @@ CREATE TABLE scan_identifier (
     code text COLLATE "C" NOT NULL, target_kind text NOT NULL CHECK (target_kind IN ('item','place','lot','unit')),
     target_id uuid NOT NULL, kind text NOT NULL CHECK (kind IN ('barcode','place_path','manufacturer','printable')),
     current boolean NOT NULL,
+    path_ancestors uuid[] NOT NULL DEFAULT '{}',
     item_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'item' THEN target_id END) STORED REFERENCES item,
     place_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'place' THEN target_id END) STORED REFERENCES place,
     lot_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'lot' THEN target_id END) STORED REFERENCES lot,
     unit_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'unit' THEN target_id END) STORED REFERENCES tracked_unit,
     PRIMARY KEY (code,target_kind,target_id,kind),
     CHECK (kind <> 'place_path' OR target_kind = 'place'),
+    CHECK ((kind = 'place_path' AND NOT current) OR cardinality(path_ancestors) = 0),
     CHECK (kind <> 'manufacturer' OR target_kind = 'unit'),
     CHECK (kind <> 'printable' OR (current AND code = 'KF:' || upper(target_kind) || ':' || target_id::text))
 );
@@ -104,7 +133,7 @@ WITH RECURSIVE paths(id,path) AS (
     UNION ALL
     SELECT p.id, paths.path || '/' || p.code FROM place p JOIN paths ON paths.id = p.parent_id
 )
-INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) SELECT path,'place',id,'place_path',true FROM paths ON CONFLICT DO NOTHING;
+INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) SELECT path,'place',id,'place_path',true FROM paths;
 CREATE INDEX place_by_parent ON place(parent_id,id);
 CREATE INDEX place_label_trgm ON place USING gin (lower(label) gin_trgm_ops);
 CREATE INDEX place_code_trgm ON place USING gin (code gin_trgm_ops);
@@ -265,8 +294,8 @@ GRANT UPDATE (category_id) ON item TO kufang_app;
 GRANT UPDATE (parent_id,label,version) ON category TO kufang_app;
 GRANT UPDATE (label) ON unit_category TO kufang_app;
 GRANT UPDATE (label,quantity_scale,category_code) ON unit TO kufang_app;
-GRANT INSERT (code,target_kind,target_id,kind,current) ON scan_identifier TO kufang_app;
-GRANT UPDATE (current) ON scan_identifier TO kufang_app;
+GRANT INSERT (code,target_kind,target_id,kind,current,path_ancestors) ON scan_identifier TO kufang_app;
+GRANT UPDATE (current,path_ancestors) ON scan_identifier TO kufang_app;
 GRANT UPDATE (manufacturer_serial,revision) ON tracked_unit TO kufang_app;
 GRANT UPDATE (display_name,active,version) ON person, member TO kufang_app;
 GRANT UPDATE (label,position,active,version) ON activity_type TO kufang_app;

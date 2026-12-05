@@ -186,10 +186,12 @@ final class PlaceMaintenance
 
     private function savePath(string $id, string $path, bool $current): void
     {
+        // Before refresh, the cached tree still represents the path being retired.
+        $ancestors = $current ? [] : array_slice($this->access->path($id), 1);
         $this->store->table('scan_identifier')->upsert([
             'code' => $path, 'target_kind' => 'place', 'target_id' => $id,
-            'kind' => 'place_path', 'current' => $current,
-        ], ['code', 'target_kind', 'target_id', 'kind'], ['current']);
+            'kind' => 'place_path', 'current' => $current, 'path_ancestors' => '{'.implode(',', $ancestors).'}',
+        ], ['code', 'target_kind', 'target_id', 'kind'], ['current', 'path_ancestors']);
     }
 
     /** @param list<string> $ids */

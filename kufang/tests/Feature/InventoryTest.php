@@ -2309,6 +2309,37 @@ test('D-051 uses the same custody predicate for scan, holdings and report filter
     $state(762, false, $b);
 });
 
+test('M2R-04 a ready report no longer displays the label of a unit in hidden custody', function (): void {
+    $actor = 116;
+    seedSessionActor($actor);
+    $source = liveFixtureRoom(768);
+    $destination = liveFixtureRoom(769);
+    grantFixture($actor, 'read', $source);
+    grantFixture($actor, 'report', $source);
+    $unit = uid(770);
+    $tag = 'SYNTHETIC-REPORT-UNIT';
+    $db = fixtureDb();
+    $db->prepare('INSERT INTO kufang.tracked_unit (id,item_id,asset_tag) VALUES (?,?,?)')->execute([$unit, uid(5), $tag]);
+    data(receive(768, item: 5, unit: 770));
+    $report = data(send('POST', '/reports', ['filters' => ['placeId' => $source, 'unitId' => $unit]], $actor), 202);
+    $job = $db->prepare('SELECT id FROM kufang.outbox WHERE report_id = ?');
+    $job->execute([$report['id']]);
+    workerOnce((string) $job->fetchColumn());
+    $path = '/reports/'.$report['id'];
+    $ready = inertiaProps($path, $actor);
+    expect($ready['data']['status'])->toBe('ready')->and($ready['display']['units'])->toBe([$unit => $tag]);
+    $artifact = '/api/v1/attachments/'.$ready['data']['attachmentId'].'/original';
+    [$status, $bytes] = sendRaw('GET', $artifact, actor: $actor);
+    expect($status)->toBe(200);
+
+    data(send('POST', '/transfers', ['lines' => [
+        line(['from' => $source, 'to' => $destination, 'condition' => 'fit'], item: 5, unit: 770),
+    ]], headers: ['X-P3A-Clock' => '2026-10-15T16:00:01.000000Z']));
+    $hidden = inertiaProps($path, $actor);
+    expect($hidden['data'])->toBe($ready['data'])->and($hidden['display']['units'])->toBe([]);
+    expect(array_slice(sendRaw('GET', $artifact, actor: $actor), 0, 2))->toBe([200, $bytes]);
+});
+
 test('R3-07 rechecks draft source and authorization before retrying a transient failure', function (bool $stale, bool $denied, bool $exhausted): void {
     $variant = 4 * (int) $stale + 2 * (int) $denied + (int) $exhausted;
     $actor = 120 + $variant;

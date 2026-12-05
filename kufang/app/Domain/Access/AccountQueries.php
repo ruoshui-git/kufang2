@@ -25,7 +25,7 @@ final class AccountQueries
         return match ($command) {
             'GET /admin/accounts' => self::browse($store, $access, $request),
             'GET /admin/accounts/{id}' => self::detail($store, $target['id']),
-            'GET /admin/accounts/{id}/grants' => self::grants($store, $target['id']),
+            'GET /admin/accounts/{id}/grants' => self::grants($store, $access, $target['id']),
             default => throw new LogicException('Unknown account query'),
         };
     }
@@ -74,12 +74,17 @@ final class AccountQueries
     }
 
     /** @return array{accountId: string, grants: list<array{name: string, placeId: ?string, mode: string}>} */
-    private static function grants(Store $store, string $accountId): array
+    private static function grants(Store $store, Access $access, string $accountId): array
     {
         ApiError::require($store->table('account')->where('id', $accountId)->exists(), 'NOT_FOUND');
         $grants = $store->table('capability')->where('account_id', $accountId)
             ->orderByRaw('name COLLATE "C", place_id NULLS FIRST')->get(['name', 'place_id', 'mode'])
             ->map(static fn (stdClass $row) => ['name' => $row->name, 'placeId' => $row->place_id, 'mode' => $row->mode]);
+        foreach ($grants as $grant) {
+            if ($grant['placeId'] !== null) {
+                $access->visiblePlace($grant['placeId']);
+            }
+        }
 
         return ['accountId' => $accountId, 'grants' => $grants->values()->all()];
     }

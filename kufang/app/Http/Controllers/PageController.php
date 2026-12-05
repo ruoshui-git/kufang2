@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
 use App\Domain\Catalog\ReceiptOptions;
+use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
@@ -335,11 +336,13 @@ final class PageController
             ->whereIn('i.id', array_keys($itemIds))->where('c.canonical', true)
             ->get(['i.id', 'i.name', 'c.code', 'i.base_unit'])->keyBy('id')
             ->map(static fn ($item) => ['name' => $item->name, 'code' => $item->code, 'baseUnit' => $item->base_unit])->all();
+        $units = $store->table('tracked_unit')->whereIn('id', array_keys($unitIds));
+        (new UnitVisibility($store, $access))->apply($units, 'tracked_unit.id');
 
         return [
             'places' => (object) $summaries, 'items' => (object) $items,
             'lots' => (object) $store->table('lot')->whereIn('id', array_keys($lotIds))->pluck('code', 'id')->all(),
-            'units' => (object) $store->table('tracked_unit')->whereIn('id', array_keys($unitIds))->pluck('asset_tag', 'id')->all(),
+            'units' => (object) $units->pluck('asset_tag', 'id')->all(),
         ];
     }
 }

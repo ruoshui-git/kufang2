@@ -31,15 +31,24 @@ final class Places
 
     public function codePath(string $id, bool $visibleOnly = true): string
     {
-        $codes = [];
+        $path = $visibleOnly ? $this->visiblePath($id) : $this->access->path($id);
+        $codes = array_map(fn ($place) => $this->access->places[$place]->code, array_reverse($path));
+
+        return implode('/', $codes);
+    }
+
+    /** @return list<string> */
+    public function visiblePath(string $id): array
+    {
+        $path = [];
         foreach ($this->access->path($id) as $ancestor) {
-            if ($visibleOnly && ! $this->access->placeVisible($ancestor)) {
+            if (! $this->access->placeVisible($ancestor)) {
                 break;
             }
-            $codes[] = $this->access->places[$ancestor]->code;
+            $path[] = $ancestor;
         }
 
-        return implode('/', array_reverse($codes));
+        return $path;
     }
 
     /** @return array<array-key, mixed> */

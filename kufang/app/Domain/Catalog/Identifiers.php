@@ -108,8 +108,11 @@ final class Identifiers
     {
         $places = new Places($this->store, $this->access);
         $targets = [];
-        foreach ($this->store->table('scan_identifier')->where('code', $code)->get() as $row) {
-            if ($row->kind !== 'place_path' || ! $row->current) {
+        $identifiers = $this->store->table('scan_identifier')->where('code', $code)
+            ->selectRaw('target_kind, target_id, kind, current, array_to_json(path_ancestors) AS ancestors')->get();
+        foreach ($identifiers as $row) {
+            if ($row->kind !== 'place_path' || (! $row->current
+                && array_all(json_decode($row->ancestors, true, 512, JSON_THROW_ON_ERROR), $this->access->placeVisible(...)))) {
                 $targets[$row->target_kind][$row->target_id] = true;
             }
         }

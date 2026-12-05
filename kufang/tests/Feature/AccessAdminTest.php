@@ -132,6 +132,35 @@ test('M2 account browse is private, paginated and requires direct global grant a
         ->toBe(['accountId' => uid(83), 'grants' => []]);
 });
 
+test('M2R-02 grant API and account page require read on every scope in the document', function (): void {
+    accessFixture(80, 'grant-admin');
+    accessFixture(82, 'grant-subject');
+    accessGrant(uid(80), 'manage_grants');
+    $db = fixtureDb();
+    $insert = $db->prepare("INSERT INTO kufang.place (id,code,label,kind,storable) VALUES (?,?,'Synthetic temple','temple',false)");
+    $insert->execute([uid(995), 'ACCESS-A']);
+    $insert->execute([uid(996), 'ACCESS-B']);
+    accessGrant(uid(80), 'read', uid(995));
+    accessGrant(uid(82), 'catalog_read');
+    accessGrant(uid(82), 'receipt', uid(995));
+    accessGrant(uid(82), 'transfer', uid(996));
+    $page = '/admin/accounts/'.uid(82);
+    $url = $page.'/grants';
+    assertError(send('GET', $url), 404, 'NOT_FOUND');
+    [$status, $body] = sendRaw('GET', $page, headers: ['X-Inertia' => 'true']);
+    expect($status)->toBe(404)->and($body)->not->toContain(uid(995), uid(996), 'grants');
+
+    accessGrant(uid(80), 'read', uid(996));
+    $grants = data(send('GET', $url), 200)['grants'];
+    expect($grants)->toBe([
+        ['name' => 'catalog_read', 'placeId' => null, 'mode' => 'direct'],
+        ['name' => 'receipt', 'placeId' => uid(995), 'mode' => 'direct'],
+        ['name' => 'transfer', 'placeId' => uid(996), 'mode' => 'direct'],
+    ]);
+    [$status, $body] = sendRaw('GET', $page, headers: ['X-Inertia' => 'true']);
+    expect($status)->toBe(200)->and(json_decode($body, true, 512, JSON_THROW_ON_ERROR)['props']['data']['grants'])->toBe($grants);
+});
+
 test('M2 grant replacement validates capability scope and approval mode at the submitted index', function (): void {
     accessFixture(80, 'grant-admin');
     accessFixture(82, 'grant-subject');

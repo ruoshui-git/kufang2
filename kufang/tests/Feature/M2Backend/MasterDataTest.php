@@ -188,6 +188,59 @@ test('place edits preserve old paths, hide unreadable ancestry and transfer hist
     expect(json_decode($path, true))->toBe(['TEMPLE-B', 'ROOM-B']);
 });
 
+test('M2R-01 old full-path aliases require read on the recorded ancestors after renames and moves', function (): void {
+    $place = '/places/'.uid(903);
+    $scan = static fn (string $code) => '/scan/candidates?code='.rawurlencode($code);
+    $old = $scan('TEMPLE-A/ROOM-A');
+    $renamed = $scan('TEMPLE-A/RENAMED');
+    $edit = ['code' => 'RENAMED', 'label' => 'Renamed room', 'storable' => true];
+    data(send('PUT', $place, $edit + ['expectedRevision' => 0]), 200);
+    assertError(send('GET', $old, actor: 82), 404, 'NOT_FOUND');
+    expect(data(send('GET', $scan('RENAMED'), actor: 82), 200)['matches'][0]['id'])->toBe(uid(903));
+    expect(data(send('GET', $old), 200)['matches'][0]['id'])->toBe(uid(903));
+
+    data(send('PUT', $place, $edit + ['expectedRevision' => 1, 'parentId' => uid(902)]), 200);
+    expect(data(send('GET', $scan('TEMPLE-B/RENAMED'), actor: 84), 200)['matches'][0]['id'])->toBe(uid(903));
+    foreach ([$old, $renamed] as $alias) {
+        assertError(send('GET', $alias, actor: 84), 404, 'NOT_FOUND');
+        expect(data(send('GET', $alias), 200)['matches'][0]['codePath'])->toBe('TEMPLE-B/RENAMED');
+    }
+});
+
+test('M2R-03 preference replay requires the original summary parent and path to remain visible', function (): void {
+    $db = fixtureDb();
+    data(send('POST', '/places', m2place(934, 903)));
+    $grant = $db->prepare("INSERT INTO kufang.capability VALUES (?,'read',?,'direct')");
+    $grant->execute([uid(82), uid(901)]);
+    $grant->execute([uid(82), uid(934)]);
+    $revoke = $db->prepare("DELETE FROM kufang.capability WHERE account_id = ? AND name = 'read' AND place_id = ?");
+    $route = '/preferences/destinations/receipt';
+    $input = ['placeId' => uid(934)];
+    $key = ['Idempotency-Key' => uid(935)];
+    $saved = data(send('PUT', $route, $input, actor: 82, headers: $key), 200);
+    expect($saved['place'])->toMatchArray(['id' => uid(934), 'parentId' => uid(903), 'codePath' => 'TEMPLE-A/ROOM-A/SHELF']);
+    $replayed = send('PUT', $route, $input, actor: 82, headers: $key);
+    expect(data($replayed, 200))->toBe($saved)
+        ->and(array_map('strtolower', $replayed[2]))->toContain('idempotency-replayed: true');
+
+    $revoke->execute([uid(82), uid(901)]);
+    assertError(send('PUT', $route, $input, actor: 82, headers: $key), 404, 'NOT_FOUND');
+    $grant->execute([uid(82), uid(901)]);
+    $revoke->execute([uid(82), uid(903)]);
+    expect(data(send('GET', $route, actor: 82), 200)['place'])
+        ->toMatchArray(['id' => uid(934), 'parentId' => null, 'codePath' => 'SHELF']);
+    assertError(send('PUT', $route, $input, actor: 82, headers: $key), 404, 'NOT_FOUND');
+});
+
+test('M2R-07 new place codes accept a segment and reject a slash through the API and database', function (): void {
+    assertError(send('POST', '/places', m2place(936, 903, 'BAD/CODE')), 422, 'INVALID_FIELD', '/code');
+    expect(data(send('POST', '/places', m2place(936, 903, 'GOOD-CODE')))['code'])->toBe('GOOD-CODE');
+    $edit = ['code' => 'BAD/CODE', 'label' => 'Synthetic shelf', 'storable' => true, 'expectedRevision' => 0];
+    assertError(send('PUT', '/places/'.uid(936), $edit), 422, 'INVALID_FIELD', '/code');
+    expect(fn () => fixtureDb()->prepare("UPDATE kufang.place SET code = 'BAD/CODE', revision = revision + 1 WHERE id = ?")
+        ->execute([uid(936)]))->toThrow(PDOException::class, 'place_code_no_slash');
+});
+
 test('retained hidden draft references block place and item deletion', function (): void {
     data(send('POST', '/items', m2item(940)));
     data(send('POST', '/places', m2place(941, 903)));

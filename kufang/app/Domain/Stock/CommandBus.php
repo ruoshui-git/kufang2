@@ -222,18 +222,15 @@ final class CommandBus
             $targets['resourceRefs'] = array_values(array_filter($targets['resourceRefs'] ?? [],
                 static fn ($ref) => $ref['id'] !== $id));
         }
-        if (in_array($command, ['POST /places', 'PUT /places/{id}'], true)) {
-            $targets['placeIds'][] = $id;
-            foreach ($access->path($id) as $ancestor) {
-                if (! $access->placeVisible($ancestor)) {
-                    break;
-                }
-                $targets['placeIds'][] = $ancestor;
-            }
-            if ($result['roomId'] !== null) {
-                $targets['placeIds'][] = $result['roomId'];
-            }
-            $targets['placeIds'] = array_values(array_unique($targets['placeIds']));
+        $summary = match ($command) {
+            'POST /places', 'PUT /places/{id}' => $result,
+            'PUT /preferences/destinations/{kind}' => $result['place'],
+            default => null,
+        };
+        if ($summary !== null) {
+            $visiblePath = (new Places($store, $access))->visiblePath($summary['id']);
+            $disclosed = array_filter([$summary['id'], $summary['parentId'], $summary['roomId'] ?? null, ...$visiblePath]);
+            $targets['placeIds'] = array_values(array_unique([...$targets['placeIds'], ...$disclosed]));
             sort($targets['placeIds'], SORT_STRING);
         }
         $createdKind = match ($command) {
