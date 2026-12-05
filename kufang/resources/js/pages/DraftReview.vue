@@ -17,6 +17,7 @@ const { data, session, itemOptions, placeOptions, display } = defineProps<{
   session: Session
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
+  unitScales?: Record<string, number>
   display?: Display
   rememberedDestination?: PlaceSummary | null
   generatedLotGroups?: GeneratedLotGroup[]
@@ -47,13 +48,14 @@ async function save(input: ReceiptInput | TransferInput, newLots: NewDraftLot[],
   const result = newLots.length
     ? await submit<Draft>(`${path}/receipt-lots`, { expectedVersion: data.version, input, newLots })
     : await submit<Draft>(path, { expectedVersion: data.version, input }, 'PUT')
-  if (!result) return
+  if (!result) return false
   if (preference === undefined) {
     window.location.replace(path)
-    return
+  } else {
+    pendingPreference.value = { placeId: preference }
+    await savePreference()
   }
-  pendingPreference.value = { placeId: preference }
-  await savePreference()
+  return true
 }
 
 function saveTransfer(input: TransferInput, preference?: string | null) {
@@ -112,9 +114,9 @@ async function confirm() {
     </div>
 
     <ReceiptEditor v-else-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
-      v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions"
+      v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions" :unit-scales="unitScales"
       :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
-      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error" @save="save" @validation="showError" />
+      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error" :save-draft="save" @validation="showError" />
 
     <TransferEditor v-else-if="data.kind === 'transfer' && data.status === 'draft'" v-model:dirty="dirty"
       :input="data.input" :places="placeOptions ?? []" :display="display" :remembered="rememberedDestination" :busy="busy" @save="saveTransfer" />

@@ -228,8 +228,11 @@ final class PageController
             && $request->header('X-Inertia-Partial-Component') === 'DraftReview';
         if (! $partial) {
             $options['canGenerateLots'] = $access->mode('catalog_write') === 'direct';
-            if ($options['canGenerateLots'] && $access->mode('catalog_read') === 'direct') {
-                $options['catalogOptions'] = $this->catalogOptions($store, $access, $now);
+            if ($access->mode('catalog_read') === 'direct') {
+                $options['unitScales'] = (object) $store->table('unit')->pluck('quantity_scale', 'code')->all();
+                if ($options['canGenerateLots']) {
+                    $options['catalogOptions'] = $this->catalogOptions($store, $access, $now);
+                }
             }
 
             return $options;

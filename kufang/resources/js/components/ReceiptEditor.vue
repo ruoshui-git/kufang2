@@ -11,7 +11,7 @@ import ScanLookup from './ScanLookup.vue'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
 import { unitName } from '../locale'
-import { baseQuantity } from '../receiptQuantity'
+import { addQuantity, baseQuantity, oneBaseUnit } from '../receiptQuantity'
 import type {
   CatalogItem, CatalogOptions, Display, GeneratedLotGroup, ItemOption, LotEvidence, NewDraftLot,
   PlaceOption, PlaceSummary, ReceiptInput, ReceiptItem, ReceiptLine, ScanMatch, Session,
@@ -28,11 +28,12 @@ const props = defineProps<{
   canGenerateLots?: boolean
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
+  unitScales?: Record<string, number>
   busy: boolean
   error?: ApiError
+  saveDraft: (input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
-  save: [input: ReceiptInput, newLots: NewDraftLot[], preference: string | null | undefined]
   validation: [error: ApiError]
 }>()
 
@@ -98,7 +99,7 @@ function updateDirty() {
 }
 
 function destinationFor(row: Row) {
-  return row.line.to || destination.value || row.original?.to || ''
+  return row.line.to || destination.value
 }
 
 function defaultChanged() {
@@ -222,32 +223,56 @@ function undoAddedRow(row: Row) {
   if (!rows.value.length) addRow()
 }
 
+function unassignedLot(row: Row) {
+  return row.line.allocations.find(allocation => !allocation.lotId && !allocation.unitId && !allocation.dates)
+}
+
+function itemScanTarget(active: Row, item: ReceiptItem) {
+  const to = destinationFor(active)
+  for (const row of [active, ...rows.value]) {
+    if (row.line.itemId !== item.id || destinationFor(row) !== to) continue
+    const unit = row.line.entryUnit
+    const scale = props.unitScales?.[unit]
+    if (unit === item.baseUnit) return { row, factor: '1', increment: '1', scale: scale ?? 6 }
+    const factor = item.conversions.find(conversion => conversion.entryUnit === unit)?.factor
+    if (!factor || scale === undefined) continue
+    const increment = oneBaseUnit(factor, scale)
+    if (increment) return { row, factor, increment, scale }
+  }
+}
+
 function stageItem(row: Row, item: ReceiptItem) {
   if (item.tracking === 'serial') {
     scanStatus.value = '请扫描物品的单件编码。'
     return
   }
-  const existing = row.line.itemId === item.id ? row : rows.value.find(candidate => candidate.line.itemId === item.id)
-  const addsAllocation = !existing || item.tracking === 'lot'
-  if ((!existing && row.line.itemId && rows.value.length >= 1000)
+  const target = itemScanTarget(row, item)
+  const pendingLot = target && item.tracking === 'lot' ? unassignedLot(target.row) : undefined
+  const addsRow = !target && Boolean(row.line.itemId)
+  const addsAllocation = addsRow || (target && item.tracking === 'lot' && !pendingLot)
+  if ((addsRow && rows.value.length >= 1000)
     || (addsAllocation && rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000)) {
     scanStatus.value = '入库明细已满。'
     return
   }
-  if (existing) {
+  if (target) {
+    const { row: existing, factor, increment, scale } = target
     const previous = existing.line.qty
     const previousAllocations = existing.line.allocations
-    const decimal = /^(0|[1-9]\d{0,14})(\.\d+)?$/.exec(previous)
-    const factor = existing.line.entryUnit === item.baseUnit ? '1'
-      : item.conversions.find(unit => unit.entryUnit === existing.line.entryUnit)?.factor
-    const increment = factor && baseQuantity('1', factor)
-    const quantity = decimal && baseQuantity(`${BigInt(decimal[1]!) + 1n}${decimal[2] ?? ''}`, '1')
-    if (!quantity || !factor || !increment || baseQuantity(quantity, factor) === null) {
+    const baseScale = props.unitScales?.[item.baseUnit] ?? 6
+    const quantity = addQuantity(previous, increment, scale)
+    const pendingQuantity = pendingLot ? addQuantity(pendingLot.qty, '1', baseScale) : '1'
+    if (!quantity || !pendingQuantity || baseQuantity(quantity, factor, baseScale) === null) {
       scanStatus.value = '无法增加数量，请检查数量和录入单位。'
       return
     }
+    existing.item = item
     existing.line.qty = quantity
-    if (item.tracking === 'lot') existing.line.allocations = [...previousAllocations, emptyAllocation(increment)]
+    if (item.tracking === 'lot') {
+      existing.line.allocations = pendingLot
+        ? previousAllocations.map(allocation => allocation === pendingLot ? { ...allocation, qty: pendingQuantity } : allocation)
+        : [...previousAllocations, emptyAllocation()]
+    }
     staged.value = { key: existing.key, undo: () => {
       existing.line.qty = previous
       existing.line.allocations = previousAllocations
@@ -255,10 +280,10 @@ function stageItem(row: Row, item: ReceiptItem) {
     return
   }
 
-  const added = row.line.itemId ? addRow() : row
+  const added = addsRow ? addRow() : row
   const previous = { ...added.line }
   const { item: previousItem, option: previousOption } = added
-  if (added !== row && !destination.value) added.line.to = destinationFor(row)
+  added.line.to = row.line.to
   added.line.qty = '1'
   selectItem(added, item)
   staged.value = { key: added.key, undo: () => {
@@ -278,7 +303,7 @@ async function scanned(match: ScanMatch) {
     return
   }
   if (match.type === 'lot') {
-    const allocation = row.line.allocations.find(candidate => !candidate.lotId && !candidate.dates)
+    const allocation = unassignedLot(row)
     if (allocation && tracking(row) === 'lot' && row.line.itemId === match.itemId) pickAllocation(row, allocation, match)
     else scanStatus.value = '请先选择对应物品并添加一条批次分配。'
     return
@@ -314,7 +339,7 @@ async function scanned(match: ScanMatch) {
     }
     const added = addRow()
     selectItem(added, item)
-    added.line.to = to
+    added.line.to = row.line.to
     added.line.allocations = [{ ...emptyAllocation(), unitId: match.id, label: match.code }]
     staged.value = { key: added.key, undo: () => undoAddedRow(added) }
     scanStatus.value = '已暂存一件。请保存草稿。'
@@ -343,11 +368,24 @@ function pickAllocation(row: Row, allocation: Allocation, match: ScanMatch) {
     scanStatus.value = '此批次或单件与当前分配不符，或已选用。'
     return
   }
-  if (type === 'lot') allocation.lotId = match.id
-  else allocation.unitId = match.id
-  allocation.label = match.code
-  allocation.generated = undefined
-  allocation.dates = undefined
+  const existing = type === 'lot'
+    ? row.line.allocations.find(other => other !== allocation && !other.dates && other.lotId === match.id)
+    : undefined
+  if (existing) {
+    const qty = addQuantity(existing.qty, allocation.qty)
+    if (!qty) {
+      scanStatus.value = '无法合并批次，请检查分配数量。'
+      return
+    }
+    existing.qty = qty
+    row.line.allocations = row.line.allocations.filter(other => other !== allocation)
+  } else {
+    if (type === 'lot') allocation.lotId = match.id
+    else allocation.unitId = match.id
+    allocation.label = match.code
+    allocation.generated = undefined
+    allocation.dates = undefined
+  }
   allocationPicker.value = undefined
   scanStatus.value = ''
   changed(row)
@@ -461,8 +499,8 @@ async function save() {
       }
       lines.push({ ...line, allocations: [emptyAllocation(qty)] })
     }
-    staged.value = undefined
-    emit('save', { ...props.input, ...attribution.value, lines }, newLots, destination.value === initialDestination ? undefined : destination.value || null)
+    const preference = destination.value === initialDestination ? undefined : destination.value || null
+    if (await props.saveDraft({ ...props.input, ...attribution.value, lines }, newLots, preference)) staged.value = undefined
   } finally {
     preparing.value = false
   }
@@ -485,7 +523,7 @@ async function save() {
   </div>
   <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
     <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
-    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled">
+    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" @focusin="activeRow = row.key">
       <legend>第 {{ index + 1 }} 项</legend>
 
       <div class="field">
