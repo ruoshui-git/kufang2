@@ -345,7 +345,15 @@ function digest(mixed $value): string
  */
 function attested(array $plan, ?string $reviewDigest = null): array
 {
-    return ['plan' => $plan, 'approval' => ['reviewDigest' => $reviewDigest ?? digest(['schemaVersion' => 1, 'plan' => $plan]),
+    if ($reviewDigest === null) {
+        $normalized = $plan;
+        foreach ($plan['observations'] as $index => $observation) {
+            $normalized['observations'][$index] = $observation + ['resolveReview' => false];
+        }
+        $reviewDigest = digest(['schemaVersion' => 1, 'plan' => $normalized]);
+    }
+
+    return ['plan' => $plan, 'approval' => ['reviewDigest' => $reviewDigest,
         'approvedAt' => Intake::SOURCE_TIME, 'reference' => 'synthetic review',
         'artifactDigest' => hash('sha256', 'synthetic reviewer artifact')]];
 }
