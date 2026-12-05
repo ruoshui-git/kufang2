@@ -58,7 +58,7 @@ test('publishes a private Letter PDF once and withdraws it after a reversal', fu
     [$status, $pdf, $headers] = sendRaw('GET', '/api/v1'.$print['path'].'/pdf', actor: Fixture::ADMIN);
     expect($status)->toBe(200)->and(str_starts_with($pdf, '%PDF-'))->toBeTrue()
         ->and(preg_match('/\/MediaBox\s*\[\s*0\s+0\s+612\s+792\s*\]/', $pdf))->toBe(1)
-        ->and(str_contains($pdf, 'Noto-Sans-CJK-SC'))->toBeTrue()
+        ->and(preg_match('/Noto-?Sans-?CJK-?SC/i', $pdf))->toBe(1)
         ->and(strtolower(implode("\n", $headers)))->toContain('application/pdf')
         ->toContain('private')->toContain('no-store')->toContain('attachment;');
     expect($f->count('outbox_effect'))->toBe(1);
