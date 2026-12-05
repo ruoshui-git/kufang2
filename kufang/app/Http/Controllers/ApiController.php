@@ -19,6 +19,7 @@ final class ApiController
         '/attachments/{id}/original', '/attachments/{id}/thumbnail',
         '/drafts', '/events', '/events/{E}/record', '/print-jobs/{id}', '/print-jobs/{id}/pdf',
         '/preferences/display',
+        '/damage/pending', '/approvals', '/rooms/{id}/go-live-status',
     ];
 
     public const WRITES = [

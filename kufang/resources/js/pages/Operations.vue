@@ -14,7 +14,7 @@ const { data } = defineProps<{
 const entries = [
   { href: '/drafts', label: '草稿', actions: [] },
   { href: '/movements/new/receipt', label: '入库', actions: ['receipt'] },
-  { href: '/movements/new/issue', label: '出库', actions: ['issue', 'adjust', 'dispose'] },
+  { href: '/movements/new/issue', label: '出库', actions: ['issue'] },
   { href: '/movements/new/transfer', label: '调拨', actions: ['transfer'] },
   { href: '/movements/new/damage', label: '登记损坏', actions: ['damage'] },
   { href: '/damage', label: '待处理损坏', actions: ['repair', 'adjust', 'dispose'] },

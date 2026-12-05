@@ -67,6 +67,8 @@ final class InventoryQueries
             'GET /holdings' => $inventory->browse(array_diff_key($filter, ['limit' => 0, 'cursor' => 0]), $filter['limit'], $filter['cursor'], false),
             'GET /drafts', 'GET /events', 'GET /events/{E}/record', 'GET /print-jobs/{id}',
             'GET /preferences/display' => M3Records::read($store, $access, $command, $target, $request, $now),
+            'GET /damage/pending', 'GET /approvals', 'GET /rooms/{id}/go-live-status'
+                => MovementQueries::read($store, $access, $command, $target, $request, $now),
             default => throw new ApiError('NOT_FOUND'),
         };
     }

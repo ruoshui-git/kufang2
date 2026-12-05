@@ -6,6 +6,7 @@ use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
@@ -15,6 +16,7 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
+use App\Http\MovementQueries;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -59,12 +61,27 @@ final class PageController
                     return $props + ['data' => $this->operations($store, $access)];
                 }
                 if ($component === 'DraftReview' && $query === '') {
-                    $kind = $request->routeIs('movements.receipt') ? 'receipt' : 'transfer';
-                    ApiError::require($this->operationPlaces($store, $access, $kind) !== [], 'FORBIDDEN');
-                    $initial = ['id' => (string) Str::uuid(), 'kind' => $kind, 'input' => ['effectiveAt' => null, 'lines' => []]];
+                    ApiError::require((new ReceiptOptions($store, $access))->places() !== [], 'FORBIDDEN');
+                    $initial = ['id' => (string) Str::uuid(), 'kind' => 'receipt', 'input' => ['effectiveAt' => null, 'lines' => []]];
 
                     return $props + ['initial' => $initial]
                         + $this->draftEditor($store, $access, $request, $initial + ['status' => 'draft'], $now);
+                }
+                if ($component === 'MovementDraft') {
+                    $kind = match ($request->route()?->getName()) {
+                        'movements.transfer' => 'transfer',
+                        'movements.issue' => 'issue',
+                        'movements.damage' => 'damage',
+                        default => throw new ApiError('NOT_FOUND'),
+                    };
+                    $props += MovementQueries::starter($store, $access, $request, $kind, $now);
+                    if ($kind === 'transfer') {
+                        $props['rememberedDestination'] = InventoryQueries::read(
+                            $store, $access, 'GET /preferences/destinations/{kind}', ['kind' => $kind], Request::create('/'), $now,
+                        )['place'];
+                    }
+
+                    return $props;
                 }
                 if (str_starts_with($component, 'Admin')) {
                     return $props + $this->admin($store, $access, $request, $component, $query, $target, $now, $sections);
@@ -81,6 +98,13 @@ final class PageController
                 $props += ['data' => $data, 'display' => $display];
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
+                    $props['review'] = (new DraftReviews($store, $access))->status($data['id']);
+                }
+                if ($component === 'ApprovalReview') {
+                    $props['review'] = MovementQueries::approvalReview($store, $access, $target['id']);
+                }
+                if ($component === 'DamageQueue') {
+                    $props['damageOptions'] = MovementQueries::damageOptions($store, $access, $data['rows']);
                 }
                 if ($component === 'LoanSettlement') {
                     $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
@@ -112,6 +136,9 @@ final class PageController
         }
 
         Inertia::encryptHistory();
+        if ($component === 'DraftReview' && isset($props['movementOptions'])) {
+            $component = 'MovementDraft';
+        }
 
         return Inertia::render($component, $props)->toResponse($request);
     }
@@ -157,15 +184,9 @@ final class PageController
 
         $places = new Places($store, $access);
         $rooms = [];
-        foreach ($access->places as $id => $room) {
-            if ($room->phase !== 'commissioning' || ! $access->active($id)) {
-                continue;
-            }
-            $scope = array_unique([$id, ...$access->descendants($id, true, true)]);
-            if (array_all($scope, fn (string $place) => $access->placeVisible($place) && $access->mode('commission', $place) === 'direct')) {
-                $summary = $places->summary($id);
-                $rooms[] = ['id' => $id, 'label' => $summary['label'], 'codePath' => $summary['codePath']];
-            }
+        foreach (MovementQueries::goLiveRoomIds($store, $access) as $id) {
+            $summary = $places->summary($id);
+            $rooms[] = ['id' => $id, 'label' => $summary['label'], 'codePath' => $summary['codePath']];
         }
         usort($rooms, static fn (array $left, array $right) => [$left['codePath'], $left['id']] <=> [$right['codePath'], $right['id']]);
 
@@ -232,7 +253,8 @@ final class PageController
             'catalog' => ['data' => $data, 'catalogOptions' => $this->catalogOptions($store, $access, $now),
                 'writable' => $access->mode('catalog_write') === 'direct'],
             'places' => ['data' => $data, 'placeOptions' => $this->visiblePlaces($store, $access),
-                'createTemple' => $access->mode('manage_places') === 'direct'],
+                'createTemple' => $access->mode('manage_places') === 'direct',
+                'goLiveRoomIds' => MovementQueries::goLiveRoomIds($store, $access)],
             'activities' => ['data' => ['activities' => $data, 'types' => $this->options($store, $access, '/activities/types', $now)],
                 'placeOptions' => $this->visiblePlaces($store, $access)],
         };
@@ -270,17 +292,22 @@ final class PageController
     private function draftEditor(Store $store, Access $access, Request $request, array $data, string $now): array
     {
         $kind = $data['kind'];
-        if (! in_array($kind, ['receipt', 'transfer'], true)) {
-            return [];
-        }
-        $groups = $kind === 'receipt'
-            ? [
+        $groups = match ($kind) {
+            'receipt' => [
                 'generatedLotGroups' => isset($data['version']) ? (new Drafts($store, $access))->generatedLotGroups($data['id']) : [],
                 'unitScales' => Inertia::always($access->mode('catalog_read') === 'direct'
                     ? (object) $store->table('unit')->pluck('quantity_scale', 'code')->all() : null),
-            ] : [];
+            ],
+            default => [],
+        };
         if ($data['status'] !== 'draft') {
             return $groups;
+        }
+        if (in_array($kind, ['issue', 'damage', 'repair'], true)) {
+            return ['movementOptions' => MovementQueries::editorOptions($store, $access, $kind, $data['input'])];
+        }
+        if ($kind !== 'receipt' && $kind !== 'transfer') {
+            return [];
         }
         $options = $groups + [
             'rememberedDestination' => InventoryQueries::read(
@@ -288,7 +315,7 @@ final class PageController
             )['place'],
         ];
         if ($kind === 'transfer') {
-            return $options + ['placeOptions' => $this->operationPlaces($store, $access, 'transfer')];
+            return $options + ['movementOptions' => MovementQueries::editorOptions($store, $access, $kind, $data['input'])];
         }
         $partial = $request->header('X-Inertia') === 'true'
             && $request->header('X-Inertia-Partial-Component') === 'DraftReview';
