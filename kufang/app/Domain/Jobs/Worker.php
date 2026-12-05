@@ -301,7 +301,7 @@ final class Worker
                     $body = Drafts::input($draft);
                     [, $places, $locks] = $this->draftScope($store, $access, $draft, $body);
                     $now = $this->clock();
-                    $access->assertSessionAt($now, 'FORBIDDEN');
+                    $access->assertSessionAt($now);
                     $posting = new Posting($store, $access, $locks, $now);
                     $posting->authorizeBasic($draft->kind, $body, $places);
                     $posting->authorizeBackdate($body['effectiveAt'], $places);
@@ -469,7 +469,9 @@ final class Worker
         $draft = $store->table('draft')->where('id', $id)->lockForUpdate()->first();
         ApiError::require($draft !== null && ! $draft->removed && $draft->event_id === null
             && $draft->version === $payload['expectedVersion'], 'STALE_VERSION');
-        ApiError::require($access !== null && $access->actor === $job->actor_id && $draft->owner_id === $access->actor, 'FORBIDDEN');
+        // D-057: a lost captured session is UNAUTHENTICATED; lost grants or scope are FORBIDDEN.
+        ApiError::require($access !== null, 'UNAUTHENTICATED');
+        ApiError::require($access->actor === $job->actor_id && $draft->owner_id === $access->actor, 'FORBIDDEN');
 
         return [$access, $draft, $receipt];
     }
@@ -507,12 +509,12 @@ final class Worker
             $drafts = new Drafts($store, $access);
             [$scope, $places, $locks] = $this->draftScope($store, $access, $draft, Drafts::input($draft));
             $now = $this->clock();
-            $access->assertSessionAt($now, 'FORBIDDEN');
+            $access->assertSessionAt($now);
             // Posting obtains upload and digest guards too. This transaction is
             // rolled back in full if the leased token has stopped owning the job.
             $result = $drafts->change('POST /drafts/{id}/confirm', $id, $input, $draft, $locks, $places, $now);
             $fresh = $this->clock();
-            $access->assertSessionAt($fresh, 'FORBIDDEN');
+            $access->assertSessionAt($fresh);
             if (! self::fence($store, $job, $fresh)) {
                 throw new ApiError('RETRYABLE');
             }

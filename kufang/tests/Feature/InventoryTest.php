@@ -1573,7 +1573,7 @@ test('R1-05 account commands revoke sessions, stale jobs fail, and only a new lo
     expect($lookup->fetch(PDO::FETCH_ASSOC))->toBe(['enabled' => true, 'auth_rev' => 3, 'sessions' => 0]);
     workerOnce($job);
     $state = $db->query('SELECT state, error_code FROM kufang.outbox WHERE id='.(int) $job)->fetch(PDO::FETCH_ASSOC);
-    expect($state)->toBe(['state' => 'failed', 'error_code' => 'FORBIDDEN']);
+    expect($state)->toBe(['state' => 'failed', 'error_code' => 'UNAUTHENTICATED']);
     expect($db->query('SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id='.(int) $job)->fetchColumn())->toBe(0);
     $audit = $db->prepare("SELECT action, evidence->>'reason' AS reason, evidence->>'operator' AS operator FROM kufang.audit WHERE object_type='account' AND object_key=? AND actor_id IS NULL ORDER BY id");
     $audit->execute([$account]);
@@ -2437,7 +2437,7 @@ test('M1R2 database failures protect private values and correlate the exact API 
     }
 });
 
-test('M1R-04 a captured session must remain current after the worker checks source freshness', function (string $sessionState, bool $stale): void {
+test('D-057 a captured session must remain current after the worker checks source freshness', function (string $sessionState, bool $stale): void {
     $actor = match ($sessionState) {
         'expired' => 132,
         'missing' => $stale ? 134 : 133,
@@ -2464,7 +2464,7 @@ test('M1R-04 a captured session must remain current after the worker checks sour
         FROM kufang.outbox o WHERE id = ?');
     $state->execute([$job]);
     expect($state->fetch(PDO::FETCH_ASSOC))->toBe([
-        'state' => 'failed', 'error_code' => $stale ? 'STALE_VERSION' : 'FORBIDDEN', 'effects' => 0,
+        'state' => 'failed', 'error_code' => $stale ? 'STALE_VERSION' : 'UNAUTHENTICATED', 'effects' => 0,
     ])->and(counts())->toBe($before);
 })->with([
     'expired session' => ['expired', false],
