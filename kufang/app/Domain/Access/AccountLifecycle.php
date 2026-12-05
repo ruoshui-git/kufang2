@@ -2,6 +2,7 @@
 
 namespace App\Domain\Access;
 
+use App\Domain\Intake\Token;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
@@ -51,6 +52,9 @@ final class AccountLifecycle
             $store->table('account')->where('id', $account)->increment('auth_rev', 1, $values);
             if ($command !== 'account-enable') {
                 $store->table('auth_session')->where('account_id', $account)->delete();
+            }
+            if ($command === 'account-disable') {
+                (new Token)->revokeAccount($store, $account, $reason, ExecutionContext::for($store)->now());
             }
             $this->audit($store, $command, $account, $reason);
             if ($command === 'password-reset') {
