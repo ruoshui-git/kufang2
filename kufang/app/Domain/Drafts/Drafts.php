@@ -3,8 +3,10 @@
 namespace App\Domain\Drafts;
 
 use App\Domain\Access\Access;
+use App\Domain\Counts\Counts;
 use App\Domain\People\Attribution;
 use App\Domain\Shared\ApiError;
+use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\InventoryRead;
@@ -15,6 +17,8 @@ use stdClass;
 
 final class Drafts
 {
+    public const KINDS = 'receipt|issue|transfer|damage|repair|checkout|settlement|count|correction';
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     public static function command(string $kind): string
@@ -23,8 +27,69 @@ final class Drafts
             'receipt' => 'POST /receipts',
             'issue' => 'POST /issues',
             'transfer' => 'POST /transfers',
+            'damage' => 'POST /damage',
+            'repair' => 'POST /repairs',
+            'checkout' => 'POST /loans',
+            'settlement' => 'POST /settlements',
+            'count' => 'POST /counts',
+            'correction' => 'POST /events/{E}/corrections',
             default => throw new ApiError('NOT_FOUND'),
         };
+    }
+
+    /** @return array<array-key, mixed> */
+    public static function normalize(string $kind, mixed $input): array
+    {
+        $schema = Wire::schema(self::command($kind));
+        $schema = match ($kind) {
+            'count' => array_diff_key($schema, ['id' => true]),
+            'correction' => ['originalId' => 'event', 'correction' => $schema],
+            default => $schema,
+        };
+
+        return Wire::normalize($input, $schema, '/input');
+    }
+
+    /** @param array<array-key, mixed> $body */
+    public static function discover(WriteScope $scope, string $kind, array $body): void
+    {
+        if ($kind === 'correction') {
+            $scope->discover(self::command($kind), $body['correction'], ['E' => $body['originalId']]);
+            $scope->wholeEvent($body['originalId']);
+        } else {
+            $scope->discover($kind === 'count' ? 'draft count' : self::command($kind), $body, []);
+        }
+        $scope->requireCurrentUnits();
+    }
+
+    /** @return array<array-key, mixed> */
+    public static function submittedOrder(stdClass $body): array
+    {
+        $orders = [];
+        $rows = $body->observations ?? $body->correction->adjustments ?? null;
+        if (is_array($rows)) {
+            foreach ($rows as $index => $row) {
+                if (($row->key ?? null) instanceof stdClass) {
+                    $key = (array) $row->key + ['lotId' => null, 'unitId' => null];
+                    $orders[Wire::canonical($key)] = $index;
+                }
+            }
+        }
+
+        return $orders;
+    }
+
+    /** @param list<array<array-key, mixed>> $rows
+     * @return array<string, int>
+     */
+    public static function indices(stdClass $draft, array $rows): array
+    {
+        $indices = json_decode($draft->submitted_order, true, 512, JSON_THROW_ON_ERROR);
+        foreach ($rows as $index => $row) {
+            $indices[Wire::canonical($row['key'])] ??= $index;
+        }
+
+        return $indices;
     }
 
     /** @param array<array-key, mixed>|null $retainedScope */
@@ -39,9 +104,9 @@ final class Drafts
             return $draft;
         }
         $scope = new WriteScope($this->store, $this->access);
-        $scope->discover('', self::input($draft), []);
+        self::discover($scope, $draft->kind, self::input($draft));
         if ($draft->event_id !== null) {
-            $this->access->visibleEvent((string) $draft->event_id);
+            $scope->wholeEvent((string) $draft->event_id);
         }
 
         return $draft;
@@ -70,14 +135,52 @@ final class Drafts
         ];
     }
 
+    /** @param array<array-key, mixed> $filter
+     * @return array<array-key, mixed>
+     */
+    public function page(array $filter): array
+    {
+        $resource = 'drafts:latest';
+        $after = PageCursor::position($this->access, $resource, $filter);
+        $query = $this->store->table('draft')->where(['owner_id' => $this->access->actor, 'removed' => false]);
+        if ($after !== null) {
+            $query->whereRaw('(last_saved_at, id) < (?, ?)', $after);
+        }
+        $rows = [];
+        foreach ($query->orderByDesc('last_saved_at')->orderByDesc('id')->lazy(100) as $entry) {
+            try {
+                $this->visible($entry->id);
+            } catch (ApiError $error) {
+                if ($error->error !== 'NOT_FOUND') {
+                    throw $error;
+                }
+
+                continue;
+            }
+            if (count($rows) === $filter['limit']) {
+                $last = end($rows);
+
+                return ['rows' => $rows, 'nextCursor' => PageCursor::token($this->access, $resource, $filter,
+                    [$last['lastSavedAt'], $last['id']])];
+            }
+            $rows[] = ['id' => $entry->id, 'kind' => $entry->kind, 'version' => $entry->version,
+                'status' => $entry->event_id === null ? 'draft' : 'posted',
+                'eventId' => $entry->event_id === null ? null : (string) $entry->event_id,
+                'lastSavedAt' => Wire::instant($entry->last_saved_at)];
+        }
+
+        return ['rows' => $rows, 'nextCursor' => null];
+    }
+
     /**
      * @param  array<string, int>  $evidenceIndices
      * @param  array<array-key, mixed>  $input
      * @param  array<string, stdClass>  $locks
      * @param  list<string>  $places
+     * @param  array<string, int>  $submittedOrder
      * @return array<array-key, mixed>
      */
-    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, ?string $session = null, array $evidenceIndices = []): array
+    public function change(string $command, string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now, ?string $session = null, array $evidenceIndices = [], array $submittedOrder = []): array
     {
         $new = $command === 'POST /drafts';
         if ($new) {
@@ -100,9 +203,13 @@ final class Drafts
         if ($new || in_array($command, ['PUT /drafts/{id}', 'POST /drafts/{id}/receipt-lots'], true)) {
             $body = $input['input'];
             $scope = new WriteScope($this->store, $this->access);
-            $scope->discover(self::command($kind), $body, []);
-            $operation = Posting::operation($kind, $body['purpose'] ?? $kind);
+            self::discover($scope, $kind, $body);
+            $kindForPosting = self::postingKind($kind);
+            $operation = Posting::operation($kindForPosting, $body['purpose'] ?? $kindForPosting);
             $this->access->action($operation, array_keys($scope->places), allowProposal: true);
+            if ($kind === 'correction') {
+                $this->authorizeCorrection($body, array_keys($scope->places));
+            }
             (new Attribution($this->store, $this->access))->snapshots($body, array_keys($scope->places));
             $version = $new ? 1 : $draft->version + 1;
             $stored = $body;
@@ -111,12 +218,15 @@ final class Drafts
                 // order so a later confirmation can point to the original array index.
                 usort($stored['evidence'], static fn ($a, $b) => $evidenceIndices[$a['uploadId']] <=> $evidenceIndices[$b['uploadId']]);
             }
-            $values = ['input' => Wire::canonical($stored), 'version' => $version];
+            $values = ['input' => Wire::canonical($stored), 'version' => $version,
+                'last_saved_at' => $now, 'submitted_order' => Wire::canonical((object) $submittedOrder)];
             if ($new) {
                 $this->store->table('draft')->insert($values + ['id' => $id, 'owner_id' => $this->access->actor, 'kind' => $kind]);
             } else {
                 $this->store->table('draft')->where('id', $id)->update($values);
-                (new ReceiptLots($this->store, $this->access))->carry($id, $draft->version, $version, $body);
+                if ($kind === 'receipt') {
+                    (new ReceiptLots($this->store, $this->access))->carry($id, $draft->version, $version, $body);
+                }
             }
 
             $action = match ($command) {
@@ -133,6 +243,7 @@ final class Drafts
         $body = self::input($draft);
         $posting = new Posting($this->store, $this->access, $locks, $now, evidenceIndices: $indices);
         if ($command === 'POST /drafts/{id}/queue') {
+            ApiError::require(in_array($kind, ['receipt', 'issue', 'transfer'], true), 'DEPENDENCY');
             ApiError::require($session !== null, 'UNAUTHENTICATED');
             $this->store->preview(fn () => $posting->basic($kind, $body, $places));
             $version = $draft->version;
@@ -144,10 +255,55 @@ final class Drafts
 
             return ['jobId' => $job, 'status' => 'queued'];
         }
-        $event = $posting->basic($kind, $body, $places);
+        $event = match ($kind) {
+            'count' => $this->confirmCount($draft, $locks, $now),
+            'correction' => $posting->correction($body['originalId'], $body['correction'],
+                self::indices($draft, $body['correction']['adjustments'])),
+            default => $posting->basic(self::postingKind($kind), $body, $places),
+        };
         $this->store->table('draft')->where('id', $id)->update(['event_id' => $event]);
 
         return (new InventoryRead($this->store, $this->access, $now))->posted($event);
+    }
+
+    private static function postingKind(string $kind): string
+    {
+        return $kind === 'settlement' ? 'settle' : $kind;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $body
+     * @param  list<string>  $places
+     */
+    private function authorizeCorrection(array $body, array $places): void
+    {
+        $mode = $body['correction']['mode'];
+        $id = $body['originalId'];
+        $originalKind = $this->store->table('event')->where('id', $id)->value('kind');
+        if ($originalKind === 'count') {
+            $this->access->action('count', $places);
+
+            return;
+        }
+        if ($mode === 'adjust' || ($mode === 'reverse' && $this->store->table('stock_delta')->where('event_id', $id)->exists())) {
+            $this->access->action('adjust', $places, allowProposal: true);
+        }
+        if ($mode === 'reverse') {
+            foreach ($this->store->table('event_line')->where('event_id', $id)->distinct()->pluck('purpose') as $purpose) {
+                $operation = Posting::operation($originalKind, $purpose);
+                $this->access->action($operation, $places, allowProposal: true);
+            }
+        }
+    }
+
+    /** @param array<string, stdClass> $locks */
+    private function confirmCount(stdClass $draft, array $locks, string $now): string
+    {
+        $reviews = new DraftReviews($this->store, $this->access);
+        $count = $reviews->count($draft);
+        ApiError::require($count !== null, 'REVIEW_REQUIRED');
+
+        return (new Counts($this->store, $this->access, $locks, $now))->confirm($count->id, $count->review_digest);
     }
 
     /**

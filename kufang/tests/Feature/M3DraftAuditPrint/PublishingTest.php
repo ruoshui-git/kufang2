@@ -1,0 +1,175 @@
+<?php
+
+namespace Tests\Feature\M3DraftAuditPrint;
+
+use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M5Blackbox\Intake;
+
+use function Tests\Feature\M2Blackbox\key;
+use function Tests\Feature\M2Blackbox\ok;
+use function Tests\Feature\M2Blackbox\receipt;
+use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M3Blackbox\countInput;
+use function Tests\Feature\M3Blackbox\createDraft;
+use function Tests\Feature\M3Blackbox\deny;
+use function Tests\Feature\M3Blackbox\nativeReplay;
+use function Tests\Feature\M3Blackbox\onlyRead;
+use function Tests\Feature\M3Blackbox\saveDraft;
+use function Tests\Feature\M5Blackbox\target;
+
+require_once __DIR__.'/../M3Blackbox/Support.php';
+
+/** @return array{id:string,job:string,path:string,body:array<string,mixed>} */
+function eventPrint(Intake $fixture, string $event, int $requestKey = 9260): array
+{
+    $body = ['kind' => 'event', 'id' => $event, 'expectedVersion' => null, 'reviewDigest' => null];
+    $id = ok(request('POST', '/print-jobs', $body, headers: key($requestKey)), 202)['id'];
+    $job = (string) $fixture->sql('SELECT outbox_id FROM record_pdf WHERE id = ?', [$id])[0]['outbox_id'];
+
+    return ['id' => $id, 'job' => $job, 'path' => '/print-jobs/'.$id, 'body' => $body];
+}
+
+function runPdf(string $job, string $now = Fixture::NOW): void
+{
+    $process = proc_open(workerCommand($job), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+        env_vars: workerEnvironment(['P3B_WORKER_CLOCK' => $now]));
+    $stdout = stream_get_contents($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    expect(proc_close($process))->toBe(0, $stdout.$stderr);
+}
+
+test('publishes a private Letter PDF once and withdraws it after a reversal', function (): void {
+    $f = new Intake;
+    $f->sql('UPDATE item SET name = ? WHERE id = ?', ['纸质凭证测试 & <img src="http://invalid.test">', uid(Fixture::PLAIN)]);
+    $posted = ok(request('POST', '/receipts', receipt(Fixture::ROOM) + ['source' => '合成来源', 'receiptPurpose' => '测试入库']));
+    $event = $posted['eventId'];
+    $record = onlyRead('/events/'.$event.'/record');
+    expect($record['source'])->toBe('合成来源')->and($record['receiptPurpose'])->toBe('测试入库')
+        ->and($record['lines'][0]['allocations'][0]['legs'][0]['placeId'])->toBe(uid(Fixture::ROOM));
+    $print = eventPrint($f, $event);
+    nativeReplay(request('POST', '/print-jobs', $print['body'], headers: key(9260)), ['id' => $print['id'], 'status' => 'queued'], 202);
+    deny($f, 'GET', $print['path'].'/pdf', null, 409, 'FILE_PENDING');
+    deny($f, 'GET', $print['path'], null, 404, 'NOT_FOUND', actor: Fixture::OTHER_ADMIN);
+    runPdf($print['job']);
+    runPdf($print['job']);
+    expect(onlyRead($print['path']))->toEqual(['id' => $print['id'], 'status' => 'ready', 'errorCode' => null]);
+    [$status, $pdf, $headers] = sendRaw('GET', '/api/v1'.$print['path'].'/pdf', actor: Fixture::ADMIN);
+    expect($status)->toBe(200)->and(str_starts_with($pdf, '%PDF-'))->toBeTrue()
+        ->and(preg_match('/\/MediaBox\s*\[\s*0\s+0\s+612\s+792\s*\]/', $pdf))->toBe(1)
+        ->and(str_contains($pdf, 'Noto-Sans-CJK-SC'))->toBeTrue()
+        ->and(strtolower(implode("\n", $headers)))->toContain('application/pdf')
+        ->toContain('private')->toContain('no-store')->toContain('attachment;');
+    expect($f->count('outbox_effect'))->toBe(1);
+    $reverse = ok(request('POST', '/events/'.$event.'/corrections', ['mode' => 'reverse', 'reason' => 'Synthetic inverse']));
+    $cancelled = onlyRead('/events/'.$event.'/record');
+    expect($cancelled['state'])->toBe('cancelled')->and($cancelled['links'][0]['id'])->toBe($reverse['eventId']);
+    expect(onlyRead($print['path'])['errorCode'])->toBe('STALE_VERSION');
+    deny($f, 'GET', $print['path'].'/pdf', null, 404, 'NOT_FOUND');
+});
+
+test('an edited print source wins over a revoked initiating session and produces no artifact', function (): void {
+    $f = new Intake;
+    $draft = createDraft(971, 'receipt', receipt(Fixture::ROOM));
+    $id = ok(request('POST', '/print-jobs', [
+        'kind' => 'draft', 'id' => $draft['id'], 'expectedVersion' => 1, 'reviewDigest' => null,
+    ]), 202)['id'];
+    $job = (string) $f->sql('SELECT outbox_id FROM record_pdf WHERE id = ?', [$id])[0]['outbox_id'];
+    saveDraft('/drafts/'.$draft['id'], receipt(Fixture::ROOM, qty: '2'), 1, 9261);
+    $f->sql('DELETE FROM auth_session WHERE account_id = ?', [uid(Fixture::ADMIN)]);
+    runPdf($job);
+    expect($f->sql('SELECT state,error_code FROM outbox WHERE id = ?', [$job])[0])
+        ->toBe(['state' => 'failed', 'error_code' => 'STALE_VERSION']);
+    expect($f->sql('SELECT artifact_digest FROM record_pdf WHERE id = ?', [$id])[0]['artifact_digest'])->toBeNull()
+        ->and($f->count('outbox_effect'))->toBe(0);
+});
+
+test('print execution independently rejects lost scope and a captured session that has been revoked', function (bool $revokeSession): void {
+    $f = new Intake;
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM)))['eventId'];
+    $print = eventPrint($f, $event);
+    if ($revokeSession) {
+        $f->sql('DELETE FROM auth_session WHERE account_id = ?', [uid(Fixture::ADMIN)]);
+    } else {
+        $f->sql("INSERT INTO capability VALUES (?, 'read', ?, 'deny')", [uid(Fixture::ADMIN), uid(Fixture::ROOM)]);
+    }
+    runPdf($print['job']);
+    expect($f->sql('SELECT state,error_code FROM outbox WHERE id = ?', [$print['job']])[0])
+        ->toBe(['state' => 'failed', 'error_code' => $revokeSession ? 'UNAUTHENTICATED' : 'FORBIDDEN']);
+    expect($f->count('outbox_effect'))->toBe(0);
+})->with([false, true]);
+
+test('a lease replaced after rendering cannot publish and its successor stores a single artifact', function (): void {
+    $f = new Intake;
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM)))['eventId'];
+    $print = eventPrint($f, $event);
+    $gate = 9263;
+    $f->sql('SELECT pg_advisory_lock(1345536257, ?)', [$gate]);
+    $process = proc_open(workerCommand($print['job']), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
+        env_vars: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::NOW, 'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]));
+    $deadline = microtime(true) + 8;
+    try {
+        do {
+            $workers = $f->sql("SELECT count(*) AS total FROM pg_locks
+                WHERE locktype = 'advisory' AND classid = 1345536257 AND objid = ? AND NOT granted", [$gate])[0]['total'];
+            if ($workers !== 0) {
+                break;
+            }
+            usleep(50_000);
+        } while (microtime(true) < $deadline);
+        expect($workers)->toBe(1);
+        $f->sql("UPDATE outbox SET lease_token = ?, lease_until = '2026-10-15T15:59:59Z' WHERE id = ?", [uid(972), $print['job']]);
+    } finally {
+        $f->sql('SELECT pg_advisory_unlock(1345536257, ?)', [$gate]);
+        $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($process))->toBe(0, $output);
+    }
+    expect($f->count('outbox_effect'))->toBe(0)
+        ->and($f->sql('SELECT artifact_digest FROM record_pdf WHERE id = ?', [$print['id']])[0]['artifact_digest'])->toBeNull();
+    runPdf($print['job'], '2026-10-15T16:00:02.000000Z');
+    expect($f->count('outbox_effect'))->toBe(1)
+        ->and(onlyRead($print['path'])['status'])->toBe('ready');
+});
+
+test('display preferences default independently and replay a successful keyed write', function (): void {
+    $f = new Intake;
+    $path = '/preferences/display';
+    $defaults = ['density' => 'comfortable', 'textSize' => 'normal'];
+    expect(onlyRead($path))->toEqual($defaults);
+    deny($f, 'PUT', $path, ['density' => 'tiny', 'textSize' => 'large'], 422, 'INVALID_FIELD', '/density');
+    $change = ['density' => 'compact', 'textSize' => 'large'];
+    expect(ok(request('PUT', $path, $change, headers: key(9262)), 200))->toEqual($change);
+    nativeReplay(request('PUT', $path, $change, headers: key(9262)), $change, 200);
+    expect(onlyRead($path))->toEqual($change)
+        ->and(onlyRead($path, Fixture::OTHER_ADMIN))->toEqual($defaults);
+});
+
+test('print requests bind a count digest and use discriminated version fields', function (): void {
+    $f = new Intake;
+    $draft = createDraft(974, 'count', countInput([Fixture::ROOM], [target(Fixture::ROOM, '0')]));
+    $count = ok(request('POST', '/drafts/'.$draft['id'].'/review', ['expectedVersion' => 1]));
+    $body = ['kind' => 'count', 'id' => $count['countId'], 'expectedVersion' => null, 'reviewDigest' => $count['reviewDigest']];
+    deny($f, 'POST', '/print-jobs', array_replace($body, ['expectedVersion' => 1]), 422, 'INVALID_FIELD', '/expectedVersion');
+    deny($f, 'POST', '/print-jobs', array_replace($body, ['reviewDigest' => str_repeat('0', 64)]), 409, 'REVIEW_REQUIRED', '/reviewDigest');
+    deny($f, 'POST', '/print-jobs', $body, 404, 'NOT_FOUND', actor: Fixture::OTHER_ADMIN);
+    $printed = ok(request('POST', '/print-jobs', $body), 202);
+    expect(onlyRead('/print-jobs/'.$printed['id'])['status'])->toBe('queued');
+});
+
+test('a correction draft posts provenance through the native path and retains the posted version', function (): void {
+    $f = new Intake;
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM)))['eventId'];
+    $body = ['originalId' => $event, 'correction' => ['mode' => 'provenance', 'reason' => 'Synthetic source label']];
+    $draft = createDraft(975, 'correction', $body);
+    $path = '/drafts/'.$draft['id'];
+    deny($f, 'POST', "$path/review", ['expectedVersion' => 1, 'approvalId' => uid(976)], 422, 'INVALID_FIELD', '/approvalId');
+    $posted = ok(request('POST', "$path/confirm", ['expectedVersion' => 1]));
+    expect($posted['kind'])->toBe('provenance')->and($posted['originalId'])->toBe($event);
+    expect(onlyRead($path)['eventId'])->toBe($posted['eventId']);
+    expect(onlyRead('/events/'.$event.'/record')['state'])->toBe('posted');
+    deny($f, 'PUT', $path, ['expectedVersion' => 1, 'input' => $body], 409, 'STALE_VERSION');
+    deny($f, 'DELETE', $path, ['expectedVersion' => 1], 409, 'STALE_VERSION');
+});

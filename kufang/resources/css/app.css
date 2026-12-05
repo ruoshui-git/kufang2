@@ -92,3 +92,24 @@ td.identifier { min-width: 10rem; overflow-wrap: anywhere; }
   background: #fff;
 }
 .admin-textarea:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.holding-short { min-width: 5.5em; white-space: nowrap; }
+[data-density="compact"] :is(td, th) { padding-block: .4rem; }
+[data-text-size="large"] { font-size: 1.125rem; }
+.record-print .page-mark { display: none; }
+
+@media print {
+  @page { size: Letter; margin: .55in; }
+  .record-print .page-mark {
+    display: block;
+    position: fixed;
+    top: -.35in;
+    right: 0;
+    font-weight: 700;
+  }
+  .record-print .table-scroll { overflow: visible; }
+  .record-print table { table-layout: fixed; width: 100%; min-width: 0; }
+  .record-print thead { display: table-header-group; }
+  .record-print :is(td, th, dd) { overflow-wrap: anywhere; white-space: pre-wrap; }
+  .record-signature { break-inside: avoid; margin-top: .3in; }
+}

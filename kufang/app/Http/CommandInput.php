@@ -24,7 +24,7 @@ final class CommandInput
     public static function normalize(string $command, mixed $body): array
     {
         $schema = match ($command) {
-            'POST /drafts' => ['id' => 'uuid', 'kind' => 'receipt|issue|transfer', 'input' => 'body'],
+            'POST /drafts' => ['id' => 'uuid', 'kind' => Drafts::KINDS, 'input' => 'body'],
             'PUT /drafts/{id}' => ['expectedVersion' => 'version', 'input' => 'body'],
             'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => ['expectedVersion' => 'version'],
             'POST /approvals' => ['id' => 'uuid', 'command' => 'dispose|stock_loss|count_confirm|correction', 'input' => 'body'],
@@ -33,9 +33,17 @@ final class CommandInput
             'POST /uploads' => ['digest' => 'digest', 'mediaType' => 'image/jpeg|image/png'],
             default => Wire::schema($command),
         };
+        if ($command === 'POST /print-jobs') {
+            $kind = Wire::normalize($body->kind ?? null, 'event|draft|count', '/kind');
+            $schema['id'] = $kind === 'event' ? 'event' : 'uuid';
+        }
         $input = Wire::normalize($body, $schema);
+        if ($command === 'POST /print-jobs') {
+            ApiError::require(($input['expectedVersion'] !== null) === ($input['kind'] === 'draft'), 'INVALID_FIELD', '/expectedVersion');
+            ApiError::require(($input['reviewDigest'] !== null) === ($input['kind'] === 'count'), 'INVALID_FIELD', '/reviewDigest');
+        }
         if ($command === 'POST /drafts') {
-            $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($input['kind'])), '/input');
+            $input['input'] = Drafts::normalize($input['kind'], $input['input']);
         } elseif ($command === 'POST /drafts/{id}/receipt-lots') {
             $input['input'] = Wire::normalize($input['input'], Wire::schema('POST /receipts'), '/input');
         } elseif ($command === 'POST /approvals') {
@@ -83,6 +91,9 @@ final class CommandInput
     /** @return array<array-key, mixed> */
     public static function submittedIndices(string $command, stdClass $body): array
     {
+        if (in_array($command, ['POST /drafts', 'PUT /drafts/{id}'], true)) {
+            return Drafts::submittedOrder($body->input);
+        }
         $field = match ($command) {
             'POST /counts' => 'observations',
             'POST /openings/replace' => 'targets',

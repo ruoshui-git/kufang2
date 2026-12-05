@@ -1,0 +1,253 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import type { Draft, LoginResult } from '../../resources/js/wire.ts'
+import { connectFixtureDb, fixtureOrigin, seedScenario, synthetic, wire } from './fixtures.ts'
+
+test.skip(synthetic, 'M3 draft and history verification uses the native app.')
+
+async function login(page: Page, actor: { login: string; password: string }) {
+  await page.goto('/login')
+  await page.getByLabel('账号').fill(actor.login)
+  await page.getByLabel('密码').fill(actor.password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/holdings$/)
+  return page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
+}
+
+async function capture(page: Page, name: string) {
+  const results = await new AxeBuilder({ page }).analyze()
+  expect(results.violations.filter(rule => rule.impact === 'serious' || rule.impact === 'critical')).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath(`${name}.png`), fullPage: true })
+}
+
+function hold() {
+  let release!: () => void
+  const until = new Promise<void>(resolve => { release = resolve })
+  return { until, release }
+}
+
+test('valid edits autosave across devices and a stale editor offers explicit recovery', async ({ page, browser, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed, draft } = await seedScenario(origin, false)
+  await login(page, seed.principal)
+  const other = await browser.newContext({ baseURL: origin })
+  try {
+    const otherPage = await other.newPage()
+    await login(otherPage, seed.principal)
+    const path = `/drafts/${draft.id}`
+    await Promise.all([page.goto(path), otherPage.goto(path)])
+    await page.getByLabel('备注', { exact: true }).fill('同一账号的另一部设备可以看见此版本')
+    await expect.poll(async () => (await wire<Draft>(otherPage.request, path)).version).toBe(2)
+    await otherPage.getByLabel('备注', { exact: true }).fill('第二部设备上保留的输入')
+    await expect(otherPage.getByRole('region', { name: '草稿恢复' })).toContainText('当前保存版本为 2')
+    await expect(otherPage.getByRole('button', { name: '确认入账' })).toHaveCount(0)
+    await otherPage.getByRole('button', { name: '取回本机输入' }).click()
+    await expect(otherPage.getByLabel('备注', { exact: true })).toHaveValue('第二部设备上保留的输入')
+    expect((await wire<Draft>(page.request, path)).version).toBe(2)
+    await capture(otherPage, 'draft-recovery')
+  } finally {
+    await other.close()
+  }
+})
+
+test('a lost save acknowledgement retries the same payload and idempotency key', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  const path = `/drafts/${draft.id}`
+  await page.goto(path)
+  const requests: { key: string | undefined; body: string | null }[] = []
+  await page.route(`**/api/v1${path}`, async route => {
+    if (route.request().method() !== 'PUT') return route.continue()
+    requests.push({ key: route.request().headers()['idempotency-key'], body: route.request().postData() })
+    if (requests.length === 1) {
+      const completed = await route.fetch()
+      expect(completed.status()).toBe(200)
+      await route.abort()
+    } else await route.continue()
+  })
+  await page.getByLabel('备注', { exact: true }).fill('需要确认的保存')
+  await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible()
+  await page.getByRole('button', { name: '重试保存' }).click()
+  await expect.poll(() => requests.length).toBe(2)
+  expect(requests[0]).toEqual(requests[1])
+  expect((await wire<Draft>(page.request, path)).version).toBe(2)
+})
+
+test('incomplete text is offered after refresh and discarded on sign-out', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  const path = `/drafts/${draft.id}`
+  await page.goto(path)
+  await page.getByLabel('数量', { exact: true }).fill('.')
+  await page.reload()
+  await expect(page.getByRole('region', { name: '草稿恢复' })).toBeVisible()
+  await page.getByRole('button', { name: '取回本机输入' }).click()
+  await expect(page.getByLabel('数量', { exact: true })).toHaveValue('.')
+  expect((await wire<Draft>(page.request, path)).version).toBe(1)
+  await page.getByRole('button', { name: '退出登录' }).click()
+  await expect(page).toHaveURL(/\/login$/)
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('kufang.draft.')))).toEqual([])
+})
+
+test('optional attribution can be cancelled when saving and stopped navigation retries only the GET', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  const path = `/drafts/${draft.id}`
+  await page.goto(path)
+  await page.getByText('活动和业务署名', { exact: true }).click()
+  const release = hold()
+  const seen = hold()
+  await page.route('**/api/v1/activities?**', async route => {
+    seen.release()
+    await release.until
+    await route.fulfill({ json: { data: { rows: [], nextCursor: null } } }).catch(() => {})
+  })
+  await page.getByRole('button', { name: '查找活动', exact: true }).click()
+  await seen.until
+  let writes = 0
+  let gets = 0
+  await page.route(`**/api/v1${path}`, async route => {
+    if (route.request().method() === 'PUT') writes++
+    await route.continue()
+  })
+  await page.route(`**${path}`, async route => {
+    if (route.request().isNavigationRequest() && ++gets === 1) await route.fulfill({ status: 204 })
+    else await route.fallback()
+  })
+  try {
+    await page.getByLabel('备注', { exact: true }).fill('保存时取消可选查找')
+    await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+    await expect(page.getByText('已取消活动或业务署名查找。')).toBeVisible()
+    await expect(page.getByRole('button', { name: '确认入账' })).toBeDisabled()
+    await page.getByRole('button', { name: '重新打开页面' }).click()
+    await expect.poll(() => gets).toBe(2)
+    expect(writes).toBe(1)
+  } finally {
+    release.release()
+  }
+})
+
+test('superseded attribution cannot set choices and a stale response still handles 401', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  await page.goto(`/drafts/${draft.id}`)
+  await page.getByText('活动和业务署名', { exact: true }).click()
+  for (const response of [200, 401]) {
+    const release = hold()
+    const seen = hold()
+    await page.route('**/api/v1/activities?**', async route => {
+      seen.release()
+      await release.until
+      await route.fulfill({ status: response, json: response === 200
+        ? { data: { rows: [{ id: seed.lamp, label: '过时活动' }], nextCursor: null } }
+        : { error: { code: 'UNAUTHENTICATED' } } })
+    }, { times: 1 })
+    await page.getByLabel('搜索活动').fill('旧查询')
+    await page.getByRole('button', { name: '查找活动', exact: true }).click()
+    await seen.until
+    await page.getByLabel('搜索活动').fill('新查询')
+    release.release()
+    if (response === 200) {
+      await expect(page.getByText('搜索内容已变更，请重新查找。')).toBeVisible()
+      await expect(page.getByRole('button', { name: '过时活动' })).toHaveCount(0)
+    } else {
+      await expect(page).toHaveURL(/\/login$/)
+      expect(await page.evaluate(() => sessionStorage.getItem('kufang.csrf'))).toBeNull()
+    }
+  }
+})
+
+test('camera choices survive frame exit and closing the camera until collapse', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await page.addInitScript(() => {
+    let codes = ['AMBIGUOUS']
+    window.addEventListener('test-frame', event => { codes = (event as CustomEvent<string[]>).detail })
+    Object.defineProperty(window, 'BarcodeDetector', { value: class {
+      async detect() { return codes.map(rawValue => ({ rawValue })) }
+    } })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => new MediaStream() })
+    HTMLMediaElement.prototype.play = async () => {}
+  })
+  await login(page, seed.principal)
+  await page.goto(`/drafts/${draft.id}`)
+  await page.route('**/api/v1/scan/candidates?**', route => route.fulfill({ json: { data: { matches: [
+    { type: 'item', id: seed.lamp, itemId: seed.lamp, code: 'L', label: '待选灯具' },
+    { type: 'item', id: seed.bowl, itemId: seed.bowl, code: 'B', label: '待选碗' },
+  ] } } }))
+  const summary = page.getByText('扫描入库明细', { exact: true })
+  await summary.click()
+  await page.getByRole('button', { name: '打开相机' }).click()
+  const choices = page.getByRole('list', { name: '查找结果' })
+  await expect(choices).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('test-frame', { detail: [] })))
+  await page.getByRole('button', { name: '关闭相机' }).click()
+  await expect(choices).toBeVisible()
+  await summary.click()
+  await expect(choices).toBeHidden()
+})
+
+test('a stationary unaccepted code can apply after a row is selected', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BarcodeDetector', { value: class {
+      async detect() { return [{ rawValue: 'LAMP' }] }
+    } })
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => new MediaStream() })
+    HTMLMediaElement.prototype.play = async () => {}
+  })
+  await login(page, seed.principal)
+  await page.goto(`/drafts/${draft.id}`)
+  await page.route('**/api/v1/scan/candidates?**', route => route.fulfill({ json: { data: { matches: [
+    { type: 'item', id: seed.lamp, itemId: seed.lamp, code: 'LAMP', label: '合成测试灯具' },
+  ] } } }))
+  await page.getByRole('button', { name: '添加物品' }).click()
+  await page.getByRole('group', { name: '第 2 项' }).getByRole('button', { name: '移除此项' }).click()
+  await page.getByText('扫描入库明细', { exact: true }).click()
+  await page.getByRole('button', { name: '打开相机' }).click()
+  await expect(page.getByText('请先选择要扫描的明细。')).toBeVisible()
+  await page.getByRole('group', { name: '第 1 项' }).getByLabel('数量', { exact: true }).focus()
+  await expect(page.getByRole('button', { name: '撤销暂存' })).toBeVisible()
+})
+
+test('submitting a catalog creation after its target row was removed retains the item', async ({ page, baseURL }) => {
+  const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
+  const db = await connectFixtureDb()
+  try {
+    await db.query("INSERT INTO kufang.capability VALUES ($1, 'catalog_write', NULL, 'direct')", [seed.principal.accountId])
+  } finally {
+    await db.end()
+  }
+  await login(page, seed.principal)
+  await page.goto(`/drafts/${draft.id}`)
+  await page.getByRole('button', { name: '添加物品' }).click()
+  await page.getByRole('button', { name: '在入库草稿中创建物品' }).click()
+  const form = page.getByRole('form', { name: '新建物品' })
+  const code = `SYN-REMOVED-${seed.tag.toUpperCase()}`
+  await form.getByLabel('物品名称').fill('原明细已移除的合成物品')
+  await form.getByLabel('物品编码').fill(code)
+  await form.getByLabel('基本单位').selectOption('ea')
+  await page.getByRole('group', { name: '第 2 项' }).getByRole('button', { name: '移除此项' }).click()
+  const posted = page.waitForResponse(response => response.url().endsWith('/api/v1/items') && response.request().method() === 'POST')
+  await form.getByRole('button', { name: '创建物品' }).click()
+  expect((await posted).status()).toBe(201)
+  await expect(page.getByText('物品已创建，但原明细已变更或移除，请手动选择新物品。')).toBeVisible()
+})
+
+test('saved event detail and Letter print show stable scope and do not wrap quantities per character', async ({ page, baseURL }) => {
+  const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  await page.goto('/events')
+  await page.getByRole('link', { name: `入库凭证 ${receipt.eventId}` }).click()
+  await expect(page.getByRole('heading', { name: '物品明细' })).toBeVisible()
+  await capture(page, 'event-detail')
+  await page.getByRole('link', { name: '打印凭证' }).click()
+  await expect(page.getByRole('heading', { name: `业务凭证 ${receipt.eventId}` })).toBeVisible()
+  await expect(page.getByText('入库凭证 · 已入账', { exact: true })).toBeVisible()
+  await expect(page.getByRole('columnheader', { name: '基本数量' })).toBeVisible()
+  await expect(page.getByText('签名', { exact: false })).toBeVisible()
+  await page.emulateMedia({ media: 'print' })
+  await expect(page.getByRole('button', { name: '生成 PDF' })).toBeHidden()
+  await expect(page.locator('.page-mark')).toBeVisible()
+  await capture(page, 'letter-event')
+})

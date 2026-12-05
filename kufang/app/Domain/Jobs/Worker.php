@@ -5,6 +5,8 @@ namespace App\Domain\Jobs;
 use App\Domain\Access\Access;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Media\Media;
+use App\Domain\Print\PdfRenderer;
+use App\Domain\Print\PrintJobs;
 use App\Domain\Reports\Reports;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\DatabaseFailure;
@@ -77,7 +79,7 @@ final class Worker
     {
         $topics = ['thumbnail', 'holdings_csv'];
         if (config('database.connections.draft_worker.username') && config('database.connections.draft_worker.password')) {
-            $topics[] = 'draft_post';
+            array_push($topics, 'draft_post', 'record_pdf');
         }
 
         return $this->store->table('outbox')->where('schema_version', 1)->whereIn('topic', $topics);
@@ -191,6 +193,7 @@ final class Worker
                 'holdings_csv' => $this->report($job),
                 'thumbnail' => $this->thumbnail($job),
                 'draft_post' => $this->draft($job),
+                'record_pdf' => $this->printRecord($job),
                 default => throw new \LogicException('Claimed unsupported job'),
             };
         } catch (LostConnectionException|RuntimeException $error) {
@@ -292,6 +295,20 @@ final class Worker
 
     private function withCurrentOutcome(stdClass $job, callable $finish): bool
     {
+        if ($job->topic === 'record_pdf') {
+            $store = new Store('draft_worker');
+
+            return $store->db->transaction(function () use ($store, $job, $finish): bool {
+                $error = null;
+                try {
+                    $this->currentPrint($store, $job);
+                } catch (ApiError $denied) {
+                    $error = $denied->error;
+                }
+
+                return $finish($store, $error);
+            });
+        }
         if ($job->topic === 'draft_post') {
             $store = new Store('draft_worker');
 
@@ -443,6 +460,78 @@ final class Worker
             $media->record($digest, $bytes, $blob->media_type, $now);
             $this->store->table('derivative')->insertOrIgnore(['original_digest' => $original, 'profile' => $profile, 'digest' => $digest]);
             self::finish($this->store, $job, $now, null, ['digest' => $digest]);
+
+            return true;
+        });
+    }
+
+    /** @return array{Access,stdClass,array<array-key, mixed>} */
+    private function currentPrint(Store $store, stdClass $job): array
+    {
+        $payload = json_decode($job->payload, true, 512, JSON_THROW_ON_ERROR);
+        $row = $store->table('record_pdf')->where([
+            'id' => $payload['printJobId'], 'outbox_id' => $job->id, 'owner_id' => $job->actor_id,
+        ])->first();
+        ApiError::require($row !== null, 'STALE_VERSION');
+        $access = null;
+        try {
+            $access = Access::fromSession($store, $this->context($store), $payload['sessionDigest'], true, checkedAt: $this->clock());
+        } catch (ApiError $error) {
+            if ($error->error !== 'UNAUTHENTICATED') {
+                throw $error;
+            }
+        }
+        [$kind, $id] = PrintJobs::source($row);
+        PrintJobs::lock($store, $kind, $id);
+        if ($access === null && $kind === 'event') {
+            $store->guard('event', $id);
+        }
+        PrintJobs::requireBasis($store, $row);
+        ApiError::require($access !== null, 'UNAUTHENTICATED');
+        ApiError::require($access->actor === $job->actor_id, 'FORBIDDEN');
+        $access->lockTopology();
+        try {
+            $document = (new PrintJobs($store, $access, $this->clock()))->current($row, guard: true);
+        } catch (ApiError $error) {
+            if ($error->error === 'NOT_FOUND') {
+                throw new ApiError('FORBIDDEN');
+            }
+            throw $error;
+        }
+
+        return [$access, $row, $document];
+    }
+
+    private function printRecord(stdClass $job): bool
+    {
+        $store = new Store('draft_worker');
+        $bytes = $this->prepare($job, function () use ($store, $job): string {
+            $document = $store->db->transaction(fn () => $this->currentPrint($store, $job)[2]);
+
+            return PdfRenderer::render($document);
+        });
+        if (! $this->renew((string) $job->id, $job->lease_token) || ! $this->beforePublish($store)) {
+            return false;
+        }
+
+        return $store->db->transaction(function () use ($job, $store, $bytes): bool {
+            [$access, $row] = $this->currentPrint($store, $job);
+            $digest = hash('sha256', $bytes);
+            $store->guard('blob', $digest);
+            $now = $this->clock();
+            $access->assertSessionAt($now);
+            if (! self::fence($store, $job, $now)) {
+                return false;
+            }
+            Media::durable($bytes, $digest);
+            $now = $this->clock();
+            $access->assertSessionAt($now);
+            if (! self::fence($store, $job, $now)) {
+                return false;
+            }
+            (new Media($store))->record($digest, $bytes, 'application/pdf', $now);
+            $store->table('record_pdf')->where('id', $row->id)->update(['artifact_digest' => $digest]);
+            self::finish($store, $job, $now, null, ['printJobId' => $row->id]);
 
             return true;
         });

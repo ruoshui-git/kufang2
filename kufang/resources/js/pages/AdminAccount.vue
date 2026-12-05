@@ -10,6 +10,7 @@ const props = defineProps<{
   session: Session
   data: { account: Account; grants: Grant[]; capabilities: { global: string[]; scoped: string[] } }
   placeOptions: PlaceScope[]
+  operatorCommandPrefix?: string
 }>()
 const { busy, error, submit } = useCommand(() => props.session)
 let nextKey = 0
@@ -47,7 +48,7 @@ async function save() {
 <template>
   <AdminShell :title="data.account.login" :session="session" :parent="adminSections.access">
     <p>账号状态：{{ data.account.enabled ? '已启用' : '已停用' }}</p>
-    <OperatorCommands :account-id="data.account.id" />
+    <OperatorCommands :account-id="data.account.id" :operator-command-prefix="operatorCommandPrefix" />
     <form class="panel stack" aria-labelledby="grants-title" @submit.prevent="save">
       <h2 id="grants-title">权限</h2>
       <p class="muted">操作按最近的库位权限判定。调整和报废可以要求第二人审批。</p>
