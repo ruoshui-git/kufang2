@@ -1,6 +1,7 @@
 x-php: &php
   image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-dev}
   init: true
+  stop_signal: SIGTERM
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
   user: www-data
