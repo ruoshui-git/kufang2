@@ -169,7 +169,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await expect(page.getByRole('heading', { name: '审核入库草稿' })).toBeVisible()
     await expect(page.getByText(receiptNote)).toBeVisible()
     const qty = page.getByLabel('数量', { exact: true })
-    await qty.fill('3')
+    await qty.fill('3.')
     await page.getByRole('button', { name: lampName }).click()
     await page.getByLabel('按名称或编码搜索物品').fill(fixtureCode('BOWL'))
     const response = page.waitForResponse(result => isResponse(result, view, 'GET'))
@@ -180,7 +180,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     expect(lookupProps.data).toBeUndefined()
     expect(lookupProps.itemOptions).toEqual([expect.objectContaining({ id: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]) })])
     expect(new URL(lookup.url()).searchParams.get('itemQ')).toBe(fixtureCode('BOWL'))
-    await expect(qty).toHaveValue('3')
+    await expect(qty).toHaveValue('3.')
     await expect(page.getByText(receiptNote)).toBeVisible()
     await page.getByLabel('搜索结果').selectOption(seed.bowl)
     await expect(page.getByLabel('录入单位').locator(`option[value="${boxUnit}"]`)).toHaveCount(1)
@@ -194,10 +194,8 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await page.getByRole('button', { name: '保存草稿' }).click()
     await expect(qty).toHaveAttribute('aria-invalid', 'true')
     await expect(page.getByRole('alert')).toBeFocused()
-    await qty.fill('3')
-    await capture(page, 'receipt-editor')
-
     const saved = page.waitForResponse(result => isResponse(result, `/api/v1${view}`, 'PUT'))
+    await qty.fill('3')
     await page.getByRole('button', { name: '保存草稿' }).click()
     const update = await saved
     expect(update.status()).toBe(200)
@@ -211,6 +209,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     })
     await expect(page).toHaveURL(url => url.pathname === view && !url.search)
     await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
+    await capture(page, 'receipt-editor')
   })
 
   await test.step('lost success response retries with the same idempotency key', async () => {
