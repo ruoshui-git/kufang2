@@ -60,7 +60,13 @@ final class ApiRequest
                         }
                         $target = [];
                         foreach ($request->route()->parameters() as $key => $value) {
-                            $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
+                            $rule = match ($key) {
+                                'E' => 'event',
+                                'code' => 'nonempty',
+                                'kind' => str_contains($command, '/preferences/') ? 'receipt|transfer' : 'item|place|lot|unit',
+                                default => 'uuid',
+                            };
+                            $target[$key] = Wire::normalize($value, $rule, '/'.$key);
                         }
                         if (! $write) {
                             $hooks->gate('Read-Snapshot');
@@ -79,6 +85,7 @@ final class ApiRequest
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
                         $input = CommandInput::normalize($command, $body);
+                        ApiError::require(! isset($target['code'], $input['code']) || $target['code'] === $input['code'], 'INVALID_FIELD', '/code');
                         $key = CommandInput::requestKey($request, $command);
                         if ($command !== 'PUT /drafts/{id}') {
                             Wire::limitAllocations($input['input']['correction'] ?? $input['input'] ?? $input);

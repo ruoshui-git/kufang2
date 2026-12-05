@@ -3,6 +3,7 @@
 namespace App\Domain\Drafts;
 
 use App\Domain\Access\Access;
+use App\Domain\People\Attribution;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
@@ -100,6 +101,7 @@ final class Drafts
             $scope->discover(self::command($kind), $body, []);
             $operation = Posting::operation($kind, $body['purpose'] ?? $kind);
             $this->access->action($operation, array_keys($scope->places), allowProposal: true);
+            (new Attribution($this->store, $this->access))->snapshots($body, array_keys($scope->places));
             $version = $new ? 1 : $draft->version + 1;
             $stored = $body;
             if (isset($stored['evidence'])) {
@@ -112,6 +114,7 @@ final class Drafts
                 $this->store->table('draft')->insert($values + ['id' => $id, 'owner_id' => $this->access->actor, 'kind' => $kind]);
             } else {
                 $this->store->table('draft')->where('id', $id)->update($values);
+                (new ReceiptLots($this->store, $this->access))->carry($id, $draft->version, $version, $body);
             }
 
             return ['id' => $id, 'kind' => $kind, 'input' => $body, 'version' => $version, 'status' => 'draft'];
@@ -134,5 +137,39 @@ final class Drafts
         $this->store->table('draft')->where('id', $id)->update(['event_id' => $event]);
 
         return (new InventoryRead($this->store, $this->access, $now))->posted($event);
+    }
+
+    /**
+     * @param  array<array-key,mixed>  $input
+     * @param  array<string,stdClass>  $locks
+     * @param  list<string>  $places
+     * @param  array<string,int>  $evidenceIndices
+     * @param  array<string,int>  $submittedIndices
+     * @return array<array-key,mixed>
+     */
+    public function receiptLots(string $id, array $input, ?stdClass $draft, array $locks, array $places, string $now,
+        array $evidenceIndices, array $submittedIndices): array
+    {
+        ApiError::require($draft !== null && $draft->kind === 'receipt' && ! $draft->removed && $draft->event_id === null
+            && $draft->version === $input['expectedVersion'] && $draft->version < 2147483647, 'STALE_VERSION');
+        $this->access->action('catalog_write');
+        $destinations = array_values(array_unique(array_column($input['input']['lines'], 'to')));
+        $this->access->action('receipt', $destinations);
+        $origins = new ReceiptLots($this->store, $this->access);
+        [$body, $groups] = $origins->resolve($id, $draft->version, $input, $submittedIndices, $now);
+        $saved = $this->change('PUT /drafts/{id}', $id, ['expectedVersion' => $draft->version, 'input' => $body],
+            $draft, $locks, $places, $now, evidenceIndices: $evidenceIndices);
+        $origins->storeGroups($id, $saved['version'], $groups);
+        $this->store->audit($this->access->actor, $now, 'draft', $id, 'generate_lots', ['version' => $saved['version']]);
+
+        return $saved;
+    }
+
+    /** @return list<array{lineIndex:int,allocationIndex:int,lotId:string}> */
+    public function generatedLotGroups(string $id): array
+    {
+        $draft = $this->visible($id);
+
+        return (new ReceiptLots($this->store, $this->access))->groups($id, $draft->version);
     }
 }

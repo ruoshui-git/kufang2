@@ -3,9 +3,14 @@
 namespace App\Domain\Stock;
 
 use App\Domain\Access\Access;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Media\Media;
+use App\Domain\People\Attribution;
+use App\Domain\People\People;
+use App\Domain\Places\PlaceMaintenance;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
 
 final class WriteScope
 {
@@ -36,6 +41,9 @@ final class WriteScope
     /** @var list<array{type: string, id: string, ownerId: string}> */
     public array $resources = [];
 
+    /** @var array<string, array{kind:string,id:string,places?:list<string>}> */
+    private array $resourceRefs = [];
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     /**
@@ -56,6 +64,14 @@ final class WriteScope
         } else {
             $this->ref('tracked_unit', $input['unitId'] ?? null);
         }
+        if ($command === 'POST /openings/declare' || $command === 'PUT /preferences/destinations/{kind}') {
+            $this->place($input['placeId']);
+        }
+        if ($command === 'POST /openings/declare') {
+            foreach ($input['allocations'] as $allocation) {
+                $this->trace($allocation);
+            }
+        }
         foreach (['to', 'from'] as $name) {
             $this->place($input[$name] ?? null);
         }
@@ -71,6 +87,21 @@ final class WriteScope
             }
             foreach ($line['allocations'] ?? [$line] as $allocation) {
                 $this->trace($allocation);
+            }
+        }
+        $operationPlaces = [];
+        foreach ($input['lines'] ?? [] as $line) {
+            foreach (['from', 'to'] as $key) {
+                if (isset($line[$key])) {
+                    $operationPlaces[] = $line[$key];
+                }
+            }
+        }
+        $operationPlaces = array_values(array_unique($operationPlaces));
+        sort($operationPlaces, SORT_STRING);
+        foreach (Attribution::ROLES as $role) {
+            if (isset($input[$role.'Id'])) {
+                $this->resource($role === 'activity' ? 'activity' : 'person', $input[$role.'Id'], $operationPlaces);
             }
         }
         foreach (['observations', 'adjustments', 'targets'] as $name) {
@@ -97,6 +128,10 @@ final class WriteScope
         switch ($command) {
             case 'POST /items':
             case 'PUT /items/{id}':
+                $this->master('category_tree', 'tree');
+                if (isset($input['categoryId'])) {
+                    $this->resource('category', $input['categoryId']);
+                }
                 $this->master('item', $id, true);
                 if ($command === 'PUT /items/{id}') {
                     $this->ref('item', $id);
@@ -107,6 +142,76 @@ final class WriteScope
                 }
                 foreach ([$input['code'], ...($input['aliases'] ?? []), ...$this->store->table('item_code')->where('item_id', $id)->pluck('code')->all()] as $code) {
                     $this->master('item_code', $code, true);
+                }
+                break;
+            case 'DELETE /items/{id}':
+                $this->access->visibleItem($id);
+                $this->ref('item', $id);
+                $this->master('item', $id, true);
+                foreach ($this->store->table('item_code')->where('item_id', $id)->pluck('code') as $code) {
+                    $this->master('item_code', $code, true);
+                }
+                break;
+            case 'POST /catalog/categories':
+            case 'PUT /catalog/categories/{id}':
+            case 'DELETE /catalog/categories/{id}':
+                $this->master('category_tree', 'tree', true);
+                if ($command !== 'POST /catalog/categories') {
+                    $this->resource('category', $id);
+                }
+                if (isset($input['parentId'])) {
+                    $this->resource('category', $input['parentId']);
+                }
+                break;
+            case 'POST /catalog/unit-categories':
+            case 'PUT /catalog/unit-categories/{code}':
+            case 'POST /catalog/units':
+            case 'PUT /catalog/units/{code}':
+                $table = str_contains($command, 'unit-categories') ? 'unit_category' : 'unit';
+                $code = $target['code'] ?? $input['code'];
+                $this->master('unit_labels', $table, true);
+                $this->master($table, $code, true);
+                if (isset($input['categoryCode'])) {
+                    $this->resource('unit_category', $input['categoryCode']);
+                }
+                if (str_starts_with($command, 'PUT ')) {
+                    $this->resource($table, $code);
+                }
+                break;
+            case 'POST /places':
+            case 'PUT /places/{id}':
+            case 'DELETE /places/{id}':
+                (new PlaceMaintenance($this->store, $this->access))->discover($this, $command, $id, $input);
+                break;
+            case 'POST /people/members':
+            case 'PUT /people/members/{id}':
+            case 'POST /people/attributions':
+            case 'PUT /people/attributions/{id}':
+            case 'POST /activities/types':
+            case 'PUT /activities/types/{id}':
+            case 'DELETE /activities/types/{id}':
+            case 'POST /activities':
+            case 'PUT /activities/{id}':
+            case 'DELETE /activities/{id}':
+                $this->people($command, $id, $input);
+                break;
+            case 'PUT /units/tracked/{id}':
+                $this->resource('unit_custody', $id);
+                $this->master('tracked_unit', $id, true);
+                break;
+            case 'PUT /identifiers/{kind}/{id}/barcodes':
+                $kind = $target['kind'];
+                if ($kind === 'place') {
+                    $this->place($id);
+                } elseif ($kind === 'unit') {
+                    $this->resource('unit_custody', $id);
+                    $this->master('tracked_unit', $id, true);
+                } else {
+                    $this->resource($kind === 'lot' ? 'lot_visible' : 'item_visible', $id);
+                    $this->master($kind, $id, true);
+                }
+                foreach ($input['barcodes'] as $barcode) {
+                    $this->master('barcode', $barcode, true);
                 }
                 break;
             case 'POST /lots':
@@ -274,7 +379,13 @@ final class WriteScope
 
     public function guardMasters(): void
     {
-        foreach (['unit', 'item', 'item_code', 'conversion', 'lot', 'tracked_unit', 'member', 'donor'] as $table) {
+        foreach (['category_tree', 'category', 'unit_labels', 'unit_category', 'unit', 'item', 'item_code',
+            'conversion', 'lot', 'tracked_unit', 'member', 'donor', 'person', 'activity', 'activity_type', 'barcode'] as $table) {
+            if ($table === 'activity_type') {
+                foreach (array_keys($this->masters['activity'] ?? []) as $id) {
+                    $this->master('activity_type', $this->store->table('activity')->where('id', $id)->value('type_id'));
+                }
+            }
             $ids = $this->masters[$table] ?? [];
             ksort($ids, SORT_STRING);
             foreach ($ids as $id => $exclusive) {
@@ -294,9 +405,93 @@ final class WriteScope
         }
     }
 
+    /** @param array<array-key,mixed> $input */
+    private function people(string $command, string $id, array $input): void
+    {
+        $table = People::table($command);
+        $this->master($table, $id, true);
+        if (! str_starts_with($command, 'POST ')) {
+            $this->resource($table, $id);
+            foreach ((new People($this->store, $this->access))->scope($table, $id) as $place) {
+                $this->place($place, false);
+            }
+        }
+        if (isset($input['typeId'])) {
+            $this->resource('activity_type', $input['typeId']);
+        }
+        foreach ($input['scopes'] ?? [] as $scope) {
+            $this->place($scope['placeId'], false);
+        }
+    }
+
+    /** @param list<string>|null $places */
+    private function resource(string $kind, string $id, ?array $places = null): void
+    {
+        $ref = ['kind' => $kind, 'id' => $id] + ($places === null ? [] : ['places' => $places]);
+        self::visibleResource($this->store, $this->access, $ref);
+        $this->resourceRefs[Wire::canonical($ref)] = $ref;
+        $this->master($kind, $id);
+    }
+
+    public function recheckMasters(): void
+    {
+        foreach ($this->resourceRefs as $ref) {
+            self::visibleResource($this->store, $this->access, $ref);
+        }
+        foreach (['lot', 'tracked_unit', 'member', 'donor'] as $table) {
+            foreach ($this->masters[$table] ?? [] as $id => $exclusive) {
+                if (! $exclusive) {
+                    ApiError::require($this->store->table($table)->where('id', $id)->exists(), 'NOT_FOUND');
+                }
+            }
+        }
+    }
+
+    /** @param array{kind:string,id:string,places?:list<string>} $ref */
+    private static function visibleResource(Store $store, Access $access, array $ref): void
+    {
+        ['kind' => $kind, 'id' => $id] = $ref;
+        if (isset($ref['places'])) {
+            (new Attribution($store, $access))->visible($kind, $id, $ref['places']);
+
+            return;
+        }
+        if ($kind === 'unit_custody') {
+            $access->visibleUnit($id);
+
+            return;
+        }
+        if ($kind === 'item_visible') {
+            $access->visibleItem($id);
+
+            return;
+        }
+        if ($kind === 'lot_visible') {
+            ApiError::require((new Identifiers($store, $access))->lotVisible($id), 'NOT_FOUND');
+
+            return;
+        }
+        $key = in_array($kind, ['unit', 'unit_category'], true) ? 'code' : 'id';
+        ApiError::require($store->table($kind)->where($key, $id)->exists(), 'NOT_FOUND');
+    }
+
     /** @param array<array-key, mixed> $targets */
     public static function visibleStored(Store $store, Access $access, array $targets): void
     {
+        if (isset($targets['deleted'])) {
+            ['kind' => $kind, 'id' => $id] = $targets['deleted'];
+            $tombstone = $store->table('deleted_identity')->where(['kind' => $kind, 'id' => $id])->first();
+            ApiError::require($tombstone !== null, 'NOT_FOUND');
+            if ($kind === 'place') {
+                $scope = explode(',', trim($tombstone->place_scope, '{}'));
+                ApiError::require($access->modeAtDeletedPlace('read', $scope) === 'direct', 'NOT_FOUND');
+            } else {
+                $access->action(in_array($kind, ['activity', 'activity_type'], true) ? 'manage_people' : 'catalog_write');
+            }
+        }
+        foreach ($targets['resourceRefs'] ?? [] as $ref) {
+            self::visibleResource($store, $access, $ref);
+        }
         foreach ($targets['placeIds'] as $id) {
             $access->visiblePlace($id);
         }
@@ -326,6 +521,7 @@ final class WriteScope
         sort($items, SORT_STRING);
         sort($uploads, SORT_STRING);
 
-        return ['placeIds' => $places, 'itemIds' => $items, 'uploadIds' => $uploads, 'attachmentIds' => [], 'resources' => $this->resources];
+        return ['placeIds' => $places, 'itemIds' => $items, 'uploadIds' => $uploads, 'attachmentIds' => [], 'resources' => $this->resources]
+            + ($this->resourceRefs === [] ? [] : ['resourceRefs' => array_values($this->resourceRefs)]);
     }
 }

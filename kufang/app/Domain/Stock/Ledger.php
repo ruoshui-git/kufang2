@@ -65,7 +65,7 @@ final class Ledger
         foreach ($places as $place) {
             $this->store->table('event_place')->insert([
                 'event_id' => $id, 'place_id' => $place,
-                'path_at_post' => Wire::canonical(array_reverse($this->access->path($place))),
+                'path_at_post' => Wire::canonical(array_map(fn ($id) => $locks[$id]->code, array_reverse($this->access->path($place)))),
             ]);
         }
         if ($checkout !== null) {
