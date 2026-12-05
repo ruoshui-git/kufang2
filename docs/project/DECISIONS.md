@@ -364,3 +364,16 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **Ruling.** A tracked unit is visible to an actor only when its current position, or the origin of its open loan, is at a place where the actor holds `read`. Global `catalog_read` covers plain items (D-028, D-043), never tracked units. A retained zero-quantity holding row never grants visibility. This applies to scan, holdings browse, unit filters, and replay of a report whose filter names a unit; such a replay returns 404 once custody read is lost.
 - The shared runner and its baseline counts stay unchanged.
 - **Approved by:** root under D-046.
+
+## D-051: One tracked-unit visibility rule, D-028's (contract 1.0.24, corrects D-050) — root decision under D-046 (2026-12-04)
+- **CONTRACT ISSUE M1-03.** D-050 dropped two of D-028's branches: lost or terminal units, and never-stocked units. That conflicts with the scan contract (1.0.7) and the runner case `scan-catalog-and-custody`.
+- **Ruling.** There is one tracked-unit visibility predicate, D-028's. It applies everywhere a unit appears: scan, holdings browse, unit filters and report replay with a unit filter.
+  - In physical custody: `read` at the current place.
+  - On loan: `read` at the loan allocation's origin.
+  - Recorded lost or otherwise terminal: `read` at the place of last physical custody.
+  - Never stocked: global `catalog_read`.
+
+  In every other case `catalog_read` has no effect. Deny wins. A retained zero-quantity holding row never grants visibility.
+- So a unit physically held at a place the actor can't read stays hidden even with global `catalog_read` (the M1-02 case). D-032's custody-recovery reference rule is unchanged.
+- The shared runner and its counts stay unchanged.
+- **Approved by:** root under D-046.
