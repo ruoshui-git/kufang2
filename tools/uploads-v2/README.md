@@ -157,7 +157,7 @@ kufang-uploads-v2 preview --plan-file live-plan.json --out live-preview.json
 
 Review the second preview and create the normal approval attestation for that
 digest. Submit it with `apply` and retain the exact saved request for recovery.
-Verify an accepted apply or status result against the reviewed plan with:
+Compare the accepted apply or status result with the reviewed plan.
 
 ```sh
 kufang-uploads-v2 reconcile-transaction --plan-file live-plan.json --accepted accepted.json
@@ -165,5 +165,4 @@ kufang-uploads-v2 reconcile-transaction --plan-file live-plan.json --accepted ac
 
 This checks the ordered operation IDs, native event and count identities, basis
 digests, touched places, source observation revisions and approved media
-associations. Commissioning batches continue to use `plan`, `snapshot` and
-`reconcile`.
+associations. Use `plan`, `snapshot` and `reconcile` for commissioning batches.
