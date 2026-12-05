@@ -11,6 +11,8 @@ Updated 2026-12-05. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 **M1 foundation and engine port: done** (rows 5.1–5.12). `kufang/` Laravel 13 / PHP 8.5 + Vue 3/Inertia 3/Nuxt UI 4 merged to main as `a56dfb5`. Root gate at `b954840` green in dev / production-test / production: runner 84/0/3 with the exact P3b counts, 45 shared tests, probes 87/87, Pest 99, Playwright 12 at both viewports, production refuses test hooks. Three review rounds (M1R, M1R2, M1R3; M1R-04 reversed by D-057; M1R3-03 deferred to M6). Nuxt UI 4 retained. Contract v1.0.27.
 **M2 catalog, places, people, access admin, staging profile: done** (rows 6.0–6.20). Merged to main as `4366e7a`. Root gate at `26f4d99` green in dev / production-test / production: runner 84/0/3 exact, probes 87/87, Pest 163 (3,653 assertions), Playwright 70 at both viewports with axe, production refuses hooks. Contract v1.0.28 with addendum `contracts/M2.md` (D-058..D-062). Review rounds M2R…M2R6; the D-062 loop bound sent M2R6-01..05 (front-end editor, Medium) to the M3 backlog.
 **First v2 staging deployment: done** (row 6.20). Compose project `kufang-v2` on the staging/sample host at the sample hostname, beside ERPNext staging. The ERPNext sample stack is stopped with its volumes kept, and its deploy script is disabled. Host details and sign-in are in `ENVIRONMENT.local.md`. Follow-ups RN-STG-01..03 (M6).
+**M5 intake API and the parallel uploads path: done** (rows 7.0–7.12). Merged to main as `a56abc6`. Root gate at `ca5a71e` (app identical at `bef1102`) green in dev / production-test / production: runner 84/0/3 exact, probes 87/87, Pest 245 (8,058), Playwright 70, production refuses hooks. Python client `tools/uploads-v2` (78 tests). Contract `contracts/M5.md` with D-063..D-066. Reviews M5R, M5R2, M5R3; builder edge cases that fail closed go to M6 (D-066). kufang-uploads gained `tools/v2/run` and `docs/v2-path.md` (merged to its main, production refused).
+**Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
 ## Baseline on `main`
@@ -26,6 +28,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
-Order per D-055: M5 (intake API + kufang-uploads v2 path) → M3 (including the editor backlog M2R6-01..05, RN-M2-01/02) → M4 → M6, then hand-off.
-**Running:** M5 orchestrator (ledger 7.0, codex_ws5, task `6d8d5507`), brief `docs/project/briefs/M5-orchestrator.md`; it stops for root to freeze `contracts/M5.md`.
+Order per D-055: M3 (including the editor backlog M2R6-01..05, RN-M2-01/02) → M4 → M6, then hand-off.
+**Running:** nothing. Next step: M3 brief and orchestrator.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
