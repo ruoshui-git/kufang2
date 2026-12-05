@@ -71,7 +71,17 @@ test('OPN-01 orders wire, scope, authorization, phase, backdate and count ahead 
 
     ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '2')));
     $countId = uid(304);
-    $count = ok(request('POST', '/counts', ['id' => $countId, 'placeIds' => [uid(Fixture::ROOM)], 'observations' => []]));
+    $count = ok(request('POST', '/counts', [
+        'id' => $countId,
+        'placeIds' => [uid(Fixture::ROOM)],
+        'observations' => [[
+            'key' => [
+                'placeId' => uid(Fixture::ROOM), 'itemId' => uid(Fixture::PLAIN),
+                'lotId' => null, 'unitId' => null, 'condition' => 'fit',
+            ],
+            'qty' => '2',
+        ]],
+    ]));
     ok(request('POST', '/counts/'.$countId.'/confirm', ['reviewDigest' => $count['reviewDigest']]));
     $input = opening(Fixture::ROOM);
     denied($f, 'POST', '/openings/declare', array_replace($input, ['effectiveAt' => Fixture::EARLIER]), 409, 'COUNT_BOUNDARY');
