@@ -387,3 +387,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - A version bump needs the exception re-checked.
 - **`vaul-vue` 0.4.1:** an exact-version, integrity-pinned metadata override to MIT. The npm `gitHead` and the release tag both resolve to commit `1b1f6dfdba6a775410508884097443d35c9a8690`, whose `LICENSE` is MIT. There is no general allowlist for "Unknown" licenses.
 - **Approved by:** root under D-046.
+
+## D-053: D-051 does not change report generation (contract 1.0.25) — root decision under D-046 (2026-12-04)
+- **CONTRACT ISSUE M1-04.** D-051's unit predicate applies to explicit unit references in a report's filter when the report is requested or replayed, and to interactive browse and scan.
+- Worker generation, publication and artifact reads keep the frozen-leaf scope of 1.0.15 (P3B-03): leaf places are frozen at request time, and current `read` + `report` on them is rechecked at publication and on artifact access. Rows at those leaves are visible by custody anyway.
+- No new worker grants.
+- **Approved by:** root under D-046.
