@@ -3,6 +3,29 @@
 Kufang is a Laravel 13 application for temple inventory, asset management and equipment lending.
 The [implementation plan](../docs/investigation/16-implementation-plan.md) defines its scope.
 
-Use PHP 8.5 and Composer in Docker. Copy `.env.example` to `.env` if no local environment file
-exists. The foundation test runs with `composer test` using an ephemeral app key and no database. Use `pnpm install --frozen-lockfile`, `pnpm build`, `pnpm check` and `pnpm lint`
-for the frontend. The local Vite server uses `127.0.0.1:8341`.
+## Local development
+
+Run these commands from the repository root. PHP 8.5, Composer and PostgreSQL 18 run in Docker.
+The default `dev` stack uses disposable credentials and binds the app to loopback port 8320.
+The test commands use synthetic fixtures.
+
+```sh
+kufang/run up
+kufang/run test
+kufang/run check
+kufang/run down
+```
+
+`kufang/run down` removes the disposable stack and its volumes. Use `P3A_HTTP_PORT` and
+`P3A_DB_PORT` to choose unused local ports, and `KUFANG_STACK` to name an isolated stack.
+
+## Milestone gate
+
+```sh
+scripts/m-gate.sh
+```
+
+The gate builds and verifies `dev`, `production-test` and `production` in local disposable stacks.
+It prints the report directory and releases its Docker resources on exit. To verify one profile,
+pass its name to `scripts/m-gate.sh`. See the [M1 addendum](../docs/project/contracts/M1.md)
+for the API and expected verification results.
