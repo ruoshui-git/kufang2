@@ -22,7 +22,7 @@ final class Places
         $place = $this->access->places[$id];
 
         return [
-            'id' => $id, 'parentId' => $place->parent_id, 'roomId' => $place->room_id,
+            'id' => $id, 'parentId' => $this->visibleReference($place->parent_id), 'roomId' => $this->visibleReference($place->room_id),
             'code' => $place->code, 'label' => $place->label, 'kind' => $place->kind,
             'storable' => $place->storable, 'retired' => $place->retired, 'phase' => $place->phase,
             'revision' => $place->revision, 'liveAt' => $place->live_at === null ? null : Wire::instant($place->live_at),
@@ -49,7 +49,7 @@ final class Places
         $place = $this->access->places[$id];
 
         return [
-            'id' => $id, 'parentId' => $place->parent_id !== null && $this->access->placeVisible($place->parent_id) ? $place->parent_id : null,
+            'id' => $id, 'parentId' => $this->visibleReference($place->parent_id),
             'code' => $place->code, 'label' => $place->label, 'codePath' => $this->codePath($id),
             'storable' => $place->storable, 'retired' => $place->retired,
         ];
@@ -60,17 +60,20 @@ final class Places
     {
         $place = $this->access->places[$id];
         $summary = [
-            'id' => $id, 'parentId' => $place->parent_id !== null && $this->access->placeVisible($place->parent_id) ? $place->parent_id : null,
+            'id' => $id, 'parentId' => $this->visibleReference($place->parent_id),
             'code' => $place->code, 'label' => $place->label, 'codePath' => $this->codePath($id),
             'storable' => $place->storable, 'retired' => $place->retired,
         ];
-        $room = $place->room_id;
-
         return $summary + [
-            'roomId' => $room !== null && $this->access->placeVisible($room) ? $room : null,
+            'roomId' => $this->visibleReference($place->room_id),
             'kind' => $place->kind, 'phase' => $place->phase, 'revision' => $place->revision,
             'liveAt' => $place->live_at === null ? null : Wire::instant($place->live_at),
         ] + (new Identifiers($this->store, $this->access))->displayCodes('place', $id);
+    }
+
+    private function visibleReference(?string $id): ?string
+    {
+        return $id !== null && $this->access->placeVisible($id) ? $id : null;
     }
 
     /**

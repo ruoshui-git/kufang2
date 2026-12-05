@@ -26,7 +26,7 @@ final class PlaceMaintenance
         if ($command === 'DELETE /places/{id}') {
             return;
         }
-        if ($input['parentId'] !== null && $input['parentId'] !== $this->access->places[$id]->parent_id) {
+        if (isset($input['parentId'])) {
             $this->access->visiblePlace($input['parentId']);
         }
         foreach ($this->affected($id, $input) as $affected) {
@@ -42,7 +42,7 @@ final class PlaceMaintenance
     {
         $old = $this->access->places[$id];
         $affected = [$id];
-        $newParent = $input['parentId'];
+        $newParent = array_key_exists('parentId', $input) ? $input['parentId'] : $old->parent_id;
         $move = $old->parent_id !== $newParent;
         if ($move || $old->code !== $input['code']) {
             $affected = $this->access->descendants($id, false);
@@ -72,7 +72,7 @@ final class PlaceMaintenance
             ApiError::require($old !== null && $old->revision === $input['expectedRevision']
                 && ($delete || $old->revision < 2147483647), 'STALE_VERSION');
         }
-        $parentId = $input['parentId'] ?? null;
+        $parentId = array_key_exists('parentId', $input) ? $input['parentId'] : $old?->parent_id;
         $affected = $create ? ($parentId === null ? [] : [$parentId]) : ($delete ? [$id] : $this->affected($id, $input));
         $this->access->action('manage_places', $affected);
         if ($delete) {

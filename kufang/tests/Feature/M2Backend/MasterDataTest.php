@@ -123,6 +123,43 @@ test('unreferenced deletion replays and reserves the item and barcode values', f
     assertError(send('PUT', '/identifiers/item/'.uid(923).'/barcodes', ['barcodes' => ['REMOVE-ME']]), 409, 'IDENTITY_CONFLICT');
 });
 
+test('M2-08 a scoped manager can rename a place without disclosing its hidden parent', function (): void {
+    $db = fixtureDb();
+    $grant = $db->prepare("INSERT INTO kufang.capability VALUES (?,'manage_places',?,'direct')");
+    $grant->execute([uid(82), uid(903)]);
+    $route = '/places/'.uid(903);
+    $input = ['expectedRevision' => 0, 'code' => 'ROOM-A', 'label' => 'Renamed room', 'storable' => true];
+    $headers = ['Idempotency-Key' => uid(977)];
+    assertError(send('GET', '/places/'.uid(901), actor: 82), 404, 'NOT_FOUND');
+    assertError(send('PUT', $route, $input + ['parentId' => uid(901)], actor: 82), 404, 'NOT_FOUND');
+    $renamed = data(send('PUT', $route, $input, actor: 82, headers: $headers), 200);
+    expect([$renamed['parentId'], $renamed['codePath'], $renamed['label']])->toBe([null, 'ROOM-A', 'Renamed room']);
+    expect(data(send('GET', $route, actor: 82), 200)['parentId'])->toBeNull();
+    expect(data(send('GET', $route), 200)['parentId'])->toBe(uid(901));
+    expect(data(send('PUT', $route, $input, actor: 82, headers: $headers), 200))->toBe($renamed);
+    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82, headers: $headers), 409, 'KEY_CONFLICT');
+    $input['expectedRevision'] = 1;
+    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82), 422, 'INVALID_FIELD', '/parentId');
+    $input['code'] = 'ROOM-RENAMED';
+    $newCode = data(send('PUT', $route, $input, actor: 82), 200);
+    expect([$newCode['parentId'], $newCode['codePath']])->toBe([null, 'ROOM-RENAMED']);
+});
+
+test('M2-08 a place edit replay rechecks the ancestry returned by the original response', function (): void {
+    $db = fixtureDb();
+    $db->prepare("INSERT INTO kufang.capability VALUES (?,'manage_places',?,'direct'), (?,'read',?,'direct')")
+        ->execute([uid(82), uid(903), uid(82), uid(901)]);
+    $route = '/places/'.uid(903);
+    $input = ['expectedRevision' => 0, 'code' => 'ROOM-A', 'label' => 'Renamed room', 'storable' => true];
+    $headers = ['Idempotency-Key' => uid(978)];
+    $renamed = data(send('PUT', $route, $input, actor: 82, headers: $headers), 200);
+    expect([$renamed['parentId'], $renamed['codePath']])->toBe([uid(901), 'TEMPLE-A/ROOM-A']);
+    $db->prepare("DELETE FROM kufang.capability WHERE account_id = ? AND name = 'read' AND place_id = ?")
+        ->execute([uid(82), uid(901)]);
+    expect(data(send('GET', $route, actor: 82), 200)['parentId'])->toBeNull();
+    assertError(send('PUT', $route, $input, actor: 82, headers: $headers), 404, 'NOT_FOUND');
+});
+
 test('place edits preserve old paths, hide unreadable ancestry and transfer historical visibility', function (): void {
     $shelf = m2place(930, 903);
     expect(data(send('POST', '/places', $shelf))['codePath'])->toBe('TEMPLE-A/ROOM-A/SHELF');

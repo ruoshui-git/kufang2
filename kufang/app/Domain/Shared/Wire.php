@@ -154,7 +154,7 @@ final class Wire
             'POST /catalog/units' => ['code' => 'nonempty'] + $unit,
             'PUT /catalog/units/{code}' => ['code' => ['optional', 'nonempty']] + $unit,
             'POST /places' => $new + ['kind' => 'temple|area|room|shelf'] + $place,
-            'PUT /places/{id}' => $expected + $place,
+            'PUT /places/{id}' => $expected + ['parentId' => ['optional', '?uuid']] + $place,
             'DELETE /places/{id}' => $expected,
             'POST /people/members' => $new + $member,
             'PUT /people/members/{id}' => $version + $member,
