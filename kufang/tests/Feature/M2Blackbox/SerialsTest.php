@@ -81,6 +81,44 @@ test('SER-01 metadata changes keep the asset tag and custody while only candidat
     expect(array_column($choices, 'id'))->toBe([uid(Fixture::PLAIN), $wire['id']]);
 });
 
+test('SER-02 tracked-unit browse matches exact identifiers and paginates visible custody only', function (): void {
+    $f = new Fixture;
+    $f->reset();
+    $visible = serial(364, 'M2-LOOKUP-TAG', 'M2-LOOKUP-OLD');
+    $hidden = serial(363, 'M2-HIDDEN-TAG', 'M2-LOOKUP-OLD');
+    $other = serial(365, 'M2-OTHER-TAG');
+    foreach ([$visible, $hidden, $other] as $unit) {
+        ok(request('POST', '/units/tracked', $unit));
+    }
+    ok(request('POST', '/receipts', receipt(Fixture::OTHER_ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 363)])));
+    $path = '/units/tracked';
+    $detailPath = $path.'/'.$visible['id'];
+    $detail = ok(request('GET', $detailPath), 200);
+    ok(request('PUT', $detailPath, ['expectedVersion' => $detail['version'], 'manufacturerSerial' => 'M2-LOOKUP-NEW']), 200);
+
+    foreach (['M2-LOOKUP-TAG', 'M2-LOOKUP-NEW', 'M2-LOOKUP-OLD'] as $identifier) {
+        $matches = ok(request('GET', $path.'?q='.$identifier, actor: Fixture::WEST), 200);
+        expect(array_column($matches['rows'], 'id'))->toBe([$visible['id']]);
+    }
+    foreach (['m2-lookup-old', 'M2-LOOKUP', 'M2-HIDDEN-TAG'] as $identifier) {
+        $matches = ok(request('GET', $path.'?q='.$identifier, actor: Fixture::WEST), 200);
+        expect($matches)->toBe(['rows' => [], 'nextCursor' => null]);
+    }
+
+    $browse = ok(request('GET', $path, actor: Fixture::WEST), 200);
+    expect(array_column($browse['rows'], 'id'))->toEqualCanonicalizing([$visible['id'], $other['id']]);
+    $filter = ['itemId' => $visible['itemId'], 'limit' => 1];
+    $first = ok(request('GET', $path.'?'.http_build_query($filter), actor: Fixture::WEST), 200);
+    expect($first['rows'])->toHaveCount(1);
+    expect($first['nextCursor'])->toBeString();
+    $second = ok(request('GET', $path.'?'.http_build_query($filter + ['cursor' => $first['nextCursor']]), actor: Fixture::WEST), 200);
+    expect(array_column([...$first['rows'], ...$second['rows']], 'id'))
+        ->toEqualCanonicalizing([$visible['id'], $other['id']]);
+    expect($second['nextCursor'])->toBeNull();
+    error(request('GET', $path.'?itemId='.uid(366), actor: Fixture::WEST), 404, 'NOT_FOUND');
+    error(request('GET', $path.'?itemId='.$visible['itemId'], actor: Fixture::GRANTEE), 404, 'NOT_FOUND');
+});
+
 test('SER-02 shows each custody state and withholds a transfer that crosses the reader scope', function (): void {
     $f = new Fixture;
     $f->reset();
