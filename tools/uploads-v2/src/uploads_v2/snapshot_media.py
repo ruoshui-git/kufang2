@@ -208,6 +208,15 @@ def scanned(root: Path, budget: ArchiveBudget):
                 yield from budget.scan(path)
 
 
+# A file name alone is only a matching hint. Identity is verified by a file URL
+# or a content digest (M5R3-01).
+STRONG_IDENTITY = frozenset({"file_url", "sha256", "md5"})
+
+
+def strong(identity: dict[str, str]) -> bool:
+    return bool(STRONG_IDENTITY & identity.keys())
+
+
 def attachment_identity(row: Object) -> dict[str, str]:
     text_fields(
         row,
@@ -318,8 +327,9 @@ def compare_attachments(
                 require(
                     bool(options), "projection cover differs from the current catalog"
                 )
-                cover_verified = True
-                verified.add(options[0])
+                if strong(cover):
+                    cover_verified = True
+                    verified.add(options[0])
 
         # Each current descriptor must agree with a different projected File.
         # Uniquely matched descriptors verify an attachment wherever the export
@@ -345,7 +355,7 @@ def compare_attachments(
                     bool(options),
                     "projection cannot substantiate a current catalog attachment identity",
                 )
-                if len(options) == 1 and identity:
+                if len(options) == 1 and strong(identity):
                     verified.add(options[0])
                     if role is True:
                         cover_verified = True

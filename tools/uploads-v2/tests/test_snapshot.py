@@ -612,3 +612,32 @@ def test_snapshot_reports_split_for_retirement_and_for_plan_bounds(
         ["rooms"],
         ["rooms"],
     ]
+
+
+def test_snapshot_filename_only_gallery_requires_acknowledgement(seed_inputs, capfd):
+    # M5R3-01: a file name alone must not verify a stale projected gallery.
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    projected = json.loads(projection.read_bytes())
+    projected["files"].append(
+        {
+            **projected["files"][0],
+            "attached_to_field": None,
+            "file_name": "gallery.png",
+            "file_url": "/private/gallery.png",
+            "content_hash": md5(
+                PNG + b"synthetic Original", usedforsecurity=False
+            ).hexdigest(),
+        }
+    )
+    put(projection, projected)
+    data = json.loads(catalog.read_bytes())
+    row = data["items"][0]
+    row["photo_count"] = 2
+    row["attachments"].append({"file_name": "gallery.png"})
+    put(catalog, data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "PROJECTED_MEDIA"
+    assert not out.exists()
+    assert cli.main([*args, "--accept-projected-media"]) == 0
+    report = json.loads(capfd.readouterr().out)
+    assert report["projectedUnverifiedMediaItems"] == 1
