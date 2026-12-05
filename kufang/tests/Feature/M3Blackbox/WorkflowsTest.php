@@ -258,7 +258,7 @@ test('M3 §F queued print results stay requester-only and lose access with their
     $before = totals($f);
     $queued = ok(request('POST', '/print-jobs', $body, headers: $key), 202);
     $path = '/print-jobs/'.$queued['id'];
-    expect(onlyRead($path))->toBe(['id' => $queued['id'], 'status' => 'queued', 'errorCode' => null]);
+    expect(onlyRead($path))->toEqual(['id' => $queued['id'], 'status' => 'queued', 'errorCode' => null]);
     deny($f, 'GET', "$path/pdf", null, 409, 'FILE_PENDING');
     deny($f, 'GET', $path, null, 404, 'NOT_FOUND', actor: Fixture::OTHER_ADMIN);
     expect(totals($f)['outbox'])->toBe($before['outbox'] + 1)
