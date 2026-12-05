@@ -2,9 +2,13 @@ SET LOCAL search_path = kufang, pg_temp;
 
 ALTER TABLE draft ADD COLUMN last_saved_at timestamptz NOT NULL DEFAULT '-infinity',
     ADD COLUMN submitted_order jsonb NOT NULL DEFAULT '{}';
+-- Laravel runs this DDL and backfill in one transaction under the draft table lock.
+-- Preserve existing workflow versions, including posted and removed drafts.
+ALTER TABLE draft DISABLE TRIGGER draft_pending;
 UPDATE draft AS d SET last_saved_at = COALESCE(
     (SELECT max(a.at) FROM audit AS a WHERE a.object_type = 'draft' AND a.object_key = d.id::text
         AND a.action IN ('create','edit','generate_lots')), '1970-01-01T00:00:00Z');
+ALTER TABLE draft ENABLE TRIGGER draft_pending;
 ALTER TABLE draft ALTER COLUMN last_saved_at SET DEFAULT clock_timestamp();
 CREATE INDEX draft_owner_saved ON draft (owner_id, last_saved_at DESC, id DESC) WHERE NOT removed;
 
