@@ -338,3 +338,113 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   expect(await wire(page.request, `/counts/${workflows.count.id}`)).toEqual(workflows.count)
   await capture(page, 'count-scan-focus')
 })
+
+test('M2R-05 receipt item scans stage one locally and undo only the latest eligible scan', async ({ page, baseURL }) => {
+  const { seed, draft, write } = await adminFixture(page, baseURL)
+  const lotCode = `LOT-SCAN-${seed.tag.toUpperCase()}`
+  const lotId = randomUUID()
+  await write('/items', { ...simpleItem, id: lotId, code: lotCode, tracking: 'lot' })
+  const retiredCode = `RETIRED-SCAN-${seed.tag.toUpperCase()}`
+  const retiredId = randomUUID()
+  const retiredItem = { ...simpleItem, code: retiredCode, tracking: 'none' }
+  await write('/items', { ...retiredItem, id: retiredId })
+  await write(`/items/${retiredId}`, { ...retiredItem, expectedVersion: 1, retired: true }, 'PUT')
+
+  await page.goto(`/drafts/${draft.id}`)
+  await page.getByText('扫描入库明细', { exact: true }).click()
+  const scan = page.getByLabel('扫描或输入编码')
+  const staged = page.getByRole('button', { name: '撤销暂存' })
+  const quantity = (line: number) => page.getByRole('group', { name: `第 ${line} 项` }).getByLabel('数量', { exact: true })
+  async function scanCode(code: string) {
+    await scan.fill(code)
+    await scan.press('Enter')
+  }
+  const lamp = `SYN-LAMP-${seed.tag.toUpperCase()}`
+  await scanCode(retiredCode)
+  await expect(page.getByText('此物品不可用于入库。')).toBeVisible()
+  await expect(quantity(1)).toHaveValue('2')
+  await expect(staged).toHaveCount(0)
+
+  await scanCode(lamp)
+  await expect(quantity(1)).toHaveValue('3')
+  await scanCode(lamp)
+  await expect(quantity(1)).toHaveValue('4')
+  await staged.click()
+  await expect(quantity(1)).toHaveValue('3')
+  await expect(staged).toHaveCount(0)
+  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toEqual(draft)
+
+  await scanCode(lotCode)
+  const lotLine = page.getByRole('group', { name: '第 2 项' })
+  await expect(quantity(2)).toHaveValue('1')
+  await scanCode(lotCode)
+  await expect(quantity(2)).toHaveValue('2')
+  await expect(lotLine.getByLabel('分配数量（基本单位）')).toHaveCount(2)
+  await quantity(1).fill('5')
+  await staged.click()
+  await expect(quantity(2)).toHaveValue('1')
+  await expect(lotLine.getByLabel('分配数量（基本单位）')).toHaveCount(1)
+  await expect(quantity(1)).toHaveValue('5')
+  await lotLine.getByRole('button', { name: '移除此项' }).click()
+
+  await scanCode(lamp)
+  await expect(quantity(1)).toHaveValue('6')
+  await quantity(1).fill('7')
+  await expect(staged).toHaveCount(0)
+  await scanCode(lamp)
+  await expect(quantity(1)).toHaveValue('8')
+  await capture(page, 'receipt-staged-item')
+  const saved = waitForDraftReload(page, draft.id)
+  await page.getByRole('button', { name: '保存草稿' }).click()
+  expect((await saved).status()).toBe(200)
+  await expect(quantity(1)).toHaveValue('8')
+  await page.getByRole('button', { name: '确认入账' }).click()
+  await expect(page).toHaveURL(/\/events\/\d+\/print$/)
+  await expect(staged).toHaveCount(0)
+  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({ status: 'posted', input: { lines: [{ qty: '8' }] } })
+})
+
+for (const kind of ['transfer', 'receipt'] as const) {
+  test(`M2R-06 reopened ${kind} lines retain their concrete destinations until explicitly set to use default`, async ({ page, baseURL }) => {
+    const { seed, write } = await adminFixture(page, baseURL)
+    const line = { itemId: seed.lamp, entryUnit: 'ea', qty: '1', allocations: [{ lotId: null, unitId: null, qty: '1' }],
+      ...(kind === 'transfer' ? { from: seed.origin, condition: 'fit' } : {}) }
+    const draft = await write<Draft>('/drafts', { id: randomUUID(), kind, input: { lines: [
+      { ...line, to: seed.destination }, { ...line, to: seed.countPlace },
+    ] } })
+    await write(`/preferences/destinations/${kind}`, { placeId: seed.destination }, 'PUT')
+    await page.goto(`/drafts/${draft.id}`)
+    const common = page.getByLabel('默认目标库位')
+    const save = page.getByRole('button', { name: '保存草稿' })
+    const transferTarget = page.getByLabel('目标库位', { exact: true }).first()
+    const receiptRow = page.getByRole('group', { name: '第 1 项' })
+    const receiptTarget = receiptRow.getByRole('button', { name: destinationLabel, exact: true })
+    await expect(common).toHaveValue(seed.destination)
+    await common.selectOption(seed.countPlace)
+    if (kind === 'transfer') await expect(transferTarget).toHaveValue(seed.destination)
+    else await expect(receiptTarget).toBeVisible()
+    await capture(page, `${kind}-reopened-destinations`)
+    const saved = waitForDraftReload(page, draft.id)
+    await save.click()
+    expect((await saved).status()).toBe(200)
+    await expect(common).toHaveValue(seed.countPlace)
+    expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({
+      input: { lines: [{ to: seed.destination }, { to: seed.countPlace }] },
+    })
+
+    if (kind === 'transfer') await transferTarget.selectOption('')
+    else {
+      await page.getByRole('button', { name: '添加物品' }).click()
+      const added = page.getByRole('group', { name: '第 3 项' })
+      await expect(added.getByRole('button', { name: '合成盘点库位', exact: true })).toBeVisible()
+      await added.getByRole('button', { name: '移除此项' }).click()
+      await receiptRow.getByRole('button', { name: '此项使用默认库位' }).click()
+    }
+    const switched = waitForDraftReload(page, draft.id)
+    await save.click()
+    expect((await switched).status()).toBe(200)
+    expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({
+      input: { lines: [{ to: seed.countPlace }, { to: seed.countPlace }] },
+    })
+  })
+}

@@ -12,7 +12,7 @@ const emit = defineEmits<{ save: [input: TransferInput, preference: string | nul
 const dirty = defineModel<boolean>('dirty', { required: true })
 const initial = props.remembered?.id ?? ''
 const destination = ref(initial)
-const overrides = ref(props.input.lines.map(line => line.to === initial ? '' : line.to))
+const overrides = ref(props.input.lines.map(line => line.to))
 const original = JSON.stringify(overrides.value)
 const attribution = ref(operationAttribution(props.input))
 const originalAttribution = JSON.stringify(attribution.value)

@@ -57,7 +57,7 @@ const initialDestination = props.remembered?.id ?? ''
 const destination = ref(initialDestination)
 const rows = ref<Row[]>(props.input.lines.map((line, lineIndex) => ({
   key: nextKey++,
-  line: { ...line, to: line.to === initialDestination ? '' : line.to,
+  line: { ...line,
     allocations: line.allocations.map((allocation, allocationIndex) => ({
       ...allocation,
       generated: props.generatedLotGroups?.find(group => group.lineIndex === lineIndex && group.allocationIndex === allocationIndex),
@@ -68,7 +68,7 @@ const rows = ref<Row[]>(props.input.lines.map((line, lineIndex) => ({
 const attribution = ref(operationAttribution(props.input))
 const originalAttribution = JSON.stringify(attribution.value)
 const attributionPlaces = computed(() => {
-  const places = rows.value.map(row => row.line.to || destination.value || row.original?.to || '')
+  const places = rows.value.map(destinationFor)
   return places.every(Boolean) ? [...new Set(places)].sort() : []
 })
 const initialLines = JSON.stringify(rows.value.map(row => row.line))
@@ -83,7 +83,7 @@ const disabled = computed(() => props.busy || searching.value || preparing.value
 const makingItem = ref(false)
 const scanStatus = ref('')
 const activeRow = ref<number>()
-const staged = ref<{ key: number; itemId: string; serialId: string }>()
+const staged = ref<{ key: number; undo: () => void }>()
 const allocationPicker = ref<string>()
 const items = computed(() => props.itemOptions ?? [])
 const places = computed(() => props.placeOptions ?? [])
@@ -95,6 +95,16 @@ onMounted(() => {
 function updateDirty() {
   dirty.value = destination.value !== initialDestination || JSON.stringify(rows.value.map(({ line }) => line)) !== initialLines
     || JSON.stringify(attribution.value) !== originalAttribution
+}
+
+function destinationFor(row: Row) {
+  return row.line.to || destination.value || row.original?.to || ''
+}
+
+function defaultChanged() {
+  const row = rows.value.find(candidate => candidate.key === staged.value?.key)
+  if (row && !row.line.to) staged.value = undefined
+  updateDirty()
 }
 
 function findOption(row: Row) {
@@ -207,6 +217,56 @@ function changed(row: Row) {
   updateDirty()
 }
 
+function undoAddedRow(row: Row) {
+  rows.value = rows.value.filter(candidate => candidate.key !== row.key)
+  if (!rows.value.length) addRow()
+}
+
+function stageItem(row: Row, item: ReceiptItem) {
+  if (item.tracking === 'serial') {
+    scanStatus.value = '请扫描物品的单件编码。'
+    return
+  }
+  const existing = row.line.itemId === item.id ? row : rows.value.find(candidate => candidate.line.itemId === item.id)
+  const addsAllocation = !existing || item.tracking === 'lot'
+  if ((!existing && row.line.itemId && rows.value.length >= 1000)
+    || (addsAllocation && rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000)) {
+    scanStatus.value = '入库明细已满。'
+    return
+  }
+  if (existing) {
+    const previous = existing.line.qty
+    const previousAllocations = existing.line.allocations
+    const decimal = /^(0|[1-9]\d{0,14})(\.\d{1,6})?$/.exec(previous)
+    const factor = existing.line.entryUnit === item.baseUnit ? '1'
+      : item.conversions.find(unit => unit.entryUnit === existing.line.entryUnit)?.factor
+    const increment = factor && baseQuantity('1', factor)
+    const quantity = decimal && `${BigInt(decimal[1]!) + 1n}${decimal[2] ?? ''}`
+    if (!quantity || !factor || !increment || baseQuantity(quantity, factor) === null) {
+      scanStatus.value = '无法增加数量，请检查数量和录入单位。'
+      return
+    }
+    existing.line.qty = quantity
+    if (item.tracking === 'lot') existing.line.allocations = [...previousAllocations, emptyAllocation(increment)]
+    staged.value = { key: existing.key, undo: () => {
+      existing.line.qty = previous
+      existing.line.allocations = previousAllocations
+    } }
+    return
+  }
+
+  const added = row.line.itemId ? addRow() : row
+  const previous = { ...added.line }
+  const { item: previousItem, option: previousOption } = added
+  if (added !== row && !destination.value) added.line.to = destinationFor(row)
+  added.line.qty = '1'
+  selectItem(added, item)
+  staged.value = { key: added.key, undo: () => {
+    if (added !== row) undoAddedRow(added)
+    else Object.assign(added, { line: previous, item: previousItem, option: previousOption })
+  } }
+}
+
 async function scanned(match: ScanMatch) {
   if (disabled.value) return
   const row = targetRow()
@@ -228,7 +288,7 @@ async function scanned(match: ScanMatch) {
     return
   }
   const itemId = match.type === 'item' ? match.id : match.itemId
-  if (!itemId || (match.type === 'item' && row.line.itemId === itemId)) return
+  if (!itemId) return
   preparing.value = true
   try {
     const item = await getItem(itemId)
@@ -237,10 +297,12 @@ async function scanned(match: ScanMatch) {
       return
     }
     if (match.type === 'item') {
-      selectItem(row, item)
+      stageItem(row, item)
+      if (!scanStatus.value) scanStatus.value = '已暂存一件。请保存草稿。'
+      updateDirty()
       return
     }
-    const to = row.line.to || destination.value
+    const to = destinationFor(row)
     if (!places.value.some(place => place.id === to && place.selectable)) {
       scanStatus.value = '请先选择可用的入库库位。'
       return
@@ -254,12 +316,12 @@ async function scanned(match: ScanMatch) {
     selectItem(added, item)
     added.line.to = to
     added.line.allocations = [{ ...emptyAllocation(), unitId: match.id, label: match.code }]
-    staged.value = { key: added.key, itemId, serialId: match.id }
+    staged.value = { key: added.key, undo: () => undoAddedRow(added) }
     scanStatus.value = '已暂存一件。请保存草稿。'
     updateDirty()
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
-    scanStatus.value = '无法暂存此单件，请重新扫描。'
+    scanStatus.value = '无法暂存，请重新扫描。'
   } finally {
     preparing.value = false
   }
@@ -269,10 +331,7 @@ function undo() {
   const token = staged.value
   if (!token || disabled.value) return
   staged.value = undefined
-  const index = rows.value.findIndex(row => row.key === token.key && row.line.itemId === token.itemId
-    && row.line.qty === '1' && row.line.allocations.length === 1 && row.line.allocations[0]?.unitId === token.serialId)
-  if (index < 0 || rows.value.length === 1) return
-  rows.value.splice(index, 1)
+  token.undo()
   scanStatus.value = '已撤销暂存。'
   updateDirty()
 }
@@ -337,7 +396,7 @@ async function save() {
     const newLots: NewDraftLot[] = []
     for (const [index, row] of rows.value.entries()) {
       const { line: edited, original } = row
-      const to = edited.to || destination.value || original?.to || ''
+      const to = destinationFor(row)
       if (!to) {
         emit('validation', new ApiError(422, 'INVALID_FIELD', `/input/lines/${index}/to`))
         return
@@ -425,7 +484,7 @@ async function save() {
     <ItemForm v-if="makingItem" :session="session" :options="catalogOptions" @saved="created" />
   </div>
   <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
-    <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="updateDirty" />
+    <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
     <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled">
       <legend>第 {{ index + 1 }} 项</legend>
 
@@ -459,8 +518,8 @@ async function save() {
         </div>
       </div>
 
-      <PlacePicker :model-value="row.line.to || destination || row.original?.to || ''" :field-name="`place-${row.key}`" :places="places"
-        :fallback="display?.places[row.line.to || destination || row.original?.to || '']?.label"
+      <PlacePicker :model-value="destinationFor(row)" :field-name="`place-${row.key}`" :places="places"
+        :fallback="display?.places[destinationFor(row)]?.label"
         :disabled="disabled" :invalid="invalid(index, 'to')" @update:model-value="placePicked(row, $event)" />
       <UButton v-if="destination && row.line.to" class="touch w-fit" type="button" color="neutral" variant="outline"
         @click="placePicked(row, '')">此项使用默认库位</UButton>
@@ -495,7 +554,7 @@ async function save() {
           </div>
           <ScanLookup v-if="allocationPicker === `${row.key}:${number}`" browse :item-id="row.line.itemId"
             :types="[tracking(row) === 'lot' ? 'lot' : 'unit']" :disabled="disabled" @pick="pickAllocation(row, allocation, $event)" />
-          <LotDates v-if="allocation.dates" v-model="allocation.dates" @input="updateDirty" @change="updateDirty" />
+          <LotDates v-if="allocation.dates" v-model="allocation.dates" @input="changed(row)" @change="changed(row)" />
           <FieldInput v-if="tracking(row) === 'lot'" :id="`allocation-qty-${row.key}-${number}`"
             v-model="allocation.qty" label="分配数量（基本单位）" inputmode="decimal" required
             :invalid="invalid(index, `allocations/${number}/qty`)" @update:model-value="changed(row)" />
