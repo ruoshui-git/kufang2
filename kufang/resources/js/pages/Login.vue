@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import { nextTick, ref } from 'vue'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { ApiError, api, errorMessage } from '../api'
 import { csrfToken, forgetLogin, rememberLogin } from '../privacy'

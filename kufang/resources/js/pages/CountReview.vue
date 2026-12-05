@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import { errorMessage, useCommand } from '../api'
 import { conditions, siteTime } from '../locale'
 import type { Count, Posted, Session } from '../wire'

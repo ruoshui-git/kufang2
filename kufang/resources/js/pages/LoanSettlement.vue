@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { errorMessage, useCommand } from '../api'
 import type { Loan, Posted, Session } from '../wire'

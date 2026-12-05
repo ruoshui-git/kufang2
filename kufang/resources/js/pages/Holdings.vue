@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, router, usePage } from '@inertiajs/vue3'
 import { computed, nextTick, ref } from 'vue'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { conditions, expiries, unitName } from '../locale'
 import type { HoldingsData, Session } from '../wire'

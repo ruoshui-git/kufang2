@@ -6,6 +6,7 @@
     "moduleResolution": "Bundler",
     "skipLibCheck": true,
     "strict": true,
+    "allowImportingTsExtensions": true,
     "types": ["node", "vite/client"],
     "paths": {
       "#build/ui": ["./node_modules/.nuxt-ui/ui"],

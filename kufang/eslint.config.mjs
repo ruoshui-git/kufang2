@@ -10,5 +10,14 @@ export default [
   {
     files: ['**/*.vue'],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
+    rules: { 'no-undef': 'off' },
+  },
+  {
+    files: ['resources/js/pages/*.vue'],
+    rules: { 'vue/multi-word-component-names': 'off' },
+  },
+  {
+    files: ['public/sw.js'],
+    languageOptions: { globals: { self: 'readonly', caches: 'readonly', Request: 'readonly', URL: 'readonly', fetch: 'readonly' } },
   },
 ]

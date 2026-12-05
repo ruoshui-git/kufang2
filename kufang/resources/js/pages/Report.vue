@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import { conditions, expiries, siteTime } from '../locale'
 import type { HoldingsFilter, ReportData, Session } from '../wire'
 

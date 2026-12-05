@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import { kindName, siteTime } from '../locale'
 import type { Posted, Session } from '../wire'
 
@@ -9,7 +9,7 @@ const print = () => window.print()
 </script>
 
 <template>
-  <Head :title="`业务凭证 ${data.eventId}`" />
+  <Head title="业务凭证" />
   <Shell :session="session">
     <article class="stack">
       <h1>业务凭证 {{ data.eventId }}</h1>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
-import Shell from '../Shell.vue'
+import Shell from '../OperatorShell.vue'
 import ReceiptEditor from '../components/ReceiptEditor.vue'
 import { errorMessage, useCommand } from '../api'
 import { conditions, kindName, siteTime, unitName } from '../locale'
@@ -38,7 +38,7 @@ async function confirm() {
 </script>
 
 <template>
-  <Head :title="title" />
+  <Head title="审核草稿" />
   <Shell :session="session">
     <h1>{{ title }}</h1>
     <section class="panel stack" aria-label="草稿信息">
