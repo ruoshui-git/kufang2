@@ -1,0 +1,170 @@
+from conftest import basis, item, room, target, uid, write_register
+
+from uploads_v2.model import stable
+from uploads_v2.reconcile import reconcile
+from uploads_v2.source import register_rows
+
+
+def reg(
+    entry, *, code="SYNTH-X", location="A", qty="0.300003", unit="lb", status="imported"
+):
+    return {
+        "entry_id": entry,
+        "状态": status,
+        "房间": location,
+        "Item 编号": code,
+        "线上数量(本房间)": qty,
+        "单位(线上)": unit,
+    }
+
+
+def head(entry, revision=1):
+    return {
+        "id": stable("observation", "COL", entry),
+        "revision": revision,
+        "sourceRevision": "src",
+    }
+
+
+def acceptance(entry, status="imported", revision=1, needs_review=False):
+    return {
+        "id": head(entry)["id"],
+        "status": status,
+        "revision": revision,
+        "needsReview": needs_review,
+    }
+
+
+def test_duplicate_register_balances_count_once_observations_count_independently(batch):
+    entries = ("OBS-1", "OBS-2", "OBS-3")
+    batch.review["entries"] = {entry: {"collection": "COL"} for entry in entries}
+    write_register(
+        batch.register,
+        [
+            reg("OBS-1"),
+            reg("OBS-2"),
+            reg("OBS-3", code="", qty="", unit="", status="photo_supplement"),
+        ],
+    )
+    payload = {
+        "data": {
+            "observations": [
+                acceptance("OBS-1"),
+                acceptance("OBS-2"),
+                acceptance("OBS-3", status="photo-only"),
+            ]
+        }
+    }
+    state = basis(
+        [
+            room(
+                uid(2),
+                target(uid(2), uid(12), "0.200001"),
+                target(uid(20), uid(12), "0.100002", condition="damaged"),
+            ),
+            room(uid(3)),
+        ],
+        [item(uid(12), "SYNTH-X", "lb")],
+        observations=[head(entry) for entry in entries],
+    )
+    report = reconcile(
+        register_rows(batch.register.read_bytes()), batch.review, [payload], None, state
+    )
+    assert report == {
+        "schemaVersion": 1,
+        "matched": True,
+        "items": 1,
+        "rooms": 2,
+        "stockPairs": {"register": 1, "native": 1, "repeatedEqualRows": 1},
+        "totalsByUnit": {"lb": {"register": "0.300003", "native": "0.300003"}},
+        "observations": {
+            "register": {"imported": 2, "photo-only": 1},
+            "native": {"imported": 2, "photo-only": 1},
+        },
+        "gaps": {},
+    }
+
+
+def test_conflicts_and_gaps_are_aggregated_without_identifiers(batch):
+    entries = ("ONE", "TWO", "THREE", "FOUR")
+    batch.review["entries"] = {entry: {"collection": "COL"} for entry in entries}
+    write_register(
+        batch.register,
+        [
+            reg("ONE"),
+            reg("TWO", qty="0.300004"),
+            reg("THREE", status="unhandled", code="", qty=""),
+            reg("FOUR", location="NO-ROOM", status="deferred", qty=""),
+        ],
+    )
+    state = basis(
+        [
+            room(
+                uid(2),
+                target(uid(2), uid(12), "0.300003"),
+                target(uid(2), uid(13), "2"),
+            ),
+            room(uid(3)),
+        ],
+        [item(uid(12), "SYNTH-X", "lb"), item(uid(13), "CATALOGUE-ONLY")],
+        observations=[head("ONE", 2), head("TWO"), head("THREE"), head("FOUR")],
+    )
+    report = reconcile(
+        register_rows(batch.register.read_bytes()),
+        batch.review,
+        [
+            {
+                "observations": [
+                    acceptance("ONE"),
+                    acceptance("TWO", "photo-only", needs_review=True),
+                    acceptance("THREE", "pending"),
+                    acceptance("FOUR", "deferred"),
+                ]
+            },
+        ],
+        None,
+        state,
+    )
+    assert report["gaps"] == {
+        "catalogue_only_balance": 1,
+        "conflicting_or_invalid_balance_pairs": 1,
+        "observation_status_mismatch": 2,
+        "observations_needing_review": 1,
+        "stale_accepted_observation_status": 1,
+        "unhandled_register_observation_status": 1,
+        "unmapped_register_room": 1,
+    }
+    assert report["totalsByUnit"] == {
+        "ea": {"register": "0", "native": "2"},
+        "lb": {"register": "0", "native": "0.300003"},
+    }
+    assert not any(entry in repr(report) for entry in entries)
+
+
+def test_big_register_balance_aggregates_multiple_lots_exactly(batch):
+    batch.review["entries"] = {"E": {"collection": "COL"}}
+    write_register(batch.register, [reg("E", qty="1999999999999999.000002")])
+    state = basis(
+        [
+            room(
+                uid(2),
+                target(uid(2), uid(12), "999999999999999.000001", lot=uid(90)),
+                target(uid(2), uid(12), "999999999999999.999999", lot=uid(91)),
+            ),
+            room(uid(3), target(uid(3), uid(12), "1")),
+        ],
+        [item(uid(12), "SYNTH-X", "lb", tracking="lot")],
+        observations=[head("E")],
+    )
+    report = reconcile(
+        register_rows(batch.register.read_bytes()),
+        batch.review,
+        [{"observations": [acceptance("E")]}],
+        None,
+        state,
+    )
+    assert report["totalsByUnit"]["lb"] == {
+        "register": "1999999999999999.000002",
+        "native": "2000000000000000",
+    }
+    assert report["gaps"] == {"catalogue_only_balance": 1, "quantity_mismatch": 1}

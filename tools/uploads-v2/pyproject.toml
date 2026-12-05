@@ -1,0 +1,25 @@
+[project]
+name = "kufang-uploads-v2"
+version = "0.1.0"
+description = "Reviewed uploads batch client for Kufang v2 intake"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+kufang-uploads-v2 = "uploads_v2.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9,<10"]
+
+[build-system]
+requires = ["setuptools>=80,<85"]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
