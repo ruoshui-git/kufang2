@@ -486,3 +486,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **Undo:** an undo that removes the active row makes the scan's source row active again. If the source row is gone, there's no active row until the operator picks one.
   - **Pending scans:** these are tracked at the draft level. Save and confirm are disabled until every pending scan has applied, been discarded or been cancelled.
 - **Approved by:** root under D-046.
+
+## D-062: Editor async hardening rules and a bound on the M2 editor review loop — root decision under D-046 (2026-12-05)
+- **Why:** four review rounds on the receipt editor (M2R-05 → M2R5) each closed the reported paths and found deeper async edge cases (camera, pickers, in-editor item creation, save-to-reload). The backend, contract and runner stayed green throughout.
+- **Rules for every draft editor (applies now and in M3):**
+  1. **Lock through navigation:** from the start of save, confirm, queue or approve until the resulting navigation or reload has finished (or the request failed), the editor accepts no edits, scans or lookups.
+  2. **Bind every async result:** scans, lot lookups and in-editor item creation bind at start to stable row/allocation keys and a row revision (bumped on every edit to that row). A result whose bound revision changed is not applied; the operator is told, and a created catalog item stays available for explicit selection.
+  3. **Camera lifecycle:** camera detection runs only while its scan panel is open and visible. Collapsing it stops detection and settles any pending lookup. A code counts as handled only once it is accepted, and the operator is told to rescan a code that left the frame first.
+  4. **No implicit merges:** no scan or exact-match lookup merges allocations. The lot picker merges a duplicate lot only after the operator explicitly selects the displayed lot.
+  5. **No silent cancellation:** cancelling a pending lookup (for example by switching pickers) shows a message in the editor.
+- **Loop bound:** one fix round for M2R5-01..06 under these rules, then a check limited to those findings. Any further editor finding goes to the M3 backlog (operator workflows RCV/UX hardening) rather than blocking M2. This is safe because v2 on staging is not the system of record: ERPNext stays authoritative (D-055), and production cutover is paused. Backend, authorization, contract or data-integrity findings still block.
+- **Approved by:** root under D-046.

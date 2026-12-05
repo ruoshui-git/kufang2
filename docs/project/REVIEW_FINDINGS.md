@@ -272,3 +272,15 @@ Verdict: don't merge yet. Row merging is gone; M2R2-04/05 and M2R3-04..06 fixed.
 | M2R4-02 | High | A delayed lot lookup applies to whichever allocation now has that index or is the first blank | Fix: stable allocation keys bound at start; discard if changed |
 | M2R4-03 | High | After undo, the next scan falls back to another row's destination | Fix: undo restores the source row as active, otherwise none |
 | M2R4-04 | Medium | Save or confirm can overtake a pending scan | Fix: draft-level pending scans block save and confirm |
+
+## Review M2R5 (scan binding `ecab5eb..06aadcb`, reviewer codex_ws5, task `70f54d12`)
+Verdict: hold. M2R4-01..04 fixed. Root set editor rules and a loop bound (D-062).
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M2R5-01 | High | A late in-editor item-create response overwrites a row that a lot scan already changed | Fix (D-062 rule 2): bind to the row revision; keep the item for explicit selection |
+| M2R5-02 | High | The camera keeps detecting after the scan panel collapses and stages at the focused row | Fix (rule 3): stop detection on collapse; settle pending lookups |
+| M2R5-03 | Medium | An exact barcode scan in the lot picker auto-merges into an existing allocation | Fix (rule 4): explicit selection before any merge |
+| M2R5-04 | Medium | The camera marks a new code as held while busy and silently drops it | Fix (rule 3): handled only once accepted; rescan feedback |
+| M2R5-05 | Medium | Switching allocation pickers silently cancels a pending scan | Fix (rule 5): message on cancellation |
+| M2R5-06 | Medium | After a successful save the editor re-enables before reload; a scan then disappears | Fix (rule 1): lock through navigation |
