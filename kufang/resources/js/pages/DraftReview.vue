@@ -25,6 +25,11 @@ const { data, session, itemOptions, placeOptions, display } = defineProps<{
 }>()
 const { busy, error, showError, submit } = useCommand(() => session)
 const dirty = ref(false)
+const pendingScans = ref(0)
+function startScan() {
+  pendingScans.value++
+  return () => { pendingScans.value-- }
+}
 const title = computed(() => `审核${kindName(data.kind)}草稿`)
 const fields = computed(() => {
   const match = error.value?.field?.match(/^\/input\/lines\/(\d+)\/(itemId|to|entryUnit|qty|allocations)(?:\/|$)/)
@@ -43,6 +48,7 @@ async function savePreference() {
 }
 
 async function save(input: ReceiptInput | TransferInput, newLots: NewDraftLot[], preference?: string | null) {
+  if (pendingScans.value) return false
   const path = `/drafts/${data.id}`
   const result = newLots.length
     ? await submit<Draft>(`${path}/receipt-lots`, { expectedVersion: data.version, input, newLots })
@@ -62,7 +68,7 @@ function saveTransfer(input: TransferInput, preference?: string | null) {
 }
 
 async function confirm() {
-  if (data.status !== 'draft' || dirty.value) return
+  if (data.status !== 'draft' || dirty.value || pendingScans.value) return
   const result = await submit<Posted>(`/drafts/${data.id}/confirm`, { expectedVersion: data.version })
   if (result) window.location.assign(`/events/${result.eventId}/print`)
 }
@@ -115,7 +121,8 @@ async function confirm() {
     <ReceiptEditor v-else-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
       v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions"
       :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
-      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error" :save-draft="save" @validation="showError" />
+      :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error"
+      :pending-scans="pendingScans" :start-scan="startScan" :save-draft="save" @validation="showError" />
 
     <TransferEditor v-else-if="data.kind === 'transfer' && data.status === 'draft'" v-model:dirty="dirty"
       :input="data.input" :places="placeOptions ?? []" :display="display" :remembered="rememberedDestination" :busy="busy" @save="saveTransfer" />
@@ -157,8 +164,9 @@ async function confirm() {
 
     <a v-if="data.eventId" class="text-link touch" :href="`/events/${data.eventId}/print`">查看打印凭证</a>
     <form v-if="data.status === 'draft'" class="actions" @submit.prevent="confirm">
-      <UButton class="touch" type="submit" :disabled="busy || dirty">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
-      <small v-if="dirty" class="muted">请先保存更改。</small>
+      <UButton class="touch" type="submit" :disabled="busy || dirty || pendingScans > 0">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
+      <small v-if="pendingScans" class="muted">请先完成或取消查找。</small>
+      <small v-else-if="dirty" class="muted">请先保存更改。</small>
     </form>
   </Shell>
 </template>

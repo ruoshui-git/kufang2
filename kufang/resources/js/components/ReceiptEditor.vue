@@ -7,7 +7,7 @@ import DestinationDefault from './DestinationDefault.vue'
 import ItemForm from './ItemForm.vue'
 import OperationAttribution from './OperationAttribution.vue'
 import LotDates from './LotDates.vue'
-import ScanLookup from './ScanLookup.vue'
+import ScanLookup, { type ScanSession } from './ScanLookup.vue'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
 import { unitName } from '../locale'
@@ -29,7 +29,9 @@ const props = defineProps<{
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
   busy: boolean
+  pendingScans: number
   error?: ApiError
+  startScan: () => () => void
   saveDraft: (input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
@@ -37,12 +39,14 @@ const emit = defineEmits<{
 }>()
 
 type Allocation = ReceiptLine['allocations'][number] & {
+  key: number
   label?: string
   generated?: GeneratedLotGroup
   dates?: LotEvidence
 }
 type Row = {
   key: number
+  revision: number
   line: Omit<ReceiptLine, 'allocations'> & { allocations: Allocation[] }
   original?: ReceiptLine
   option?: ItemOption
@@ -50,16 +54,23 @@ type Row = {
 }
 
 let nextKey = 0
+let nextAllocationKey = 0
 function emptyAllocation(qty = '1'): ReceiptLine['allocations'][number] {
   return { lotId: null, unitId: null, qty }
 }
+function newAllocation(qty = '1'): Allocation {
+  return { ...emptyAllocation(qty), key: nextAllocationKey++ }
+}
 const initialDestination = props.remembered?.id ?? ''
 const destination = ref(initialDestination)
+let defaultRevision = 0
 const rows = ref<Row[]>(props.input.lines.map((line, lineIndex) => ({
   key: nextKey++,
+  revision: 0,
   line: { ...line,
     allocations: line.allocations.map((allocation, allocationIndex) => ({
       ...allocation,
+      key: nextAllocationKey++,
       generated: props.generatedLotGroups?.find(group => group.lineIndex === lineIndex && group.allocationIndex === allocationIndex),
     })),
   },
@@ -71,7 +82,10 @@ const attributionPlaces = computed(() => {
   const places = rows.value.map(destinationFor)
   return places.every(Boolean) ? [...new Set(places)].sort() : []
 })
-const initialLines = JSON.stringify(rows.value.map(row => row.line))
+function editableLines() {
+  return JSON.stringify(rows.value.map(row => row.line), (name, value: unknown) => name === 'key' ? undefined : value)
+}
+const initialLines = editableLines()
 const dirty = defineModel<boolean>('dirty', { required: true })
 const selectedRow = ref<number>()
 const page = usePage()
@@ -80,13 +94,11 @@ const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
 const disabled = computed(() => props.busy || searching.value || preparing.value)
-const makingItem = ref(false)
+const makingItemFor = ref<number>()
 const scanStatus = ref('')
-const activeRow = ref<number>()
-const staged = ref<number>()
-// An empty override means this row follows the common default.
-let scanSource: { key: number; override: string; destination: string } | undefined
-const allocationPicker = ref<string>()
+const activeRow = ref<number | undefined>(rows.value[0]?.key)
+const staged = ref<{ rowKey: number; sourceKey: number }>()
+const allocationPicker = ref<number>()
 const items = computed(() => props.itemOptions ?? [])
 const places = computed(() => props.placeOptions ?? [])
 
@@ -95,7 +107,7 @@ onMounted(() => {
 })
 
 function updateDirty() {
-  dirty.value = destination.value !== initialDestination || JSON.stringify(rows.value.map(({ line }) => line)) !== initialLines
+  dirty.value = destination.value !== initialDestination || editableLines() !== initialLines
     || JSON.stringify(attribution.value) !== originalAttribution
 }
 
@@ -104,9 +116,9 @@ function destinationFor(row: Row) {
 }
 
 function defaultChanged() {
-  const row = rows.value.find(candidate => candidate.key === staged.value)
+  defaultRevision++
+  const row = rows.value.find(candidate => candidate.key === staged.value?.rowKey)
   if (row && !row.line.to) staged.value = undefined
-  if (scanSource && !scanSource.override && scanSource.destination !== destination.value) scanSource = undefined
   updateDirty()
 }
 
@@ -146,10 +158,11 @@ function search(row?: Row) {
   })
 }
 
-async function getItem(id: string) {
+async function getItem(id: string, signal?: AbortSignal) {
   try {
-    return await api<ReceiptItem>(`/items/${id}`)
+    return await api<ReceiptItem>(`/items/${id}`, { signal })
   } catch (failure) {
+    if (signal?.aborted) return undefined
     const error = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
     if (!handleAccessError(error)) emit('validation', error)
     return undefined
@@ -161,9 +174,12 @@ async function chooseItem(row: Row, event: Event) {
   const option = items.value.find(item => item.id === picker.value)
   if (!option || option.id === row.line.itemId) return
 
+  const { valid } = bindTarget(row)
+  const finish = props.startScan()
   preparing.value = true
   try {
     const item = await getItem(option.id)
+    if (!valid()) return
     if (!item) {
       picker.value = row.line.itemId
       return
@@ -171,6 +187,7 @@ async function chooseItem(row: Row, event: Event) {
     selectItem(row, item, option)
   } finally {
     preparing.value = false
+    finish()
   }
 }
 
@@ -179,14 +196,15 @@ function selectItem(row: Row, item: ReceiptItem, option?: ItemOption) {
   row.item = item
   row.line.itemId = item.id
   row.line.entryUnit = item.baseUnit
-  row.line.allocations = [emptyAllocation(item.tracking === 'lot' ? row.line.qty : '1')]
+  row.line.allocations = [newAllocation(item.tracking === 'lot' ? row.line.qty : '1')]
   changed(row)
 }
 
 function addRow() {
   const row: Row = {
     key: nextKey++,
-    line: { itemId: '', entryUnit: '', to: '', qty: '1', allocations: [emptyAllocation()] },
+    revision: 0,
+    line: { itemId: '', entryUnit: '', to: '', qty: '1', allocations: [newAllocation()] },
   }
   rows.value.push(row)
   selectedRow.value = row.key
@@ -195,69 +213,113 @@ function addRow() {
   return rows.value[rows.value.length - 1]!
 }
 
-function targetRow() {
-  return rows.value.find(row => row.key === activeRow.value) ?? rows.value[0]
+function toggleItemForm() {
+  makingItemFor.value = makingItemFor.value === undefined ? activeRow.value ?? rows.value[0]?.key : undefined
 }
 
 function created(item: CatalogItem) {
-  const row = targetRow()
+  const row = rows.value.find(candidate => candidate.key === makingItemFor.value)
+  makingItemFor.value = undefined
   if (!row) return
   selectItem(row, item)
-  makingItem.value = false
   itemQ.value = item.code
   search(row)
 }
 
 function placePicked(row: Row, value: string) {
   if (row.line.to === value) return
-  if (scanSource?.key === row.key) scanSource = undefined
   row.line.to = value
   changed(row)
 }
 
 function changed(row: Row) {
-  if (staged.value === row.key) staged.value = undefined
+  row.revision++
+  if (staged.value?.rowKey === row.key) staged.value = undefined
   updateDirty()
 }
 
-function scanStarted() {
-  const row = targetRow()
-  scanSource = row && { key: row.key, override: row.line.to, destination: destinationFor(row) }
-  scanStatus.value = ''
+function removeRow(row: Row) {
+  rows.value = rows.value.filter(candidate => candidate.key !== row.key)
+  if (activeRow.value === row.key) activeRow.value = undefined
+  changed(row)
 }
 
-async function scanned(match: ScanMatch) {
+function bindTarget(row: Row, allocation?: Allocation) {
+  // An empty override means this row follows the common default.
+  const key = row.key
+  const revision = row.revision
+  const allocationKey = allocation?.key
+  const override = row.line.to
+  const place = destinationFor(row)
+  const defaultVersion = defaultRevision
+  scanStatus.value = ''
+
+  function valid() {
+    if (!rows.value.some(candidate => candidate.key === key) || row.line.to !== override || destinationFor(row) !== place
+      || (!override && defaultVersion !== defaultRevision)) {
+      scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
+      return false
+    }
+    if (row.revision !== revision || (allocationKey !== undefined && !row.line.allocations.some(candidate => candidate.key === allocationKey))) {
+      scanStatus.value = '扫描时的明细或分配已变更，请重新查找。'
+      return false
+    }
+    return true
+  }
+
+  return { valid, place }
+}
+
+function beginAllocationLookup(row: Row, allocation: Allocation): ScanSession | undefined {
   if (disabled.value) return
-  const source = scanSource
-  const row = rows.value.find(candidate => candidate.key === source?.key)
-  if (!source || !row) {
-    scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
+  const { valid } = bindTarget(row, allocation)
+  return {
+    valid,
+    apply: match => pickAllocation(row, allocation, match),
+    finish: props.startScan(),
+  }
+}
+
+function beginScan(): ScanSession | undefined {
+  if (disabled.value) return
+  const row = rows.value.find(candidate => candidate.key === activeRow.value)
+  if (!row) {
+    scanStatus.value = '请先选择要扫描的明细。'
     return
   }
+  const blankLot = tracking(row) === 'lot'
+    ? row.line.allocations.find(candidate => !candidate.lotId && !candidate.unitId && !candidate.dates)
+    : undefined
+  const { valid, place } = bindTarget(row, blankLot)
+  return {
+    valid,
+    apply: (match, signal) => scanned(row, blankLot, match, place, valid, signal),
+    finish: props.startScan(),
+  }
+}
+
+async function scanned(row: Row, allocation: Allocation | undefined, match: ScanMatch, place: string, valid: () => boolean, signal: AbortSignal) {
   if (match.type === 'place') {
     if (places.value.some(place => place.id === match.id && place.selectable)) placePicked(row, match.id)
     else scanStatus.value = '此库位不可用于入库。'
     return
   }
   if (match.type === 'lot') {
-    const allocation = row.line.allocations.find(allocation => !allocation.lotId && !allocation.unitId && !allocation.dates)
-    if (allocation && tracking(row) === 'lot' && row.line.itemId === match.itemId) pickAllocation(row, allocation, match)
-    else scanStatus.value = '请先选择对应物品并添加一条批次分配。'
-    return
-  }
-  if (rows.value.length >= 1000 || rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000) {
-    scanStatus.value = '入库明细已满。'
-    return
-  }
-  if (match.type === 'unit' && rows.value.some(candidate => candidate.line.allocations.some(allocation => allocation.unitId === match.id))) {
-    scanStatus.value = '此单件已在明细中。'
+    if (tracking(row) !== 'lot' || row.line.itemId !== match.itemId) {
+      scanStatus.value = '请先选择对应物品并添加一条批次分配。'
+    } else if (row.line.allocations.some(other => other.lotId === match.id)) {
+      scanStatus.value = '此批次已在此项明细中。'
+    } else if (allocation) {
+      assignAllocation(allocation, match, 'lot')
+      changed(row)
+    } else scanStatus.value = '请先选择对应物品并添加一条批次分配。'
     return
   }
   const itemId = match.type === 'item' ? match.id : match.itemId
   if (!itemId) return
-  preparing.value = true
   try {
-    const item = await getItem(itemId)
+    const item = await getItem(itemId, signal)
+    if (signal.aborted || !valid()) return
     if (!item || item.retired || (match.type === 'unit' && item.tracking !== 'serial')) {
       scanStatus.value = '此物品不可用于入库。'
       return
@@ -267,45 +329,60 @@ async function scanned(match: ScanMatch) {
       return
     }
     if (match.type === 'unit') {
-      if (!places.value.some(place => place.id === source.destination && place.selectable)) {
+      if (!places.value.some(candidate => candidate.id === place && candidate.selectable)) {
         scanStatus.value = '请先选择可用的入库库位。'
         return
       }
-      const unit = await api<{ state: string }>(`/units/tracked/${match.id}`)
+      const unit = await api<{ state: string }>(`/units/tracked/${match.id}`, { signal })
+      if (signal.aborted || !valid()) return
       if (unit.state !== 'never_stocked') {
         scanStatus.value = '此单件已有库存履历，无法再次入库。'
         return
       }
     }
 
-    if (scanSource !== source || !rows.value.includes(row)) {
-      scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
+    if (rows.value.length >= 1000 || rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000) {
+      scanStatus.value = '入库明细已满。'
+      return
+    }
+    if (match.type === 'unit' && rows.value.some(candidate => candidate.line.allocations.some(other => other.unitId === match.id))) {
+      scanStatus.value = '此单件已在明细中。'
       return
     }
     const added = addRow()
-    added.line.to = source.override
+    added.line.to = row.line.to
     selectItem(added, item)
     if (match.type === 'unit') {
-      added.line.allocations = [{ ...emptyAllocation(), unitId: match.id, label: match.code }]
+      assignAllocation(added.line.allocations[0]!, match, 'unit')
     }
-    staged.value = added.key
+    staged.value = { rowKey: added.key, sourceKey: row.key }
     scanStatus.value = '已暂存一件。请保存草稿。'
     updateDirty()
   } catch (failure) {
+    if (signal.aborted || !valid()) return
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
     scanStatus.value = '无法暂存，请重新扫描。'
-  } finally {
-    preparing.value = false
   }
 }
 
 function undo() {
-  const key = staged.value
-  if (key === undefined || disabled.value) return
+  const scan = staged.value
+  if (!scan || disabled.value) return
   staged.value = undefined
-  rows.value = rows.value.filter(row => row.key !== key)
+  rows.value = rows.value.filter(row => row.key !== scan.rowKey)
+  if (activeRow.value === scan.rowKey) {
+    activeRow.value = rows.value.find(row => row.key === scan.sourceKey)?.key
+  }
   scanStatus.value = '已撤销暂存。'
   updateDirty()
+}
+
+function assignAllocation(allocation: Allocation, match: ScanMatch, type: 'lot' | 'unit') {
+  if (type === 'lot') allocation.lotId = match.id
+  else allocation.unitId = match.id
+  allocation.label = match.code
+  allocation.generated = undefined
+  allocation.dates = undefined
 }
 
 function pickAllocation(row: Row, allocation: Allocation, match: ScanMatch) {
@@ -327,11 +404,7 @@ function pickAllocation(row: Row, allocation: Allocation, match: ScanMatch) {
     existing.qty = qty
     row.line.allocations = row.line.allocations.filter(other => other !== allocation)
   } else {
-    if (type === 'lot') allocation.lotId = match.id
-    else allocation.unitId = match.id
-    allocation.label = match.code
-    allocation.generated = undefined
-    allocation.dates = undefined
+    assignAllocation(allocation, match, type)
   }
   allocationPicker.value = undefined
   scanStatus.value = ''
@@ -345,16 +418,21 @@ async function setNewDates(row: Row, allocation: Allocation) {
     return
   }
   if (allocation.generated) {
+    const { valid } = bindTarget(row, allocation)
+    const finish = props.startScan()
     preparing.value = true
     try {
       const dates = await api<LotEvidence>(`/lots/${allocation.generated.lotId}`)
+      if (!valid()) return
       allocation.dates = lotEvidence(dates)
     } catch (failure) {
+      if (!valid()) return
       const problem = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
       if (problem.status === 404) allocation.dates = emptyLotEvidence()
       else if (!handleAccessError(problem)) emit('validation', problem)
     } finally {
       preparing.value = false
+      finish()
     }
   } else {
     allocation.dates = emptyLotEvidence()
@@ -374,7 +452,7 @@ function invalid(index: number, field: string) {
 }
 
 async function save() {
-  if (!dirty.value || disabled.value) return
+  if (!dirty.value || disabled.value || props.pendingScans) return
   preparing.value = true
   try {
     const lines: ReceiptLine[] = []
@@ -459,14 +537,14 @@ async function save() {
   <h2>入库明细</h2>
   <details class="panel stack">
     <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
-    <ScanLookup :disabled="disabled" @resolve-start="scanStarted" @pick="scanned" />
-    <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
+    <ScanLookup :disabled="disabled" :begin="beginScan" />
     <UButton v-if="staged !== undefined" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
   </details>
+  <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
   <div v-if="catalogOptions" class="stack">
-    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled" :aria-expanded="makingItem"
-      @click="makingItem = !makingItem">{{ makingItem ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
-    <ItemForm v-if="makingItem" :session="session" :options="catalogOptions" @saved="created" />
+    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled" :aria-expanded="makingItemFor !== undefined"
+      @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
+    <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" @saved="created" />
   </div>
   <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
     <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
@@ -527,31 +605,31 @@ async function save() {
 
       <div v-if="tracking(row) !== 'none'" class="stack">
         <h3>{{ tracking(row) === 'lot' ? '按批次分配' : '按单件分配' }}</h3>
-        <div v-for="(allocation, number) in row.line.allocations" :key="number" class="panel stack">
+        <div v-for="(allocation, number) in row.line.allocations" :key="allocation.key" class="panel stack">
           <p class="break-anywhere">{{ allocationName(allocation) }}<span v-if="allocation.generated && !allocation.dates"> · 草稿生成</span></p>
           <div class="actions">
             <UButton class="touch" type="button" color="neutral" variant="outline"
-              @click="allocationPicker = allocationPicker === `${row.key}:${number}` ? undefined : `${row.key}:${number}`">
+              @click="allocationPicker = allocationPicker === allocation.key ? undefined : allocation.key">
               {{ tracking(row) === 'lot' ? '查找已有批次' : '查找单件' }}
             </UButton>
             <UButton v-if="canGenerateLots && tracking(row) === 'lot'" class="touch" type="button" color="neutral" variant="outline"
               @click="setNewDates(row, allocation)">{{ allocation.dates ? '取消生成' : allocation.generated ? '改变此项批次日期' : '生成批次' }}</UButton>
           </div>
-          <ScanLookup v-if="allocationPicker === `${row.key}:${number}`" browse :item-id="row.line.itemId"
-            :types="[tracking(row) === 'lot' ? 'lot' : 'unit']" :disabled="disabled" @pick="pickAllocation(row, allocation, $event)" />
+          <ScanLookup v-if="allocationPicker === allocation.key" browse :item-id="row.line.itemId"
+            :types="[tracking(row) === 'lot' ? 'lot' : 'unit']" :disabled="disabled" :begin="() => beginAllocationLookup(row, allocation)" />
           <LotDates v-if="allocation.dates" v-model="allocation.dates" @input="changed(row)" @change="changed(row)" />
-          <FieldInput v-if="tracking(row) === 'lot'" :id="`allocation-qty-${row.key}-${number}`"
+          <FieldInput v-if="tracking(row) === 'lot'" :id="`allocation-qty-${allocation.key}`"
             v-model="allocation.qty" label="分配数量（基本单位）" inputmode="decimal" required
             :invalid="invalid(index, `allocations/${number}/qty`)" @update:model-value="changed(row)" />
           <UButton v-if="row.line.allocations.length > 1" class="touch self-end w-fit" type="button" color="neutral" variant="outline"
             @click="row.line.allocations.splice(number, 1); changed(row)">移除此分配</UButton>
         </div>
         <UButton class="touch w-fit" type="button" color="neutral" variant="outline"
-          @click="row.line.allocations.push(emptyAllocation()); changed(row)">添加分配</UButton>
+          @click="row.line.allocations.push(newAllocation()); changed(row)">添加分配</UButton>
       </div>
 
       <UButton v-if="rows.length > 1" class="touch w-fit" type="button" color="neutral" variant="outline"
-        @click="rows.splice(index, 1); changed(row)">移除此项</UButton>
+        @click="removeRow(row)">移除此项</UButton>
     </fieldset>
 
     <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
@@ -559,7 +637,7 @@ async function save() {
     <div class="actions">
       <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
         @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty">
+      <UButton class="touch" type="submit" :disabled="disabled || !dirty || pendingScans > 0">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
     </div>

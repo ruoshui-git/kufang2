@@ -1,12 +1,24 @@
+<script lang="ts">
+import type { ScanMatch } from '../wire'
+
+export type ScanSession = {
+  valid: () => boolean
+  apply: (match: ScanMatch, signal: AbortSignal) => void | Promise<void>
+  finish: () => void
+}
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
 import FieldInput from './FieldInput.vue'
 import { queryPath } from '../admin'
 import { ApiError, api, handleAccessError } from '../api'
-import type { PageRows, ScanMatch, ScanType } from '../wire'
+import type { PageRows, ScanType } from '../wire'
 
-const props = defineProps<{ disabled?: boolean; browse?: boolean; itemId?: string; types?: ScanType[] }>()
-const emit = defineEmits<{ resolveStart: []; pick: [match: ScanMatch] }>()
+const props = defineProps<{
+  disabled?: boolean; browse?: boolean; itemId?: string; types?: ScanType[]; begin?: () => ScanSession | undefined
+}>()
+const emit = defineEmits<{ pick: [match: ScanMatch] }>()
 const names = { item: '物品', place: '库位', lot: '批次', unit: '单件' }
 const id = useId()
 const input = ref('')
@@ -14,6 +26,7 @@ const kind = ref<ScanType>(props.types?.[0] ?? 'item')
 const matches = ref<ScanMatch[]>([])
 const message = ref('')
 const busy = ref(false)
+const pending = ref(false)
 const cursor = ref<string | null>(null)
 const previousSearch = ref('')
 const browseTypes = computed(() => props.types ?? ['item', 'place', 'lot', 'unit'] as ScanType[])
@@ -21,6 +34,8 @@ const video = ref<HTMLVideoElement>()
 const camera = ref(false)
 const cameraPending = ref(false)
 let request: AbortController | undefined
+let session: ScanSession | undefined
+let applying = false
 let stream: MediaStream | undefined
 let timer: number | undefined
 let mounted = true
@@ -29,44 +44,86 @@ let heldCodes = new Set<string>()
 type Detector = { detect(source: HTMLVideoElement): Promise<{ rawValue: string }[]> }
 const DetectorClass = (window as Window & { BarcodeDetector?: new () => Detector }).BarcodeDetector
 
-function choose(match: ScanMatch) {
-  if (props.disabled || busy.value) return
+function finish(controller = request) {
+  if (!controller || request !== controller) return
+  request = undefined
+  session?.finish()
+  session = undefined
+  pending.value = false
+  busy.value = false
+  applying = false
+}
+
+function cancel() {
+  request?.abort()
+  finish()
+  matches.value = []
+  cursor.value = null
+}
+
+async function choose(match: ScanMatch) {
+  if (busy.value || (props.disabled && !session)) return
+  const controller = request
+  if (!controller) return
   matches.value = []
   cursor.value = null
   message.value = ''
   input.value = ''
-  emit('pick', match)
+  if (!session) {
+    finish(controller)
+    emit('pick', match)
+    return
+  }
+  applying = true
+  busy.value = true
+  try {
+    if (session.valid()) await session.apply(match, controller.signal)
+  } catch (failure) {
+    if (request === controller) lookupFailed(failure)
+  } finally {
+    finish(controller)
+  }
 }
 
 async function load(task: (signal: AbortSignal) => Promise<ScanMatch[]>, exact: boolean) {
   if (props.disabled || busy.value) return
+  cancel()
+  message.value = ''
+  session = props.begin?.()
+  if (props.begin && !session) return
   const controller = new AbortController()
   request = controller
+  pending.value = !!session
   busy.value = true
-  message.value = ''
-  matches.value = []
   try {
     const result = await task(controller.signal)
-    if (!mounted) return
+    if (request !== controller) return
+    if (session && !session.valid()) {
+      cursor.value = null
+      finish(controller)
+      return
+    }
     matches.value = result
     busy.value = false
-    if (exact && result.length === 1) choose(result[0]!)
-    else if (!result.length) message.value = '没有可查看的结果。'
-    else message.value = result.length > 1 && exact ? '此编码有多个匹配，请选择一项。' : '请选择一项。'
+    if (exact && result.length === 1) await choose(result[0]!)
+    else if (!result.length) {
+      message.value = '没有可查看的结果。'
+      finish(controller)
+    } else message.value = result.length > 1 && exact ? '此编码有多个匹配，请选择一项。' : '请选择一项。'
   } catch (failure) {
-    if (!mounted) return
-    if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
-    message.value = failure instanceof ApiError && failure.status === 404 ? '没有可查看的结果。' : '无法完成查找，请重试。'
-  } finally {
-    busy.value = false
-    request = undefined
+    if (request !== controller) return
+    finish(controller)
+    lookupFailed(failure)
   }
+}
+
+function lookupFailed(failure: unknown) {
+  if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
+  message.value = failure instanceof ApiError && failure.status === 404 ? '没有可查看的结果。' : '无法完成查找，请重试。'
 }
 
 function resolve(code = input.value) {
   if (!code || props.disabled || busy.value) return
-  cursor.value = null
-  emit('resolveStart')
   void load(async signal => (await api<{ matches: ScanMatch[] }>(queryPath('/scan/candidates', { code }), { signal })).matches, true)
 }
 
@@ -78,10 +135,9 @@ function search(next?: string) {
   previousSearch.value = q
   const paths = { item: '/catalog/items', place: '/places', lot: '/lots', unit: '/units/tracked' }
   const params = { [type === 'lot' ? 'code' : 'q']: q, itemId: type === 'lot' || type === 'unit' ? props.itemId : undefined, cursor: next }
-  cursor.value = null
   void load(async signal => {
     const result = await api<PageRows<LookupRow>>(queryPath(paths[type], params), { signal })
-    if (mounted) cursor.value = result.nextCursor
+    if (!signal.aborted) cursor.value = result.nextCursor
     return result.rows.map(row => ({
       type, id: row.id, itemId: type === 'item' ? row.id : row.itemId ?? null,
       code: row.code ?? row.assetTag ?? '', label: row.name ?? row.label ?? row.code ?? row.assetTag ?? '', codePath: row.codePath ?? null,
@@ -141,7 +197,8 @@ function stopCamera() {
 
 onBeforeUnmount(() => {
   mounted = false
-  request?.abort()
+  if (!applying) session?.valid()
+  cancel()
   stopCamera()
 })
 </script>
@@ -154,7 +211,7 @@ onBeforeUnmount(() => {
       <div v-if="browse && browseTypes.length > 1" class="field">
         <label :for="`${id}-kind`">查找类型</label>
         <select :id="`${id}-kind`" v-model="kind" class="touch" :disabled="disabled || busy"
-          @change="matches = []; cursor = null; message = ''">
+          @change="cancel(); message = ''">
           <option v-for="type in browseTypes" :key="type" :value="type">{{ names[type] }}</option>
         </select>
       </div>
@@ -162,6 +219,7 @@ onBeforeUnmount(() => {
     <div class="actions">
       <UButton type="button" class="touch" :disabled="disabled || busy || !input" @click="resolve()">解析编码</UButton>
       <UButton v-if="browse" type="button" class="touch" color="neutral" variant="outline" :disabled="disabled || busy" @click="search()">搜索</UButton>
+      <UButton v-if="pending" type="button" class="touch" color="neutral" variant="outline" @click="cancel(); message = '已取消查找。'">取消查找</UButton>
       <UButton v-if="camera" type="button" class="touch" color="neutral" variant="outline" @click="stopCamera">关闭相机</UButton>
       <UButton v-else-if="DetectorClass" type="button" class="touch" color="neutral" variant="outline"
         :disabled="disabled || cameraPending" @click="startCamera">打开相机</UButton>

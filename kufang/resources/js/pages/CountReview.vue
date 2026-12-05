@@ -2,7 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import { computed, nextTick, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
-import ScanLookup from '../components/ScanLookup.vue'
+import ScanLookup, { type ScanSession } from '../components/ScanLookup.vue'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { conditions, siteTime } from '../locale'
@@ -17,25 +17,46 @@ let proposalId: string | undefined
 const scanRows = ref<number[]>([])
 const focusedRow = ref<number>()
 const scanned = ref(false)
+const pendingScans = ref(0)
+const scanMessage = ref('')
+
+function beginScan(): ScanSession | undefined {
+  if (busy.value) return
+  const { id, reviewDigest, rows } = data
+  scanMessage.value = ''
+  pendingScans.value++
+  return {
+    valid() {
+      if (data.id === id && data.reviewDigest === reviewDigest && data.rows === rows) return true
+      scanMessage.value = '盘点明细已变更，请重新扫描。'
+      return false
+    },
+    apply: match => locate(match, rows),
+    finish() { pendingScans.value-- },
+  }
+}
+
 async function focusRow(index: number) {
   focusedRow.value = index
   await nextTick()
   document.getElementById(`count-row-${index}`)?.focus()
 }
-function locate(match: ScanMatch) {
+async function locate(match: ScanMatch, rows: Count['rows']) {
   scanned.value = true
   focusedRow.value = undefined
   const key = { item: 'itemId', place: 'placeId', lot: 'lotId', unit: 'unitId' } as const
-  scanRows.value = data.rows.flatMap((row, index) => row.key[key[match.type]] === match.id ? [index] : [])
-  if (scanRows.value.length === 1) void focusRow(scanRows.value[0]!)
+  scanRows.value = rows.flatMap((row, index) => row.key[key[match.type]] === match.id ? [index] : [])
+  if (scanRows.value.length === 1) await focusRow(scanRows.value[0]!)
 }
 
 async function confirm() {
+  if (pendingScans.value) return
   const result = await submit<Posted>(`/counts/${data.id}/confirm`, { reviewDigest: data.reviewDigest })
   if (result) window.location.assign(`/events/${result.eventId}/print`)
 }
 
 async function requestApproval() {
+  if (pendingScans.value) return
   proposalId ??= crypto.randomUUID()
   const result = await submit<{ id: string }>('/approvals', {
     id: proposalId,
@@ -56,8 +77,9 @@ async function requestApproval() {
     </dl>
     <details v-if="data.rows.length" class="panel stack">
       <summary class="touch cursor-pointer py-3 font-semibold">扫描定位盘点明细</summary>
-      <ScanLookup :disabled="busy" @pick="locate" />
-      <p v-if="scanned && !scanRows.length" class="muted" role="status">此盘点中没有对应明细。</p>
+      <ScanLookup :disabled="busy" :begin="beginScan" />
+      <p v-if="scanMessage" class="muted" role="status">{{ scanMessage }}</p>
+      <p v-else-if="scanned && !scanRows.length" class="muted" role="status">此盘点中没有对应明细。</p>
       <ul v-if="scanRows.length > 1" class="stack" aria-label="可定位的盘点明细">
         <li v-for="index in scanRows" :key="index">
           <UButton type="button" class="touch break-anywhere" color="neutral" variant="outline" @click="focusRow(index)">
@@ -107,9 +129,9 @@ async function requestApproval() {
       :href="`/counts/${data.id}`">重新加载审核</a>
     <p v-if="approvalId" role="status">已提交审批，编号 {{ approvalId }}。</p>
     <div v-else class="actions">
-      <UButton class="touch" type="button" :disabled="busy" @click="confirm">确认盘点</UButton>
+      <UButton class="touch" type="button" :disabled="busy || pendingScans > 0" @click="confirm">确认盘点</UButton>
       <UButton v-if="hasDifference" class="touch" type="button" color="neutral" variant="outline"
-        :disabled="busy" @click="requestApproval">提交审批</UButton>
+        :disabled="busy || pendingScans > 0" @click="requestApproval">提交审批</UButton>
     </div>
   </Shell>
 </template>
