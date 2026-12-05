@@ -1,0 +1,119 @@
+<?php
+
+namespace App\Http;
+
+use App\Domain\Access\Access;
+use App\Domain\Access\Session;
+use App\Domain\Media\Media;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\ExecutionContext;
+use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
+use App\Domain\Stock\CommandBus;
+use Illuminate\Database\LostConnectionDetector;
+use Illuminate\Database\LostConnectionException;
+use Illuminate\Http\Request;
+use PDOException;
+use Symfony\Component\HttpFoundation\Response;
+
+final class ApiRequest
+{
+    public function handle(Request $request, string $command): Response
+    {
+        try {
+            $write = ! str_starts_with($command, 'GET ');
+            $upload = $command === 'POST /uploads' ? Media::upload($request) : null;
+            $body = $write && $upload === null && $command !== 'DELETE /session' ? CommandInput::transport($request) : null;
+            $grantTarget = $command === 'PUT /admin/grants' ? CommandInput::tentativeAccount($body) : null;
+            $store = new Store;
+            $hooks = ExecutionContext::for($store, $request);
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                try {
+                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload): Response {
+                        if ($write) {
+                            $store->db->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+                            $store->db->statement("SET LOCAL lock_timeout = '10s'");
+                        } else {
+                            $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+                        }
+                        $store->db->statement('SET LOCAL ROLE kufang_app');
+                        if ($command === 'POST /session') {
+                            return (new Session($store, $hooks))->login($request, $body);
+                        }
+                        $participants = [];
+                        if ($command === 'POST /approvals/{id}/approve') {
+                            $id = $request->route('id');
+                            if (is_string($id) && preg_match('/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/', $id)) {
+                                $proposer = $store->table('approval')->where('id', $id)->value('proposer_id');
+                                if ($proposer !== null) {
+                                    $participants[] = $proposer;
+                                }
+                            }
+                        }
+                        $access = Access::authenticate($store, $request, $hooks, $write, $grantTarget, $command === 'DELETE /session', $participants);
+                        if ($command === 'DELETE /session') {
+                            return (new Session($store, $hooks))->logout($request, $access);
+                        }
+                        $target = [];
+                        foreach ($request->route()->parameters() as $key => $value) {
+                            $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
+                        }
+                        if (! $write) {
+                            $hooks->gate('Read-Snapshot');
+
+                            if (str_starts_with($command, 'GET /attachments/')) {
+                                return (new Media($store))->delivery($target['id'], str_ends_with($command, '/thumbnail'), $access);
+                            }
+
+                            return ApiResponse::data(InventoryQueries::read($store, $access, $command, $target, $request, $hooks->now()));
+                        }
+                        if ($upload !== null) {
+                            $digest = Wire::normalize($request->header('X-Content-Sha256'), 'digest', '/digest');
+                            ApiError::require(hash_equals($digest, hash('sha256', $upload['bytes'])), 'INVALID_FIELD', '/digest');
+                            $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
+                        }
+                        $input = CommandInput::normalize($command, $body);
+                        $key = CommandInput::requestKey($request, $command);
+                        if ($command !== 'PUT /drafts/{id}') {
+                            Wire::limitAllocations($input['input']['correction'] ?? $input['input'] ?? $input);
+                        }
+
+                        $submittedIndices = CommandInput::submittedIndices($command, $body);
+                        $damageIndices = CommandInput::damageIndices($body);
+
+                        $result = (new CommandBus)->execute($store, $access, $hooks, $command, $target, $input, $key, $attempt,
+                            $submittedIndices, $damageIndices, CommandInput::evidenceIndices($command, $body),
+                            $upload['bytes'] ?? null, Session::tokenDigest($request), $participants);
+
+                        return ApiResponse::data($result->data, $result->status, $result->replayed ? ['Idempotency-Replayed' => 'true'] : []);
+                    });
+                    if ($write) {
+                        $hooks->gate('After-Commit');
+                    }
+
+                    return $response;
+                } catch (LostConnectionException) {
+                    throw new ApiError('RETRYABLE');
+                } catch (PDOException $exception) {
+                    $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+                    if (in_array($state, ['40001', '40P01'], true) && $attempt < 2) {
+                        continue;
+                    }
+                    if (str_starts_with($state, '57P') || str_starts_with($state, '08')
+                        || (new LostConnectionDetector)->causedByLostConnection($exception->getPrevious() ?? $exception)) {
+                        throw new ApiError('RETRYABLE');
+                    }
+                    throw match ($state) {
+                        '40001', '40P01', '55P03' => new ApiError('RETRYABLE'),
+                        '23505' => new ApiError('IDENTITY_CONFLICT'),
+                        default => $exception,
+                    };
+                }
+            }
+        } catch (ApiError $error) {
+            return ApiResponse::error($error);
+        }
+
+        throw new \LogicException('Transaction attempts exhausted');
+    }
+}

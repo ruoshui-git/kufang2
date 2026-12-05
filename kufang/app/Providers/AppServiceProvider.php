@@ -2,23 +2,22 @@
 
 namespace App\Providers;
 
+use App\Testing\TestServiceProvider;
 use Illuminate\Support\ServiceProvider;
+use RuntimeException;
 
-class AppServiceProvider extends ServiceProvider
+final class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
-        //
-    }
-
-    /**
-     * Bootstrap any application services.
-     */
-    public function boot(): void
-    {
-        //
+        // Private page responses must not be recorded by the Inertia debug tool.
+        config(['inertia.devtools.enabled' => false]);
+        $profile = getenv('P3B_PROFILE') ?: config('kufang.profile');
+        if ($profile === 'production' && (config('kufang.hook_flag_present') || getenv('KUFANG_P3A_TEST_HOOKS') !== false)) {
+            throw new RuntimeException('production refuses KUFANG_P3A_TEST_HOOKS');
+        }
+        if (in_array($profile, ['dev', 'production-test'], true) && config('kufang.test_hooks')) {
+            $this->app->register(TestServiceProvider::class);
+        }
     }
 }
