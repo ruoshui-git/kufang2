@@ -6,7 +6,9 @@
     "license": "MIT",
     "require": {
         "php": "~8.5.0",
+        "ext-gd": "*",
         "ext-pdo_pgsql": "*",
+        "brick/math": "^1.0",
         "inertiajs/inertia-laravel": "^3.0",
         "laravel/framework": "^13.0"
     },
