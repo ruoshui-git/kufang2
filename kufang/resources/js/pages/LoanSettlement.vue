@@ -6,9 +6,12 @@ import FieldInput from '../components/FieldInput.vue'
 import { errorMessage, useCommand } from '../api'
 import { placeName } from '../admin'
 import { useEditorAsync } from '../editorAsync'
+import type { LoanContext } from '../loanCount'
 import type { Display, Loan, PlaceOption, Posted, Session } from '../wire'
 
-const { data, session, display, placeOptions } = defineProps<{ data: Loan; session: Session; display?: Display; placeOptions?: PlaceOption[] }>()
+const { data, session, display, placeOptions, loanContext } = defineProps<{
+  data: Loan; session: Session; display?: Display; placeOptions?: PlaceOption[]; loanContext?: LoanContext
+}>()
 const outstanding = computed(() => data.allocations.filter(allocation => allocation.remaining !== '0'))
 const chosen = ref(outstanding.value[0]?.id ?? '')
 const allocation = computed(() => outstanding.value.find(line => line.id === chosen.value))
@@ -51,9 +54,13 @@ function settle() {
     <h1>借用结算</h1>
     <dl class="details panel">
       <dt>借用记录</dt><dd>{{ data.checkoutId }}</dd>
-      <dt>借用人编号</dt><dd>{{ data.memberId }}</dd>
+      <dt>借用人</dt><dd>{{ loanContext?.memberName ?? data.memberId }}</dd>
       <dt>应还日期</dt><dd>{{ data.dueOn ?? '未指定' }}</dd>
     </dl>
+    <div class="actions">
+      <a class="touch text-link" :href="`/loans/${data.checkoutId}`">查看借出记录</a>
+      <a v-if="allocation" class="touch text-link" :href="`/settlements/new?allocation=${allocation.id}`">使用草稿结算</a>
+    </div>
     <p v-if="!outstanding.length">此借用记录已全部结算。</p>
     <template v-else>
       <p v-if="error" id="settlement-error" ref="errorSummary" class="error" tabindex="-1" role="alert">
