@@ -79,3 +79,57 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 ## Outside this verification
 
 **Verified scope.** Physical iPhone installation, release-transition and physical backup/restore rehearsal, and deployment remain outside the M1 acceptance gate. The gate uses synthetic data on local disposable stacks. [Milestone plan](../docs/investigation/16-implementation-plan.md#milestones).
+
+# Kufang M2 verification
+
+**Verified scope.** M2 adds catalog, places, people, traceability and access administration over the M1 inventory engine. The application registers 95 versioned API method and path pairs and 15 Inertia pages. D-060 governs the seven independent-review fixes. The local checks use synthetic data on disposable PostgreSQL. [API routes](routes/api.php), [web pages](routes/web.php), [M2 addendum](../docs/project/contracts/M2.md), [D-060](../docs/project/DECISIONS.md#d-060-m2r-review-rulings--root-decision-under-d-046-2026-12-05), [M2R findings](../docs/project/REVIEW_FINDINGS.md).
+
+## Review coverage
+
+| Finding | Verified behavior and regression coverage |
+| --- | --- |
+| M2R-01 | Old full-path aliases resolve for an administrator who can read their recorded ancestors. They give 404 to a room-only reader after a rename and to a new-temple reader after a move. The move test also checks the recorded posting path and legacy scan. [Place cases](tests/Feature/M2Backend/MasterDataTest.php) |
+| M2R-02 | A global grant administrator with scoped read can open the complete grant document only while all named places are readable. A hidden scope yields 404 for the API and account page. [Access cases](tests/Feature/AccessAdminTest.php) |
+| M2R-03 | A keyed destination retry returns the original summary while its places remain visible. Revoking read on either the parent or a higher ancestor denies the retry even while the destination remains readable. [Preference case](tests/Feature/M2Backend/MasterDataTest.php) |
+| M2R-04 | A ready report omits its supplementary asset tag after the unit moves to hidden custody. The frozen manifest and authorized artifact bytes remain available. [Report case](tests/Feature/InventoryTest.php) |
+| M2R-05 | An item scan stages one unit locally. A repeat increments the existing line, and one-shot undo reverses the last staging action. The browser covers untracked and lot items, retired-item denial, a superseding edit and the posted draft. [Admin browser cases](tests/browser/admin.spec.ts) |
+| M2R-06 | Two-line receipt and transfer drafts reopen with their saved destinations. Changing the common default affects newly added receipt rows and rows explicitly set to use it. [Admin browser cases](tests/browser/admin.spec.ts) |
+| M2R-07 | The populated M1 upgrade reports a slash-bearing local code or a flattened path collision with a correction hint. After correction, the migration backfills the paths. New slash-bearing codes are denied by PostgreSQL and the API returns 422 `INVALID_FIELD` at `/code`. [Upgrade cases](tests/Feature/M2Backend/PlaceUpgradeTest.php), [API and constraint case](tests/Feature/M2Backend/MasterDataTest.php) |
+
+## Development profile
+
+**Verified.** The local WSL2/Docker run used the `dev` image with PostgreSQL 18.7 and separate disposable projects for the HTTP runner and the other checks. Build timings include Docker cache reuse. Wall times include launcher overhead and host contention. [Launcher](run), [quality configuration](phpstan.neon), [gate](../scripts/m-gate.sh).
+
+| Command | Result | Wall time |
+| --- | --- | ---: |
+| `kufang/run build` | Dev application image and frontend tooling image built | 31.89 s |
+| `kufang/run check` | Pint passed on 99 files. Larastan level 6 passed for `app`, `routes` and `tests`. `vue-tsc --noEmit` and ESLint passed. | 28.73 s |
+| `kufang/run test --filter=M2R` | 7 passed, 0 failed, 86 assertions | 7.39 s |
+| `kufang/run test` | 162 passed, 0 failed, 3,628 assertions | 258.18 s |
+| `kufang/run probes` | 87 passed, 0 failed, including 24 allowed, 56 denied and seven assertion probes | |
+| `kufang/run shared-tests --database` | 45 passed, 0 failed | 2.164 s inside unittest |
+
+**Verified.** The full Pest run included 32 M2 black-box cases. Each of the five LOC-02 schedules ran ten times per commit order, for 100 place race repetitions. [M2 black-box cases](tests/Feature/M2Blackbox), [race schedules](tests/Feature/M2Blackbox/RacesTest.php).
+
+## Source size
+
+**Verified.** Physical lines in tracked PHP, SQL, Vue, TypeScript, JavaScript and CSS sources. Application counts cover `app`, `bootstrap`, `config`, `database/migrations`, `routes`, `resources` and the public service worker. Test counts include fixtures and harnesses. [Application](app), [migrations](database/migrations), [frontend](resources), [tests](tests).
+
+| Area | Files | Lines |
+| --- | ---: | ---: |
+| Backend and schema | 83 | 11,000 |
+| Frontend, views and service worker | 47 | 3,783 |
+| **Application total** | **130** | **14,783** |
+| Pest and harnesses | 16 | 5,080 |
+| Browser tests and fixtures | 4 | 1,536 |
+| **Test total** | **20** | **6,616** |
+
+## Uploads handoff
+
+**Verified contract mapping.** M2 can hold reviewed place paths, legacy item-code aliases, normalized item metadata, unit quantities, lot date evidence and scoped people attribution. M5 owns legacy leaf-to-place resolution, reviewed item reuse and external identity, complete commissioning room targets and preservation of source opening timestamps. Mixed expiry evidence needs a reviewed allocation or an explicit unknown date. Grouping needs a reviewed category mapping. [Uploads field crosswalk](../docs/project/contracts/M2.md#uploads-register-mapping).
+
+**Verified mapping gaps.** Structured Capture dimensions and per-entry count detail have no M2 schema. Raw titles, notes, quantities, dimensions and recorder text remain private source evidence. M5 needs entry IDs, source versions, groups, batches, import-edit history and repeatable entry-to-item/place linkage. It also owns exclusion and deferral outcomes, photo-only supplements and the mapping of private photo associations. The documented movement package supplies no exact serial allocation plan. M5 needs reviewed serial mapping before loading those movements. [Uploads field crosswalk](../docs/project/contracts/M2.md#uploads-register-mapping).
+
+## Local staging profile
+
+**Verified.** The cached `P3B_PROFILE=production kufang/run build` took 4.24 s. The local `verify-local.sh PRODUCTION_IMAGE` run passed all 11 checks in 116.42 s. The verifier checked startup and migration, first-admin bootstrap, TLS login and secure cookies, rejection of test hooks, forwarding from trusted and untrusted peers, a synthetic backup and restore into a fresh project, image rollback, and cleanup. A temporary verifier copy used the assigned loopback port and project prefix, separate disposable bridge ranges and a capped rollback image build. The run used two image IDs with identical application code and database schema. [Staging fixture](deploy/verify-local.sh), [Compose profile](deploy/compose.staging.yml), [reproduction](deploy/README.md#reproduce-s4-locally).
