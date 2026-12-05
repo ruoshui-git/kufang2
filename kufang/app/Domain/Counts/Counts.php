@@ -41,13 +41,30 @@ final class Counts
         $this->access->action('count', $places);
         $this->posting->live($places);
         [$observedAt, $explicit] = $this->posting->time($input['observedAt'], $places);
-        ApiError::require($places !== [] && $input['observations'] !== [], 'INVALID_FIELD', '/observations');
-        $rows = $this->baseline($places, $observedAt);
+        $rows = $this->previewRows($input, $observationIndices, $this->baseline($places, $observedAt));
+
+        return $this->persistPreview($input['id'], $places, $observedAt, $explicit, $rows);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  array<string, int>  $observationIndices
+     * @param  array<array-key, mixed>  $rows
+     * @param  (callable(stdClass, array<array-key, mixed>, string): void)|null  $subset
+     * @return array<array-key, mixed>
+     */
+    public function previewRows(array $input, array $observationIndices, array $rows, ?callable $subset = null): array
+    {
+        ApiError::require($input['placeIds'] !== [] && $input['observations'] !== [], 'INVALID_FIELD', '/observations');
         foreach ($input['observations'] as $observation) {
             $key = $observation['key'];
             $identity = Wire::canonical($key);
             $path = '/observations/'.$observationIndices[$identity];
-            $this->posting->allocation($this->posting->item($key['itemId'], true), $key + ['qty' => $observation['qty']], $path, true);
+            $item = $this->posting->item($key['itemId'], true);
+            if ($subset !== null) {
+                $subset($item, $key, $path);
+            }
+            $this->posting->allocation($item, $key + ['qty' => $observation['qty']], $path, true);
             $baseline = $rows[$identity]['baseline'] ?? '0';
             if ($key['unitId'] !== null && $observation['qty'] !== '0') {
                 $this->checkSerialCustody($key, $path);
@@ -57,41 +74,51 @@ final class Counts
                 'reason' => $observation['reason'], 'damageFrom' => $observation['damageFrom'],
             ];
         }
-        $rows = $this->ordered($rows);
+
+        return $this->ordered($rows);
+    }
+
+    /**
+     * @param  list<string>  $places
+     * @param  array<array-key, mixed>  $rows
+     * @return array<array-key, mixed>
+     */
+    public function persistPreview(string $id, array $places, string $observedAt, bool $explicit, array $rows): array
+    {
         $scope = array_map(fn ($id) => ['placeId' => $id, 'revision' => $this->locks[$id]->revision], $places);
         $digest = Wire::digest([
-            'id' => $input['id'], 'observedAt' => $observedAt, 'explicitBackdate' => $explicit,
+            'id' => $id, 'observedAt' => $observedAt, 'explicitBackdate' => $explicit,
             'scope' => $scope, 'rows' => $rows,
         ]);
         $snapshot = $this->store->db->selectOne('SELECT pg_current_snapshot() AS snapshot')->snapshot;
         $this->store->table('count_session')->insert([
-            'id' => $input['id'], 'actor_id' => $this->access->actor, 'observed_at' => $observedAt,
+            'id' => $id, 'actor_id' => $this->access->actor, 'observed_at' => $observedAt,
             'reviewed_at' => $this->posting->now, 'explicit_backdate' => $explicit,
             'review_snapshot' => $snapshot, 'review_digest' => $digest,
         ]);
         foreach ($scope as $place) {
             $this->store->table('count_scope')->insert([
-                'count_id' => $input['id'], 'place_id' => $place['placeId'], 'place_revision' => $place['revision'],
+                'count_id' => $id, 'place_id' => $place['placeId'], 'place_revision' => $place['revision'],
             ]);
         }
         foreach ($rows as $index => $row) {
             $key = $row['key'];
             $this->store->table('count_row')->insert([
-                'count_id' => $input['id'], 'place_id' => $key['placeId'], 'row_no' => $index + 1,
+                'count_id' => $id, 'place_id' => $key['placeId'], 'row_no' => $index + 1,
                 'item_id' => $key['itemId'], 'lot_id' => $key['lotId'], 'tracked_unit_id' => $key['unitId'],
                 'condition' => $key['condition'], 'baseline' => $row['baseline'], 'observed' => $row['observed'],
                 'reason' => $row['reason'], 'damage_from' => Wire::canonical($row['damageFrom']),
             ]);
         }
 
-        return ['id' => $input['id'], 'reviewDigest' => $digest, 'observedAt' => $observedAt, 'rows' => $rows];
+        return ['id' => $id, 'reviewDigest' => $digest, 'observedAt' => $observedAt, 'rows' => $rows];
     }
 
     /**
      * @param  list<string>  $places
      * @return array<array-key, mixed>
      */
-    private function baseline(array $places, string $observed): array
+    public function baseline(array $places, string $observed): array
     {
         $rows = [];
         $quantities = $this->store->table('holding as h')->join('stock_delta as d', 'd.holding_id', '=', 'h.id')
@@ -161,19 +188,44 @@ final class Counts
         $observedAt = Wire::instant($session->observed_at);
         $baseline = $this->baseline($places, $observedAt);
         $this->access->action('count', $places);
+        $rows = [];
+        foreach ($this->store->table('count_row')->where('count_id', $id)->orderBy('row_no')->get() as $row) {
+            $rows[] = [
+                'key' => Store::key($row), 'baseline' => Wire::decimal($row->baseline),
+                'observed' => $row->observed === null ? null : Wire::decimal($row->observed),
+                'damageFrom' => json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR),
+            ];
+        }
+        $lines = $this->confirmationLines($rows, $baseline, $places, $observedAt, $session->explicit_backdate);
+        $event = $this->posting->count(['id' => $id, 'observedAt' => $observedAt, 'reviewDigest' => $digest], $places, $lines);
+        $this->store->table('count_session')->where('id', $id)->update(['event_id' => $event]);
+
+        return $event;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $rows
+     * @param  array<array-key, mixed>  $baseline
+     * @param  list<string>  $places
+     * @param  array<string, int>  $observationIndices
+     * @return array<array-key, mixed>
+     */
+    public function confirmationLines(array $rows, array $baseline, array $places, string $observedAt, bool $explicit, array $observationIndices = [], bool $checkPolicy = true): array
+    {
         $lines = [];
         $deltas = [];
         $serialObservations = [];
-        foreach ($this->store->table('count_row')->where('count_id', $id)->orderBy('row_no')->get() as $index => $row) {
-            $key = Store::key($row);
+        foreach ($rows as $index => $row) {
+            $key = $row['key'];
             $identity = Wire::canonical($key);
-            ApiError::require(Wire::decimal($row->baseline) === ($baseline[$identity]['baseline'] ?? '0'), 'REVIEW_REQUIRED');
+            $index = $observationIndices[$identity] ?? $index;
+            ApiError::require($row['baseline'] === ($baseline[$identity]['baseline'] ?? '0'), 'REVIEW_REQUIRED');
             unset($baseline[$identity]);
-            if ($key['unitId'] !== null && $row->observed !== null && Wire::decimal($row->observed) !== '0') {
+            if ($key['unitId'] !== null && $row['observed'] !== null && $row['observed'] !== '0') {
                 $serialObservations[] = $key;
             }
-            $damage = json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR);
-            $delta = $row->observed === null ? BigDecimal::zero() : BigDecimal::of($row->observed)->minus($row->baseline);
+            $damage = $row['damageFrom'];
+            $delta = $row['observed'] === null ? BigDecimal::zero() : BigDecimal::of($row['observed'])->minus($row['baseline']);
             if (! $delta->isZero()) {
                 $deltas[] = ['key' => $key, 'qty' => $delta, 'damage' => $damage, 'index' => $index];
             } else {
@@ -181,25 +233,25 @@ final class Counts
             }
         }
         ApiError::require($baseline === [], 'REVIEW_REQUIRED');
-        if ($deltas !== []) {
-            $this->access->action('adjust', $places, $this->pin !== null);
+        if ($checkPolicy) {
+            if ($deltas !== []) {
+                $this->access->action('adjust', $places, $this->pin !== null);
+            }
+            $this->posting->live($places);
+            ApiError::require($observedAt <= $this->posting->now, 'INVALID_TIME');
+            if ($explicit) {
+                $this->access->action('backdate', $places);
+            }
+            $this->posting->boundary($places, $observedAt);
         }
-        $this->posting->live($places);
-        ApiError::require($observedAt <= $this->posting->now, 'INVALID_TIME');
-        if ($session->explicit_backdate) {
-            $this->access->action('backdate', $places);
-        }
-        $this->posting->boundary($places, $observedAt);
         foreach ($serialObservations as $key) {
             $this->checkSerialCustody($key);
         }
         foreach ($deltas as $delta) {
             $lines[] = $this->posting->adjustment($delta['key'], $delta['qty'], $delta['damage'], 'count', '/observations/'.$delta['index']);
         }
-        $event = $this->posting->count(['id' => $id, 'observedAt' => $observedAt, 'reviewDigest' => $digest], $places, $lines);
-        $this->store->table('count_session')->where('id', $id)->update(['event_id' => $event]);
 
-        return $event;
+        return $lines;
     }
 
     /**

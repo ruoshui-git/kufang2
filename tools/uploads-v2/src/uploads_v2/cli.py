@@ -17,8 +17,10 @@ from .client import (
     IntakeClient,
     TransportError,
     UnknownOutcome,
+    accepted_result,
     credentials,
     make_request,
+    plan_bundle,
     preview_bundle,
     send_apply,
 )
@@ -33,11 +35,14 @@ from .model import (
     object_,
     parse,
     read_object,
+    records,
+    review_digest,
 )
 from .planner import plan_batch
 from .reconcile import reconcile
 from .snapshot import build_snapshot
 from .source import load_inputs, read_limited, register_rows
+from .transaction import normalize_transaction, operation_digests
 
 
 def parser() -> argparse.ArgumentParser:
@@ -124,6 +129,23 @@ def parser() -> argparse.ArgumentParser:
         "--basis-file", type=Path, help="verified offline intake basis JSON"
     )
 
+    transaction_basis = commands.add_parser(
+        "transaction-basis", help="fetch exact room and place pins for a live plan"
+    )
+    transaction_basis.add_argument("--selection-file", type=Path, required=True)
+    transaction = commands.add_parser(
+        "plan-transaction",
+        help="bind reviewed native operations to explicit live basis",
+    )
+    transaction.add_argument("--input-file", type=Path, required=True)
+    transaction.add_argument("--basis-file", type=Path, required=True)
+    transaction_reconcile = commands.add_parser(
+        "reconcile-transaction",
+        help="verify a committed live result against its approved plan",
+    )
+    transaction_reconcile.add_argument("--plan-file", type=Path, required=True)
+    transaction_reconcile.add_argument("--accepted", type=Path, required=True)
+
     preview = commands.add_parser("preview", help="read-only preview of the saved plan")
     preview.add_argument("--plan-file", type=Path, required=True)
 
@@ -179,7 +201,16 @@ def parser() -> argparse.ArgumentParser:
         "--basis-file", type=Path, help="verified offline intake basis JSON"
     )
 
-    for command in (plan, preview, apply, status, summary):
+    for command in (
+        plan,
+        preview,
+        apply,
+        status,
+        summary,
+        transaction_basis,
+        transaction,
+        transaction_reconcile,
+    ):
         command.add_argument(
             "--out", type=Path, help="write private JSON to this path instead of stdout"
         )
@@ -266,7 +297,77 @@ def run(
         )
         return result, 0 if result["matched"] else 3
 
+    if args.command == "reconcile-transaction":
+        plan, review = plan_bundle(read_object(args.plan_file))
+        if plan["schemaVersion"] != 2:
+            raise InputError(
+                "transaction reconciliation requires an explicit live plan"
+            )
+        accepted = read_object(args.accepted)
+        result = accepted_result(
+            object_(accepted.get("data", accepted), "accepted live result"),
+            plan,
+            review,
+        )
+        return {
+            "matched": True,
+            "planId": result["planId"],
+            "version": result["version"],
+            "operationIds": [row["id"] for row in result["operations"]],
+            "placeIds": [row["placeId"] for row in plan["placeBasis"]],
+            "roomIds": [row["roomId"] for row in plan["roomBasis"]],
+            "observationIds": [row["id"] for row in result["observations"]],
+        }, 0
+
     assert client is not None
+    if args.command == "transaction-basis":
+        selection = read_object(args.selection_file)
+        if selection.get("schemaVersion") != 2:
+            raise InputError("transaction basis requires explicit schemaVersion 2")
+        return {"data": client.basis(selection)}, 0
+    if args.command == "plan-transaction":
+        bundle = read_object(args.input_file)
+        plan = object_(bundle.get("plan"), "explicit live operation input")
+        basis = basis_from(args.basis_file)
+        if "roomBasis" in plan or "placeBasis" in plan:
+            raise InputError(
+                "live operation input takes its room and place pins from --basis-file"
+            )
+        plan = normalize_transaction(
+            {
+                **plan,
+                "roomBasis": [
+                    {key: row[key] for key in ("roomId", "expectedRevision")}
+                    for row in records(basis.get("roomBasis"), "live room basis")
+                ],
+                "placeBasis": records(basis.get("placeBasis"), "live place basis"),
+            }
+        )
+        if any(row["basisDigest"] is not None for row in plan["operations"]):
+            raise InputError(
+                "build live plans from unbound operations and review this basis"
+            )
+        proposal = client.preview(plan)
+        if (
+            proposal.get("reviewDigest") is not None
+            or proposal.get("skips") != plan["skips"]
+        ):
+            raise InputError(
+                "server preview disagrees with the live input", "REVIEW_REQUIRED"
+            )
+        if any(
+            row.get("basisDigest") is None
+            for row in records(proposal.get("operations"), "operation proposals")
+        ):
+            return {"data": proposal}, 1
+        for row, value in zip(
+            plan["operations"],
+            operation_digests(plan, proposal, proposals=True),
+            strict=True,
+        ):
+            row["basisDigest"] = value
+        return {**bundle, "plan": plan, "reviewDigest": review_digest(plan)}, 0
+
     if args.command == "preview":
         return preview_bundle(client, read_object(args.plan_file)), 0
 
@@ -347,7 +448,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     token = os.getenv(ENV_TOKEN, "")
     try:
-        if args.command == "snapshot":
+        if args.command in ("snapshot", "reconcile-transaction"):
             client = None
         else:
             url, token = credentials(args.config_file)

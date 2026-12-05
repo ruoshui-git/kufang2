@@ -178,6 +178,10 @@ def stable(kind: str, *parts: str | None) -> str:
 
 
 def normalize_review(plan: Object) -> Object:
+    if plan.get("schemaVersion") == 2:
+        from .transaction import normalize_transaction
+
+        return normalize_transaction(plan)
     if "observations" not in plan:
         return plan
     rows = records(plan["observations"], "plan observations")
@@ -196,7 +200,14 @@ def normalize_review(plan: Object) -> Object:
 
 
 def review_digest(plan: Object) -> str:
-    return sha(canonical({"schemaVersion": 1, "plan": normalize_review(plan)}))
+    return sha(
+        canonical(
+            {
+                "schemaVersion": plan.get("schemaVersion", 1),
+                "plan": normalize_review(plan),
+            }
+        )
+    )
 
 
 def instant(value: Any) -> str:
