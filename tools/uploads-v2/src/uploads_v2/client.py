@@ -32,6 +32,7 @@ from .model import (
     string,
 )
 from .source import Blob, read_limited
+from .transaction import check_accepted_transaction, operation_digests
 
 ENV_URL = "KUFANG_V2_BASE_URL"
 ENV_TOKEN = "KUFANG_V2_TOKEN"
@@ -248,11 +249,10 @@ def plan_bundle(bundle: Object) -> tuple[Object, str]:
     ident(plan.get("planId"), "plan ID")
     integer(plan.get("version"), "plan version", 1)
     value = digest(bundle.get("reviewDigest"), "plan review digest")
-    if (
-        plan.get("schemaVersion") != 1
-        or plan.get("mode") != "commissioning"
-        or review_digest(plan) != value
-    ):
+    if (plan.get("schemaVersion"), plan.get("mode")) not in (
+        (1, "commissioning"),
+        (2, "transaction"),
+    ) or review_digest(plan) != value:
         raise InputError(
             "plan bundle changed; make and review a fresh plan", "REVIEW_REQUIRED"
         )
@@ -278,6 +278,8 @@ def accepted_result(
             "the committed result belongs to a different reviewed request",
             "ACCEPTED_VERSION_MISMATCH",
         )
+    if plan["schemaVersion"] == 2:
+        check_accepted_transaction(data, plan)
     return data
 
 
@@ -289,6 +291,8 @@ def preview_bundle(client: IntakeClient, bundle: Object) -> Object:
             "server preview disagrees with the locally normalized plan",
             "REVIEW_REQUIRED",
         )
+    if plan["schemaVersion"] == 2:
+        operation_digests(plan, data)
     return {"data": data}
 
 
@@ -301,6 +305,16 @@ def make_request(
         raise InputError(
             "approval requires the preview for exactly this plan", "REVIEW_REQUIRED"
         )
+    if plan["schemaVersion"] == 2:
+        operation_digests(plan, data)
+        if any(
+            finding.get("severity") == "blocker"
+            and finding.get("code") != "FILE_REQUIRED"
+            for finding in records(data.get("findings"), "preview findings")
+        ):
+            raise InputError(
+                "live preview contains blocking findings", "REVIEW_REQUIRED"
+            )
     if artifact == b"":
         raise InputError("review artifact must contain bytes")
     supplied = object_(parse(attestation), "approval attestation")

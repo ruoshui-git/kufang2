@@ -125,3 +125,45 @@ uv run --locked --project tools/uploads-v2 kufang-uploads-v2 apply --help
 ```
 
 **Verified.** Tests construct synthetic inputs and include a loopback HTTP protocol fixture on port 8320. The actual M5 service and historical data replay are covered by the separate integration and rehearsal slices. [Synthetic fixture helpers](tests/conftest.py), [HTTP fixture](tests/test_client.py), [M5 slice brief](../../docs/project/briefs/M5-orchestrator.md#suggested-slices-after-the-freeze).
+
+## Live transaction plans
+
+M3 live intake uses explicit schema version 2. Create a private basis selection
+with `schemaVersion: 2`, the exact `roomIds` and `placeIds`, and the existing
+`catalog`, `collectionIds`, `observationIds` and `covers` selector arrays.
+Specify both a room and its place ID if a command directly touches the room's
+stock. Include the items and latest lot versions needed to review the operations.
+
+Create a separate private input file with a `plan` object and an
+`evidenceFiles` object. The plan uses `schemaVersion: 2`,
+`mode: "transaction"`, its own `planId` and `source.partRef`, and the normal
+M5 source, catalog, collection, observation, skip, evidence and media arrays.
+Supply ordered `operations` with `id`, `kind` and native `input`. The client
+copies `roomBasis` and `placeBasis` from the fetched basis and binds the
+operation digests from the first preview.
+
+The supported kinds are `recount` with untracked observations,
+`transfer` with untracked allocations and `lot_issue` for distribution from
+fit stock. Recount uses the operation ID as its count session ID. Use
+`operationId` as the sole parent of evidence that pertains to an operation.
+Direct native grants are required for apply. Use native review when a recount
+requires a second approver.
+
+```sh
+kufang-uploads-v2 transaction-basis --selection-file selection.json --out basis.json
+kufang-uploads-v2 plan-transaction --input-file live-input.json --basis-file basis.json --out live-plan.json
+kufang-uploads-v2 preview --plan-file live-plan.json --out live-preview.json
+```
+
+Review the second preview and create the normal approval attestation for that
+digest. Submit it with `apply` and retain the exact saved request for recovery.
+Verify an accepted apply or status result against the reviewed plan with:
+
+```sh
+kufang-uploads-v2 reconcile-transaction --plan-file live-plan.json --accepted accepted.json
+```
+
+This checks the ordered operation IDs, native event and count identities, basis
+digests, touched places, source observation revisions and approved media
+associations. Commissioning batches continue to use `plan`, `snapshot` and
+`reconcile`.
