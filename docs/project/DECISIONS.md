@@ -470,3 +470,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **M2R-07, legacy codes:** no M1 data has been deployed, so no identity-preserving mapping is needed. The M2 migration refuses, with an actionable diagnostic, any existing local code containing `/` or any flattened path collision. A constraint forbids `/` in new local codes.
 - **M2R-01, M2R-03, M2R-04, M2R-05:** defects, fixed as the reviewer recommends (alias matches recheck the current visibility of the alias's recorded ancestors; preference replay rechecks every place the original summary disclosed; supplementary unit labels apply the D-051 predicate; item scans stage quantity one with a guarded undo).
 - **Approved by:** root under D-046.
+
+## D-061: Receipt scans stage separate rows; no merging — root decision under D-046 (2026-12-05)
+- **Why:** three review rounds (M2R-05, M2R2-01..05, M2R3-01..05) each found new wrong-stock paths in the logic that merged a scan into an existing row (destination mode, entry-unit conversion, unassigned lot allocations, active-row tracking, async races).
+- **Ruling (SCN-02):** each eligible item or serial scan in the receipt editor stages **one new row** of exactly one base unit for the scanned item. It never increments or merges into an existing row or allocation.
+  - The new row takes the destination **and** destination mode (common default or explicit override) of the row that was active when the scan **started**. If that row was removed, or its destination or mode changed while the lookup was pending, the result is discarded with a message.
+  - A lot-tracked item's new row has its own unassigned lot allocation, which the operator picks.
+  - Undo removes exactly the row its scan created, only while that row is unedited and unsaved; it is disabled while saving, kept after a rejected save and discarded after success (M2R2-04 stays).
+  - Operators can merge duplicate rows themselves by editing; the server accepts several lines for the same item and destination.
+  - Manual lot selection still merges an explicitly chosen duplicate lot within one line (M2R2-03). Quantity arithmetic normalizes trailing fractional zeros (M2R3-05).
+- **M2R3-06:** `unitScales` is recomputed on every receipt page response, including partial reloads, and is `null` without `catalog_read`.
+- **Approved by:** root under D-046.
