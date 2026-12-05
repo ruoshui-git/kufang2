@@ -2318,6 +2318,28 @@ test('R3-07 rechecks draft source and authorization before retrying a transient 
     'exhausted before retry' => [false, false, true],
 ]);
 
+test('R3-07 a queued draft cannot use a grant that now requires approval', function (): void {
+    $actor = 131;
+    seedSessionActor($actor);
+    $place = liveFixtureRoom(813);
+    grantFixture($actor, 'read', $place);
+    grantFixture($actor, 'adjust', $place);
+    data(receive(813));
+    $id = uid(814);
+    data(send('POST', '/drafts', [
+        'id' => $id, 'kind' => 'issue',
+        'input' => ['purpose' => 'loss', 'lines' => [line(['from' => $place, 'condition' => 'fit'])]],
+    ], $actor));
+    $job = data(send('POST', "/drafts/$id/queue", ['expectedVersion' => 1], $actor), 202)['jobId'];
+    fixtureDb()->prepare("UPDATE kufang.capability SET mode = 'approval' WHERE name = 'adjust' AND account_id = ? AND place_id = ?")
+        ->execute([uid($actor), $place]);
+    $before = counts();
+    workerOnce($job);
+    expect(data(send('GET', '/jobs/'.$job, actor: $actor), 200))->toMatchArray([
+        'status' => 'failed', 'errorCode' => 'FORBIDDEN', 'eventId' => null,
+    ])->and(counts())->toBe($before);
+});
+
 test('R3-07 report revocation after a transient attempt takes priority over continued retries', function (): void {
     $actor = 128;
     seedSessionActor($actor);

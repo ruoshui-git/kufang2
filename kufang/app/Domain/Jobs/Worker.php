@@ -304,7 +304,10 @@ final class Worker
                     }
                     $error = null;
                 } catch (ApiError $denied) {
-                    $error = $denied->error === 'NOT_FOUND' ? 'FORBIDDEN' : $denied->error;
+                    $error = match ($denied->error) {
+                        'NOT_FOUND', 'APPROVAL_REQUIRED' => 'FORBIDDEN',
+                        default => $denied->error,
+                    };
                 }
 
                 return $finish($store, $error);
