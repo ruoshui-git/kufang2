@@ -31,7 +31,14 @@ MAX_ARCHIVE_EXPANDED_BYTES = 4 * 1024**3
 MAX_ARCHIVE_MEMBERS = 20_000
 MAX_ARCHIVE_DIRECTORY_BYTES = 8 * 1024**2
 HASH = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{64})", re.IGNORECASE)
-ARCHIVE_ERRORS = (BadZipFile, DeflateError, EOFError, NotImplementedError, RuntimeError)
+ARCHIVE_ERRORS = (
+    BadZipFile,
+    DeflateError,
+    EOFError,
+    NotImplementedError,
+    RuntimeError,
+    struct.error,
+)
 ZIP_LOCAL_HEADER = struct.Struct("<4s5H3I2H")
 
 
@@ -287,16 +294,13 @@ def compare_attachments(
         )
         verified = set()
 
-        def candidates(identity: dict[str, str], role: bool | None) -> dict[int, bool]:
-            return {
-                i: all(raw.get(key) == value for key, value in identity.items())
+        def candidates(identity: dict[str, str], role: bool | None) -> list[int]:
+            return [
+                i
                 for i, (raw, is_cover) in enumerate(projected)
                 if (role is None or role == is_cover)
-                and all(
-                    key not in raw or raw[key] == value
-                    for key, value in identity.items()
-                )
-            }
+                and all(raw.get(key) == value for key, value in identity.items())
+            ]
 
         cover_verified = False
         for cover in cover_identity(export):
@@ -314,10 +318,8 @@ def compare_attachments(
                 require(
                     bool(options), "projection cover differs from the current catalog"
                 )
-                index, exact = next(iter(options.items()))
-                if exact:
-                    cover_verified = True
-                    verified.add(index)
+                cover_verified = True
+                verified.add(options[0])
 
         # Each current descriptor must agree with a different projected File.
         # Uniquely matched descriptors verify an attachment wherever the export
@@ -341,14 +343,12 @@ def compare_attachments(
                 options = candidates(identity, role)
                 require(
                     bool(options),
-                    "projected attachment differs from the current catalog",
+                    "projection cannot substantiate a current catalog attachment identity",
                 )
                 if len(options) == 1 and identity:
-                    index, exact = next(iter(options.items()))
-                    if exact:
-                        verified.add(index)
-                        if role is True:
-                            cover_verified = True
+                    verified.add(options[0])
+                    if role is True:
+                        cover_verified = True
                 choices.append(options)
             if len(cover_roles) == len(projected) and all(
                 role is False for role in cover_roles
@@ -373,7 +373,7 @@ def compare_attachments(
     return unverified
 
 
-def compare_candidates(choices: list[dict[int, bool]]) -> None:
+def compare_candidates(choices: list[list[int]]) -> None:
     """Require a one-to-one assignment for every supplied File descriptor."""
     assigned = {}
 

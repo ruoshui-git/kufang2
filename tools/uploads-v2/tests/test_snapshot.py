@@ -337,6 +337,7 @@ def test_snapshot_refuses_inconsistent_stock_inputs(seed_inputs, wrong_source, c
         ("image", "/private/replaced-cover.png"),
         ("file_url", "/private/stale.png"),
         ("file_name", "stale.png"),
+        ("name", "current-file-id-missing-from-projection"),
         ("content_hash", "a" * 32),
         ("sha256", "a" * 64),
     ],
