@@ -1,4 +1,4 @@
-# Kufang v2 · P3 prototype contract · Version 1.0.25 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041, 1.0.19 by D-042, 1.0.20 by D-043, 1.0.21 by D-047, 1.0.22 by D-049, 1.0.23 by D-050, 1.0.24 by D-051, 1.0.25 by D-053)
+# Kufang v2 · P3 prototype contract · Version 1.0.26 (FROZEN 2026-12-04; amendments 1.0.1 by D-021, 1.0.2 by D-022, 1.0.3 by D-023, 1.0.4 by D-025, 1.0.5 by D-026, 1.0.6 by D-027, 1.0.7 by D-028, 1.0.8 by D-029, 1.0.9 by D-030, 1.0.10 by D-031, 1.0.11 by D-032, 1.0.12 by D-033, 1.0.13 by D-034, 1.0.14 by D-035, 1.0.15 by D-038, 1.0.16 by D-039, 1.0.17 by D-040, 1.0.18 by D-041, 1.0.19 by D-042, 1.0.20 by D-043, 1.0.21 by D-047, 1.0.22 by D-049, 1.0.23 by D-050, 1.0.24 by D-051, 1.0.25 by D-053, 1.0.26 by D-054)
 
 **Frozen by root.** Changes only through a root-approved amendment plus a decision entry. Implementers who find this contract wrong or incomplete stop and report a `CONTRACT ISSUE`. Reviewed independently in P2R; revision verified by root (schema loads on PostgreSQL 18.7; `contract/probes.sql` 87/87).
 
@@ -132,6 +132,7 @@
 | 401 / 403 / 404 | `UNAUTHENTICATED` (also invalid login and factor) / `FORBIDDEN` or `CSRF` / `NOT_FOUND` |
 | 409 | `KEY_CONFLICT`, `STALE_VERSION`, `REVIEW_REQUIRED`, `APPROVAL_REQUIRED`, `COUNT_BOUNDARY`, `ROOM_PHASE`, `PLACE_INELIGIBLE`, `REFERENCE_IN_USE`, `IDENTITY_CONFLICT`, `INSUFFICIENT_STOCK`, `NEGATIVE_PREFIX`, `LOAN_CHRONOLOGY`, `LOAN_REMAINDER`, `DEPENDENCY`, `ALREADY_COMPENSATED`, `EXPIRED_CONFIRMATION_REQUIRED`, `FILE_REQUIRED`, `FILE_PENDING` |
 | 422 / 429 / 503 | `INVALID_FIELD`, `UNREPRESENTABLE_QTY`, `ALLOCATION_MISMATCH`, `INVALID_TIME` / `THROTTLED` / `RETRYABLE` |
+| 500 | `INTERNAL` (1.0.26, D-054): unmapped server failure, `field` null, `Cache-Control: private, no-store`, `X-Request-Id` = the logged correlation ID; no exception detail in the body |
 
 ### Authentication and authorizers
 
@@ -538,6 +539,7 @@ eyJhY3RvciI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwNyIsImZpbHRlciI6ImNm
 
 ## 8. Changelog
 
+- **1.0.26 (root amendment under D-046, D-054):** M1R2-05: unexpected server failures return 500 `INTERNAL` in the error envelope with a correlation ID header. No vectors change.
 - **1.0.25 (root amendment under D-046, D-053):** M1-04: the unit predicate does not apply to report generation, publication or artifact reads, which keep the frozen-leaf scope. No vectors change.
 - **1.0.24 (root amendment under D-046, D-051):** M1-03: one tracked-unit visibility predicate, the 1.0.7 scan rule, applied to every unit surface. Replaces 1.0.23's wording. No vectors change.
 - **1.0.23 (root amendment under D-046, D-050):** M1-02: tracked-unit visibility is custody-only; global `catalog_read` never grants it. Replaces 1.0.21's R3-08 wording. No vectors change.

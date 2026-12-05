@@ -199,3 +199,14 @@ Verdict: don't merge until the High findings and the D-047 outcome mismatch are 
 | M1R-05 | Medium | M1 | The retry path doesn't recheck `backdate`, so revoked backdating after a transient failure can end `RETRYABLE` | Fix: share posting authorization with retry disposition; test early and final attempts |
 | M1R-06 | Low | M1 | The D-051 holdings tests only assert 200 and absence; they'd pass if browse dropped every unit | Fix: assert the row is present, absent, then present again |
 | M1R-07 | Low | M1 (root) | The production image copies `app/Testing` and `tests/` (registration is guarded, but the code ships) | Fix: exclude test code from the production image; `verify-production-files` checks it |
+
+## Review M1R2 (M1 fixes `feb5a42..77ddc8d`, reviewer codex personal, task `bfedc494`)
+Verdict: don't merge. Status of the M1R findings: M1R-02, 04, 05, 06 and 07 fixed; M1R-01 and 03 partially fixed.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M1R2-01 | High | A persistent project `X_disposable` and a disposable project `X` resolve to the same volume names, so disposable teardown can delete a persistent volume | Fix: project-scoped volume names; check the ownership and disposable labels before mounting or deleting; reject colliding names; regression test in `verify-disposable` |
+| M1R2-02 | Medium | The image trusts a caller-supplied `KUFANG_DISPOSABLE=1`: a direct `docker run` against a persistent DB passes both checks | Fix: the test provider and entrypoint require a marker in the database that only the disposable bootstrap creates; test the entrypoint against a persistent DB |
+| M1R2-03 | Medium | PostgreSQL's own log can still contain private row values (DETAIL, statements) | Fix: `log_error_verbosity=terse`, no statement logging for the app DB; the regression also checks the DB log |
+| M1R2-04 | Low | `HTTP_HOST $host` drops a non-default external port, so Laravel stores a wrong previous URL | Fix: derive URLs from the configured public origin (force the root URL and scheme) or pass the validated authority; assert through the TLS fixture |
+| M1R2-05 | Low | CONTRACT ISSUE: the 500 body falls outside the v1 error envelope | Resolved by D-054 / 1.0.26: `INTERNAL` envelope + `X-Request-Id`; test the exact body, headers and log correlation |
