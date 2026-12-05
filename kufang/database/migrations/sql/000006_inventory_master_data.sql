@@ -42,10 +42,10 @@ CREATE TABLE scan_identifier (
     code text COLLATE "C" NOT NULL, target_kind text NOT NULL CHECK (target_kind IN ('item','place','lot','unit')),
     target_id uuid NOT NULL, kind text NOT NULL CHECK (kind IN ('barcode','place_path','manufacturer','printable')),
     current boolean NOT NULL,
-    item_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'item' THEN target_id END) STORED REFERENCES item ON DELETE CASCADE,
-    place_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'place' THEN target_id END) STORED REFERENCES place ON DELETE CASCADE,
-    lot_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'lot' THEN target_id END) STORED REFERENCES lot ON DELETE CASCADE,
-    unit_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'unit' THEN target_id END) STORED REFERENCES tracked_unit ON DELETE CASCADE,
+    item_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'item' THEN target_id END) STORED REFERENCES item,
+    place_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'place' THEN target_id END) STORED REFERENCES place,
+    lot_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'lot' THEN target_id END) STORED REFERENCES lot,
+    unit_ref uuid GENERATED ALWAYS AS (CASE WHEN target_kind = 'unit' THEN target_id END) STORED REFERENCES tracked_unit,
     PRIMARY KEY (code,target_kind,target_id,kind),
     CHECK (kind <> 'place_path' OR target_kind = 'place'),
     CHECK (kind <> 'manufacturer' OR target_kind = 'unit'),
@@ -62,6 +62,19 @@ CREATE TABLE deleted_identity (
     id uuid NOT NULL, place_scope uuid[] NOT NULL DEFAULT '{}',
     PRIMARY KEY (kind,id)
 );
+
+-- Keep foreign keys restrictive. Only entity deletion may remove live identifiers,
+-- after reserving their public values and recording the deleted identity.
+CREATE FUNCTION scan_identifier_delete_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = kufang, pg_temp AS $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM deleted_identity WHERE kind = OLD.target_kind AND id = OLD.target_id) THEN
+        RAISE check_violation USING MESSAGE = 'Cannot delete a live scan identifier';
+    END IF;
+    RETURN OLD;
+END;
+$$;
+CREATE TRIGGER scan_identifier_delete BEFORE DELETE ON scan_identifier
+FOR EACH ROW EXECUTE FUNCTION scan_identifier_delete_guard();
 
 CREATE TABLE scan_reservation (
     kind text NOT NULL CHECK (kind IN ('barcode','place_path','item_code')),
@@ -134,7 +147,7 @@ CREATE TABLE event_attribution (
 CREATE INDEX event_attribution_activity ON event_attribution(activity_id);
 CREATE TABLE remembered_destination (
     account_id uuid REFERENCES account, kind text CHECK (kind IN ('receipt','transfer')),
-    place_id uuid NOT NULL REFERENCES place ON DELETE CASCADE,
+    place_id uuid NOT NULL REFERENCES place,
     PRIMARY KEY (account_id,kind)
 );
 CREATE INDEX remembered_destination_place ON remembered_destination(place_id);
@@ -259,7 +272,7 @@ GRANT UPDATE (display_name,active,version) ON person, member TO kufang_app;
 GRANT UPDATE (label,position,active,version) ON activity_type TO kufang_app;
 GRANT UPDATE (type_id,label,starts_on,ends_on,archived,version) ON activity TO kufang_app;
 GRANT UPDATE (place_id) ON remembered_destination TO kufang_app;
-GRANT DELETE ON item, item_code, category, place, person_place, activity, activity_place, activity_type,
+GRANT DELETE ON item, item_code, category, place, scan_identifier, person_place, activity, activity_place, activity_type,
     remembered_destination TO kufang_app;
 REVOKE EXECUTE ON FUNCTION capture_references(text,text,jsonb), retain_workflow_references(), scan_printable() FROM PUBLIC;
 

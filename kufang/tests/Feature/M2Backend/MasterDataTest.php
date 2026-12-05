@@ -303,6 +303,8 @@ test('runtime PostgreSQL privileges and constraints protect identifiers, unit se
         ->toThrow(PDOException::class, 'SQLSTATE[23505]');
     expect(fn () => $db->exec("UPDATE kufang.scan_identifier SET current = false WHERE kind = 'printable'"))
         ->toThrow(PDOException::class, 'SQLSTATE[23514]');
+    expect(fn () => $db->exec("DELETE FROM kufang.scan_identifier WHERE kind = 'printable'"))
+        ->toThrow(PDOException::class, 'SQLSTATE[23514]');
     $orphan = $db->prepare("INSERT INTO kufang.scan_identifier (code,target_kind,target_id,kind,current)
         VALUES ('SYNTHETIC-ORPHAN','item',?,'barcode',true)");
     expect(fn () => $orphan->execute([uid(1000)]))->toThrow(PDOException::class, 'SQLSTATE[23503]');
