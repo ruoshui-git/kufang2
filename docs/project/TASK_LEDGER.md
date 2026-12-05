@@ -61,3 +61,4 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 5.8 | M1 root gate (all profiles) at 18952a6 | kufang2-m1verify | root | — | `integration/m1` @ 18952a6 | Stopped: root launcher fix for M1R3-01/02; rerun as 5.10 |
 | 5.9 | M1R3 narrow fix review | own detached worktree | codex / gpt-6.2-sol high | `e33acecf` | — | Done: don't merge (M1R3-01 High, 02 Medium, 03 Low → M6); 01/02 fixed by root |
 | 5.10 | M1 root gate (all profiles) at 2453078 | kufang2-m1verify | root | — | `integration/m1` @ 2453078 | Running |
+| 5.11 | Research: PHP tooling landscape incl. Rust-based (Mago etc.), measured on kufang/ | shared checkout (report only) | codex_ws4 / gpt-6.2-sol high | `35f7bbb1` | — (docs/investigation/T-php-tooling.md) | Running |
