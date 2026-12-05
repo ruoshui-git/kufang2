@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
-import type { Draft, LoginResult, Posted } from '../../resources/js/wire.ts'
+import type { Draft, HoldingsData, LoginResult, Posted } from '../../resources/js/wire.ts'
 
 test.skip(synthetic, 'Movement workflows exercise the native posting and authorization engine.')
 
@@ -131,13 +131,15 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await capture(page, 'issue-expiry-review')
   await acknowledged.check()
   await saveReview(page)
-  expect((await confirm(page)).expiredLotIds).toEqual([expired])
+  expect((await confirm(page)).kind).toBe('issue')
+  const remaining = await wire<HoldingsData>(page.request, `/holdings?placeId=${seed.origin}&itemId=${lotItem}&lotId=${expired}`)
+  expect(remaining.rows.map(row => [row.lotId, row.qty])).toEqual([[expired, '2']])
 })
 
 test('transfer with a destination override, damage stock, repair a portion and review disposal as a distinct account', async ({ page, browser, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
-  await grant(seed.principal.accountId, seed.temple, ['damage', 'repair'])
+  await grant(seed.principal.accountId, seed.temple, ['damage', 'repair', 'adjust'])
   await grant(seed.principal.accountId, seed.temple, ['dispose'], 'approval')
   await grant(seed.outsider.accountId, seed.temple, ['read', 'approve'])
   await login(page, seed.principal)
@@ -199,6 +201,15 @@ test('transfer with a destination override, damage stock, repair a portion and r
   }
   await page.goto('/damage')
   await expect(page.getByText('没有待处理损坏库存。')).toBeVisible()
+  const balances = `/balances?placeId=${seed.origin}&itemId=${seed.lamp}`
+  expect((await wire<{ fit: string }>(page.request, balances)).fit).toBe('6')
+  await page.getByRole('link', { name: '登记盘亏' }).click()
+  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseStock(page, lampName)
+  await page.getByLabel('原因或备注').fill('合成盘亏原因')
+  await saveReview(page)
+  await confirm(page)
+  expect((await wire<{ fit: string }>(page.request, balances)).fit).toBe('5')
 })
 
 test('room go-live shows missing opening and requires permanent confirmation for an empty reviewed room', async ({ page, baseURL }) => {
