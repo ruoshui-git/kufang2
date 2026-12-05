@@ -58,7 +58,7 @@ M3 also lets a room go live from the UI, because ordinary operations need live r
 3. **Stop for the freeze:** report `M3 ADDENDUM READY` with the commit SHA and wait for root in your thread.
 
 ## Suggested slices after the freeze
-Slices don't share files. At most 3 heavy workers at once, and one browser suite at a time.
+Slices don't share files. At most 4 heavy workers at once (raised from 3 on 2026-12-05 after measuring host headroom), and one browser suite at a time.
 - **S0 · independent tests:** black-box Pest/HTTP cases for the stock-affecting M3 rules and the transaction-mode intake, written from the frozen addendum alone. Owns `kufang/tests/Feature/M3Blackbox/`.
 - **S1 · movement workflows:** receipt, issue, transfer, damage/repair release, reviewed adjustments, go-live UI.
 - **S2 · loans and counts:** checkout with or without a due date, multi-borrower settlement, count sessions with paging-safe observations and recheck on confirm.
