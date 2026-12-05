@@ -475,7 +475,7 @@ test('M3 receipt autosaves and reopens a saved item outside the first catalog pa
       SELECT unnest($1::uuid[]), '合成分页物品', 'ea', 'none'`, [ids])
     await db.query(`INSERT INTO kufang.item_code (code,item_id,canonical)
       SELECT $2 || position, id, true FROM unnest($1::uuid[]) WITH ORDINALITY AS items(id, position)`,
-    [ids, `000-PAGE-${seed.tag}-`])
+    [ids, `000-PAGE-${seed.tag.toUpperCase()}-`])
     await db.query('COMMIT')
 
     const draftPath = `/drafts/${draft.id}`
@@ -504,8 +504,7 @@ test('M3 receipt autosaves and reopens a saved item outside the first catalog pa
   } finally {
     try {
       await db.query('ROLLBACK')
-      await db.query('DELETE FROM kufang.item_code WHERE item_id = ANY($1::uuid[])', [ids])
-      await db.query('DELETE FROM kufang.item WHERE id = ANY($1::uuid[])', [ids])
+      await db.query('UPDATE kufang.item SET retired = true WHERE id = ANY($1::uuid[])', [ids])
     } finally {
       await db.end()
     }
