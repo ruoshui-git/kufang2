@@ -27,12 +27,14 @@ type Allocation = Pick<HoldingKey, 'lotId' | 'unitId'> & { qty: string; damageFr
 type Line = { itemId: string; entryUnit: string; qty: string; allocations: Allocation[] }
 type At = OperationAttribution & { effectiveAt: string | null; note?: string | null; replacesCorrectionId?: string | null }
 type Receipt = At & {
+  source?: string | null
+  receiptPurpose?: string | null
   donorId?: string | null
   declared?: { amount: string; currency: string } | null
   evidence?: { uploadId: string; filename: string; required: boolean }[]
   lines: (Line & { to: string })[]
 }
-type Issue = At & {
+export type IssueInput = At & {
   purpose: 'distribution' | 'dispose' | 'loss'
   lines: (Line & Pick<HoldingKey, 'condition'> & { from: string; confirmExpired?: boolean })[]
 }
@@ -40,13 +42,48 @@ type Transfer = At & {
   lines: (Line & Pick<HoldingKey, 'condition'> & { from: string; to: string })[]
 }
 
+export type ConditionMoveInput = At & { lines: (Line & { from: string; to: string })[] }
+export type CheckoutInput = At & {
+  memberId: string
+  dueOn: string | null
+  lines: (Line & { from: string; loanAllocationIds: string[] })[]
+}
+export type SettlementInput = At & {
+  lines: (Pick<HoldingKey, 'lotId' | 'unitId'> & {
+    loanAllocationId: string; memberId: string; qty: string; outcome: 'returned' | 'damaged' | 'lost'; to: string | null
+  })[]
+}
+export type CountDraftInput = {
+  placeIds: string[]
+  observedAt: string | null
+  observations: { key: HoldingKey; qty: string; reason?: string | null; damageFrom?: DamageUse[] }[]
+}
+export type CorrectionInput = {
+  originalId: string
+  correction: At & {
+    reason: string
+    mode: 'reverse' | 'adjust' | 'provenance'
+    adjustments?: { key: HoldingKey; delta: string; damageFrom?: DamageUse[] }[]
+  }
+}
+
+type DraftInputByKind = {
+  receipt: Receipt; issue: IssueInput; transfer: Transfer; damage: ConditionMoveInput; repair: ConditionMoveInput
+  checkout: CheckoutInput; settlement: SettlementInput; count: CountDraftInput; correction: CorrectionInput
+}
+export type DraftKind = keyof DraftInputByKind
+export type DraftInput = DraftInputByKind[DraftKind]
+export type DraftInitial = { [Kind in DraftKind]: { id: string; kind: Kind; input: DraftInputByKind[Kind] } }[DraftKind]
 export type Draft = {
   id: string
   version: number
   status: 'draft' | 'posted'
   eventId: string | null
-} & ({ kind: 'receipt'; input: Receipt } | { kind: 'transfer'; input: Transfer }
-  | { kind: 'issue'; input: Issue })
+} & DraftInitial
+
+export type DraftInfo = Pick<Draft, 'id' | 'kind' | 'version' | 'status' | 'eventId'> & { lastSavedAt: string }
+export type CountDraftReview = { countId: string; reviewDigest: string }
+export type ApprovalDraftReview = { approvalId: string; basisDigest: string }
 
 export type Loan = {
   checkoutId: string
@@ -181,3 +218,40 @@ export type TransferInput = Extract<Draft, { kind: 'transfer' }>['input']
 export type GeneratedLotGroup = { lineIndex: number; allocationIndex: number; lotId: string }
 
 export type OperationAttribution = Partial<Record<'activityId' | 'recorderId' | 'handlerId' | 'witnessId', string | null>>
+
+export type DisplayPreference = { density: 'comfortable' | 'compact'; textSize: 'normal' | 'large' }
+export type RecordState = 'draft' | 'posted' | 'cancelled' | 'corrected'
+export type PrintDocument = {
+  id: string; kind: 'event' | 'draft' | 'count'; type: string; title: string; state: RecordState
+  stateLabel: string; version: number | null; reviewDigest: string | null; effectiveAt: string | null
+  details: Record<string, string>; headings: string[]; rows: string[][]
+}
+export type EventSummary = Posted & { state: RecordState }
+export type EventRecord = {
+  posted: Posted; state: RecordState
+  actorId: string; approverId: string | null; reason: string | null; note: string | null
+  source: string | null; receiptPurpose: string | null; donorId: string | null
+  declared: { amount: string; currency: string } | null
+  attribution: Record<string, { id: string; label: string } | null>
+  places: { id: string; path: string[] }[]
+  lines: {
+    itemId: string; itemName: string; entryQty: string; entryUnit: string; factor: string; baseQty: string; baseUnit: string
+    purpose: string; expiryConfirmed: boolean
+    allocations: {
+      qty: string; lotId: string | null; lotCode: string | null; lotRevision: number | null; expiryFirst: string | null
+      expiryLast: string | null; unitId: string | null; assetTag: string | null
+      legs: (Pick<HoldingKey, 'placeId' | 'condition'> & { delta: string })[]
+      loan: { allocationId: string; borrowerId: string; sourcePlaceId: string; outcome: string; checkoutId: string | null
+        activity: { id: string; label: string } | null } | null
+    }[]
+  }[]
+  links: { id: string; relation: string; actorId: string; effectiveAt: string; reason: string | null }[]
+  attachments: { id: string; filename: string; digest: string; actorId: string | null; attachedAt: string | null; purpose: string }[]
+  count: { observedAt: string; placeIds: string[]; rows: { key: HoldingKey; itemName: string; baseUnit: string
+    baseline: string; observed: string | null; difference: string | null; reason: string | null }[] } | null
+  opening: { roomId: string; before: { key: HoldingKey; qty: string }[]; target: { key: HoldingKey; qty: string }[]
+    source: { planId: string; version: number; observations: { id: string; revision: number }[];
+      evidence: { digest: string; filename: string }[] } | null } | null
+  eligibleActions: CorrectionInput['correction']['mode'][]
+  canAttachSignedCopy: boolean
+}

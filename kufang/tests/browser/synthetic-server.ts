@@ -131,7 +131,7 @@ function browse(data: Scenario, query: URLSearchParams) {
 function privateData(data: Scenario, resource: string, id: string) {
   if (resource === 'drafts') {
     const draft = data.drafts.get(id)
-    if (data.denyOrigin && draft?.input.lines.some(line =>
+    if (data.denyOrigin && draft && 'lines' in draft.input && draft.input.lines.some(line =>
       ('to' in line && line.to === data.seed.origin) || ('from' in line && line.from === data.seed.origin))) return
     return draft
   }
@@ -220,7 +220,7 @@ async function apiRoute(req: IncomingMessage, res: ServerResponse, url: URL, coo
       return json(res, 200, { data: draft })
     }
     if (action === 'confirm') {
-      const event = postEvent(data, draft.kind, [data.seed.origin], draft.input.lines.length)
+      const event = postEvent(data, draft.kind, [data.seed.origin], 'lines' in draft.input ? draft.input.lines.length : 0)
       draft.eventId = event.eventId
       draft.status = 'posted'
       data.receipts.set(key, event)
@@ -297,6 +297,11 @@ function inertiaPage(req: IncomingMessage, res: ServerResponse, url: URL, cookie
     }
     if (resource === 'holdings') props.data = { ...(props.data as object), display }
     else props.display = display
+    if (resource === 'events') {
+      const event = props.data as Posted
+      props.document = { id: event.eventId, kind: 'event', type: event.kind, state: 'posted', stateLabel: '已入账',
+        title: '业务凭证', version: null, reviewDigest: null, effectiveAt: event.effectiveAt, details: {}, rows: [], headings: [] }
+    }
     const draft = resource === 'drafts' ? props.data as Draft : undefined
     if (draft?.kind === 'transfer' || resource === 'loans') props.placeOptions = placeOptions.filter(place => place.selectable)
     if (inertia && draft?.kind === 'receipt' && draft.status === 'draft') {

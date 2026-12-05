@@ -11,13 +11,36 @@ export function siteTime(instant: string) {
   return dateTime.format(new Date(instant))
 }
 
+const civilTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: siteZone, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+export function siteCivil(instant: string) {
+  return civilTime.format(new Date(instant)).replace(' ', 'T')
+}
+
+export function siteInstant(value: string) {
+  const full = value.length === 16 ? `${value}:00` : value
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(full)) return null
+  const target = Date.parse(`${full}Z`)
+  if (!Number.isFinite(target)) return null
+  for (const days of [-1, 1]) {
+    const sample = target + days * 86_400_000
+    const offset = Date.parse(`${siteCivil(new Date(sample).toISOString())}Z`) - sample
+    const result = new Date(target - offset).toISOString()
+    if (siteCivil(result) === full) return result
+  }
+  return null
+}
+
 export const units: Record<string, string> = { ea: '个' }
 export const conditions = { fit: '完好', damaged: '损坏' }
 export const expiries = { none: '无批次', valid: '有效', expired: '已过期', uncertain: '可能过期', unknown: '日期未知' }
 export const kinds: Record<string, string> = {
-  receipt: '入库', issue: '出库', transfer: '调拨', checkout: '借出', settle: '借用结算',
+  receipt: '入库', issue: '出库', transfer: '调拨', checkout: '借出', settle: '借用结算', settlement: '借用结算',
   damage: '损坏登记', repair: '修复', count: '盘点',
-  opening: '期初库存', reverse: '冲销', correction: '更正',
+  opening: '期初库存', opening_declaration: '启用期初库存', reverse: '冲销', correction: '更正',
   provenance: '凭证更正', custody_recovery: '收回物品', distribution: '发放', dispose: '处置', loss: '盘亏',
 }
 
@@ -28,3 +51,5 @@ export function unitName(code: string) {
 export function kindName(kind: string) {
   return Object.hasOwn(kinds, kind) ? kinds[kind] : '库存操作'
 }
+
+export const recordStates = { draft: '草稿', posted: '已入账', cancelled: '已撤销', corrected: '已更正' }

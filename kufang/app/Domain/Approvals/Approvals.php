@@ -74,9 +74,10 @@ final class Approvals
      * @param  array<array-key, mixed>  $input
      * @param  array<string, stdClass>  $locks
      * @param  list<string>  $places
+     * @param  array<string, int>  $submittedIndices
      * @return array<array-key, mixed>
      */
-    public function propose(array $input, array $places, array $locks, string $now): array
+    public function propose(array $input, array $places, array $locks, string $now, array $submittedIndices = []): array
     {
         $id = $input['id'];
         ApiError::require(! $this->store->table('approval')->where('id', $id)->exists(), 'IDENTITY_CONFLICT');
@@ -88,8 +89,8 @@ final class Approvals
             $pin = ['effectiveAt' => Wire::instant($count->observed_at), 'explicitBackdate' => $count->explicit_backdate];
         }
         $inputDigest = Wire::digest(['command' => $command, 'input' => $body]);
-        $basis = $this->store->preview(function () use ($command, $body, $places, $locks, $now, $pin, $inputDigest): array {
-            $event = $this->post($this->access, $command, $body, $places, $locks, $now, $pin, null);
+        $basis = $this->store->preview(function () use ($command, $body, $places, $locks, $now, $pin, $inputDigest, $submittedIndices): array {
+            $event = $this->post($this->access, $command, $body, $places, $locks, $now, $pin, null, $submittedIndices);
             $effective = Wire::instant($this->store->table('event')->where('id', $event)->value('effective_at'));
 
             return $this->capture($event, $inputDigest, $places, $locks, $effective);
@@ -173,8 +174,9 @@ final class Approvals
      * @param  array<string, stdClass>  $locks
      * @param  array<array-key, mixed>|null  $pin
      * @param  list<string>  $places
+     * @param  array<string, int>  $indices
      */
-    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer): string
+    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer, array $indices = []): string
     {
         $posting = new Posting($this->store, $proposer, $locks, $now, reviewer: $reviewer, pin: $pin, proposal: true);
         if ($command === 'count_confirm') {
@@ -182,9 +184,8 @@ final class Approvals
         }
         if ($command === 'correction') {
             $input = $body['correction'];
-            $indices = [];
             foreach ($input['adjustments'] as $index => $adjustment) {
-                $indices[Wire::canonical($adjustment['key'])] = $index;
+                $indices[Wire::canonical($adjustment['key'])] ??= $index;
             }
 
             return $posting->correction($body['originalId'], $input, $indices);

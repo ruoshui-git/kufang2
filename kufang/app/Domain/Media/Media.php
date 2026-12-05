@@ -7,6 +7,7 @@ use App\Domain\Reports\Reports;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Domain\Stock\WriteScope;
 use DateTimeImmutable;
 use GdImage;
 use Illuminate\Http\Request;
@@ -258,6 +259,43 @@ final class Media
         }
     }
 
+    /** @param array{uploadId:string,filename:string} $input
+     * @return array{attachmentId:string}
+     */
+    public function signedReceipt(string $event, array $input, Access $access, string $now): array
+    {
+        $kind = $this->store->table('event')->where('id', $event)->value('kind');
+        ApiError::require($kind === 'receipt' && ! $this->store->table('event')->where('original_id', $event)
+            ->whereIn('kind', ['reverse', 'correction'])->exists(), 'DEPENDENCY');
+        ApiError::require(array_all($access->eventScope($event), fn ($place) => $access->mode('attach', $place) === 'direct'), 'FORBIDDEN');
+        $this->store->guard('upload', $input['uploadId']);
+        $upload = $this->store->table('staged_upload')->where('id', $input['uploadId'])->first();
+        ApiError::require($upload !== null, 'FILE_REQUIRED', '/uploadId');
+        ApiError::require($upload->actor_id === $access->actor, 'NOT_FOUND');
+        $this->store->guard('blob', $upload->digest);
+        ApiError::require(! $this->store->table('attachment')->where([
+            'event_id' => $event, 'digest' => $upload->digest, 'detached' => false,
+        ])->exists(), 'IDENTITY_CONFLICT', '/uploadId');
+        $type = $this->store->table('blob')->where('digest', $upload->digest)->value('media_type');
+        ApiError::require(Wire::instant($upload->expires_at) > $now && in_array($type, self::NATIVE_IMAGE_TYPES, true)
+            && self::read($upload->digest) !== null, 'FILE_REQUIRED', '/uploadId');
+
+        $id = (string) Str::uuid();
+        $this->store->table('attachment')->insert([
+            'id' => $id, 'digest' => $upload->digest, 'event_id' => $event,
+            'role' => 'evidence', 'filename' => $input['filename'], 'required' => true,
+        ]);
+        $this->store->table('signed_receipt_evidence')->insert([
+            'attachment_id' => $id, 'upload_id' => $upload->id, 'actor_id' => $access->actor, 'attached_at' => $now,
+        ]);
+        $this->store->audit($access->actor, $now, 'attachment', $id, 'signed_receipt',
+            ['digest' => $upload->digest, 'uploadId' => $upload->id], $event);
+        $this->store->enqueue('thumbnail', $upload->digest.':'.self::PROFILE, $access->actor, $now,
+            ['originalDigest' => $upload->digest, 'profile' => self::PROFILE], event: $event);
+
+        return ['attachmentId' => $id];
+    }
+
     public function delivery(string $id, bool $thumbnail, Access $access): Response
     {
         $attachment = $this->store->table('attachment')->where('id', $id)->where('detached', false)->first();
@@ -296,7 +334,11 @@ final class Media
         if ($attachment->report_id !== null) {
             (new Reports($this->store, $access))->visible($attachment->report_id);
         } elseif ($attachment->event_id !== null) {
-            $access->visibleEvent((string) $attachment->event_id);
+            if ($this->store->table('signed_receipt_evidence')->where('attachment_id', $attachment->id)->exists()) {
+                (new WriteScope($this->store, $access))->wholeEvent((string) $attachment->event_id);
+            } else {
+                $access->visibleEvent((string) $attachment->event_id);
+            }
         } else {
             $access->visibleCatalogReference($attachment->item_id);
         }

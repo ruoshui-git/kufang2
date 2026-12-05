@@ -6,7 +6,7 @@ import OperatorCommands from '../components/OperatorCommands.vue'
 import { queryPath } from '../admin'
 import type { Account, PageRows, Session } from '../wire'
 
-defineProps<{ session: Session; data: PageRows<Account> }>()
+defineProps<{ session: Session; data: PageRows<Account>; operatorCommandPrefix?: string }>()
 const q = new URLSearchParams(window.location.search).get('q') ?? ''
 const search = ref(q)
 function filter() {
@@ -28,6 +28,6 @@ function filter() {
     </ul>
     <p v-else>没有符合条件的账号。</p>
     <a v-if="data.nextCursor" class="text-link touch" :href="queryPath('/admin/access', { q, cursor: data.nextCursor })">下一页</a>
-    <OperatorCommands />
+    <OperatorCommands :operator-command-prefix="operatorCommandPrefix" />
   </AdminShell>
 </template>
