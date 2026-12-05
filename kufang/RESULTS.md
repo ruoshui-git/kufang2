@@ -1,0 +1,81 @@
+# Kufang M1 verification
+
+**Verified scope.** M1 ports the inventory engine and exposes the 48 frozen `/api/v1` routes and seven Inertia pages. It covers the M1 portions of REQ-ACL-04, REQ-AUD-03, REQ-AUD-06 and REQ-TIME-01. CONTRACTS v1.0.25 defines the wire behavior. D-049, D-051 and D-053 settle count precedence, tracked-unit visibility and report scope. [Implementation plan](../docs/investigation/16-implementation-plan.md#milestones), [M1 addendum](../docs/project/contracts/M1.md), [decisions](../docs/project/DECISIONS.md).
+
+## Verification
+
+**Verified.** Run from the repository root on WSL2 with Docker. The launcher uses local, disposable PostgreSQL 18.7 data and prints the report directory. [Gate script](../scripts/m-gate.sh), [launcher](run).
+
+```sh
+KUFANG_STACK=kufang2-m1-gate-dev P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 scripts/m-gate.sh dev
+KUFANG_STACK=kufang2-m1-gate-production-test P3A_HTTP_PORT=8343 P3A_DB_PORT=8344 scripts/m-gate.sh production-test
+KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-gate.sh production
+```
+
+**Verified.** These profiles ran at integration revision `62e04777ae151846fb58e192089cedfbcf3e5313` in separate clean checkouts on the same host. All three exited 0. Total wall times were 1,781.90 s for `dev`, 1,043.00 s for `production-test` and 253.17 s for `production`. Timings include host contention. The default `scripts/m-gate.sh` runs the profiles in sequence. [Gate profile dispatch](../scripts/m-gate.sh).
+
+**Verified.** The exact integration revision passed all native, database and ingress checks in both test profiles. Pest timings include launcher work. The first optimized Pest command also built its development tooling image. [Native cases](tests/Feature/InventoryTest.php), [database probes](../docs/project/contract/probes.sql), [gate instrumentation](../scripts/m-gate.sh).
+
+| Check | `dev` | `production-test` |
+| --- | --- | --- |
+| Cold / warm app build | 355.53 / 1.48 s | 197.34 / 1.57 s |
+| Cold / warm Pest | 114.52 / 123.62 s | 100.30 / 65.03 s |
+| Each Pest run | 93 passed, 0 failed, 1,342 assertions | 93 passed, 0 failed, 1,342 assertions |
+| Frozen SQL probes | 87 of 87 | 87 of 87 |
+| Shared suite with PostgreSQL | 45 of 45 in 2.317 s | 45 of 45 in 2.132 s |
+| Trusted proxy, upload admission and throttle identity | Passed | Passed |
+| Independent `/api/v1` runner | 84 passed, 0 failed, 3 deferred in 993.35 s | 84 passed, 0 failed, 3 deferred in 564.87 s |
+
+**Verified.** Each independent runner reported 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and zero reconciliation failures, matching the frozen baseline. The three deferred release cases belong to M6. [M1 acceptance](../docs/project/contracts/M1.md#runner-and-m1-acceptance), [runner](../prototypes/shared/src/p3a/__main__.py).
+
+**Verified.** The frozen SQL probes count 24 allowed, 56 denied and seven assertion probes. Offline discovery spans 45 cases and skips the ten that need a PostgreSQL connection. The PostgreSQL-backed run executes all 45. [Shared verifier README](../prototypes/shared/README.md), [probe summaries](../docs/project/contract/probes.sql).
+
+**Verified.** The final `dev` browser run passed 12 of 12 cases and 688 top-level assertions, six cases each at 390 × 844 and 1440 × 900. It took 60.44 s inside Playwright and 63.68 s through the launcher. It produced 12 traces and 22 screenshots after axe checks, with zero serious or critical violations. A separate integrated `production-test` browser run also passed all 12 cases in 44.36 s through the launcher. The scenarios cover receipt lookup and exact quantity input, holdings sorting and keyset pagination, private back-navigation revalidation and public-only service worker caching. The preliminary run exposed asset URLs that lost the host port. The Compose public origin now supplies the asset base. [Browser tests](tests/browser/operator.spec.ts), [Compose asset setting](compose.yml).
+
+## Hooks-off production and dependency checks
+
+**Verified.** The cold and warm optimized builds took 168.11 and 1.66 s. The HTTP smoke took 1.30 and 1.29 s and reported 5 allowed, 14 denied and 126 assertions each time. It checked the precise refusal diagnostic, login and receipt processing, ignored test headers and session expiry. Nine SCRAM role logins passed positive and negative connection checks. The isolated operator entry was non-root, backup could dump the full schema and its writes were denied, and shutdown removed the worker and scheduler before the database. [Hook smoke](../prototypes/shared/src/p3a/p3b_production.py), [role verification](docker/postgres/verify), [runtime launcher](run).
+
+**Verified.** Composer validation, Composer platform checks, both dependency audits, Pint (71 files), Larastan level 6, `vue-tsc` and ESLint passed. The license inventory passed 124 Composer and 395 pnpm package/version entries, with zero disallowed or unknown licenses and zero security advisories. The D-052 gate verified that the listed build and test packages were absent from the served JavaScript and CSS and the production image. The publication scan reported zero leaks. [D-052](../docs/project/DECISIONS.md#d-052-buildtest-only-mpl-20-tools-and-one-license-metadata-override--root-decision-under-d-046-2026-12-04), [license rules](docker/licenses.py), [asset checks](docker/build-frontend.mjs), [production-file checks](docker/verify-production-files).
+
+## Runtime memory
+
+**Verified.** RSS shows the largest sum of live process RSS observed for each service, sampled during the test-profile runs and after each production HTTP smoke. Shared mappings can appear in several processes. Cgroup values are the maximum recorded `memory.peak` from the corresponding gate checkpoints and include cache. [Metrics command](run), [gate checkpoints](../scripts/m-gate.sh).
+
+| Profile | App RSS (KiB) | DB RSS (KiB) | App cgroup peak (bytes) | DB cgroup peak (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| `dev` | 324,300 | 223,156 | 255,602,688 | 201,039,872 |
+| `production-test` | 261,264 | 242,628 | 208,826,368 | 187,609,088 |
+| `production` | 168,908 | 91,556 | 83,460,096 | 107,634,688 |
+
+**Verified.** In the production run, worker RSS reached 5,588 KiB and scheduler RSS reached 53,768 KiB at the gate checkpoints. Their maximum recorded cgroup peaks were 35,528,704 and 68,198,400 bytes. No M1 containers, volumes, or networks remained after the runs. [Runtime services](compose.yml), [cleanup](run).
+
+## Source size
+
+**Verified.** Physical lines in tracked text files, excluding dependency lockfiles and generated outputs. Backend and frontend include their framework integration code. [Application](app), [schema migrations](database/migrations), [frontend](resources), [tests](tests), [runtime tooling](docker).
+
+| Area | Files | Lines |
+| --- | ---: | ---: |
+| Backend, Laravel integration and schema | 66 | 7,960 |
+| Frontend and public service worker | 24 | 1,663 |
+| Pest tests and harness | 5 | 2,643 |
+| Browser tests and fixtures | 3 | 1,064 |
+| Containers, launcher and verification tooling | 28 | 1,643 |
+
+## Framework and application responsibilities
+
+| Area | Verified implementation |
+| --- | --- |
+| Laravel and Inertia | Laravel provides routing, database transactions, container bindings, migrations and Artisan entries. The Inertia adapter supplies the HTML and page protocol, partial responses and history encryption. Kufang defines page data, privacy headers, session and CSRF behavior, and scoped views. [Page controller](app/Http/Controllers/PageController.php), [private Inertia middleware](app/Http/Middleware/PrivateInertia.php), [access domain](app/Domain/Access) |
+| Inventory and background delivery | PostgreSQL provides the transactional constraints, locks and stable snapshots. Kufang applies the canonical normalization, receipts, posting rules, scopes, worker claims and fencing and report evidence. The unchanged independent Python runner reconciles committed effects. [Business schema migration](database/migrations/sql/000003_business_schema.sql), [command bus](app/Domain/Stock/CommandBus.php), [worker](app/Domain/Jobs/Worker.php), [shared verifier](../prototypes/shared/README.md) |
+| UI and runtime | Nuxt UI provides the operator controls and layout primitives. Kufang provides exact decimal input, the location picker, server sort and cursor state, and navigation privacy. Nginx resolves client identity at trusted ingress, and Compose starts separate web, worker, scheduler and non-root operator processes. [Receipt editor](resources/js/components/ReceiptEditor.vue), [holdings](resources/js/pages/Holdings.vue), [ingress configuration](docker/nginx.conf), [runtime configuration](compose.yml) |
+
+**Recommendation.** Retain Nuxt UI 4. The receipt editor uses `UInput` and decimal strings because `UInputNumber` uses JavaScript numbers. The holdings page uses a native table with server ordering and cursors. Both screens passed on the two browser sizes. The optimized browser build's entry JavaScript was 118.67 kB gzip, and CSS was 28.65 kB gzip. [Receipt editor](resources/js/components/ReceiptEditor.vue), [quantity conversion](resources/js/receiptQuantity.ts), [holdings](resources/js/pages/Holdings.vue).
+
+## Build recovery
+
+**Verified.** The PHPStan archive stalled during multiple Composer installs. The dev Docker build now fetches the archive from the URL recorded in `composer.lock` before Composer starts its parallel downloads. The clean dev build passed using this path. One parallel production attempt completed its runtime smoke but timed out while downloading development tooling. The passing production run reused the identical tools image built by the final dev gate, and built its production runtime cold. It used a separate stack name so the frozen refusal probe could distinguish it from the concurrently running `production-test` stack. [Dev Docker stage](docker/Dockerfile), [refusal probe](../prototypes/shared/src/p3a/p3b_production.py).
+
+## Outside this verification
+
+**Verified scope.** Physical iPhone installation, release-transition and physical backup/restore rehearsal, and deployment remain outside the M1 acceptance gate. The gate uses synthetic data on local disposable stacks. [Milestone plan](../docs/investigation/16-implementation-plan.md#milestones).

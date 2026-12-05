@@ -1,6 +1,7 @@
 *.local.md
 .env
 .env.*
+!.env.example
 node_modules/
 vendor/
 target/

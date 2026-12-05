@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+host=$(hostname -i)
+roles=(kufang_runtime kufang_migration kufang_operator kufang_backup kufang_worker_runtime kufang_draft_worker)
+if [[ $KUFANG_DISPOSABLE == 1 ]]; then roles+=(fixture_owner oracle_reader); fi
+declare -A passwords
+for role in "${roles[@]}"; do
+    IFS= read -r "passwords[$role]"
+done
+
+admin() {
+    PGPASSWORD=$POSTGRES_PASSWORD psql -XwAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d kufang "$@"
+}
+
+[[ $(admin -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL OR auth_method NOT IN ('scram-sha-256','reject')") == 0 ]]
+[[ $(admin -c "SELECT count(*) FROM pg_authid WHERE rolname IN ('kufang_app','kufang_worker') AND NOT rolcanlogin") == 2 ]]
+for role in "${roles[@]}" "$POSTGRES_USER"; do
+    verifier=$(admin -v "role=$role" <<'SQL'
+SELECT rolpassword LIKE 'SCRAM-SHA-256$%' FROM pg_authid WHERE rolname = :'role';
+SQL
+    )
+    [[ $verifier == t ]]
+    if [[ $role == "$POSTGRES_USER" ]]; then
+        endpoint=127.0.0.1
+        password=$POSTGRES_PASSWORD
+    else
+        endpoint=$host
+        password=${passwords[$role]}
+    fi
+    for remote in local "$endpoint"; do
+        args=(-XwAtq -U "$role" -d kufang)
+        if [[ $remote != local ]]; then args+=(-h "$remote"); fi
+        [[ $(PGPASSWORD=$password psql "${args[@]}" -c 'SELECT session_user') == "$role" ]]
+        for invalid in '' 'synthetic-incorrect-scram-credential'; do
+            if PGPASSWORD=$invalid psql "${args[@]}" -c 'SELECT 1' >/dev/null 2>&1; then
+                printf 'Unexpected successful login for %s\n' "$role" >&2
+                exit 1
+            fi
+        done
+    done
+    printf 'PASS %s SCRAM and missing/incorrect passwords over TCP and Unix socket\n' "$role"
+done
+
+[[ $(admin -c "SELECT to_regnamespace('kufang') IS NOT NULL") == t ]]
+runtime_permissions=$(admin <<'SQL'
+SELECT pg_has_role('kufang_runtime','kufang_app','SET')
+    AND NOT pg_has_role('kufang_runtime','kufang_app','USAGE')
+    AND NOT pg_has_role('kufang_runtime','kufang_operator','MEMBER')
+    AND NOT has_schema_privilege('kufang_runtime','kufang','CREATE')
+    AND NOT has_schema_privilege('kufang_runtime','public','CREATE')
+    AND NOT has_column_privilege('kufang_app','kufang.account','enabled','UPDATE')
+    AND NOT has_column_privilege('kufang_app','kufang.account','password_hash','UPDATE')
+    AND has_column_privilege('kufang_app','kufang.account','auth_rev','UPDATE')
+    AND NOT has_column_privilege('kufang_draft_worker','kufang.account','enabled','UPDATE')
+    AND NOT has_column_privilege('kufang_worker_runtime','kufang.account','password_hash','UPDATE');
+SQL
+)
+[[ $runtime_permissions == t ]]
+printf '%s\n' 'PASS runtime and worker role boundaries'
+
+backup=(psql -XwAtq -v ON_ERROR_STOP=1 -U kufang_backup -d kufang)
+export PGPASSWORD=${passwords[kufang_backup]}
+[[ $("${backup[@]}" -c 'SHOW transaction_read_only') == on ]]
+"${backup[@]}" -c 'SELECT count(*) FROM kufang.account' >/dev/null
+if "${backup[@]}" -c 'SET default_transaction_read_only=off' \
+        -c 'UPDATE kufang.account SET enabled=enabled' >/dev/null 2>&1; then
+    echo 'Backup login can write account state' >&2
+    exit 1
+fi
+pg_dump -w -U kufang_backup -d kufang --no-owner --no-privileges >/dev/null
+printf '%s\n' 'PASS backup read, logical dump and write denial'

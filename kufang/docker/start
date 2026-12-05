@@ -1,0 +1,31 @@
+#!/bin/sh
+set -eu
+
+case ${P3B_PROFILE:-production} in
+    production)
+        if [ "${KUFANG_P3A_TEST_HOOKS+x}" = x ]; then
+            echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
+            exit 2
+        fi
+        ;;
+    production-test)
+        export KUFANG_P3A_TEST_HOOKS=1
+        ;;
+    dev) ;;
+    *)
+        echo 'P3B_PROFILE must be dev, production-test or production' >&2
+        exit 2
+        ;;
+esac
+if [ "${KUFANG_P3A_TEST_HOOKS:-0}" = 1 ]; then
+    if [ "${KUFANG_DISPOSABLE:-0}" != 1 ]; then
+        echo "${P3B_PROFILE:-production} requires a disposable stack" >&2
+        exit 2
+    fi
+    # Bootstrap Laravel before starting any process that can accept traffic.
+    if ! php /app/artisan env --no-ansi >/dev/null 2>&1; then
+        echo "${P3B_PROFILE:-production} requires a disposable database" >&2
+        exit 2
+    fi
+fi
+exec "$@"

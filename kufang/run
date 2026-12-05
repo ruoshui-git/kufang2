@@ -1,0 +1,581 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+app_dir=$PWD
+repo=$(dirname -- "$app_dir")
+action=${1:-}
+if (($#)); then shift; fi
+
+export P3B_PROFILE=${P3B_PROFILE:-dev}
+case "$P3B_PROFILE" in
+    dev)
+        default_disposable=1
+        export KUFANG_P3A_TEST_HOOKS=${KUFANG_P3A_TEST_HOOKS-1}
+        export KUFANG_APP_ENV=local KUFANG_ARTIFACT=dev
+        ;;
+    production-test)
+        default_disposable=1
+        export KUFANG_P3A_TEST_HOOKS=1
+        export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production-test
+        ;;
+    production)
+        default_disposable=0
+        export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production
+        case "$action" in
+            up|reset|test|password-reset|account-disable|account-enable|worker-once)
+                if [[ -v KUFANG_P3A_TEST_HOOKS ]]; then
+                    echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
+                    exit 2
+                fi
+                ;;
+        esac
+        ;;
+    *) echo 'P3B_PROFILE must be dev, production-test or production' >&2; exit 2 ;;
+esac
+
+export KUFANG_STACK=${KUFANG_STACK:-kufang2-m1-s3}
+export KUFANG_DISPOSABLE=${KUFANG_DISPOSABLE:-$default_disposable}
+export P3A_HTTP_PORT=${P3A_HTTP_PORT:-8320}
+if [[ ! $P3A_HTTP_PORT =~ ^[1-9][0-9]{0,4}$ ]] || ((P3A_HTTP_PORT > 65532)); then
+    echo 'P3A_HTTP_PORT must be a numeric TCP port between 1 and 65532' >&2
+    exit 2
+fi
+export P3A_DB_PORT=${P3A_DB_PORT:-$((P3A_HTTP_PORT + 1))}
+export KUFANG_PROXY_PORT=${KUFANG_PROXY_PORT:-$((P3A_HTTP_PORT + 2))}
+export KUFANG_TLS_PROXY_PORT=${KUFANG_TLS_PROXY_PORT:-$((P3A_HTTP_PORT + 3))}
+export KUFANG_NETWORK_PREFIX=${KUFANG_NETWORK_PREFIX:-10.234.$((P3A_HTTP_PORT % 256))}
+export KUFANG_PUBLIC_ORIGIN=${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:$P3A_HTTP_PORT}
+if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
+    export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
+fi
+case "$KUFANG_STACK" in
+    kufang2-m1-*[!a-z0-9_-]*|kufang2-m1-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m1-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1-' >&2; exit 2 ;;
+esac
+if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
+    echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
+    exit 2
+fi
+if [[ $P3B_PROFILE != production ]]; then
+    if [[ $KUFANG_DISPOSABLE != 1 ]]; then
+        echo "$P3B_PROFILE requires a disposable stack" >&2
+        exit 2
+    fi
+    if [[ -v KUFANG_SECRETS_FILE ]]; then
+        echo "$P3B_PROFILE requires generated disposable credentials" >&2
+        exit 2
+    fi
+fi
+case "$KUFANG_STACK" in
+    *-disposable|*-disposable-prod|*_disposable|*_disposable-prod)
+        echo 'Stack names ending in -disposable, -disposable-prod, _disposable or _disposable-prod are reserved' >&2
+        exit 2
+        ;;
+esac
+
+compose_project=$KUFANG_STACK
+compose_files=(-f "$app_dir/compose.yml")
+if [[ $KUFANG_DISPOSABLE == 1 ]]; then
+    compose_project+=-disposable
+    if [[ $P3B_PROFILE == production ]]; then
+        compose_project+=-prod
+    fi
+    compose_files+=(-f "$app_dir/compose.disposable.yml")
+fi
+compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
+generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$compose_project
+secrets_file=${KUFANG_SECRETS_FILE:-$generated_dir/credentials}
+
+require_disposable() {
+    if [[ $KUFANG_DISPOSABLE != 1 ]]; then
+        echo "$action requires a disposable stack" >&2
+        exit 2
+    fi
+}
+
+verify_stack_volumes() {
+    local existing key name labels labeled
+    existing=$(docker volume ls --format '{{.Name}}') || return
+    # Compose also selects volumes by project and volume labels, so refuse any
+    # project-labeled volume other than the two expected names (M1R3-01).
+    labeled=$(docker volume ls -q --filter "label=com.docker.compose.project=$compose_project") || return
+    while IFS= read -r name; do
+        if [[ -z $name || $name == "${compose_project}_postgres" || $name == "${compose_project}_media" ]]; then continue; fi
+        printf 'Refusing unexpected volume %s labeled for project %s\n' "$name" "$compose_project" >&2
+        return 2
+    done <<< "$labeled"
+    for key in postgres media; do
+        name=${compose_project}_$key
+        if [[ $'\n'$existing$'\n' != *$'\n'"$name"$'\n'* ]]; then continue; fi
+        labels=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.volume"}}:{{index .Labels "net.kufang.disposable"}}' "$name") || return
+        if [[ $labels != "$compose_project:$key:$KUFANG_DISPOSABLE" ]]; then
+            printf 'Refusing volume %s with mismatched project, volume or disposable labels\n' "$name" >&2
+            return 2
+        fi
+    done
+}
+
+compose_with_volumes() {
+    verify_stack_volumes || return
+    "${compose[@]}" "$@"
+}
+
+database_secrets=(
+    KUFANG_BOOTSTRAP_DB_PASSWORD KUFANG_RUNTIME_DB_PASSWORD KUFANG_MIGRATION_DB_PASSWORD
+    KUFANG_OPERATOR_DB_PASSWORD KUFANG_BACKUP_DB_PASSWORD KUFANG_WORKER_DB_PASSWORD
+    KUFANG_DRAFT_WORKER_DB_PASSWORD
+)
+fixture_secrets=(KUFANG_FIXTURE_DB_PASSWORD KUFANG_ORACLE_DB_PASSWORD)
+
+load_secrets() {
+    local name
+    if [[ $KUFANG_DISPOSABLE == 1 && ! -v KUFANG_SECRETS_FILE && ! -s $secrets_file ]]; then
+        (umask 077; mkdir -p -- "$generated_dir")
+        (
+            umask 077
+            flock 9
+            if [[ ! -s $secrets_file ]]; then
+                local temp_file
+                temp_file=$(mktemp "$generated_dir/credentials.XXXXXX")
+                {
+                    for name in "${database_secrets[@]}" "${fixture_secrets[@]}" KUFANG_CURSOR_KEY_HEX; do
+                        printf '%s=%s\n' "$name" "$(openssl rand -hex 32)"
+                    done
+                    printf 'KUFANG_APP_KEY=%s\n' "base64:$(openssl rand -base64 32)"
+                } > "$temp_file"
+                mv -- "$temp_file" "$secrets_file"
+            fi
+        ) 9>"$generated_dir/credentials.lock"
+    fi
+    if [[ ! -r $secrets_file ]]; then
+        echo 'Set KUFANG_SECRETS_FILE to a private credential file outside the checkout' >&2
+        exit 2
+    fi
+    # A trusted shell assignment file, owned and supplied by the stack operator.
+    # shellcheck source=/dev/null
+    source "$secrets_file"
+    local required=("${database_secrets[@]}" KUFANG_APP_KEY KUFANG_CURSOR_KEY_HEX)
+    if [[ $KUFANG_DISPOSABLE == 1 ]]; then required+=("${fixture_secrets[@]}"); fi
+    for name in "${required[@]}"; do
+        if [[ -z ${!name:-} || ${!name} == *$'\n'* || ${!name} == *$'\r'* ]]; then
+            printf 'Missing or invalid value for %s in the credential file\n' "$name" >&2
+            exit 2
+        fi
+        export "${name?}"
+    done
+    if [[ ${KUFANG_P3A_TEST_HOOKS:-0} == 1 ]]; then
+        # The frozen HTTP cursor golden uses the shared runner's public test key.
+        printf -v KUFANG_CURSOR_KEY_HEX '%064d' 0
+        export KUFANG_CURSOR_KEY_HEX
+    fi
+}
+
+build_target() {
+    local stage=$1 image=$2
+    shift 2
+    # The daemon's legacy builder honors limits on every Dockerfile RUN step.
+    DOCKER_BUILDKIT=0 /usr/bin/time -f "build-$stage wall=%e sec client-max-rss=%M KiB" \
+        docker build --force-rm --memory=896m --memory-swap=896m --cpu-quota=100000 \
+        --target "$stage" "$@" -f docker/Dockerfile -t "$image" .
+}
+
+build() {
+    build_target "$KUFANG_ARTIFACT" "$KUFANG_STACK-app:$KUFANG_ARTIFACT" "$@"
+    # Tag the cached frontend stage for check and audit without building it twice.
+    build_target frontend "$KUFANG_STACK-frontend:local"
+}
+
+build_if_missing() {
+    if ! docker image inspect "$KUFANG_STACK-app:$KUFANG_ARTIFACT" >/dev/null 2>&1; then
+        build
+    fi
+}
+
+admin_psql() {
+    # The admin credential belongs to the database container.
+    # shellcheck disable=SC2016
+    "${compose[@]}" exec -T db sh -eu -c 'export PGPASSWORD=$POSTGRES_PASSWORD; exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$@"' psql "$@"
+}
+
+migrate() {
+    compose_with_volumes run --rm --no-deps -T -e "DB_DATABASE=${1:-kufang}" migrate
+}
+
+start_stack() {
+    compose_with_volumes up -d --wait --no-build db
+    local name
+    for name in "${database_secrets[@]:1}" "${fixture_secrets[@]}"; do
+        printf '%s\n' "${!name:-}"
+    done | "${compose[@]}" exec -T db /kufang-db/bootstrap
+    migrate
+    migrate
+    local services=(app)
+    if [[ $P3B_PROFILE == production ]]; then
+        services+=(worker scheduler)
+    else
+        "${compose[@]}" stop worker scheduler
+    fi
+    compose_with_volumes up -d --wait --no-build "${services[@]}"
+}
+
+stop_stack() {
+    if [[ $KUFANG_DISPOSABLE == 1 ]]; then
+        compose_with_volumes --profile '*' down --remove-orphans --volumes
+    else
+        "${compose[@]}" --profile '*' down --remove-orphans
+    fi
+}
+
+verify_test_database_log() {
+    # InventoryTest raises an error containing this synthetic value in both
+    # the primary PostgreSQL message and its detail.
+    if ! "${compose[@]}" logs --no-color db | awk '
+        index($0, "synthetic-private-receipt-note") { leaked = 1 }
+        END { exit leaked }
+    '; then
+        echo 'PostgreSQL log check failed for synthetic private receipt value' >&2
+        return 1
+    fi
+    echo 'PASS PostgreSQL log contains no synthetic private receipt value'
+}
+
+verify_database_marker() {
+    local diagnostic="$P3B_PROFILE requires a disposable database" status output
+    # The probe database is reachable with the same runtime login and has
+    # already run the persistent bootstrap.
+    compose_with_volumes run --rm --no-deps -T --entrypoint php -e DB_DATABASE=kufang_probe app -r '
+        $db = new PDO("pgsql:host=".getenv("DB_HOST").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
+        if ($db->query("SELECT to_regnamespace(\x27kufang_disposable\x27) IS NULL")->fetchColumn() !== true) {
+            exit(1);
+        }
+        // Neither the runtime login nor the canonical app role may create the
+        // marker, with or without naming the bootstrap owner (M1R3-02).
+        foreach (["", "SET ROLE kufang_app"] as $role) {
+            foreach (["CREATE SCHEMA kufang_disposable", "CREATE SCHEMA kufang_disposable AUTHORIZATION kufang_bootstrap"] as $sql) {
+                $db->exec("RESET ROLE");
+                if ($role !== "") { $db->exec($role); }
+                try {
+                    $db->exec($sql);
+                    exit(1);
+                } catch (PDOException $error) {
+                    if ($error->getCode() !== "42501") { exit(1); }
+                }
+            }
+        }
+        exit(0);
+    '
+    echo 'PASS the runtime login reaches the persistent database and cannot create its marker'
+    local entrypoint
+    for entrypoint in /usr/local/bin/start php; do
+        # The entrypoint probe runs a child that succeeds without booting Laravel,
+        # so only the entrypoint's own check can produce the refusal (M1R3-02).
+        local command=(true)
+        local expected=2
+        if [[ $entrypoint == php ]]; then command=(/app/artisan env --no-ansi); expected=nonzero; fi
+        status=0
+        output=$(compose_with_volumes run --rm --no-deps -T --entrypoint "$entrypoint" \
+            -e DB_DATABASE=kufang_probe -e KUFANG_DISPOSABLE=1 app "${command[@]}" 2>&1) || status=$?
+        if [[ $status == 0 || ( $expected == 2 && $status != 2 ) || $output != *"$diagnostic"* ]]; then
+            printf 'Expected %s to reject the persistent database, got exit %s\n' "$entrypoint" "$status" >&2
+            return 1
+        fi
+        printf 'PASS %s refused the persistent database despite KUFANG_DISPOSABLE=1\n' "$entrypoint"
+    done
+}
+
+oracle_env() {
+    require_disposable
+    load_secrets
+    export BASE_URL=${BASE_URL:-$KUFANG_PUBLIC_ORIGIN}
+    if [[ ! -v SEED_DSN || ! -v READ_DSN ]]; then
+        # Quote credentials as URI components, including special characters.
+        mapfile -t dsns < <(python3 - "$P3A_DB_PORT" <<'PY'
+import os
+import sys
+from urllib.parse import quote
+
+for role, variable in (("fixture_owner", "KUFANG_FIXTURE_DB_PASSWORD"), ("oracle_reader", "KUFANG_ORACLE_DB_PASSWORD")):
+    print(f"postgresql://{role}:{quote(os.environ[variable], safe='')}@127.0.0.1:{sys.argv[1]}/kufang")
+PY
+        )
+        export SEED_DSN=${SEED_DSN:-${dsns[0]}}
+        export READ_DSN=${READ_DSN:-${dsns[1]}}
+    fi
+    export P3B_ENGINE_RUN=$app_dir/run ENGINE_RUN=$app_dir/run
+}
+
+shared() {
+    uv run --locked --project "$repo/prototypes/shared" "$@"
+}
+
+tool() {
+    local container=$1
+    shift
+    docker run --rm --name "$KUFANG_STACK-$container" --cpus=0.75 "$@"
+}
+
+php_tool() {
+    tool php-tool --memory=768m --memory-swap=768m "$KUFANG_STACK-app:dev" "$@"
+}
+
+frontend_tool() {
+    tool frontend-tool --memory=1152m --memory-swap=1152m --env NODE_OPTIONS=--max-old-space-size=768 \
+        "$KUFANG_STACK-frontend:local" "$@"
+}
+
+dev_tools() {
+    if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-app:dev" >/dev/null 2>&1; then
+        build_target dev "$KUFANG_STACK-app:dev"
+    fi
+    if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-frontend:local" >/dev/null 2>&1; then
+        build_target frontend "$KUFANG_STACK-frontend:local"
+    fi
+}
+
+case "$action" in
+    build)
+        build "$@"
+        ;;
+    up)
+        verify_stack_volumes
+        load_secrets
+        if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} == 1 ]]; then
+            build_if_missing
+        else
+            build
+        fi
+        start_stack
+        ;;
+    reset)
+        require_disposable
+        verify_stack_volumes
+        load_secrets
+        build_if_missing
+        stop_stack
+        start_stack
+        ;;
+    down)
+        stop_stack
+        if [[ $KUFANG_DISPOSABLE == 1 && ! -v KUFANG_SECRETS_FILE ]]; then
+            rm -f -- "$secrets_file" "$generated_dir/credentials.lock"
+            rmdir -- "$generated_dir" 2>/dev/null || true
+        fi
+        ;;
+    test)
+        require_disposable
+        load_secrets
+        dev_tools
+        if [[ $P3B_PROFILE == production ]]; then
+            groups=(--group=production)
+        else
+            groups=(--exclude-group=production)
+        fi
+        compose_with_volumes run --rm --no-deps -T \
+            -e KUFANG_TEST_BASE_URL=http://127.0.0.1:8320 test /usr/bin/time \
+            -f 'pest wall=%e sec max-process-rss=%M KiB' php vendor/bin/pest "${groups[@]}" "$@"
+        verify_test_database_log
+        ;;
+    check)
+        dev_tools
+        status=0
+        php_tool php vendor/bin/pint --test || status=1
+        php_tool php vendor/bin/phpstan analyse --memory-limit=512M --no-progress || status=1
+        frontend_tool pnpm check || status=1
+        frontend_tool pnpm lint || status=1
+        exit "$status"
+        ;;
+    audit)
+        dev_tools
+        status=0
+        php_tool composer validate --strict || status=1
+        php_tool composer check-platform-reqs || status=1
+        php_tool composer audit --locked || status=1
+        frontend_tool pnpm audit || status=1
+        audit_dir=$(mktemp -d)
+        trap 'rm -rf -- "$audit_dir"' EXIT
+        if php_tool composer licenses --locked --format=json > "$audit_dir/composer.json" \
+            && frontend_tool pnpm licenses list --json > "$audit_dir/pnpm.json"; then
+            python3 docker/licenses.py "$audit_dir/composer.json" "$audit_dir/pnpm.json" pnpm-lock.yaml || status=1
+        else
+            status=1
+        fi
+        if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-app:production" >/dev/null 2>&1; then
+            build_target production "$KUFANG_STACK-app:production" || exit 1
+        fi
+        docker run --rm --read-only --user 0 --entrypoint /app/docker/verify-production-files \
+            --name "$KUFANG_STACK-production-files" --cpus=0.5 --memory=128m --memory-swap=128m \
+            "$KUFANG_STACK-app:production" || status=1
+        exit "$status"
+        ;;
+    probes)
+        require_disposable
+        load_secrets
+        admin_psql -d postgres -c 'CREATE DATABASE kufang_probe OWNER kufang_migration TEMPLATE template0'
+        trap 'admin_psql -d postgres -c "DROP DATABASE kufang_probe WITH (FORCE)"' EXIT
+        if [[ ${KUFANG_P3A_TEST_HOOKS:-0} == 1 ]]; then
+            admin_psql -d kufang_probe -v disposable=0 -f /kufang-db/database.sql
+            verify_database_marker
+        fi
+        admin_psql -d kufang_probe -v disposable=1 -f /kufang-db/database.sql
+        migrate kufang_probe
+        printf '%s\n' "$KUFANG_FIXTURE_DB_PASSWORD" | "${compose[@]}" exec -T db \
+            /kufang-db/psql-as psql -X -U fixture_owner -d kufang_probe -f /probes.sql
+        ;;
+    verify-roles)
+        require_disposable
+        load_secrets
+        for name in "${database_secrets[@]:1}" "${fixture_secrets[@]}"; do
+            printf '%s\n' "${!name}"
+        done | "${compose[@]}" exec -T db /kufang-db/verify
+        # The overrides inspect filesystem access with the operator container's
+        # regular user, read-only root and lack of shared volumes.
+        # shellcheck disable=SC2016
+        compose_with_volumes run --rm --no-deps -T --entrypoint /bin/sh operator -ec '
+            test "$(id -u)" -ne 0
+            test ! -w /app/bootstrap/app.php
+            test ! -w /app/storage
+            test ! -w /var/lib/kufang/private
+            test ! -w /tmp
+            test "${DB_USERNAME}" = kufang_operator
+            test -z "${APP_KEY+x}${KUFANG_DRAFT_WORKER_DB_PASSWORD+x}${KUFANG_FIXTURE_DB_PASSWORD+x}"
+            echo "PASS immutable non-root operator entry without shared writable paths"
+        '
+        ;;
+    verify-ingress)
+        oracle_env
+        trap '"${compose[@]}" rm --stop --force ingress-fixture ingress-https-app' EXIT
+        compose_with_volumes up -d --wait --no-build ingress-https-app ingress-fixture
+        shared python docker/ingress-check.py
+        ;;
+    verify-disposable)
+        expect_refusal() {
+            local diagnostic=$1 operation=$2 output status=0
+            shift 2
+            output=$(env -u KUFANG_SECRETS_FILE -u KUFANG_P3A_TEST_HOOKS "$@" "$app_dir/run" "$operation" 2>&1) || status=$?
+            if [[ $status != 2 || $output != "$diagnostic" ]]; then
+                printf 'Expected refusal %s (exit 2), got exit %s: %s\n' "$diagnostic" "$status" "$output" >&2
+                return 1
+            fi
+            printf 'PASS %s\n' "$diagnostic"
+        }
+        for profile in dev production-test; do
+            expect_refusal "$profile requires a disposable stack" up \
+                "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=0
+            expect_refusal "$profile requires generated disposable credentials" up \
+                "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=1 KUFANG_SECRETS_FILE=/unused
+        done
+        for suffix in -disposable -disposable-prod _disposable _disposable-prod; do
+            expect_refusal 'Stack names ending in -disposable, -disposable-prod, _disposable or _disposable-prod are reserved' up \
+                P3B_PROFILE=production KUFANG_DISPOSABLE=0 "KUFANG_STACK=$KUFANG_STACK$suffix"
+        done
+        guard_stack=$KUFANG_STACK-guard-$(openssl rand -hex 6)
+        guard_project=$guard_stack-disposable
+        guard_volume=${guard_project}_postgres
+        trap 'docker volume rm "$guard_volume" >/dev/null' EXIT
+        for ownership in foreign persistent; do
+            if [[ $ownership == foreign ]]; then
+                guard_owner=$guard_stack guard_disposable=1
+            else
+                guard_owner=$guard_project guard_disposable=0
+            fi
+            docker volume create --label "com.docker.compose.project=$guard_owner" \
+                --label com.docker.compose.volume=postgres --label "net.kufang.disposable=$guard_disposable" "$guard_volume" >/dev/null
+            for operation in up down; do
+                expect_refusal "Refusing volume $guard_volume with mismatched project, volume or disposable labels" "$operation" \
+                    P3B_PROFILE=dev KUFANG_DISPOSABLE=1 "KUFANG_STACK=$guard_stack"
+            done
+            docker volume inspect "$guard_volume" >/dev/null
+            echo "PASS the $ownership volume survived both refusals"
+            docker volume rm "$guard_volume" >/dev/null
+        done
+        # M1R3-01: a legacy-named volume that carries the project's labels must
+        # also be refused, because Compose can select it by label.
+        legacy_volume=${guard_project}_legacy_postgres
+        trap 'docker volume rm "$legacy_volume" >/dev/null' EXIT
+        docker volume create --label "com.docker.compose.project=$guard_project" \
+            --label com.docker.compose.volume=postgres --label net.kufang.disposable=1 "$legacy_volume" >/dev/null
+        for operation in up down; do
+            expect_refusal "Refusing unexpected volume $legacy_volume labeled for project $guard_project" "$operation" \
+                P3B_PROFILE=dev KUFANG_DISPOSABLE=1 "KUFANG_STACK=$guard_stack"
+        done
+        docker volume inspect "$legacy_volume" >/dev/null
+        echo 'PASS the legacy-named project volume survived both refusals'
+        docker volume rm "$legacy_volume" >/dev/null
+        trap - EXIT
+        ;;
+    metrics)
+        for container in $("${compose[@]}" ps -q --status running); do
+            docker inspect --format '{{.Name}}' "$container"
+            # RSS is per process and may count shared mappings more than once.
+            docker exec "$container" sh -c '
+                awk "/^VmRSS:/ { total += \$2 } END { print \"running-process-rss-kib=\" total }" /proc/[0-9]*/status 2>/dev/null
+                if [ -r /sys/fs/cgroup/memory.peak ]; then
+                    printf "container-cgroup-peak-bytes="
+                    cat /sys/fs/cgroup/memory.peak
+                fi
+            '
+        done
+        ;;
+    contract)
+        oracle_env
+        shared python -m p3a contract --phase p3b --engine kufang --base-url "$BASE_URL" \
+            --read-dsn "$READ_DSN" --seed-dsn "$SEED_DSN" --engine-run "$ENGINE_RUN" "$@"
+        ;;
+    shared-tests)
+        if [[ ${1:-} == --database ]]; then
+            oracle_env
+            export P3A_TEST_READ_DSN=$READ_DSN P3A_TEST_SEED_DSN=$SEED_DSN
+        else
+            unset P3A_TEST_READ_DSN P3A_TEST_SEED_DSN
+        fi
+        shared python -m unittest discover -s "$repo/prototypes/shared/tests" -v
+        ;;
+    production-smoke)
+        case "${1:-}" in
+            refusal)
+                shared python -m p3a production-smoke refusal --engine-run "$app_dir/run" --stack-prefix "$KUFANG_STACK"
+                ;;
+            http)
+                oracle_env
+                shared python -m p3a production-smoke http --base-url "$BASE_URL" \
+                    --read-dsn "$READ_DSN" --seed-dsn "$SEED_DSN"
+                ;;
+            *) echo 'Expected production-smoke refusal or http' >&2; exit 2 ;;
+        esac
+        ;;
+    browser)
+        oracle_env
+        pnpm install --frozen-lockfile
+        pnpm exec playwright install chromium
+        pnpm test:browser "$@"
+        ;;
+    password-reset|account-disable|account-enable)
+        load_secrets
+        operator_flags=()
+        if [[ $action != password-reset ]]; then operator_flags+=(-T); fi
+        if [[ $P3B_PROFILE != production && -v P3B_RESET_GATE_BEFORE_COMMIT ]]; then
+            operator_flags+=(-e P3B_RESET_GATE_BEFORE_COMMIT)
+        fi
+        compose_with_volumes run --rm --no-deps "${operator_flags[@]}" operator "$action" "$@"
+        ;;
+    worker-once)
+        load_secrets
+        worker_flags=()
+        if [[ $P3B_PROFILE != production ]]; then
+            for knob in CLOCK FAULT LEASE_SECONDS GATE_DURING_PREPARE GATE_BEFORE_PUBLISH GATE_AFTER_COMMIT; do
+                name=P3B_WORKER_$knob
+                if [[ -v $name ]]; then worker_flags+=(-e "$name"); fi
+            done
+        fi
+        compose_with_volumes run --rm --no-deps -T "${worker_flags[@]}" worker php artisan "kufang:$action" "$@"
+        ;;
+    test-media)
+        require_disposable
+        "${compose[@]}" exec -T app php artisan "kufang:$action" "$@"
+        ;;
+    *)
+        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-disable|account-enable|worker-once|test-media}" >&2
+        exit 2
+        ;;
+esac

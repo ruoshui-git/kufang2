@@ -1,0 +1,100 @@
+x-disposable-env: &disposable-env
+  KUFANG_DISPOSABLE: '1'
+
+services:
+  db:
+    environment: *disposable-env
+    ports:
+      - "127.0.0.1:${P3A_DB_PORT:-8321}:5432"
+    volumes:
+      - ../docs/project/contract/probes.sql:/probes.sql:ro
+
+  migrate:
+    environment: *disposable-env
+  app:
+    environment: *disposable-env
+  ingress-https-app:
+    environment: *disposable-env
+  worker:
+    environment: *disposable-env
+  scheduler:
+    environment: *disposable-env
+  operator:
+    environment: *disposable-env
+
+  test:
+    image: ${KUFANG_STACK:-kufang2-m1-s3}-app:dev
+    profiles: [tools]
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: www-data
+    cpus: 0.75
+    mem_limit: 512m
+    memswap_limit: 512m
+    network_mode: service:app
+    environment:
+      <<: *disposable-env
+      P3B_PROFILE: ${P3B_PROFILE:-dev}
+      KUFANG_P3A_TEST_HOOKS:
+      APP_ENV: testing
+      APP_KEY: ${KUFANG_APP_KEY:-}
+      LOG_CHANNEL: stderr
+      APP_URL: http://127.0.0.1:8320
+      KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:8320}
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_DATABASE: kufang
+      DB_USERNAME: kufang_runtime
+      DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:-}
+      KUFANG_FIXTURE_DB_PASSWORD: ${KUFANG_FIXTURE_DB_PASSWORD:-}
+      # Native Pest runs its direct CLI and denial probes against generated
+      # disposable credentials. Only the disposable test service receives these values.
+      KUFANG_TEST_ORACLE_DB_PASSWORD: ${KUFANG_ORACLE_DB_PASSWORD:-}
+      KUFANG_TEST_OPERATOR_DB_PASSWORD: ${KUFANG_OPERATOR_DB_PASSWORD:-}
+      KUFANG_TEST_WORKER_DB_PASSWORD: ${KUFANG_WORKER_DB_PASSWORD:-}
+      KUFANG_DRAFT_WORKER_DB_USERNAME: kufang_draft_worker
+      KUFANG_DRAFT_WORKER_DB_PASSWORD: ${KUFANG_DRAFT_WORKER_DB_PASSWORD:-}
+    volumes:
+      - media:/var/lib/kufang/private
+
+  ingress-fixture:
+    image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-dev}
+    profiles: [ingress]
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: www-data
+    cpus: 0.25
+    mem_limit: 64m
+    memswap_limit: 64m
+    depends_on:
+      app:
+        condition: service_healthy
+      ingress-https-app:
+        condition: service_healthy
+    networks:
+      default:
+        ipv4_address: ${KUFANG_NETWORK_PREFIX:-10.234.128}.3
+    ports:
+      - "127.0.0.1:${KUFANG_PROXY_PORT:-8322}:8320"
+      - "127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}:8321"
+    environment:
+      P3B_PROFILE: production
+    command:
+      - sh
+      - -ec
+      - |
+        install -d -m 700 /tmp/kufang-edge
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+          -subj /CN=kufang-fixture -keyout /tmp/kufang-edge/key.pem -out /tmp/kufang-edge/cert.pem
+        exec nginx -c /app/docker/ingress-fixture.conf -g 'daemon off;'
+
+volumes:
+  postgres:
+    labels: &disposable-volume
+      net.kufang.disposable: '1'
+  media:
+    labels: *disposable-volume

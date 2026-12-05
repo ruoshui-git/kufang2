@@ -1,0 +1,17 @@
+.env*
+!.env.example
+.git
+auth.json
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+public/fonts-manifest.dev.json
+bootstrap/cache/*.php
+storage
+.phpunit.cache
+.phpunit.result.cache
+playwright-report
+test-results
+*.local.md
