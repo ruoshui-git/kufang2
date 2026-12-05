@@ -29,5 +29,5 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 
 ## Next
 Order per D-055: M3 (including the editor backlog M2R6-01..05, RN-M2-01/02) → M4 → M6, then hand-off.
-**Running:** nothing. Next step: M3 brief and orchestrator.
+**Running:** M3 orchestrator (ledger 8.0, codex_ws5, task `4bbc5a65`); it stops for root to freeze `contracts/M3.md`.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
