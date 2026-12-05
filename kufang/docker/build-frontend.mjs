@@ -3,6 +3,7 @@ import console from 'node:console'
 import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { URL } from 'node:url'
 import { build } from 'vite'
 
 const buildOnly = Object.keys(JSON.parse(
