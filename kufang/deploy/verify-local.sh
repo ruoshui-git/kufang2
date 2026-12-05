@@ -17,7 +17,7 @@ traefik=$prefix-traefik
 host=stage.kufang.test
 origin=https://$host
 port=${KUFANG_VERIFY_PORT:-8350}
-[[ $port =~ ^835[0-9]$ ]] || { echo 'Choose a local port from 8350–8359' >&2; exit 2; }
+[[ $port =~ ^83[45][0-9]$ ]] || { echo 'Choose a local port from 8340–8359' >&2; exit 2; }
 traefik_image=traefik:v3.7@sha256:c8a121e4bb1347e8fd52657fab12f2cb70b68f8a018895e2068f92c9e519b9c2
 candidate_id=$(docker image inspect -f '{{.Id}}' "$image")
 if [[ -n $previous ]]; then
