@@ -16,6 +16,7 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
+use App\Http\LoanCountQueries;
 use App\Http\MovementQueries;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -61,8 +62,7 @@ final class PageController
                     return $props + ['data' => $this->operations($store, $access)];
                 }
                 if ($component === 'DraftReview' && $query === '') {
-                    ApiError::require((new ReceiptOptions($store, $access))->places() !== [], 'FORBIDDEN');
-                    $initial = ['id' => (string) Str::uuid(), 'kind' => 'receipt', 'input' => ['effectiveAt' => null, 'lines' => []]];
+                    $initial = $this->initialDraft($store, $access, $request);
 
                     return $props + ['initial' => $initial]
                         + $this->draftEditor($store, $access, $request, $initial + ['status' => 'draft'], $now);
@@ -109,6 +109,12 @@ final class PageController
                 if ($component === 'LoanSettlement') {
                     $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
                 }
+                if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
+                    $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
+                }
+                if ($component === 'CountReview') {
+                    $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
+                }
                 if ($component === 'PrintableRecord') {
                     $kind = match ($query) {
                         'GET /drafts/{id}' => 'draft',
@@ -141,6 +147,28 @@ final class PageController
         }
 
         return Inertia::render($component, $props)->toResponse($request);
+    }
+
+    /** @return array{id:string,kind:string,input:array<string,mixed>} */
+    private function initialDraft(Store $store, Access $access, Request $request): array
+    {
+        $kind = match ($request->route()?->getName()) {
+            'movements.receipt' => 'receipt',
+            'loans.create' => 'checkout',
+            'settlements.create' => 'settlement',
+            'counts.create' => 'count',
+            default => throw new ApiError('NOT_FOUND'),
+        };
+        if ($kind === 'receipt') {
+            ApiError::require((new ReceiptOptions($store, $access))->places() !== [], 'FORBIDDEN');
+        }
+        $input = match ($kind) {
+            'checkout' => ['effectiveAt' => null, 'memberId' => null, 'dueOn' => null, 'lines' => []],
+            'count' => ['placeIds' => [], 'observedAt' => null, 'observations' => []],
+            default => ['effectiveAt' => null, 'lines' => []],
+        };
+
+        return ['id' => (string) Str::uuid(), 'kind' => $kind, 'input' => $input];
     }
 
     /** @return list<string> */
@@ -306,6 +334,9 @@ final class PageController
         if (in_array($kind, ['issue', 'damage', 'repair'], true)) {
             return ['movementOptions' => MovementQueries::editorOptions($store, $access, $kind, $data['input'])];
         }
+        if (in_array($kind, ['checkout', 'settlement', 'count'], true)) {
+            return ['loanCountOptions' => LoanCountQueries::editorOptions($store, $access, $kind, $now)];
+        }
         if ($kind !== 'receipt' && $kind !== 'transfer') {
             return [];
         }
@@ -393,7 +424,7 @@ final class PageController
             'Holdings' => $data['rows'],
             'DraftReview' => $data['input']['lines'] ?? [],
             'CountReview' => array_column($data['rows'], 'key'),
-            'LoanSettlement' => $data['allocations'],
+            'LoanDetail', 'LoanSettlement' => $data['allocations'],
             'Report' => [$data['manifest']['query'] ?? []],
             default => [],
         };

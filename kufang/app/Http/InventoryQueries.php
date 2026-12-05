@@ -69,6 +69,8 @@ final class InventoryQueries
             'GET /preferences/display' => M3Records::read($store, $access, $command, $target, $request, $now),
             'GET /damage/pending', 'GET /approvals', 'GET /rooms/{id}/go-live-status'
                 => MovementQueries::read($store, $access, $command, $target, $request, $now),
+            'GET /loans', 'GET /loans/eligible', 'GET /counts/holdings', 'GET /checkout/holdings'
+                => LoanCountQueries::read($store, $access, $command, $target, $request, $now),
             default => throw new ApiError('NOT_FOUND'),
         };
     }

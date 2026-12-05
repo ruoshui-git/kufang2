@@ -13,6 +13,7 @@ final class ApiController
         '/places', '/people/members', '/people/attributions', '/activities/types', '/activities',
         '/events/{E}/attribution', '/lots', '/lots/{id}', '/units/tracked', '/units/tracked/{id}/history', '/units/tracked/{id}',
         '/scan/candidates', '/preferences/destinations/{kind}',
+        '/loans', '/loans/eligible', '/counts/holdings', '/checkout/holdings',
         '/items/{id}', '/scan', '/places/{id}', '/loans/{E}', '/events/{E}',
         '/balances', '/fefo', '/losses', '/holdings', '/session',
         '/counts/{id}', '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
