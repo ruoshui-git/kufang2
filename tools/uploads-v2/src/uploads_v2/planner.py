@@ -963,6 +963,14 @@ def plan_batch(
     room_commands = {row["roomId"] for row in rooms}
     collections, observation_rows, skips = observations.build(projection, room_commands)
     declared, links, media = evidence.build(room_commands)
+    for skip in records(inputs.mapping.get("reviewedSkips", []), "reviewed skips"):
+        skips.append(
+            {
+                "rowId": ident(skip.get("rowId"), "reviewed skip row ID"),
+                "reason": string(skip.get("reason"), "reviewed skip reason"),
+            }
+        )
+    skip_by_id = unique_index(skips, lambda skip: skip["rowId"])
     plan = {
         "schemaVersion": 1,
         "planId": stable("plan", inputs.batch_ref, part),
@@ -980,7 +988,7 @@ def plan_batch(
         "rooms": rooms,
         "collections": collections,
         "observations": observation_rows,
-        "skips": skips,
+        "skips": [skip_by_id[identifier] for identifier in sorted(skip_by_id)],
         "evidence": declared,
         "evidenceLinks": links,
         "media": media,

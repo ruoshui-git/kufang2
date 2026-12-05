@@ -780,3 +780,20 @@ def test_prep_capture_selector_and_deferral_are_preserved(batch):
     assert plan["skips"] == [
         {"rowId": stable("observation", "COL", "OBS"), "reason": "尚未确认"}
     ]
+
+
+def test_reviewed_skip_without_place_is_bound_to_the_plan(batch):
+    skip = {"rowId": uid(950), "reason": "No current room in reviewed source"}
+    batch.review["reviewedSkips"] = [skip]
+    batch.save()
+    snapshot = basis(catalog=base_catalog())
+
+    result = plan_batch(load(batch), 1, None, None, snapshot)
+    assert result["plan"]["skips"] == [skip]
+    assert result["plan"]["observations"] == []
+    assert result["reviewDigest"] != review_digest({**result["plan"], "skips": []})
+
+    batch.review["reviewedSkips"] = [skip, skip]
+    batch.save()
+    with pytest.raises(InputError, match="duplicate identity"):
+        plan_batch(load(batch), 1, None, None, snapshot)
