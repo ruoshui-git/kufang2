@@ -232,3 +232,7 @@ Verdict: don't merge. Root accepted all seven; rulings in D-060.
 | M2R-05 | Medium | Item scan doesn't stage one unit with undo (SCN-02) | Fix: quantity-one staging and guarded undo; repeat-scan test |
 | M2R-06 | Medium | An explicit destination override follows the default after reopen | Fix (D-060): reopened lines keep their concrete `to` |
 | M2R-07 | Medium | M1-valid codes containing `/` can collide in the M2 path backfill | Fix (D-060): migration refuses with a diagnostic; `/` forbidden in new codes |
+
+### Root UI notes from the M2 screenshots (`85e3a3e`; for M3 UX-01/02)
+- **RN-M2-01 · Low:** on desktop, the holdings `状态` and `有效期` columns are squeezed until each character wraps onto its own line. Give short columns `white-space: nowrap` and a minimum width.
+- **RN-M2-02 · Low:** the account page shows `./kufang/run …` operator commands. On staging and production the operator runs the deploy script's `operator` verb, so the page should show the command for the running profile (configurable).

@@ -67,5 +67,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.1 | M2R independent review at 85e3a3e | own detached worktree (read-only) | codex / gpt-6.2-sol high | `1a06b184` | — | Stopped: personal account usage limit; retried as 6.2 |
 | 6.2 | M2R independent review at 85e3a3e (retry) | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `cffdc039` | — | Done: don't merge; 7 findings (4 High), all accepted (D-060) |
 | 6.3 | M2R fixes (M2R-01..07) + RESULTS M2 section | worktree, `t3/m2-review-fixes` | codex_ws2 / gpt-6.2-sol high | `5c49d9ee` | — | Stopped: ws2 out of credits before any commit; retried as 6.5 |
-| 6.4 | M2 root gate at 85e3a3e (pre-fix baseline) | kufang2-m2verify | root | — | — | Running |
+| 6.4 | M2 root gate at 85e3a3e (pre-fix baseline) | kufang2-m2verify | root | — | — | Done: all three profiles exit 0; runner 84/0/3 exact counts in dev and production-test; probes 87/87; Pest 155 (3,542 assertions); Playwright 18; production refuses hooks. Screenshots checked |
 | 6.5 | M2R fixes (retry) | worktree, `t3/m2-review-fixes` | codex_ws4 / gpt-6.2-sol high | `8885f1f5` | — | Running |
