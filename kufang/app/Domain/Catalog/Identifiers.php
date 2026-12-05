@@ -46,13 +46,14 @@ final class Identifiers
         return ['kind' => $kind, 'id' => $id, 'barcodes' => $codes];
     }
 
-    public function reserveDeleted(string $kind, string $id): void
+    public function removeForDeletion(string $kind, string $id): void
     {
-        $codes = $this->store->table('scan_identifier')->where(['target_kind' => $kind, 'target_id' => $id])
-            ->whereIn('kind', ['barcode', 'place_path'])->get(['code', 'kind']);
+        $identifiers = $this->store->table('scan_identifier')->where(['target_kind' => $kind, 'target_id' => $id]);
+        $codes = (clone $identifiers)->whereIn('kind', ['barcode', 'place_path'])->get(['code', 'kind']);
         foreach ($codes as $row) {
             $this->store->table('scan_reservation')->insert(['code' => $row->code, 'kind' => $row->kind]);
         }
+        $identifiers->delete();
     }
 
     private function deactivateBarcodes(string $kind, string $id): void

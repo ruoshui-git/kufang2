@@ -127,10 +127,10 @@ final class Catalog
         foreach ($this->store->table('item_code')->where('item_id', $id)->pluck('code') as $code) {
             $this->store->table('scan_reservation')->insert(['code' => $code, 'kind' => 'item_code']);
         }
-        (new Identifiers($this->store, $this->access))->reserveDeleted('item', $id);
         $this->store->table('conversion')->where('item_id', $id)->delete();
         $this->store->table('item_code')->where('item_id', $id)->delete();
         $this->store->table('deleted_identity')->insert(['kind' => 'item', 'id' => $id]);
+        (new Identifiers($this->store, $this->access))->removeForDeletion('item', $id);
         $query->delete();
         $this->store->audit($this->access->actor, $now, 'item', $id, 'delete', ['version' => $version]);
 

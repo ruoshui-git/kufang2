@@ -214,10 +214,11 @@ final class PlaceMaintenance
             'REFERENCE_IN_USE');
         $places = new Places($this->store, $this->access);
         $this->savePath($id, $places->codePath($id, false), false);
-        (new Identifiers($this->store, $this->access))->reserveDeleted('place', $id);
         $scope = $this->access->path($id);
         $this->store->table('deleted_identity')->insert(['kind' => 'place', 'id' => $id,
             'place_scope' => '{'.implode(',', $scope).'}']);
+        (new Identifiers($this->store, $this->access))->removeForDeletion('place', $id);
+        $this->store->table('remembered_destination')->where('place_id', $id)->delete();
         $this->store->table('place')->where('id', $id)->delete();
         $this->store->audit($this->access->actor, $now, 'place', $id, 'delete', ['codePath' => $places->codePath($id, false)]);
 
