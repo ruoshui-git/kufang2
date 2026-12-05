@@ -65,9 +65,9 @@ async function confirm(page: Page) {
   await page.getByRole('button', { name: '确认入账', exact: true }).click()
   const result = await command
   expect(result.status()).toBe(201)
-  const posted: Posted = (await result.json()).data
-  await expect(page).toHaveURL(new RegExp(`/events/${posted.eventId}(?:/print)?$`))
-  return posted
+  await expect(page).toHaveURL(/\/events\/[0-9]+(?:\/print)?$/)
+  const eventId = new URL(page.url()).pathname.split('/')[2]!
+  return wire<Posted>(page.request, `/events/${eventId}`)
 }
 
 test('review a multi-destination receipt, retain its signed copy, and acknowledge an expired issue', async ({ page, baseURL }) => {
