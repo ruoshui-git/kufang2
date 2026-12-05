@@ -1,5 +1,9 @@
-from conftest import basis, item, room, target, uid, write_register
+import json
 
+import pytest
+from conftest import basis, item, put, room, target, uid, write_register
+
+from uploads_v2.cli import main
 from uploads_v2.model import stable
 from uploads_v2.reconcile import reconcile
 from uploads_v2.source import register_rows
@@ -82,6 +86,99 @@ def test_duplicate_register_balances_count_once_observations_count_independently
             "native": {"imported": 2, "photo-only": 1},
         },
         "gaps": {},
+    }
+
+
+@pytest.mark.parametrize("has_stock", [True, False])
+def test_live_reconcile_coalesces_canonical_code_and_alias_in_the_same_room(
+    batch, has_stock
+):
+    entries = ("CANONICAL", "ALIAS")
+    batch.review["entries"] = {entry: {"collection": "COL"} for entry in entries}
+    amount = "2" if has_stock else "0"
+    register = [
+        reg(entries[0], code="SYNTH-X", qty=amount, unit="ea"),
+        reg(entries[1], code="OLD-X", qty=amount, unit="ea"),
+    ]
+    native = item(uid(12), "SYNTH-X", aliases=["OLD-X"])
+    targets = [target(uid(2), uid(12), amount)] if has_stock else []
+    successful_selectors = []
+
+    class Client:
+        def basis(self, selection):
+            catalog = selection["catalog"]
+            assert len(catalog) <= 1, (
+                "basis rejects repeated selectors for the same item"
+            )
+            successful_selectors.extend(catalog)
+            return basis(
+                [room(uid(2), *targets), room(uid(3))] if selection["roomIds"] else [],
+                [native] if catalog else [],
+                observations=(
+                    [head(entry) for entry in entries]
+                    if selection["observationIds"]
+                    else []
+                ),
+            )
+
+    result = reconcile(
+        register,
+        batch.review,
+        [{"observations": [acceptance(e) for e in entries]}],
+        Client(),
+    )
+    assert result["matched"]
+    assert result["stockPairs"] == {
+        "register": 1,
+        "native": int(has_stock),
+        "repeatedEqualRows": 1,
+    }
+    assert result["totalsByUnit"]["ea"] == {"register": amount, "native": amount}
+    assert result["observations"]["native"] == {"imported": 2}
+    assert len(successful_selectors) == 1
+    assert ("id" if has_stock else "code") in successful_selectors[0]
+
+
+def test_reconcile_cli_needs_accepted_artifacts_even_with_saved_basis(batch, capfd):
+    first, second = "ENTRY-A", "ENTRY-B"
+    batch.review["entries"] = {
+        entry: {"collection": "COL"} for entry in (first, second)
+    }
+    write_register(batch.register, [reg(first), reg(second)])
+    put(batch.mapping, batch.review)
+    saved = batch.root / "basis.json"
+    put(
+        saved,
+        basis(
+            [room(uid(2), target(uid(2), uid(12), "0.300003")), room(uid(3))],
+            [item(uid(12), "SYNTH-X", "lb")],
+            observations=[head(first), head(second, 2)],
+        ),
+    )
+    applied, status = batch.root / "apply.json", batch.root / "status.json"
+    put(applied, {"data": {"observations": [acceptance(first), acceptance(second)]}})
+    put(status, {"data": {"observations": [acceptance(second, revision=2)]}})
+    args = [
+        "reconcile",
+        "--register",
+        str(batch.register),
+        "--mapping",
+        str(batch.mapping),
+        "--basis-file",
+        str(saved),
+    ]
+
+    assert main(args) == 3
+    assert json.loads(capfd.readouterr().out)["gaps"] == {
+        "missing_accepted_observation_status": 2
+    }
+    assert main([*args, "--accepted", str(applied)]) == 3
+    assert json.loads(capfd.readouterr().out)["gaps"] == {
+        "stale_accepted_observation_status": 1
+    }
+    assert main([*args, "--accepted", str(applied), "--accepted", str(status)]) == 0
+    assert json.loads(capfd.readouterr().out)["observations"]["native"] == {
+        "imported": 2
     }
 
 

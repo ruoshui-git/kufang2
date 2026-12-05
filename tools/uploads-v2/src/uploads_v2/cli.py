@@ -36,6 +36,7 @@ from .model import (
 )
 from .planner import plan_batch
 from .reconcile import reconcile
+from .snapshot import build_snapshot
 from .source import load_inputs, read_limited, register_rows
 
 
@@ -45,6 +46,50 @@ def parser() -> argparse.ArgumentParser:
         "--config-file", type=Path, help="read KUFANG_V2_BASE_URL and KUFANG_V2_TOKEN"
     )
     commands = root.add_subparsers(dest="command", required=True)
+    snapshot = commands.add_parser(
+        "snapshot", help="build an offline current-state seed for private review"
+    )
+    snapshot.add_argument("--uploads-root", type=Path, required=True)
+    snapshot.add_argument(
+        "--register", type=Path, help="defaults to the uploads master register"
+    )
+    snapshot.add_argument(
+        "--catalog", type=Path, required=True, help="current catalog export JSON"
+    )
+    snapshot.add_argument(
+        "--projection",
+        type=Path,
+        required=True,
+        help="current initial-count snapshot.json with its sibling verify.json",
+    )
+    snapshot.add_argument(
+        "--reconciliation",
+        type=Path,
+        required=True,
+        help="reconciliation for the selected register and catalog",
+    )
+    snapshot.add_argument("--photo-store", type=Path, required=True)
+    snapshot.add_argument(
+        "--media-archive",
+        type=Path,
+        action="append",
+        default=[],
+        help="additional local media tree, repeat as needed",
+    )
+    snapshot.add_argument(
+        "--history-review",
+        type=Path,
+        help="private JSON mapping historical batch references to reviewed relative file paths",
+    )
+    snapshot.add_argument(
+        "--out",
+        dest="directory",
+        type=Path,
+        required=True,
+        help="new private seed directory",
+    )
+    snapshot.set_defaults(out=None)
+
     plan = commands.add_parser(
         "plan", help="build a plan from reviewed local uploads and guarded basis"
     )
@@ -186,6 +231,19 @@ def basis_from(path: Path) -> Object:
 def run(
     args: argparse.Namespace, client: IntakeClient | None, token: str
 ) -> tuple[Object, int]:
+    if args.command == "snapshot":
+        return build_snapshot(
+            uploads=args.uploads_root,
+            register=args.register,
+            catalog=args.catalog,
+            projection=args.projection,
+            reconciliation=args.reconciliation,
+            store=args.photo_store,
+            archives=args.media_archive,
+            history=args.history_review,
+            output=args.directory,
+        ), 0
+
     if args.command == "plan":
         inputs = load_inputs(args.batch, args.register, args.mapping, args.photo_store)
         basis = basis_from(args.basis_file) if args.basis_file else None
@@ -283,11 +341,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     token = os.getenv(ENV_TOKEN, "")
     try:
-        url, token = credentials(args.config_file)
-        local_basis = (
-            args.command in ("plan", "reconcile") and args.basis_file is not None
-        )
-        client = None if local_basis else IntakeClient(url, token)
+        if args.command == "snapshot":
+            client = None
+        else:
+            url, token = credentials(args.config_file)
+            local_basis = (
+                args.command in ("plan", "reconcile") and args.basis_file is not None
+            )
+            client = None if local_basis else IntakeClient(url, token)
         result, status = run(args, client, token)
     except APIError as exc:
         result = {"error": {"code": exc.code, "field": exc.field, "status": exc.status}}
@@ -323,16 +384,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             1,
         )
     except FileExistsError:
-        result, status = (
-            {
+        if args.command == "snapshot":
+            result = {
+                "error": {
+                    "code": "SNAPSHOT_OUTPUT_EXISTS",
+                    "field": None,
+                    "message": "Select a new private snapshot directory.",
+                }
+            }
+        else:
+            result = {
                 "error": {
                     "code": "REQUEST_FILE_EXISTS",
                     "field": None,
                     "message": "Recover using the saved --request.",
                 }
-            },
-            1,
-        )
+            }
+        status = 1
     except (
         OSError,
         UnicodeError,

@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 from typing import TypeVar
 
-from .basis import Basis, BasisClient, Identities, Selection, fetch_basis
+from .basis import Basis, BasisClient, Identities, Selection, Selector, fetch_basis
 from .client import APIError
 from .model import (
     InputError,
@@ -28,6 +28,33 @@ T = TypeVar("T")
 
 def groups(sequence: list[T], size: int) -> list[list[T]]:
     return [sequence[index : index + size] for index in range(0, len(sequence), size)]
+
+
+def read_items(
+    ids: set[Selector], codes: set[Selector], client: BasisClient
+) -> dict[tuple[str, str], Object]:
+    catalog: dict[tuple[str, str], Object] = {}
+    known_codes: set[str] = set()
+
+    def retain(result: Basis) -> None:
+        catalog.update(result.catalog)
+        known_codes.update(result.codes)
+
+    for chunk in groups(sorted(ids), 1000):
+        retain(fetch_basis(Selection(catalog=set(chunk)), client, None))
+
+    # UUIDs can be batched. Until a code is resolved, it can be another
+    # spelling of any other unresolved code. A successful lookup supplies
+    # every spelling for that UUID, allowing the remaining aliases to be skipped.
+    for selector in sorted(codes):
+        if selector[2] in known_codes:
+            continue
+        try:
+            retain(fetch_basis(Selection(catalog={selector}), client, None))
+        except APIError as exc:
+            if (exc.status, exc.code) != (404, "NOT_FOUND"):
+                raise
+    return catalog
 
 
 def reconcile(
@@ -72,32 +99,11 @@ def reconcile(
                 ids.add(selector)
             else:
                 codes.add(selector)
-    catalog = {}
     if saved is not None:
-        catalog.update(saved.catalog)
+        catalog = saved.catalog
     else:
         assert client is not None
-        for chunk in groups(sorted(ids), 1000):
-            catalog.update(
-                fetch_basis(Selection(catalog=set(chunk)), client, None).catalog
-            )
-
-        # A single unknown code must not make the other comparisons disappear.
-        def resolve_codes(selectors: list[tuple[str, str, str]]) -> None:
-            try:
-                catalog.update(
-                    fetch_basis(Selection(catalog=set(selectors)), client, None).catalog
-                )
-            except APIError as exc:
-                if (exc.status, exc.code) != (404, "NOT_FOUND"):
-                    raise
-                if len(selectors) > 1:
-                    middle = len(selectors) // 2
-                    resolve_codes(selectors[:middle])
-                    resolve_codes(selectors[middle:])
-
-        for chunk in groups(sorted(codes), 1000):
-            resolve_codes(chunk)
+        catalog = read_items(ids, codes, client)
 
     by_code = Basis(
         {
