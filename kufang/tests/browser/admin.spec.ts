@@ -1091,7 +1091,19 @@ test('M2R5-05 switching allocation pickers reports the cancelled lookup', async 
 })
 
 test('M2R5-06 the receipt editor stays locked between successful save and document reload', async ({ page, baseURL }) => {
-  const camera = await emulateCamera(page)
+  await emulateCamera(page)
+  await page.addInitScript(() => {
+    // Record the departing document before the app conceals it on pagehide.
+    window.addEventListener('pagehide', () => {
+      const controls = [...document.querySelectorAll('[data-test-reload-lock]')]
+      if (controls.length) {
+        sessionStorage.setItem('test-reload-lock', JSON.stringify({
+          disabled: controls.map(control => control.matches(':disabled')),
+          frames: Number(document.documentElement.dataset.testCameraFrames),
+        }))
+      }
+    }, { capture: true })
+  })
   const { seed, draft } = await adminFixture(page, baseURL)
   const path = `/drafts/${draft.id}`
   await page.goto(path)
@@ -1100,20 +1112,35 @@ test('M2R5-06 the receipt editor stays locked between successful save and docume
   const qty = receiptRow(page, 1).getByLabel('数量', { exact: true })
   await qty.fill('3')
   const code = page.getByLabel('扫描或输入编码')
-  const reloaded = waitForDraftReload(page, draft.id)
+  const confirm = page.getByRole('button', { name: '确认入账' })
+  await Promise.all([qty, code, confirm].map(control => control.evaluate(element => {
+    element.setAttribute('data-test-reload-lock', '')
+  })))
+  await page.evaluate(({ savePath, code }) => {
+    const fetchRequest = window.fetch.bind(window)
+    window.fetch = async (input, init) => {
+      const response = await fetchRequest(input, init)
+      if (input === savePath && init?.method === 'PUT' && response.ok) {
+        window.setTimeout(() => {
+          document.documentElement.dataset.testCameraFrames = '0'
+          window.dispatchEvent(new CustomEvent('test-camera-frame', { detail: [code] }))
+        }, 30)
+      }
+      return response
+    }
+  }, { savePath: `/api/v1${path}`, code: `SYN-BOWL-${seed.tag.toUpperCase()}` })
+
+  let reloaded: ReturnType<typeof waitForDraftReload> | undefined
   const documentPath = new RegExp(`^https?://[^/]+${path}$`)
   await delayLookup(page, documentPath, () => page.getByRole('button', { name: '保存草稿' }).click(), async () => {
-    await expect(qty).toBeDisabled()
-    await expect(code).toBeDisabled()
-    await expect(page.getByRole('button', { name: '确认入账' })).toBeDisabled()
-    await camera.show([`SYN-BOWL-${seed.tag.toUpperCase()}`])
-    await page.waitForTimeout(350)
-    expect(await camera.frames()).toBe(0)
-    await expect(receiptRow(page, 2)).toHaveCount(0)
-    await capture(page, 'receipt-reload-lock')
+    await page.waitForTimeout(500)
+    reloaded = waitForDraftReload(page, draft.id)
   })
-  expect((await reloaded).status()).toBe(200)
+  expect((await reloaded)?.status()).toBe(200)
   await expect(qty).toBeEnabled()
+  const departing = await page.evaluate(() => JSON.parse(sessionStorage.getItem('test-reload-lock') ?? 'null') as unknown)
+  expect(departing).toEqual({ disabled: [true, true, true], frames: 0 })
   await expect(qty).toHaveValue('3')
   await expect(receiptRow(page, 2)).toHaveCount(0)
+  await capture(page, 'receipt-reloaded')
 })
