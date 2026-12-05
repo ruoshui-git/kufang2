@@ -262,3 +262,13 @@ Verdict: hold. M2R2-02, 04, 05 fixed; M2R2-01 and 03 partial. Root replaced the 
 | M2R3-04 | Medium | The async lookup stages against whichever row is active when it returns | Fix (D-061): capture the row at scan start; discard if it changed |
 | M2R3-05 | Low | `addQuantity` rejects `1.0000000` | Fix: normalize trailing fractional zeros |
 | M2R3-06 | Low | `unitScales` survives a grant revocation on partial reloads | Fix: recompute on every receipt response; `null` without `catalog_read` |
+
+## Review M2R4 (D-061 at `ecab5eb`, reviewer codex_ws3, task `3fd74bcd`)
+Verdict: don't merge yet. Row merging is gone; M2R2-04/05 and M2R3-04..06 fixed. Root added a general binding rule to D-061.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M2R4-01 | Medium | The top-level scanner still merges a lot into an existing allocation | Fix (D-061 addendum): the scanner assigns only to the bound empty allocation; merging only in the explicit picker |
+| M2R4-02 | High | A delayed lot lookup applies to whichever allocation now has that index or is the first blank | Fix: stable allocation keys bound at start; discard if changed |
+| M2R4-03 | High | After undo, the next scan falls back to another row's destination | Fix: undo restores the source row as active, otherwise none |
+| M2R4-04 | Medium | Save or confirm can overtake a pending scan | Fix: draft-level pending scans block save and confirm |
