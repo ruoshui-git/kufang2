@@ -2674,6 +2674,33 @@ test('M1 receipt lookup partial props keep the draft and omit unreadable ancesto
         ]);
 });
 
+test('M2R3-06 receipt partial reloads replace unit scales using the current catalog grant', function (): void {
+    $actor = 138;
+    seedSessionActor($actor);
+    $place = liveFixtureRoom(815);
+    grantFixture($actor, 'read', $place);
+    grantFixture($actor, 'receipt', $place);
+    grantFixture($actor, 'catalog_read');
+    $id = uid(816);
+    data(send('POST', '/drafts', [
+        'id' => $id, 'kind' => 'receipt', 'input' => ['lines' => [line(['to' => $place])]],
+    ], $actor));
+    $path = "/drafts/$id";
+    $scales = inertiaProps($path, $actor)['unitScales'];
+    expect($scales)->toHaveKey('ea');
+    $partial = ['X-Inertia-Partial-Component' => 'DraftReview', 'X-Inertia-Partial-Data' => 'session'];
+
+    fixtureDb()->prepare("DELETE FROM kufang.capability WHERE account_id = ? AND name = 'catalog_read'")->execute([uid($actor)]);
+    $revoked = inertiaProps($path, $actor, $partial);
+    expect($revoked)->toHaveKey('unitScales')
+        ->and($revoked['unitScales'])->toBeNull()
+        ->and($revoked['session']['accountId'])->toBe(uid($actor));
+    expect(inertiaProps($path, $actor))->toHaveKey('unitScales', null);
+
+    grantFixture($actor, 'catalog_read');
+    expect(inertiaProps($path, $actor, $partial))->toHaveKey('unitScales', $scales);
+});
+
 test('TIME-01 keeps site dates stable across the daylight-saving gap and overlap', function (): void {
     expect(Wire::siteDate('2026-03-08T04:59:59.999999Z'))->toBe('2026-03-07')
         ->and(Wire::siteDate('2026-03-08T05:00:00.000000Z'))->toBe('2026-03-08')

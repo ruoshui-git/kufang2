@@ -6,7 +6,7 @@ import { ApiError, api, handleAccessError } from '../api'
 import type { PageRows, ScanMatch, ScanType } from '../wire'
 
 const props = defineProps<{ disabled?: boolean; browse?: boolean; itemId?: string; types?: ScanType[] }>()
-const emit = defineEmits<{ pick: [match: ScanMatch] }>()
+const emit = defineEmits<{ resolveStart: []; pick: [match: ScanMatch] }>()
 const names = { item: '物品', place: '库位', lot: '批次', unit: '单件' }
 const id = useId()
 const input = ref('')
@@ -66,6 +66,7 @@ async function load(task: (signal: AbortSignal) => Promise<ScanMatch[]>, exact: 
 function resolve(code = input.value) {
   if (!code || props.disabled || busy.value) return
   cursor.value = null
+  emit('resolveStart')
   void load(async signal => (await api<{ matches: ScanMatch[] }>(queryPath('/scan/candidates', { code }), { signal })).matches, true)
 }
 

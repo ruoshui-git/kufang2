@@ -212,7 +212,11 @@ final class PageController
             return [];
         }
         $groups = $kind === 'receipt'
-            ? ['generatedLotGroups' => (new Drafts($store, $access))->generatedLotGroups($data['id'])] : [];
+            ? [
+                'generatedLotGroups' => (new Drafts($store, $access))->generatedLotGroups($data['id']),
+                'unitScales' => Inertia::always($access->mode('catalog_read') === 'direct'
+                    ? (object) $store->table('unit')->pluck('quantity_scale', 'code')->all() : null),
+            ] : [];
         if ($data['status'] !== 'draft') {
             return $groups;
         }
@@ -228,11 +232,8 @@ final class PageController
             && $request->header('X-Inertia-Partial-Component') === 'DraftReview';
         if (! $partial) {
             $options['canGenerateLots'] = $access->mode('catalog_write') === 'direct';
-            if ($access->mode('catalog_read') === 'direct') {
-                $options['unitScales'] = (object) $store->table('unit')->pluck('quantity_scale', 'code')->all();
-                if ($options['canGenerateLots']) {
-                    $options['catalogOptions'] = $this->catalogOptions($store, $access, $now);
-                }
+            if ($access->mode('catalog_read') === 'direct' && $options['canGenerateLots']) {
+                $options['catalogOptions'] = $this->catalogOptions($store, $access, $now);
             }
 
             return $options;

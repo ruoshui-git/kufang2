@@ -11,7 +11,7 @@ import ScanLookup from './ScanLookup.vue'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
 import { unitName } from '../locale'
-import { addQuantity, baseQuantity, oneBaseUnit } from '../receiptQuantity'
+import { addQuantity, baseQuantity } from '../receiptQuantity'
 import type {
   CatalogItem, CatalogOptions, Display, GeneratedLotGroup, ItemOption, LotEvidence, NewDraftLot,
   PlaceOption, PlaceSummary, ReceiptInput, ReceiptItem, ReceiptLine, ScanMatch, Session,
@@ -28,7 +28,6 @@ const props = defineProps<{
   canGenerateLots?: boolean
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
-  unitScales?: Record<string, number>
   busy: boolean
   error?: ApiError
   saveDraft: (input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
@@ -84,7 +83,9 @@ const disabled = computed(() => props.busy || searching.value || preparing.value
 const makingItem = ref(false)
 const scanStatus = ref('')
 const activeRow = ref<number>()
-const staged = ref<{ key: number; undo: () => void }>()
+const staged = ref<number>()
+// An empty override means this row follows the common default.
+let scanSource: { key: number; override: string; destination: string } | undefined
 const allocationPicker = ref<string>()
 const items = computed(() => props.itemOptions ?? [])
 const places = computed(() => props.placeOptions ?? [])
@@ -103,8 +104,9 @@ function destinationFor(row: Row) {
 }
 
 function defaultChanged() {
-  const row = rows.value.find(candidate => candidate.key === staged.value?.key)
+  const row = rows.value.find(candidate => candidate.key === staged.value)
   if (row && !row.line.to) staged.value = undefined
+  if (scanSource && !scanSource.override && scanSource.destination !== destination.value) scanSource = undefined
   updateDirty()
 }
 
@@ -173,13 +175,12 @@ async function chooseItem(row: Row, event: Event) {
 }
 
 function selectItem(row: Row, item: ReceiptItem, option?: ItemOption) {
-  if (staged.value?.key === row.key) staged.value = undefined
   row.option = option ?? { ...item, entryUnits: [item.baseUnit, ...item.conversions.map(unit => unit.entryUnit)] }
   row.item = item
   row.line.itemId = item.id
   row.line.entryUnit = item.baseUnit
   row.line.allocations = [emptyAllocation(item.tracking === 'lot' ? row.line.qty : '1')]
-  updateDirty()
+  changed(row)
 }
 
 function addRow() {
@@ -208,108 +209,48 @@ function created(item: CatalogItem) {
 }
 
 function placePicked(row: Row, value: string) {
-  if (staged.value?.key === row.key) staged.value = undefined
+  if (row.line.to === value) return
+  if (scanSource?.key === row.key) scanSource = undefined
   row.line.to = value
-  updateDirty()
+  changed(row)
 }
 
 function changed(row: Row) {
-  if (staged.value?.key === row.key) staged.value = undefined
+  if (staged.value === row.key) staged.value = undefined
   updateDirty()
 }
 
-function undoAddedRow(row: Row) {
-  rows.value = rows.value.filter(candidate => candidate.key !== row.key)
-  if (!rows.value.length) addRow()
-}
-
-function unassignedLot(row: Row) {
-  return row.line.allocations.find(allocation => !allocation.lotId && !allocation.unitId && !allocation.dates)
-}
-
-function itemScanTarget(active: Row, item: ReceiptItem) {
-  const to = destinationFor(active)
-  for (const row of [active, ...rows.value]) {
-    if (row.line.itemId !== item.id || destinationFor(row) !== to) continue
-    const unit = row.line.entryUnit
-    const scale = props.unitScales?.[unit]
-    if (unit === item.baseUnit) return { row, factor: '1', increment: '1', scale: scale ?? 6 }
-    const factor = item.conversions.find(conversion => conversion.entryUnit === unit)?.factor
-    if (!factor || scale === undefined) continue
-    const increment = oneBaseUnit(factor, scale)
-    if (increment) return { row, factor, increment, scale }
-  }
-}
-
-function stageItem(row: Row, item: ReceiptItem) {
-  if (item.tracking === 'serial') {
-    scanStatus.value = '请扫描物品的单件编码。'
-    return
-  }
-  const target = itemScanTarget(row, item)
-  const pendingLot = target && item.tracking === 'lot' ? unassignedLot(target.row) : undefined
-  const addsRow = !target && Boolean(row.line.itemId)
-  const addsAllocation = addsRow || (target && item.tracking === 'lot' && !pendingLot)
-  if ((addsRow && rows.value.length >= 1000)
-    || (addsAllocation && rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000)) {
-    scanStatus.value = '入库明细已满。'
-    return
-  }
-  if (target) {
-    const { row: existing, factor, increment, scale } = target
-    const previous = existing.line.qty
-    const previousAllocations = existing.line.allocations
-    const baseScale = props.unitScales?.[item.baseUnit] ?? 6
-    const quantity = addQuantity(previous, increment, scale)
-    const pendingQuantity = pendingLot ? addQuantity(pendingLot.qty, '1', baseScale) : '1'
-    if (!quantity || !pendingQuantity || baseQuantity(quantity, factor, baseScale) === null) {
-      scanStatus.value = '无法增加数量，请检查数量和录入单位。'
-      return
-    }
-    existing.item = item
-    existing.line.qty = quantity
-    if (item.tracking === 'lot') {
-      existing.line.allocations = pendingLot
-        ? previousAllocations.map(allocation => allocation === pendingLot ? { ...allocation, qty: pendingQuantity } : allocation)
-        : [...previousAllocations, emptyAllocation()]
-    }
-    staged.value = { key: existing.key, undo: () => {
-      existing.line.qty = previous
-      existing.line.allocations = previousAllocations
-    } }
-    return
-  }
-
-  const added = addsRow ? addRow() : row
-  const previous = { ...added.line }
-  const { item: previousItem, option: previousOption } = added
-  added.line.to = row.line.to
-  added.line.qty = '1'
-  selectItem(added, item)
-  staged.value = { key: added.key, undo: () => {
-    if (added !== row) undoAddedRow(added)
-    else Object.assign(added, { line: previous, item: previousItem, option: previousOption })
-  } }
+function scanStarted() {
+  const row = targetRow()
+  scanSource = row && { key: row.key, override: row.line.to, destination: destinationFor(row) }
+  scanStatus.value = ''
 }
 
 async function scanned(match: ScanMatch) {
   if (disabled.value) return
-  const row = targetRow()
-  if (!row) return
-  scanStatus.value = ''
+  const source = scanSource
+  const row = rows.value.find(candidate => candidate.key === source?.key)
+  if (!source || !row) {
+    scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
+    return
+  }
   if (match.type === 'place') {
     if (places.value.some(place => place.id === match.id && place.selectable)) placePicked(row, match.id)
     else scanStatus.value = '此库位不可用于入库。'
     return
   }
   if (match.type === 'lot') {
-    const allocation = unassignedLot(row)
+    const allocation = row.line.allocations.find(allocation => !allocation.lotId && !allocation.unitId && !allocation.dates)
     if (allocation && tracking(row) === 'lot' && row.line.itemId === match.itemId) pickAllocation(row, allocation, match)
     else scanStatus.value = '请先选择对应物品并添加一条批次分配。'
     return
   }
-  if (match.type === 'unit' && (rows.value.length >= 1000 || rows.value.some(candidate => candidate.line.allocations.some(allocation => allocation.unitId === match.id)))) {
-    scanStatus.value = '此单件已在明细中，或明细已满。'
+  if (rows.value.length >= 1000 || rows.value.reduce((total, candidate) => total + candidate.line.allocations.length, 0) >= 5000) {
+    scanStatus.value = '入库明细已满。'
+    return
+  }
+  if (match.type === 'unit' && rows.value.some(candidate => candidate.line.allocations.some(allocation => allocation.unitId === match.id))) {
+    scanStatus.value = '此单件已在明细中。'
     return
   }
   const itemId = match.type === 'item' ? match.id : match.itemId
@@ -321,27 +262,33 @@ async function scanned(match: ScanMatch) {
       scanStatus.value = '此物品不可用于入库。'
       return
     }
-    if (match.type === 'item') {
-      stageItem(row, item)
-      if (!scanStatus.value) scanStatus.value = '已暂存一件。请保存草稿。'
-      updateDirty()
+    if (match.type === 'item' && item.tracking === 'serial') {
+      scanStatus.value = '请扫描物品的单件编码。'
       return
     }
-    const to = destinationFor(row)
-    if (!places.value.some(place => place.id === to && place.selectable)) {
-      scanStatus.value = '请先选择可用的入库库位。'
-      return
+    if (match.type === 'unit') {
+      if (!places.value.some(place => place.id === source.destination && place.selectable)) {
+        scanStatus.value = '请先选择可用的入库库位。'
+        return
+      }
+      const unit = await api<{ state: string }>(`/units/tracked/${match.id}`)
+      if (unit.state !== 'never_stocked') {
+        scanStatus.value = '此单件已有库存履历，无法再次入库。'
+        return
+      }
     }
-    const unit = await api<{ state: string }>(`/units/tracked/${match.id}`)
-    if (unit.state !== 'never_stocked') {
-      scanStatus.value = '此单件已有库存履历，无法再次入库。'
+
+    if (scanSource !== source || !rows.value.includes(row)) {
+      scanStatus.value = '扫描时的明细已移除或库位已变更，请重新扫描。'
       return
     }
     const added = addRow()
+    added.line.to = source.override
     selectItem(added, item)
-    added.line.to = row.line.to
-    added.line.allocations = [{ ...emptyAllocation(), unitId: match.id, label: match.code }]
-    staged.value = { key: added.key, undo: () => undoAddedRow(added) }
+    if (match.type === 'unit') {
+      added.line.allocations = [{ ...emptyAllocation(), unitId: match.id, label: match.code }]
+    }
+    staged.value = added.key
     scanStatus.value = '已暂存一件。请保存草稿。'
     updateDirty()
   } catch (failure) {
@@ -353,10 +300,10 @@ async function scanned(match: ScanMatch) {
 }
 
 function undo() {
-  const token = staged.value
-  if (!token || disabled.value) return
+  const key = staged.value
+  if (key === undefined || disabled.value) return
   staged.value = undefined
-  token.undo()
+  rows.value = rows.value.filter(row => row.key !== key)
   scanStatus.value = '已撤销暂存。'
   updateDirty()
 }
@@ -512,9 +459,9 @@ async function save() {
   <h2>入库明细</h2>
   <details class="panel stack">
     <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
-    <ScanLookup :disabled="disabled" @pick="scanned" />
+    <ScanLookup :disabled="disabled" @resolve-start="scanStarted" @pick="scanned" />
     <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
-    <UButton v-if="staged" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
+    <UButton v-if="staged !== undefined" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
   </details>
   <div v-if="catalogOptions" class="stack">
     <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled" :aria-expanded="makingItem"

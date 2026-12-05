@@ -10,23 +10,18 @@ export function baseQuantity(quantity: string, factor: string, maxScale = 6) {
   return formatQuantity(product, enteredFraction.length + factorFraction.length, maxScale)
 }
 
-export function oneBaseUnit(factor: string, entryScale: number) {
-  const [integer, fraction = ''] = factor.split('.')
-  const divisor = BigInt(integer + fraction)
-  const dividend = 10n ** BigInt(entryScale + fraction.length)
-  if (divisor <= 0n || dividend % divisor !== 0n) return null
-  return formatQuantity(dividend / divisor, entryScale, entryScale)
-}
-
-export function addQuantity(left: string, right: string, maxScale = 6) {
+export function addQuantity(left: string, right: string) {
   function millionths(value: string) {
-    if (!/^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(value)) return null
-    const [integer, fraction = ''] = value.split('.')
-    return BigInt(integer + fraction.padEnd(6, '0'))
+    const match = /^(0|[1-9]\d{0,14})(?:\.(\d+))?$/.exec(value)
+    if (!match) return null
+    const [, integer, fraction = ''] = match
+    const normalized = fraction.replace(/0+$/, '')
+    if (normalized.length > 6) return null
+    return BigInt(integer + normalized.padEnd(6, '0'))
   }
   const a = millionths(left)
   const b = millionths(right)
-  return a === null || b === null ? null : formatQuantity(a + b, 6, maxScale)
+  return a === null || b === null ? null : formatQuantity(a + b, 6, 6)
 }
 
 function formatQuantity(value: bigint, scale: number, maxScale: number) {

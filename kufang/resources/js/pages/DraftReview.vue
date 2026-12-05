@@ -17,7 +17,6 @@ const { data, session, itemOptions, placeOptions, display } = defineProps<{
   session: Session
   itemOptions?: ItemOption[]
   placeOptions?: PlaceOption[]
-  unitScales?: Record<string, number>
   display?: Display
   rememberedDestination?: PlaceSummary | null
   generatedLotGroups?: GeneratedLotGroup[]
@@ -114,7 +113,7 @@ async function confirm() {
     </div>
 
     <ReceiptEditor v-else-if="data.kind === 'receipt' && data.status === 'draft'" :id="data.id"
-      v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions" :unit-scales="unitScales"
+      v-model:dirty="dirty" :input="data.input" :item-options="itemOptions" :place-options="placeOptions"
       :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
       :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :busy="busy" :error="error" :save-draft="save" @validation="showError" />
 
