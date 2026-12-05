@@ -86,4 +86,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.20 | First v2 staging deployment (D-055) | staging/sample host | root | — | main 4366e7a | Done: ERPNext sample stopped (volumes kept, its deploy script disabled); v2 project `kufang-v2` at the sample hostname; HTTPS 200 with secure cookies; first admin via `--first-admin`, second refused; all admin pages 200; logout redirects; v2 uses ~150 MiB |
 | 7.0 | M5 orchestrator: intake API + uploads v2 path (brief `briefs/M5-orchestrator.md`) | worktree, `integration/m5` | codex_ws5 / gpt-6.2-sol high | `6d8d5507` | `integration/m5` @ 5c406c8 | Done: exit gate reported; snapshot seed 49 rooms / 655 balances, 0 unexplained; Pest 232; client 41; uploads `v2-path` e667e94 (local) |
 | 7.1 | M5 root gate at 5c406c8 | kufang2-m5verify | root | — | — | Running |
-| 7.2 | M5R independent review (brief `briefs/M5-review.md`) | own detached worktree (read-only) | codex / gpt-6.2-sol high | pending | — | Starting |
+| 7.2 | M5R independent review (brief `briefs/M5-review.md`) | own detached worktree (read-only) | codex / gpt-6.2-sol high | `9d6bb9c5` | — | Done: don't merge; M5R-01..10 (4 High) |
+| 7.3 | M5R server fixes (01, 02, 03, 05, 06, 07) | worktree, `t3/m5-server-fixes` | codex_ws4 / gpt-6.2-sol high | `2a2f42cc` | — | Running |
+| 7.4 | M5R client and uploads fixes (04, 08, 09, 10) | worktree, `t3/m5-client-fixes` + uploads `v2-path` | codex_ws3 / gpt-6.2-sol high | `7a638515` | — | Running |
