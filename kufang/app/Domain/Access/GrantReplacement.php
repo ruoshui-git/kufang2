@@ -17,7 +17,7 @@ final class GrantReplacement
      */
     public function grants(array $input, string $now, array $submittedIndices): array
     {
-        $this->access->action('manage_grants');
+        ApiError::require($this->access->mode('manage_grants') === 'direct', 'FORBIDDEN');
         foreach ($input['grants'] as $grant) {
             $index = $submittedIndices[Wire::canonical($grant)];
             ApiError::require(

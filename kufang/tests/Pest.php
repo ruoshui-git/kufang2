@@ -42,6 +42,7 @@ function testHost(): string
     return $url['host'].(isset($url['port']) ? ':'.$url['port'] : '');
 }
 
+/** @return list<string> */
 function workerCommand(?string $id = null): array
 {
     $launcher = getenv('KUFANG_TEST_ENGINE_RUN');
@@ -52,6 +53,10 @@ function workerCommand(?string $id = null): array
     return $id === null ? $command : [...$command, $id];
 }
 
+/**
+ * @param  array<string, string>  $overrides
+ * @return array<string, string>
+ */
 function workerEnvironment(array $overrides = []): array
 {
     if (getenv('KUFANG_TEST_ENGINE_RUN')) {
@@ -64,11 +69,16 @@ function workerEnvironment(array $overrides = []): array
     ] + getenv();
 }
 
+/** @return array{string, string} */
 function tokens(int $actor): array
 {
     return [str_repeat(chr($actor), 32), str_repeat(chr($actor + 1), 32)];
 }
 
+/**
+ * @param  array<string, string>  $headers
+ * @return array{http: array{method: string, ignore_errors: bool, timeout: int, follow_location: int, header: string, content: string}}
+ */
 function httpOptions(string $method, ?string $body, int $actor, array $headers): array
 {
     [$session, $csrf] = tokens($actor);
@@ -87,6 +97,11 @@ function httpOptions(string $method, ?string $body, int $actor, array $headers):
     ]];
 }
 
+/**
+ * @param  array<string, mixed>|string|null  $body
+ * @param  array<string, string>  $headers
+ * @return array{int, array<string, mixed>, list<string>}
+ */
 function send(string $method, string $path, array|string|null $body = null, int $actor = 80, array $headers = []): array
 {
     $bytes = is_array($body) ? Wire::canonical((object) $body) : $body;
@@ -100,6 +115,10 @@ function send(string $method, string $path, array|string|null $body = null, int 
     return [$status, $json, $headers];
 }
 
+/**
+ * @param  array<string, string>  $headers
+ * @return array{int, string, list<string>}
+ */
 function sendRaw(string $method, string $path, ?string $bytes = null, int $actor = 80, array $headers = [], ?string $source = null): array
 {
     $context = stream_context_create(httpOptions($method, $bytes, $actor, $headers)
@@ -113,11 +132,16 @@ function sendRaw(string $method, string $path, ?string $bytes = null, int $actor
     return [$status, $response, $metadata['wrapper_data']];
 }
 
+/** @param array{0: int, 1: array<string, mixed>, 2?: list<string>} $result */
 function assertError(array $result, int $status, string $code, ?string $pointer = null): void
 {
     expect($result[0])->toBe($status)->and($result[1])->toBe(['error' => ['code' => $code, 'field' => $pointer]]);
 }
 
+/**
+ * @param  array{int, array<string, mixed>, list<string>}  $result
+ * @return array<string, mixed>
+ */
 function data(array $result, int $status = 201): array
 {
     expect($result[0])->toBe($status, json_encode($result[1]));
