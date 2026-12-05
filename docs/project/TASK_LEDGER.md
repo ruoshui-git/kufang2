@@ -52,6 +52,8 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 3.23 | P3b narrow re-review R3 (R2 fixes only) | own detached worktree | codex / gpt-6.2-sol high | `76791350` | — | Done: gate NOT met (2 High, 7 Medium, 1 Low); owner accepted with deferrals (D-044) |
 | 4.0 | P4: D-045..D-048, contract 1.0.21, `16-implementation-plan.md`, M1 brief | main | root | — | main | Done |
 | 5.1 | M1 orchestrator: foundation and engine port | own worktree | codex_ws2 / gpt-6.2-sol high | `152caf99`, then `e36bdeb4` | `integration/m1` | Done: feb5a42 reported all three gates green (84/0/3, 39,747 assertions, Pest 93/1,342, Chromium 12/12); M1-01..04 → D-049..D-053; workers S1 ws3, S2 ws4, S3 ws1 |
-| 5.2 | M1 root gate (dev, production-test, production) at feb5a42 | /home/…/kufang2-m1verify | root | — | `integration/m1` @ feb5a42 | Running |
+| 5.2 | M1 root gate (dev, production-test, production) at feb5a42 | /home/…/kufang2-m1verify | root | — | `integration/m1` @ feb5a42 | Superseded: the dev cold build failed on a 60 s PHPStan download timeout (root fix 77ddc8d); rerun on 77ddc8d as 5.6 |
 | 5.3 | M1R independent review | own detached worktree | codex / gpt-6.2-sol high | `86a2a5b5` | — | Done: don't merge (3 High, 2 Medium, 1 Low) + root M1R-07 |
-| 5.4 | M1 fix round M1R-01..07 | own worktree | codex_ws5 / gpt-6.2-sol high | `bc62f6c9` | `t3/m1-fixes` | Running |
+| 5.4 | M1 fix round M1R-01..07 | own worktree | codex_ws5 / gpt-6.2-sol high | `bc62f6c9` | `t3/m1-fixes` | Done: b63d785, ff-merged into integration/m1; Pest 99 / 1,403 |
+| 5.5 | M1R2 narrow fix review | own detached worktree | codex / gpt-6.2-sol high | `bfedc494` | — | Running |
+| 5.6 | M1 root gate (all profiles) at 77ddc8d | kufang2-m1verify | root | — | `integration/m1` @ 77ddc8d | Running |
