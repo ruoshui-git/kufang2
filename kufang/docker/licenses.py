@@ -66,7 +66,12 @@ def load(path):
 def check(composer_path, pnpm_path, lock_path):
     lock = Path(lock_path).read_text(encoding="utf-8")
     build_only = load(Path(__file__).with_name("build-only-licenses.json"))
-    locked = set(re.findall(r"^  '?([^'\s]+)'?:\s*$", lock.split("\nsnapshots:", 1)[0], re.MULTILINE))
+    # pnpm may write a separate YAML document for package manager dependencies.
+    locked = {
+        package
+        for section in lock.split("\npackages:\n")[1:]
+        for package in re.findall(r"^  '?([^'\s]+)'?:[ \t]*$", section.split("\nsnapshots:", 1)[0], re.MULTILINE)
+    }
     vaul_resolution = f"  vaul-vue@0.4.1:\n    resolution: {{integrity: {VAUL_INTEGRITY}}}\n"
     composer = [(name, dependency["license"])
                 for name, dependency in load(composer_path)["dependencies"].items()]

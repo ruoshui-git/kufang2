@@ -40,6 +40,7 @@ COPY docker/fpm-opcache.ini /usr/local/etc/php/conf.d/zzz-kufang-opcache.ini
 RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache storage/framework/sessions storage/logs \
     && composer dump-autoload --no-dev --optimize --no-scripts \
     && php artisan package:discover \
+    && rm -rf "$COMPOSER_HOME" \
     && chown -R www-data:www-data storage
 USER www-data
 CMD ["web"]
@@ -54,6 +55,7 @@ RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache sto
         vendor/pestphp/pest/.temp vendor/pestphp/pest-plugin-mutate/.temp \
     && composer dump-autoload --optimize --no-scripts \
     && php artisan package:discover \
+    && rm -rf "$COMPOSER_HOME" \
     && chown -R www-data:www-data storage vendor/pestphp/pest/.temp vendor/pestphp/pest-plugin-mutate/.temp
 USER www-data
 CMD ["web"]
