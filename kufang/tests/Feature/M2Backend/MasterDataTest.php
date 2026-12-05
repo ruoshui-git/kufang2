@@ -271,3 +271,59 @@ test('list cursors bind the actor and normalized filters', function (): void {
     assertError(send('GET', '/catalog/items?limit=1&q=changed'.$cursor), 422, 'INVALID_FIELD', '/cursor');
     assertError(send('GET', '/catalog/items?limit=1'.$cursor, actor: 84), 422, 'INVALID_FIELD', '/cursor');
 });
+
+test('opening declaration checks the live count boundary before retained stock history', function (): void {
+    data(send('POST', '/items', m2item(998)));
+    data(send('POST', '/receipts', ['lines' => [m2line(903, 998)]]));
+    $preview = data(send('POST', '/counts', [
+        'id' => uid(999), 'placeIds' => [uid(903)],
+        'observations' => [['key' => [
+            'placeId' => uid(903), 'itemId' => uid(998), 'lotId' => null, 'unitId' => null, 'condition' => 'fit',
+        ], 'qty' => '1']],
+    ]));
+    data(send('POST', '/counts/'.uid(999).'/confirm', ['reviewDigest' => $preview['reviewDigest']]));
+    $opening = m2opening(903, 998);
+    assertError(send('POST', '/openings/declare', array_replace($opening, ['effectiveAt' => '2026-10-14T16:00:00Z'])),
+        409, 'COUNT_BOUNDARY');
+    assertError(send('POST', '/openings/declare', $opening), 409, 'REFERENCE_IN_USE');
+});
+
+test('runtime PostgreSQL privileges and constraints protect identifiers, unit settings and immutable attribution', function (): void {
+    data(send('POST', '/items', m2item(998, ['tracking' => 'serial'])));
+    data(send('POST', '/units/tracked', ['id' => uid(999), 'itemId' => uid(998), 'assetTag' => 'SYNTHETIC-PG-TAG']));
+    $db = new PDO(testDsn(), 'kufang_runtime', (string) getenv('DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $db->exec('SET ROLE kufang_app');
+    expect(fn () => $db->exec("UPDATE kufang.tracked_unit SET asset_tag = 'SYNTHETIC-REPLACEMENT'"))
+        ->toThrow(PDOException::class, 'SQLSTATE[42501]');
+    expect(fn () => $db->exec("UPDATE kufang.event_attribution SET label = 'Synthetic alteration'"))
+        ->toThrow(PDOException::class, 'SQLSTATE[42501]');
+    expect(fn () => $db->exec("UPDATE kufang.unit SET quantity_scale = 2 WHERE code = 'ea'"))
+        ->toThrow(PDOException::class, 'SQLSTATE[23514]');
+    expect(fn () => $db->exec("INSERT INTO kufang.unit (code,label,quantity_scale) VALUES ('duplicate','eACH',0)"))
+        ->toThrow(PDOException::class, 'SQLSTATE[23505]');
+    expect(fn () => $db->exec("UPDATE kufang.scan_identifier SET current = false WHERE kind = 'printable'"))
+        ->toThrow(PDOException::class, 'SQLSTATE[23514]');
+    $orphan = $db->prepare("INSERT INTO kufang.scan_identifier (code,target_kind,target_id,kind,current)
+        VALUES ('SYNTHETIC-ORPHAN','item',?,'barcode',true)");
+    expect(fn () => $orphan->execute([uid(1000)]))->toThrow(PDOException::class, 'SQLSTATE[23503]');
+});
+
+test('cross-temple move checks temple management while keeping unreadable temple codes out of the reply', function (): void {
+    foreach ([911 => 901, 912 => 902] as $area => $temple) {
+        data(send('POST', '/places', ['id' => uid($area), 'parentId' => uid($temple), 'code' => 'AREA-'.$area,
+            'label' => 'Synthetic area', 'kind' => 'area', 'storable' => false]));
+    }
+    data(send('POST', '/places', ['id' => uid(913), 'parentId' => uid(911), 'code' => 'NEW',
+        'label' => 'Synthetic room', 'kind' => 'room', 'storable' => true]));
+    $grant = fixtureDb()->prepare("INSERT INTO kufang.capability VALUES (?,?,?,'direct')");
+    foreach ([911, 912] as $area) {
+        $grant->execute([uid(82), 'read', uid($area)]);
+        $grant->execute([uid(82), 'manage_places', uid($area)]);
+    }
+    $grant->execute([uid(82), 'manage_places', uid(901)]);
+    $path = '/places/'.uid(913);
+    $move = ['expectedRevision' => 0, 'parentId' => uid(912), 'code' => 'NEW', 'label' => 'Synthetic room', 'storable' => true];
+    assertError(send('PUT', $path, $move, actor: 82), 403, 'FORBIDDEN');
+    $grant->execute([uid(82), 'manage_places', uid(902)]);
+    expect(data(send('PUT', $path, $move, actor: 82), 200)['codePath'])->toBe('AREA-912/NEW');
+});
