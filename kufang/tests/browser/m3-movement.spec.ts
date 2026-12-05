@@ -1,0 +1,231 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import type { Draft, LoginResult, Posted } from '../../resources/js/wire.ts'
+
+test.skip(synthetic, 'Movement workflows exercise the native posting and authorization engine.')
+
+const sourceLabel = '合成起始库位'
+const signedCopy = {
+  name: 'synthetic-signed-slip.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQImWNgYGAAAAAEAAGjChXjAAAAAElFTkSuQmCC', 'base64'),
+}
+
+async function login(page: Page, user: { login: string; password: string }) {
+  await page.goto('/login')
+  await page.getByLabel('账号').fill(user.login)
+  await page.getByLabel('密码').fill(user.password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/holdings$/)
+  return page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf')!) as LoginResult)
+}
+
+async function capture(page: Page, name: string) {
+  const accessibility = await new AxeBuilder({ page }).analyze()
+  expect(accessibility.violations.filter(violation => ['serious', 'critical'].includes(violation.impact ?? ''))).toEqual([])
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  const path = test.info().outputPath(`${name}.png`)
+  await page.screenshot({ path, fullPage: true })
+  await test.info().attach(name, { path, contentType: 'image/png' })
+}
+
+function line(itemId: string, qty = '1', lotId: string | null = null) {
+  return { itemId, entryUnit: 'ea', qty, allocations: [{ qty, lotId, unitId: null }] }
+}
+
+async function grant(account: string, temple: string, capabilities: string[], mode = 'direct') {
+  const db = await connectFixtureDb()
+  try {
+    await db.query(
+      'INSERT INTO kufang.capability SELECT $1, name, $2, $3 FROM unnest($4::text[]) AS name',
+      [account, temple, mode, capabilities],
+    )
+  } finally {
+    await db.end()
+  }
+}
+
+async function chooseStock(page: Page, name: string) {
+  await page.getByRole('button', { name: '查找库存', exact: true }).click()
+  const choice = page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: name })
+  await choice.getByRole('button', { name: '加入明细' }).click()
+}
+
+async function saveReview(page: Page) {
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click()
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  await expect(page.getByRole('button', { name: '确认入账', exact: true })).toBeEnabled()
+}
+
+async function confirm(page: Page) {
+  const command = page.waitForResponse(response => response.url().endsWith('/confirm')
+    && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '确认入账', exact: true }).click()
+  const result = await command
+  expect(result.status()).toBe(201)
+  const posted: Posted = (await result.json()).data
+  await expect(page).toHaveURL(new RegExp(`/events/${posted.eventId}(?:/print)?$`))
+  return posted
+}
+
+test('review a multi-destination receipt, retain its signed copy, and acknowledge an expired issue', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  await grant(seed.principal.accountId, seed.temple, ['issue', 'attach'])
+  const session = await login(page, seed.principal)
+  function post<T>(path: string, data: object) {
+    return wire<T>(page.request, path, { method: 'POST', origin, data, status: 201, csrf: session.csrfToken })
+  }
+  const lotItem = randomUUID()
+  const expired = randomUUID()
+  const valid = randomUUID()
+  const db = await connectFixtureDb()
+  try {
+    await db.query("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES ($1,'合成批次库存','ea','lot')", [lotItem])
+    await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [`SYN-M3-LOT-${seed.tag.toUpperCase()}`, lotItem])
+    for (const [id, code, day] of [[expired, 'SYN-EXPIRED', '2024-01-01'], [valid, 'SYN-VALID', '2035-01-01']]) {
+      await db.query('INSERT INTO kufang.lot (id,item_id,code) VALUES ($1,$2,$3)', [id, lotItem, code])
+      await db.query("INSERT INTO kufang.lot_revision (lot_id,revision,expiry_first,expiry_last,precision) VALUES ($1,1,$2,$2,'day')", [id, day])
+    }
+  } finally {
+    await db.end()
+  }
+  const draft = await post<Draft>('/drafts', { id: randomUUID(), kind: 'receipt', input: {
+    effectiveAt: null, source: '合成捐赠来源', receiptPurpose: '合成发放用途', lines: [
+      { ...line(lotItem, '3', expired), to: seed.origin },
+      { ...line(lotItem, '2', valid), to: seed.origin },
+      { ...line(seed.bowl, '1'), to: seed.destination },
+    ],
+  } })
+  await page.goto(`/drafts/${draft.id}`)
+  await expect(page.getByLabel('来源', { exact: true })).toHaveValue('合成捐赠来源')
+  await expect(page.getByLabel('用途', { exact: true })).toHaveValue('合成发放用途')
+  const receipt = await confirm(page)
+  expect([...receipt.placeIds].sort()).toEqual([seed.origin, seed.destination].sort())
+  expect(receipt.expiredLotIds).toEqual([expired])
+  await page.goto(`/events/${receipt.eventId}`)
+  await page.getByLabel(/附加签署副本/).setInputFiles(signedCopy)
+  await page.getByRole('button', { name: /签署副本/ }).click()
+  await expect(page.getByRole('link', { name: signedCopy.name })).toBeVisible()
+  await capture(page, 'receipt-with-signed-copy')
+
+  await page.goto('/movements/new/issue')
+  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await page.getByLabel('物品名称或编码').fill('合成批次库存')
+  await page.getByRole('button', { name: '查找库存', exact: true }).click()
+  await page.getByRole('button', { name: '查看先到期批次' }).first().click()
+  await expect(page.getByRole('list', { name: '库存选择' })).toContainText('SYN-VALID')
+  await expect(page.getByRole('list', { name: '库存选择' })).not.toContainText('SYN-EXPIRED')
+  await chooseStock(page, 'SYN-EXPIRED')
+  await page.getByLabel('发放用途或备注').fill('合成过期批发放')
+  await saveReview(page)
+  const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
+  await page.getByRole('button', { name: '确认入账', exact: true }).click()
+  expect(await (await rejection).json()).toEqual({
+    error: { code: 'EXPIRED_CONFIRMATION_REQUIRED', field: '/lines/0/confirmExpired' },
+  })
+  const acknowledged = page.getByRole('checkbox', { name: '确认发放此明细中的已过期批次' })
+  await expect(acknowledged).toBeVisible()
+  await capture(page, 'issue-expiry-review')
+  await acknowledged.check()
+  await saveReview(page)
+  expect((await confirm(page)).expiredLotIds).toEqual([expired])
+})
+
+test('transfer with a destination override, damage stock, repair a portion and review disposal as a distinct account', async ({ page, browser, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  await grant(seed.principal.accountId, seed.temple, ['damage', 'repair'])
+  await grant(seed.principal.accountId, seed.temple, ['dispose'], 'approval')
+  await grant(seed.outsider.accountId, seed.temple, ['read', 'approve'])
+  await login(page, seed.principal)
+  await page.goto('/movements/new/transfer')
+  await page.getByLabel('默认目标库位', { exact: true }).selectOption(seed.destination)
+  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseStock(page, lampName)
+  await page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: '合成测试碗' })
+    .getByRole('button', { name: '加入明细' }).click()
+  await page.getByLabel('目标库位', { exact: true }).nth(1).selectOption(seed.countPlace)
+  await saveReview(page)
+  await expect(page.getByLabel('目标库位', { exact: true }).first().locator('option:checked')).toContainText(destinationLabel)
+  await expect(page.getByLabel('目标库位', { exact: true }).nth(1).locator('option:checked')).toContainText('合成盘点库位')
+  expect((await wire<{ place: { id: string } }>(page.request, '/preferences/destinations/transfer')).place.id).toBe(seed.destination)
+  await capture(page, 'transfer-with-override')
+  expect((await confirm(page)).placeIds).toHaveLength(3)
+
+  await page.goto('/movements/new/damage')
+  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseStock(page, lampName)
+  await expect(page.getByText(sourceLabel, { exact: false }).first()).toBeVisible()
+  await page.getByLabel('录入数量').fill('2')
+  await saveReview(page)
+  await confirm(page)
+  await page.goto('/damage')
+  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
+  await capture(page, 'pending-damage')
+  await page.getByRole('link', { name: '修复入库' }).click()
+  await page.getByLabel('录入数量').fill('1')
+  await saveReview(page)
+  await confirm(page)
+
+  await page.goto('/damage')
+  await expect(page.getByText('剩余 1 个')).toBeVisible()
+  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
+  await page.getByRole('link', { name: '登记处置' }).click()
+  await saveReview(page)
+  const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
+  await page.getByRole('button', { name: '确认入账', exact: true }).click()
+  expect(await (await rejection).json()).toEqual({ error: { code: 'APPROVAL_REQUIRED', field: null } })
+  await page.getByRole('button', { name: '提交审批' }).click()
+  await page.getByRole('link', { name: '查看审批' }).click()
+  await expect(page.getByRole('button', { name: '批准并入账' })).toHaveCount(0)
+  const reviewPath = new URL(page.url()).pathname
+  const reviewer = await browser.newPage({ baseURL: origin, viewport: page.viewportSize()! })
+  try {
+    await login(reviewer, seed.outsider)
+    await reviewer.goto('/approvals')
+    await reviewer.getByRole('link', { name: '审核处置' }).click()
+    await expect(reviewer).toHaveURL(new RegExp(reviewPath + '$'))
+    await expect(reviewer.getByText('变化 -1 个')).toBeVisible()
+    await capture(reviewer, 'distinct-approval')
+    await reviewer.getByRole('button', { name: '批准并入账' }).click()
+    await expect(reviewer).toHaveURL(/\/events\/[0-9]+$/)
+  } finally {
+    await reviewer.close()
+  }
+  await page.goto('/damage')
+  await expect(page.getByText('没有待处理损坏库存。')).toBeVisible()
+})
+
+test('room go-live shows missing opening and requires permanent confirmation for an empty reviewed room', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const id = randomUUID()
+  await grant(seed.principal.accountId, seed.temple, ['commission', 'manage_places'])
+  const db = await connectFixtureDb()
+  try {
+    await db.query(`INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase)
+      VALUES ($1,$2,$1,'M3-ROOM','合成待启用库房','room',true,'commissioning')`, [id, seed.temple])
+  } finally {
+    await db.end()
+  }
+  const { csrfToken } = await login(page, seed.principal)
+  await page.goto('/admin/places')
+  await page.getByRole('link', { name: '启用库房', exact: true }).click()
+  const readiness = `/admin/places/rooms/${id}/go-live`
+  await expect(page).toHaveURL(new RegExp(readiness + '$'))
+  await expect(page.getByText(/还没有经过审核的期初库存/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认启用库房' })).toHaveCount(0)
+  await capture(page, 'room-missing-opening')
+  await wire(page.request, '/openings/replace', { method: 'POST', origin, csrf: csrfToken, status: 201,
+    data: { roomId: id, expectedRevision: 0, targets: [] } })
+  await page.reload()
+  const activation = page.getByRole('button', { name: '确认启用库房' })
+  await expect(activation).toBeDisabled()
+  await page.getByRole('checkbox', { name: '我确认永久启用此库房' }).check()
+  await activation.click()
+  await expect(page.getByText(/库房已启用/)).toBeVisible()
+  await capture(page, 'room-live')
+})
