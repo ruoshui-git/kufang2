@@ -553,3 +553,11 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **Kept as evidence:** the work already done (the exact baseline, the zero-write replay over 22 business tables, the 40 offline-verified historical parts). It is not required for the exit gate.
 - **Exit gate (M5 brief):** the rehearsal passes when the snapshot seed reconciles item and room totals with the register with zero **unexplained** mismatches, and an identical replay of the whole seed writes zero.
 - **Approved by:** root under D-046.
+
+## D-066: Bound on the M5 snapshot-builder review loop — root decision under D-046 (2026-12-05)
+- **Why:** three review rounds (M5R, M5R2, M5R3) found progressively narrower edge cases in the offline snapshot builder (`tools/uploads-v2 snapshot`). The builder's output is a private plan that root reviews and approves before apply, and the server revalidates every plan (authorization, stock rules, digests).
+- **Ruling:**
+  - M5R3-01 (High: a file name alone verified media) is fixed by root in the builder, commit `integration/m5` after `ca5a71e`.
+  - **Moved to the backlog:** M5R3-02 (separate direct and shelf register rows), -03 (an oversized basis response doesn't split), -04 (BZIP2 ZIP rejected), -05 (recursive matcher depth) and -06 (the packer ignores the JSON byte bound). Each fails closed with a structured error or a refused build. None can admit wrong stock or media. The real current data doesn't hit them: the private rerun matched exactly. They go to M6 hardening.
+  - Further builder findings go to M6 unless they can admit wrong stock, media or scope.
+- **Approved by:** root under D-046.

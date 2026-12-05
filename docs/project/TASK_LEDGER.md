@@ -94,4 +94,4 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 7.7 | M5R2 snapshot client fixes (01–05, 07) | worktree, `t3/m5-snapshot-fixes` | codex_ws3 / gpt-6.2-sol high | `6114f00e` | `t3/m5-snapshot-fixes` @ 46bfecd | Done: 77 client tests (29 fail on 8222aa1); private rerun matches stock totals exactly; 559 items' media projected/unverified (count-only export) need `--accept-projected-media`, skips 368 → 927 |
 | 7.8 | M5R2-06 stale-version precedence | worktree, `t3/m5-stale-version` | codex_ws4 / gpt-6.2-sol high | `8561d43a` | `t3/m5-stale-version` @ 4bf403d | Done: 2 regressions fail on 8222aa1; dev gate exit 0, Pest 245/8,058, runner exact, browser 70 |
 | 7.9 | M5 root gate at ca5a71e (M5R2 fixes integrated) | kufang2-m5verify | root | — | — | Running |
-| 7.10 | M5R3 confirmation check | own detached worktree (read-only) | codex / gpt-6.2-sol high | `1d25cccc` | — | Running |
+| 7.10 | M5R3 confirmation check | own detached worktree (read-only) | codex / gpt-6.2-sol high | `1d25cccc` | — | Done: don't merge; M5R3-01 (High) fixed by root; -02..06 fail closed → M6 (D-066) |

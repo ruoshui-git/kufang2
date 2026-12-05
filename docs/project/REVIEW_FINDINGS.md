@@ -331,3 +331,15 @@ Verdict: don't merge. M5R-01..09 fixed. M5R-10 partial: the snapshot builder fee
 | M5R2-07 | Low (contract issue) | A retired item needs separate create and retire steps, so the synthetic snapshot splits into two parts under the real bounds | Root ruling (clarifies D-065): a split is allowed where the plan bounds **or native operation ordering** require it. The report states each split's reason |
 
 **Root note RN-M5-01 · Low (accepted for staging):** the uploads catalog export records only an attachment count, so the snapshot can't verify any of the 559 items' projected cover and gallery bytes against live ERPNext. The staging seed runs with `--accept-projected-media`, and the report counts each item as an explained gap. ERPNext stays authoritative (D-055). Before any production use of v2, the export must carry per-attachment identity (digest or file URL).
+
+## Review M5R3 (confirmation `8222aa1..ca5a71e`; reviewer codex personal, task `1d25cccc`)
+Verdict: don't merge. M5R2-02, 04, 05, 06 and 07 fixed; 01 and 03 partial. Root disposition per D-066.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M5R3-01 | High | A current descriptor with only `file_name` verified a stale projected gallery without acknowledgement | Fixed by root: only a file URL or digest verifies identity; regression test fails before the fix |
+| M5R3-02 | Medium | Separate direct-room and shelf register rows for one item give SNAPSHOT_MISMATCH (fails closed) | M6 backlog (D-066) |
+| M5R3-03 | Medium | A valid 1,000-item basis response can exceed the client's 16 MiB read limit (fails closed) | M6 backlog |
+| M5R3-04 | Low | A BZIP2 ZIP is rejected (fails closed) | M6 backlog |
+| M5R3-05 | Low | The attachment matcher recurses past Python's limit on 1,001 descriptors (fails closed) | M6 backlog |
+| M5R3-06 | Low (pre-existing) | The packer ignores the 16 MiB JSON bound (fails at plan generation) | M6 backlog |
