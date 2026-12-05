@@ -136,7 +136,9 @@ test('M2-08 a scoped manager can rename a place without disclosing its hidden pa
     expect([$renamed['parentId'], $renamed['codePath'], $renamed['label']])->toBe([null, 'ROOM-A', 'Renamed room']);
     expect(data(send('GET', $route, actor: 82), 200)['parentId'])->toBeNull();
     expect(data(send('GET', $route), 200)['parentId'])->toBe(uid(901));
-    expect(data(send('PUT', $route, $input, actor: 82, headers: $headers), 200))->toBe($renamed);
+    $replay = send('PUT', $route, $input, actor: 82, headers: $headers);
+    expect(data($replay, 200))->toEqual($renamed)
+        ->and($replay[2])->toContain('Idempotency-Replayed: true');
     assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82, headers: $headers), 409, 'KEY_CONFLICT');
     $input['expectedRevision'] = 1;
     assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82), 422, 'INVALID_FIELD', '/parentId');
