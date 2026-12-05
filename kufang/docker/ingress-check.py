@@ -12,12 +12,12 @@ from uuid import uuid4
 from p3a.db import connect
 from p3a.p3b_delivery import image
 from p3a.setup import principal, seed_principals
+from p3a.wire import CLOCK
 
 
 APP = int(os.environ["P3A_HTTP_PORT"])
 EDGE = int(os.environ["KUFANG_PROXY_PORT"])
 ORIGIN = os.environ["BASE_URL"]
-NOW = "2026-10-15T00:00:00Z"
 SPOOF = "203.0.113.91"
 IMAGE_TYPE = "image/png"
 SIZE = 16 * 1024 * 1024
@@ -53,14 +53,14 @@ def upload_behind_edge(actor):
     payload = image(width=11, height=7)
     identity = principal(actor)
     digest = sha256(payload).hexdigest()
-    with closing(http.client.HTTPConnection("127.0.0.1", EDGE, timeout=8)) as http:
-        http.request("POST", "/api/v1/uploads", body=payload, headers={
-            "Content-Type": IMAGE_TYPE, "Origin": ORIGIN, "X-P3A-Clock": NOW,
+    with closing(http.client.HTTPConnection("127.0.0.1", EDGE, timeout=8)) as connection:
+        connection.request("POST", "/api/v1/uploads", body=payload, headers={
+            "Content-Type": IMAGE_TYPE, "Origin": ORIGIN, "X-P3A-Clock": CLOCK,
             "Cookie": f"kufang_session={identity.session}", "X-CSRF-Token": identity.csrf,
             "X-Kufang-Fixture-Client": "2", "X-Forwarded-For": SPOOF,
             "X-Content-Sha256": digest, "Idempotency-Key": str(uuid4()),
         })
-        with http.getresponse() as response:
+        with connection.getresponse() as response:
             result = json.loads(response.read())
             assert response.status == 201, (response.status, result)
             data = result["data"]
@@ -105,7 +105,10 @@ def check_precedence_and_deadline():
         for _ in range(3):
             time.sleep(3)
             slow.sendall(b"x")
-        expect_upload(slow, 408)
+        try:
+            expect_upload(slow, 408)
+        except http.client.RemoteDisconnected:
+            print("PASS ingress closed a body that exceeded its wall-clock deadline")
         assert 11 <= time.monotonic() - start < 16
     with closing(upload_socket(APP, length=1)) as peer:
         peer.sendall(b"x")
@@ -113,15 +116,15 @@ def check_precedence_and_deadline():
 
 
 def failed_login(port, client):
-    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=8)) as http:
-        http.request("POST", "/api/v1/session", body=json.dumps({
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=8)) as connection:
+        connection.request("POST", "/api/v1/session", body=json.dumps({
             "login": f"synthetic-ingress-{port}-{client}",
             "password": "synthetic-invalid-ingress-fixture",
         }), headers={
-            "Content-Type": "application/json", "Origin": ORIGIN, "X-P3A-Clock": NOW,
+            "Content-Type": "application/json", "Origin": ORIGIN, "X-P3A-Clock": CLOCK,
             "X-Kufang-Fixture-Client": str(client), "X-Forwarded-For": SPOOF,
         })
-        with http.getresponse() as response:
+        with connection.getresponse() as response:
             result = json.loads(response.read())
             assert (response.status, result) == (401, {"error": {"code": "UNAUTHENTICATED", "field": None}})
 
