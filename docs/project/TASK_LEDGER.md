@@ -55,5 +55,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 5.2 | M1 root gate (dev, production-test, production) at feb5a42 | /home/…/kufang2-m1verify | root | — | `integration/m1` @ feb5a42 | Superseded: the dev cold build failed on a 60 s PHPStan download timeout (root fix 77ddc8d); rerun on 77ddc8d as 5.6 |
 | 5.3 | M1R independent review | own detached worktree | codex / gpt-6.2-sol high | `86a2a5b5` | — | Done: don't merge (3 High, 2 Medium, 1 Low) + root M1R-07 |
 | 5.4 | M1 fix round M1R-01..07 | own worktree | codex_ws5 / gpt-6.2-sol high | `bc62f6c9` | `t3/m1-fixes` | Done: b63d785, ff-merged into integration/m1; Pest 99 / 1,403 |
-| 5.5 | M1R2 narrow fix review | own detached worktree | codex / gpt-6.2-sol high | `bfedc494` | — | Running |
+| 5.5 | M1R2 narrow fix review | own detached worktree | codex / gpt-6.2-sol high | `bfedc494` | — | Done: don't merge (1 High, 2 Medium, 2 Low; M1R-01/03 partial); D-054 |
 | 5.6 | M1 root gate (all profiles) at 77ddc8d | kufang2-m1verify | root | — | `integration/m1` @ 77ddc8d | Running |
+| 5.7 | M1 fix round 2 (M1R2-01..05) | own worktree | codex_ws5 / gpt-6.2-sol high | `cf4b703b` | `t3/m1-fixes-2` | Running |
