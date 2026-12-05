@@ -183,7 +183,7 @@ async function propose() {
           :remembered="rememberedDestination" :editor="editor" :saved-version="saved?.version" @save="saveTransfer"
           @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
         <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
-          :workflow="workflow" :options="loanCountOptions" />
+          :workflow="workflow" :options="loanCountOptions" :display="display" />
         <section v-else-if="lines.length" class="stack" aria-labelledby="draft-lines">
           <h2 id="draft-lines">物品明细</h2>
           <ol class="stack">

@@ -425,7 +425,7 @@ final class PageController
         // These references come from the authorized document or result, never arbitrary request parameters.
         $rows = match ($component) {
             'Holdings' => $data['rows'],
-            'DraftReview' => $data['input']['lines'] ?? [],
+            'DraftReview' => $data['input']['lines'] ?? array_column($data['input']['observations'] ?? [], 'key'),
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanDetail', 'LoanSettlement' => $data['allocations'],
             'Report' => [$data['manifest']['query'] ?? []],
