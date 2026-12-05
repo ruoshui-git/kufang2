@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import { computed, nextTick, ref, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
+import LoanCountEditor from '../components/LoanCountEditor.vue'
 import NavigationRetry from '../components/NavigationRetry.vue'
 import ReceiptEditor from '../components/ReceiptEditor.vue'
 import TransferEditor from '../components/TransferEditor.vue'
@@ -10,6 +11,7 @@ import { errorMessage, useCommand } from '../api'
 import { useDraftEditor } from '../draftEditor'
 import type { EditorNavigate } from '../editorAsync'
 import { conditions, kindName, siteTime, unitName } from '../locale'
+import type { LoanCountOptions } from '../loanCount'
 import type {
   ApprovalDraftReview, CatalogOptions, CountDraftReview, Display, Draft, DraftInitial, GeneratedLotGroup, ItemOption,
   NewDraftLot, PlaceOption, PlaceSummary, ReceiptInput, Session, TransferInput,
@@ -26,6 +28,7 @@ const props = defineProps<{
   generatedLotGroups?: GeneratedLotGroup[]
   canGenerateLots?: boolean
   catalogOptions?: CatalogOptions
+  loanCountOptions?: LoanCountOptions
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
 const workflow = useDraftEditor({ session: () => props.session, initial: props.initial, saved: props.data })
@@ -33,6 +36,7 @@ const { error: extraError, showError, submit } = useCommand(() => props.session)
 const { editor, saved, id, input, conflict, recovery, unavailable, ready, local, hasSaveToRetry } = workflow
 const { locked: busy, blocking, notice } = editor
 const kind = workflow.kind
+const countEditor = computed(() => kind === 'count' && !!props.loanCountOptions)
 const currentDraft = computed(() => saved.value)
 const editorInput = ref(input.value)
 const editorRevision = ref(0)
@@ -178,6 +182,8 @@ async function propose() {
           :input="editorInput as TransferInput" :places="placeOptions ?? []" :display="display"
           :remembered="rememberedDestination" :editor="editor" :saved-version="saved?.version" @save="saveTransfer"
           @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
+        <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
+          :workflow="workflow" :options="loanCountOptions" />
         <section v-else-if="lines.length" class="stack" aria-labelledby="draft-lines">
           <h2 id="draft-lines">物品明细</h2>
           <ol class="stack">
@@ -219,10 +225,12 @@ async function propose() {
         <a class="text-link touch" :href="`/events/${currentDraft.eventId}/print`">查看打印凭证</a>
       </div>
       <div v-else-if="currentDraft && !recovery && !conflict && !hasSaveToRetry" class="actions">
-        <UButton class="touch" type="button" :disabled="!canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
+        <UButton v-if="!countEditor" class="touch" type="button" :disabled="!canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
           @click="workflow.confirm">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
-        <UButton v-if="needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
+        <UButton v-if="!countEditor && needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
           color="neutral" variant="outline" :disabled="!canProceed || kind === 'count' && !countReview" @click="propose">提交审批</UButton>
+        <a v-if="countEditor && countReview && reviewVersion === currentDraft.version" class="touch text-link"
+          :href="`/counts/${countReview.countId}`">查看盘点审核</a>
         <a v-if="approvalReview && reviewVersion === currentDraft.version" class="touch text-link" :href="`/approvals/${approvalReview.approvalId}`">查看审批</a>
         <a v-if="canProceed" class="text-link touch" :href="`/drafts/${id}/print`">打印已保存版本</a>
         <small v-if="blocking" class="muted">请先完成当前操作。</small>

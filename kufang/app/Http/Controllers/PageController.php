@@ -112,6 +112,9 @@ final class PageController
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
                 }
+                if ($component === 'LoanList') {
+                    $props['loanFilters'] = LoanCountQueries::loanFilters($store, $access, $now);
+                }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }

@@ -89,7 +89,7 @@ function place(id: string) {
               <p v-if="row.loan" class="break-anywhere">
                 借用人 {{ row.loan.borrowerId }} · {{ place(row.loan.sourcePlaceId) }}
                 <span v-if="row.loan.activity"> · {{ row.loan.activity.label }}</span>
-                <a v-if="row.loan.checkoutId && row.loan.checkoutId !== data.posted.eventId" class="touch text-link" :href="`/events/${row.loan.checkoutId}`">借出凭证</a>
+                <a v-if="row.loan.checkoutId && row.loan.checkoutId !== data.posted.eventId" class="touch text-link" :href="`/loans/${row.loan.checkoutId}`">借出凭证</a>
               </p>
             </li>
           </ul>

@@ -7,7 +7,6 @@ use App\Domain\Approvals\Approvals;
 use App\Domain\Catalog\Catalog;
 use App\Domain\Catalog\CatalogQueries;
 use App\Domain\Catalog\Identifiers;
-use App\Domain\Counts\Counts;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Jobs\Worker;
 use App\Domain\Loans\LoanQuery;
@@ -45,7 +44,7 @@ final class InventoryQueries
             'GET /approvals/{id}' => (new Approvals($store, $access))->read($target['id']),
             'GET /reports/{id}' => (new Reports($store, $access))->report($target['id']),
             'GET /jobs/{E}' => Worker::job($store, $access, $target['E']),
-            'GET /counts/{id}' => (new Counts($store, $access, [], $now))->review($target['id']),
+            'GET /counts/{id}' => LoanCountQueries::countReview($store, $access, $target['id'], $now),
             'GET /items/{id}' => $catalog->item($target['id']),
             'GET /places/{id}' => (new Places($store, $access))->place($target['id']),
             'GET /scan' => $catalog->scan($query),
