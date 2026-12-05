@@ -79,4 +79,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.13 | M2R4 D-061 re-check at ecab5eb | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `3fd74bcd` | — | Done: don't merge yet; M2R4-01..04 (2 High); D-061 addendum |
 | 6.14 | D-061 addendum: bind scans at start (M2R4 fixes) | worktree, `t3/m2-scan-binding` | codex_ws4 / gpt-6.2-sol high | `802ec87e` | `t3/m2-scan-binding` @ 06aadcb → `integration/m2` (ff) | Done: front end only; 10 regressions fail on ecab5eb; Pest 163, browser 58, axe clean; count review bound too |
 | 6.15 | M2 root gate at 06aadcb | kufang2-m2verify | root | — | — | Running |
-| 6.16 | M2R5 scan-binding final check at 06aadcb | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `70f54d12` | — | Running |
+| 6.16 | M2R5 scan-binding final check at 06aadcb | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `70f54d12` | — | Done: hold; M2R4 fixed; M2R5-01..06 (2 High); D-062 rules and loop bound |
+| 6.17 | D-062 editor async rules (M2R5 fixes) | worktree, `t3/m2-editor-async` | codex_ws4 / gpt-6.2-sol high | `027b897a` | — | Running |
