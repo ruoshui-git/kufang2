@@ -284,3 +284,16 @@ Verdict: hold. M2R4-01..04 fixed. Root set editor rules and a loop bound (D-062)
 | M2R5-04 | Medium | The camera marks a new code as held while busy and silently drops it | Fix (rule 3): handled only once accepted; rescan feedback |
 | M2R5-05 | Medium | Switching allocation pickers silently cancels a pending scan | Fix (rule 5): message on cancellation |
 | M2R5-06 | Medium | After a successful save the editor re-enables before reload; a scan then disappears | Fix (rule 1): lock through navigation |
+
+## Review M2R6 (D-062 confirmation `06aadcb..26f4d99`, reviewer codex_ws3, task `1df5efe5`)
+Verdict: hold, static review only. M2R5-01..05 fixed; M2R5-06 fixed for a navigation that replaces the document. Root disposition under the D-062 loop bound: all five are front-end editor findings with no backend, authorization, contract or data-integrity effect (the server still enforces every check, and v2 on staging is not the system of record), so they **go to the M3 backlog** and are the first M3 editor items. M2 does not wait for them.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M2R6-01 | Medium | A pending optional attribution lookup blocks save and confirm, with no cancel control | M3 backlog (first items): cancel with a visible message when the operator proceeds |
+| M2R6-02 | Medium | Lowering the barcode or closing the camera clears ambiguous scan choices while the panel stays open | M3 backlog: keep displayed choices until selection, cancel or collapse |
+| M2R6-03 | Medium | Removing a row before submitting its open item form makes Create a silent no-op | M3 backlog: create with a stale target and show the stale-target notice |
+| M2R6-04 | Medium | A navigation that leaves the document in place (stopped load, 204) strands the editor lock with no recovery | M3 backlog: offer a retry of the navigation while keeping the editor locked |
+| M2R6-05 | Medium | A stale attribution binding returns before 401 handling, skipping the login redirect | M3 backlog: handle 401 before the stale guard (one-line fix). Client-side only; the next request still gets 401 |
+
+**Also M3 backlog (pre-existing, from M2R6):** attribution choices can populate for a superseded query; a stationary camera code seen with no active row isn't retried after a row is selected.

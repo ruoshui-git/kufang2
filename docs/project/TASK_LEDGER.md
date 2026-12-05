@@ -81,5 +81,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.15 | M2 root gate at 06aadcb | kufang2-m2verify | root | — | — | Done: all profiles exit 0; runner 84/0/3 exact; Pest 163; Playwright 58; probes 87/87; production refuses hooks |
 | 6.16 | M2R5 scan-binding final check at 06aadcb | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `70f54d12` | — | Done: hold; M2R4 fixed; M2R5-01..06 (2 High); D-062 rules and loop bound |
 | 6.17 | D-062 editor async rules (M2R5 fixes) | worktree, `t3/m2-editor-async` | codex_ws4 / gpt-6.2-sol high | `027b897a` | `t3/m2-editor-async` @ 26f4d99 → `integration/m2` (ff) | Done: shared `editorAsync.ts`; 6 regressions fail on 06aadcb; Pest 163, browser 70, axe clean |
-| 6.18 | M2 root gate at 26f4d99 | kufang2-m2verify | root | — | — | Running |
-| 6.19 | M2R6 D-062 confirmation check at 26f4d99 | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `1df5efe5` | — | Running |
+| 6.18 | M2 root gate at 26f4d99 | kufang2-m2verify | root | — | — | Done: all profiles exit 0; runner 84/0/3 exact; Pest 163 (3,653); Playwright 70; probes 87/87; production refuses hooks |
+| 6.19 | M2R6 D-062 confirmation check at 26f4d99 | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `1df5efe5` | — | Done: M2R5-01..05 fixed, -06 fixed for normal reload; M2R6-01..05 (Medium, front end) → M3 backlog under D-062 |
