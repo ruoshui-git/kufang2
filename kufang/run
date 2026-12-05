@@ -172,7 +172,7 @@ start_stack() {
 stop_stack() {
     local flags=(--remove-orphans)
     if [[ $KUFANG_DISPOSABLE == 1 ]]; then flags+=(--volumes); fi
-    "${compose[@]}" down "${flags[@]}"
+    "${compose[@]}" --profile '*' down "${flags[@]}"
 }
 
 oracle_env() {

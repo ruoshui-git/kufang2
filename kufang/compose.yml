@@ -8,6 +8,9 @@ x-php: &php
   cpus: 0.75
   mem_limit: 384m
   memswap_limit: 384m
+  depends_on:
+    db:
+      condition: service_healthy
 
 x-app-env: &app-env
   P3B_PROFILE: ${P3B_PROFILE:-dev}
