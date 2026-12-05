@@ -184,13 +184,13 @@ async function propose() {
           <a class="touch text-link" :href="`/drafts/${id}`">返回已保存的草稿</a>
         </div>
       </div>
-      <template v-else-if="ready">
+      <template v-if="ready && (!recovery && !conflict || kind === 'receipt' && conflict?.status === 'draft') && !hasSaveToRetry && !pendingPreference">
         <slot v-if="$slots.editor" name="editor" :draft="workflow" />
         <ReceiptEditor v-else-if="kind === 'receipt' && currentDraft?.status !== 'posted'" :id="id" :key="editorRevision"
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
           :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
           :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
-          :saved-version="saved?.version" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
+          :saved-version="saved?.version" :conflicted="!!conflict" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
           :save-draft="save" @validation="showError" @buffer="bufferReceipt" />
         <TransferEditor v-else-if="currentDraft?.kind === 'transfer' && currentDraft.status === 'draft'" :key="editorRevision" v-model:dirty="dirty"
           :input="editorInput as TransferInput" :places="placeOptions ?? []" :display="display"

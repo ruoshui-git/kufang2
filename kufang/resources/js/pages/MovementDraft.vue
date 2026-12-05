@@ -145,17 +145,25 @@ function buffer() {
   })
 }
 async function save() {
+  if (!valid.value && !hasSaveToRetry.value) return
   if (!hasSaveToRetry.value) buffer()
-  await workflow.save()
-  // A preference-only change can still be recorded with an acknowledged draft.
-  if (!locked.value && !dirty.value && saved.value && destination.value !== remembered.value) {
-    await editor.run(rememberDestination)
-  }
+  await editor.run(async navigate => {
+    const existing = saved.value
+    if (dirty.value || hasSaveToRetry.value) {
+      if (!await workflow.persist(navigate)) return
+    } else if (!await rememberDestination()) return
+
+    if (existing && kind === 'transfer' && destination.value === remembered.value) {
+      navigate('/drafts/' + existing.id, true)
+    }
+  })
 }
 async function rememberDestination() {
-  if (kind !== 'transfer' || remembered.value === destination.value) return
+  if (kind !== 'transfer' || remembered.value === destination.value) return true
   const result = await preference.submit('/preferences/destinations/transfer', { placeId: destination.value || null }, 'PUT')
-  if (result) remembered.value = destination.value
+  if (!result) return false
+  remembered.value = destination.value
+  return true
 }
 
 function changeDestination(value: string) {
@@ -166,9 +174,14 @@ function changeDestination(value: string) {
   buffer()
 }
 function chooseDestination(row: ReturnType<typeof makeRow>, value: string) {
-  row.followsDefault = value === 'default'
-  row.line.to = row.followsDefault ? destination.value : value
+  row.followsDefault = value === ''
+  row.line.to = row.followsDefault && destination.value !== row.line.from ? destination.value : value
   buffer()
+}
+function defaultDestinationLabel(line: MovementLine) {
+  if (!destination.value || destination.value === line.from) return '请选择目标库位'
+  const place = receiptPlaces.find(option => option.id === destination.value)
+  return '使用默认目标库位 · ' + placeName(place)
 }
 function allDestinations(line: MovementLine) {
   const choices = receiptPlaces.filter(place => place.id !== line.from)
@@ -316,10 +329,9 @@ const errorText = computed(() => {
                 </div>
                 <div v-if="kind === 'transfer'" class="field">
                   <label :for="`transfer-to-${row.id}`">目标库位</label>
-                  <select :id="`transfer-to-${row.id}`" :value="row.line.to" class="touch"
+                  <select :id="`transfer-to-${row.id}`" :value="row.followsDefault ? '' : row.line.to" class="touch"
                     @change="chooseDestination(row, ($event.target as HTMLSelectElement).value)">
-                    <option value="">请选择目标库位</option>
-                    <option v-if="destination && destination !== row.line.from" value="default">使用默认目标库位</option>
+                    <option value="">{{ defaultDestinationLabel(row.line) }}</option>
                     <option v-for="place in allDestinations(row.line)" :key="place.id" :value="place.id" :disabled="!place.selectable">{{ placeName(place) }}</option>
                   </select>
                 </div>

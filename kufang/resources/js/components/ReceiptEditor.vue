@@ -33,6 +33,7 @@ const props = defineProps<{
   editor: EditorAsync
   error?: ApiError
   savedVersion?: number
+  conflicted?: boolean
   recovered?: { destination: string; clock: string; newLots: NewDraftLot[] }
   saveDraft: (navigate: EditorNavigate, input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
@@ -603,7 +604,7 @@ function invalid(index: number, field: string) {
 }
 
 function save() {
-  if (!dirty.value || disabled.value) return
+  if (!dirty.value || disabled.value || props.conflicted) return
   return props.editor.run(async navigate => {
     if (!validMetadata()) {
       emit('validation', new ApiError(422, 'INVALID_FIELD', '/input'))
@@ -813,7 +814,7 @@ function save() {
     <div class="actions">
       <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
         @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty || blocking > 0">
+      <UButton class="touch" type="submit" :disabled="disabled || !dirty || blocking > 0 || conflicted">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
     </div>

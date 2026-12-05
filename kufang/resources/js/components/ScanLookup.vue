@@ -54,8 +54,9 @@ function cancel(reason = '已取消查找。') {
   const lookup = request.value
   if (lookup) {
     lookup.controller.abort()
-    if (lookup.session) lookup.session.cancel(reason)
-    else message.value = reason
+    if (lookup.session) {
+      if (lookup.session.valid()) lookup.session.cancel(reason)
+    } else message.value = reason
     finish(lookup)
   }
   matches.value = []
@@ -107,10 +108,10 @@ async function load(task: (signal: AbortSignal) => Promise<{ rows: ScanMatch[]; 
   const session = props.begin?.()
   if (props.begin && !session) return
   cancel()
-  const origin = { input: input.value, kind: kind.value, item: props.itemId, context: props.context }
+  const origin = { input: input.value, kind: kind.value, item: props.itemId }
   const lookup = { controller: new AbortController(), session, cameraCode,
     sameQuery: () => (!!cameraCode || origin.input === input.value) && origin.kind === kind.value
-      && origin.item === props.itemId && origin.context === props.context }
+      && origin.item === props.itemId }
   request.value = lookup
   busy.value = true
   try {

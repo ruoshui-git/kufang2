@@ -551,17 +551,18 @@ test('M2R3-02 repeated lot-item scans post one unit for each selected lot', asyn
   await expect(receiptRow(page, 3).getByText(lots[1]!.code, { exact: true })).toBeVisible()
   await expect(receiptRow(page, 2).getByText('尚未选择', { exact: true })).toBeVisible()
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT')
   await scanReceipt(page, lots[0]!.code)
   await expect(receiptRow(page, 2).getByText(lots[0]!.code, { exact: true })).toBeVisible()
   for (const n of [2, 3]) {
     await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
     await expect(receiptRow(page, n).getByLabel('分配数量（基本单位）')).toHaveValue('1')
   }
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'scan-lot-split')
 
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   const lines = [receiptLine(seed.lamp, seed.origin, '2'), ...lots.map(lot => ({
     ...receiptLine(itemId, seed.origin), allocations: [{ lotId: lot.id, unitId: null, qty: '1' }],
   }))]
@@ -826,14 +827,14 @@ for (const result of ['rejected', 'successful'] as const) {
     const draftPath = `/drafts/${draft.id}`
     const savePath = `/api/v1${draftPath}`
     await page.goto(draftPath)
+    if (result === 'rejected') {
+      await write(draftPath, { expectedVersion: draft.version, input: { ...draft.input, note: '合成并发更新' } }, 'PUT')
+    }
     await scanReceipt(page, `SYN-LAMP-${seed.tag.toUpperCase()}`)
     const quantity = receiptRow(page, 2).getByLabel('数量', { exact: true })
     const undo = page.getByRole('button', { name: '撤销暂存' })
     await expect(quantity).toHaveValue('1')
     await expect(undo).toBeEnabled()
-    if (result === 'rejected') {
-      await write(draftPath, { expectedVersion: draft.version, input: { ...draft.input, note: '合成并发更新' } }, 'PUT')
-    }
 
     let release!: () => void
     const wait = new Promise<void>(resolve => { release = resolve })
