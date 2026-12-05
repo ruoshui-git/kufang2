@@ -415,7 +415,7 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await write('/items', { ...retiredItem, id: retiredId })
   await write(`/items/${retiredId}`, { ...retiredItem, expectedVersion: 1, retired: true }, 'PUT')
 
-  await page.goto(`${draftPath}?itemQ=missing-receipt-catalog-filter`)
+  await page.goto(draftPath)
   const undo = page.getByRole('button', { name: '撤销暂存' })
   const quantity = (line: number) => receiptRow(page, line).getByLabel('数量', { exact: true })
   const lamp = `SYN-LAMP-${seed.tag.toUpperCase()}`
@@ -463,6 +463,53 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page).toHaveURL(/\/events\/\d+\/print$/)
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines } })
+})
+
+test('M3 receipt autosaves and reopens a saved item outside the first catalog page', async ({ page, baseURL }) => {
+  const { seed, draft } = await adminFixture(page, baseURL)
+  const ids = Array.from({ length: 50 }, () => randomUUID())
+  const db = await connectFixtureDb()
+  try {
+    await db.query('BEGIN')
+    await db.query(`INSERT INTO kufang.item (id,name,base_unit,tracking)
+      SELECT unnest($1::uuid[]), '合成分页物品', 'ea', 'none'`, [ids])
+    await db.query(`INSERT INTO kufang.item_code (code,item_id,canonical)
+      SELECT $2 || position, id, true FROM unnest($1::uuid[]) WITH ORDINALITY AS items(id, position)`,
+    [ids, `000-PAGE-${seed.tag}-`])
+    await db.query('COMMIT')
+
+    const draftPath = `/drafts/${draft.id}`
+    const catalogResponse = page.waitForResponse(response => new URL(response.url()).pathname === draftPath
+      && response.request().headers()['x-inertia-partial-data']?.split(',').includes('itemOptions'))
+    await page.goto(draftPath)
+    const response = await catalogResponse
+    expect(response.ok()).toBe(true)
+    const { props } = await response.json() as { props: { itemOptions: { id: string }[] } }
+    expect(props.itemOptions).toHaveLength(50)
+    expect(props.itemOptions.map(item => item.id)).not.toContain(seed.lamp)
+
+    const quantity = receiptRow(page, 1).getByLabel('数量', { exact: true })
+    await expect(quantity).toHaveValue('2')
+    await quantity.fill('5')
+    await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({
+      version: draft.version + 1,
+      status: 'draft',
+      input: { lines: [receiptLine(seed.lamp, seed.origin, '5')] },
+    })
+
+    await page.reload()
+    await expect(receiptRow(page, 1).getByRole('button', { name: lampName, exact: true })).toBeVisible()
+    await expect(quantity).toHaveValue('5')
+    await capture(page, 'receipt-saved-item-outside-catalog-page')
+  } finally {
+    try {
+      await db.query('ROLLBACK')
+      await db.query('DELETE FROM kufang.item_code WHERE item_id = ANY($1::uuid[])', [ids])
+      await db.query('DELETE FROM kufang.item WHERE id = ANY($1::uuid[])', [ids])
+    } finally {
+      await db.end()
+    }
+  }
 })
 
 test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same place', async ({ page, baseURL }) => {
