@@ -47,8 +47,17 @@ CMD ["web"]
 
 FROM base AS dev
 ENV P3B_PROFILE=dev
-RUN COMPOSER_MAX_PARALLEL_HTTP=4 /usr/bin/time -f 'composer-install-dev wall=%e sec max-process-rss=%M KiB' \
-    composer install --no-scripts --no-interaction --prefer-dist --no-progress
+# Fetch PHPStan's large locked dist before Composer's parallel downloads.
+# Composer 2.11 uses the SHA-1 of the dist URL as its archive cache key.
+RUN set -eu; \
+    phpstan_dist=$(php -r 'foreach (json_decode(file_get_contents("composer.lock"), true)["packages-dev"] as $package) { if ($package["name"] === "phpstan/phpstan") { echo $package["dist"]["url"]; exit; } } exit(1);'); \
+    phpstan_cache="$(composer config cache-files-dir)/phpstan/phpstan"; \
+    phpstan_key=$(printf '%s' "$phpstan_dist" | sha1sum | cut -d ' ' -f 1); \
+    mkdir -p "$phpstan_cache"; \
+    curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+        "$phpstan_dist" --output "$phpstan_cache/$phpstan_key.zip"; \
+    /usr/bin/time -f 'composer-install-dev wall=%e sec max-process-rss=%M KiB' \
+        composer install --no-scripts --no-interaction --prefer-dist --no-progress
 COPY . .
 COPY --from=frontend /app/public/build public/build
 RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache storage/framework/sessions storage/logs \
