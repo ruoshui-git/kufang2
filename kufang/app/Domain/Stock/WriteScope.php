@@ -330,7 +330,7 @@ final class WriteScope
         }
     }
 
-    private function master(string $table, ?string $id, bool $exclusive = false): void
+    public function master(string $table, ?string $id, bool $exclusive = false): void
     {
         if ($id !== null) {
             $this->masters[$table][$id] = $exclusive || ($this->masters[$table][$id] ?? false);

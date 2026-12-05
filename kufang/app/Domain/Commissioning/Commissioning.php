@@ -48,16 +48,10 @@ final class Commissioning
         return $room;
     }
 
-    /**
-     * @param  array<array-key, mixed>  $input
-     * @param  list<string>  $places
-     * @param  array<string, int>  $submittedIndices
-     * @return array<array-key, mixed>
-     */
-    public function opening(array $input, array $places, array $submittedIndices): array
+    /** @param list<string> $places */
+    public function checkOpening(string $id, int $expected, array $places): void
     {
-        $id = $input['roomId'];
-        $room = $this->room($id, $input['expectedRevision'], $places);
+        $this->room($id, $expected, $places);
         foreach ($places as $place) {
             ApiError::require($this->posting->active($place) && $this->locks[$place]->room_id === $id, 'PLACE_INELIGIBLE');
         }
@@ -70,6 +64,19 @@ final class Commissioning
         $counts = $this->store->table('count_scope as s')->join('count_session as c', 'c.id', '=', 's.count_id')
             ->whereIn('s.place_id', $places)->whereNotNull('c.event_id')->exists();
         ApiError::require(! ($eventHistory || $stockHistory || $loans || $counts), 'ROOM_PHASE');
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  list<string>  $places
+     * @param  array<string, int>  $submittedIndices
+     * @return array<array-key, mixed>
+     */
+    public function opening(array $input, array $places, array $submittedIndices): array
+    {
+        $id = $input['roomId'];
+        $this->checkOpening($id, $input['expectedRevision'], $places);
+        $room = $this->locks[$id];
         $before = [];
         foreach ($this->store->table('holding')->whereIn('place_id', $places)->where('qty', '>', 0)->get() as $row) {
             $key = Store::key($row);

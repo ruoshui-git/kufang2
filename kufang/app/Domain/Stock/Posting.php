@@ -398,22 +398,28 @@ final class Posting
     {
         $lotId = $input['lotId'];
         $unitId = $input['unitId'];
-        $qty = self::quantity($input['qty'], $item->quantity_scale, $path.'/qty');
         $lot = $lotId === null ? null : $this->store->lot($lotId);
         $unit = $unitId === null ? null : $this->store->table('tracked_unit')->where('id', $unitId)->first();
+        self::checkAllocation($item, $input, $lot, $unit, $path, $zero);
+
+        return [
+            'lotId' => $lotId, 'lotRevision' => $lot->revision ?? null, 'lot' => $lot,
+            'unitId' => $unitId, 'qty' => Wire::decimal($input['qty']), 'legs' => [], 'loan' => null,
+        ];
+    }
+
+    /** @param array<array-key, mixed> $input */
+    public static function checkAllocation(stdClass $item, array $input, ?stdClass $lot, ?stdClass $unit, string $path, bool $zero = false): void
+    {
+        $qty = self::quantity($input['qty'], $item->quantity_scale, $path.'/qty');
         $valid = match ($item->tracking) {
-            'none' => $lotId === null && $unitId === null,
-            'lot' => $unitId === null && $lot !== null && $lot->item_id === $item->id,
-            'serial' => $lotId === null && $unit !== null && $unit->item_id === $item->id
+            'none' => $input['lotId'] === null && $input['unitId'] === null,
+            'lot' => $input['unitId'] === null && $lot !== null && $lot->item_id === $item->id,
+            'serial' => $input['lotId'] === null && $unit !== null && $unit->item_id === $item->id
                 && ($qty->isEqualTo(1) || ($zero && $qty->isZero())),
             default => false,
         };
         ApiError::require($valid, 'ALLOCATION_MISMATCH', $path);
-
-        return [
-            'lotId' => $lotId, 'lotRevision' => $lot->revision ?? null, 'lot' => $lot,
-            'unitId' => $unitId, 'qty' => Wire::decimal($qty), 'legs' => [], 'loan' => null,
-        ];
     }
 
     /** @return array<array-key, mixed> */

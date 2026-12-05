@@ -30,11 +30,7 @@ final class Identifiers
         } else {
             $this->access->action('catalog_write');
         }
-        foreach ($codes as $code) {
-            $old = $this->store->table('scan_identifier')->where(['kind' => 'barcode', 'code' => $code])->first();
-            ApiError::require(($old === null || ($old->target_id === $id && $old->target_kind === $kind))
-                && ! $this->store->table('scan_reservation')->where(['kind' => 'barcode', 'code' => $code])->exists(), 'IDENTITY_CONFLICT');
-        }
+        $this->checkBarcodes($kind, $id, $codes);
         $this->deactivateBarcodes($kind, $id);
         foreach ($codes as $code) {
             $this->store->table('scan_identifier')->upsert([
@@ -44,6 +40,16 @@ final class Identifiers
         $this->store->audit($this->access->actor, $now, $kind, $id, 'replace_barcodes', ['barcodes' => $codes]);
 
         return ['kind' => $kind, 'id' => $id, 'barcodes' => $codes];
+    }
+
+    /** @param list<string> $codes */
+    public function checkBarcodes(string $kind, string $id, array $codes): void
+    {
+        foreach ($codes as $code) {
+            $old = $this->store->table('scan_identifier')->where(['kind' => 'barcode', 'code' => $code])->first();
+            ApiError::require(($old === null || ($old->target_id === $id && $old->target_kind === $kind))
+                && ! $this->store->table('scan_reservation')->where(['kind' => 'barcode', 'code' => $code])->exists(), 'IDENTITY_CONFLICT');
+        }
     }
 
     public function removeForDeletion(string $kind, string $id): void
