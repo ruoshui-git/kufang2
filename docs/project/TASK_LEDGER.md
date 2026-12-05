@@ -77,4 +77,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.11 | D-061 receipt scan rows (M2R3 fixes) | worktree, `t3/m2-scan-rows` | codex_ws4 / gpt-6.2-sol high | `a720b5cc` | `t3/m2-scan-rows` @ ecab5eb → `integration/m2` (ff) | Done: merge-on-scan removed; 10 browser + 1 Pest regressions fail on 9ef8a86; Pest 163, browser 48, axe clean |
 | 6.12 | M2 root gate at ecab5eb | kufang2-m2verify | root | — | — | Done: all profiles exit 0; runner 84/0/3 exact in dev and production-test; Pest 163 (3,653) in both; Playwright 48; probes 87/87; production refuses hooks |
 | 6.13 | M2R4 D-061 re-check at ecab5eb | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `3fd74bcd` | — | Done: don't merge yet; M2R4-01..04 (2 High); D-061 addendum |
-| 6.14 | D-061 addendum: bind scans at start (M2R4 fixes) | worktree, `t3/m2-scan-binding` | codex_ws4 / gpt-6.2-sol high | `802ec87e` | — | Running |
+| 6.14 | D-061 addendum: bind scans at start (M2R4 fixes) | worktree, `t3/m2-scan-binding` | codex_ws4 / gpt-6.2-sol high | `802ec87e` | `t3/m2-scan-binding` @ 06aadcb → `integration/m2` (ff) | Done: front end only; 10 regressions fail on ecab5eb; Pest 163, browser 58, axe clean; count review bound too |
+| 6.15 | M2 root gate at 06aadcb | kufang2-m2verify | root | — | — | Running |
+| 6.16 | M2R5 scan-binding final check at 06aadcb | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `70f54d12` | — | Running |
