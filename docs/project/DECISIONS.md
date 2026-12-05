@@ -519,3 +519,15 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - Native second-approver rules still apply to M3 transaction mode.
   - **Why:** the uploads workflow's review happens outside v2 with the owner, and v2 on staging is not the system of record (D-055). An independently authenticated reviewer or signed artifact is **revisited before production cutover** (M6 hand-off list).
 - **Approved by:** root under D-046.
+
+## D-064: Resolving flagged observations (CONTRACT ISSUE M5-05), and rehearsal approvals — root decision under D-046 (2026-12-05)
+- **M5-05: add an explicit flag, as recommended.** An observation in a plan may carry `resolveReview?: boolean`. Omitted normalizes to `false`, and the flag is part of the normalized plan and its review digest.
+  - **When `true` is accepted:** the locked observation already has `needsReview=true`, its `expectedRevision` matches, and the plan carries an explicitly reviewed, currently eligible mapping for it.
+  - **What clears the flag without a stock change:** a matching room `verify`.
+  - **What clears it with a stock change:** a complete room `replace` in the same approved plan.
+  - **Otherwise:** `true` is rejected with 422 `INVALID_FIELD` at that observation's `resolveReview`. If the flag isn't set, or the revision is stale, the usual stale-basis rules apply.
+  - The resolution appends a new observation revision; old revisions and their links remain resolvable. Without the flag, an approved plan never clears `needsReview`, including a metadata-only edit.
+- **Rehearsal approvals (S4):**
+  - **Local rehearsal:** the run is on a disposable local stack, so root authorizes the orchestrator to attest approval of each generated plan. The artifact is that plan's private preview report under `kufang2-data/m5-rehearsal/`; its digest goes in the attestation, and the reference reads "local rehearsal, root authorization D-064". Private rows never go into chat or commits.
+  - **Staging:** root approves each plan after reviewing it.
+- **Approved by:** root under D-046.
