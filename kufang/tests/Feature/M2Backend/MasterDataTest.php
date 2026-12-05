@@ -139,9 +139,10 @@ test('M2-08 a scoped manager can rename a place without disclosing its hidden pa
     $replay = send('PUT', $route, $input, actor: 82, headers: $headers);
     expect(data($replay, 200))->toEqual($renamed)
         ->and($replay[2])->toContain('Idempotency-Replayed: true');
-    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82, headers: $headers), 409, 'KEY_CONFLICT');
+    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82, headers: $headers), 404, 'NOT_FOUND');
     $input['expectedRevision'] = 1;
-    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82), 422, 'INVALID_FIELD', '/parentId');
+    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82), 404, 'NOT_FOUND');
+    assertError(send('PUT', $route, $input + ['parentId' => null]), 422, 'INVALID_FIELD', '/parentId');
     $input['code'] = 'ROOM-RENAMED';
     $newCode = data(send('PUT', $route, $input, actor: 82), 200);
     expect([$newCode['parentId'], $newCode['codePath']])->toBe([null, 'ROOM-RENAMED']);
@@ -156,6 +157,7 @@ test('M2-08 a place edit replay rechecks the ancestry returned by the original r
     $headers = ['Idempotency-Key' => uid(978)];
     $renamed = data(send('PUT', $route, $input, actor: 82, headers: $headers), 200);
     expect([$renamed['parentId'], $renamed['codePath']])->toBe([uid(901), 'TEMPLE-A/ROOM-A']);
+    assertError(send('PUT', $route, $input + ['parentId' => null], actor: 82, headers: $headers), 409, 'KEY_CONFLICT');
     $db->prepare("DELETE FROM kufang.capability WHERE account_id = ? AND name = 'read' AND place_id = ?")
         ->execute([uid(82), uid(901)]);
     expect(data(send('GET', $route, actor: 82), 200)['parentId'])->toBeNull();
