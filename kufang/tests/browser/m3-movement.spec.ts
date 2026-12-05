@@ -107,7 +107,7 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   expect(receipt.expiredLotIds).toEqual([expired])
   await page.goto(`/events/${receipt.eventId}`)
   await page.getByLabel(/附加签署副本/).setInputFiles(signedCopy)
-  await page.getByRole('button', { name: /签署副本/ }).click()
+  await page.getByRole('button', { name: '添加签署副本', exact: true }).click()
   await expect(page.getByRole('link', { name: signedCopy.name })).toBeVisible()
   await capture(page, 'receipt-with-signed-copy')
 
@@ -182,7 +182,9 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await page.getByRole('link', { name: '查看审批' }).click()
   await expect(page.getByRole('button', { name: '批准并入账' })).toHaveCount(0)
   const reviewPath = new URL(page.url()).pathname
-  const reviewer = await browser.newPage({ baseURL: origin, viewport: page.viewportSize()! })
+  const mobile = test.info().project.name === 'mobile'
+  const reviewerContext = await browser.newContext({ baseURL: origin, viewport: page.viewportSize(), isMobile: mobile, hasTouch: mobile })
+  const reviewer = await reviewerContext.newPage()
   try {
     await login(reviewer, seed.outsider)
     await reviewer.goto('/approvals')
@@ -193,7 +195,7 @@ test('transfer with a destination override, damage stock, repair a portion and r
     await reviewer.getByRole('button', { name: '批准并入账' }).click()
     await expect(reviewer).toHaveURL(/\/events\/[0-9]+$/)
   } finally {
-    await reviewer.close()
+    await reviewerContext.close()
   }
   await page.goto('/damage')
   await expect(page.getByText('没有待处理损坏库存。')).toBeVisible()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import DestinationDefault from '../components/DestinationDefault.vue'
 import FieldInput from '../components/FieldInput.vue'
@@ -39,7 +39,7 @@ const workflow = useDraftEditor({ session: () => props.session, initial: props.i
 const { editor, saved, dirty, recovery, conflict, error, unavailable, canConfirm, ready, hasSaveToRetry } = workflow
 const { locked, blocking, notice, navigationRetry, retryNavigation } = editor
 const preference = useCommand(() => props.session)
-const errorSummary = ref<HTMLElement>()
+const movementErrorSummary = useTemplateRef<HTMLElement>('movementErrorSummary')
 const operation = initialInput.purpose === 'loss' || initialInput.purpose === 'dispose' ? initialInput.purpose : kind
 const title = movementTitle[operation]
 const isIssue = operation === 'issue'
@@ -70,12 +70,9 @@ const attachedVersion = ref(props.review?.version)
 const approvalId = ref(crypto.randomUUID())
 const approval = computed(() => attachedVersion.value === saved.value?.version ? attached.value : undefined)
 const shownError = computed(() => error.value ?? preference.error.value)
-watch(shownError, async value => {
-  if (value) {
-    await nextTick()
-    errorSummary.value?.focus()
-  }
-})
+watch([shownError, locked], ([problem, busy]) => {
+  if (problem && !busy) movementErrorSummary.value?.focus()
+}, { flush: 'post' })
 watch(() => saved.value?.version, () => { approvalId.value = crypto.randomUUID() })
 
 function makeRow(line: MovementLine) {
@@ -375,7 +372,7 @@ const errorText = computed(() => {
           </div>
         </section>
       </template>
-      <p v-if="shownError" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorText }}</p>
+      <p v-if="shownError" ref="movementErrorSummary" tabindex="-1" class="error" role="alert">{{ errorText }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <div v-if="conflict || recovery" class="panel stack">
         <p v-if="conflict">草稿已更新至版本 {{ conflict.version }}。</p>
