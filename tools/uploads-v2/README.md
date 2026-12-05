@@ -99,7 +99,7 @@ reconcile --register CSV --mapping JSON [--accepted FILE ...] [--basis-file JSON
 ## Verification
 
 ```sh
-uv run --locked --project tools/uploads-v2 pytest -q
+uv run --locked --project tools/uploads-v2 pytest -q tools/uploads-v2/tests
 uv run --locked --project tools/uploads-v2 kufang-uploads-v2 --help
 uv run --locked --project tools/uploads-v2 kufang-uploads-v2 apply --help
 ```

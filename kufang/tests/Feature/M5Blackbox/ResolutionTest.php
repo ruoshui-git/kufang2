@@ -5,7 +5,7 @@ namespace Tests\Feature\M5Blackbox;
 require_once __DIR__.'/Intake.php';
 
 /**
- * @return array{original:array,opening:array,edit:array,flagged:array,verify:array,uploadId:string}
+ * @return array{original:array<string,mixed>,opening:array<string,mixed>,edit:array<string,mixed>,flagged:array<string,mixed>,verify:array<string,mixed>,uploadId:string}
  */
 function seedObservationReview(Intake $f, bool $flag = true): array
 {
@@ -95,7 +95,8 @@ test('D-064 clears a flagged observation through :dataset and keeps its old revi
         }
     } else {
         expect($after['kufang.event']['count'])->toBe($before['kufang.event']['count'] + 1);
-        expect($posted['eventId'])->toBeString()->not->toBe($oldEvent);
+        expect($posted['eventId'])->toBeString();
+        expect($posted['eventId'])->not->toBe($oldEvent);
         sameValue($posted, ['roomId' => uid(Intake::SECOND), 'revision' => 2, 'outcome' => 'replace', 'eventId' => $posted['eventId'],
             'effectiveAt' => Intake::CLOCK, 'reviewedOpeningAt' => Intake::SOURCE_TIME,
             'beforeDigest' => digest($oldRows), 'targetDigest' => digest($newRows)]);
@@ -174,7 +175,8 @@ test('D-064 omitted and false resolveReview share a normalized digest and true r
     $digest = digest(['schemaVersion' => 1, 'plan' => $explicit]);
     expect($omittedPreview['reviewDigest'])->toBe($digest);
     expect($explicitPreview['reviewDigest'])->toBe($digest);
-    expect($resolvePreview['reviewDigest'])->toBe(digest(['schemaVersion' => 1, 'plan' => $resolve]))->not->toBe($digest);
+    expect($resolvePreview['reviewDigest'])->toBe(digest(['schemaVersion' => 1, 'plan' => $resolve]));
+    expect($resolvePreview['reviewDigest'])->not->toBe($digest);
     $f->denied('/apply', attested($resolve, $digest), 808, 409, 'REVIEW_REQUIRED', '/approval/reviewDigest');
 
     $accepted = accept($f->call('POST', '/apply', attested($omitted, $digest), 808));
