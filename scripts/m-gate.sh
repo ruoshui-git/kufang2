@@ -7,7 +7,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 case "${1:-all}" in
     all) profiles=(dev production-test production) ;;
     dev|production-test|production) profiles=("$1") ;;
-    *) echo "Usage: $0 [all|dev|production-test|production]" >&2; exit 2 ;;
+    staging) shift; exec kufang/deploy/verify-local.sh "$@" ;;
+    *) echo "Usage: $0 [all|dev|production-test|production|staging PRODUCTION_IMAGE [PREVIOUS_IMAGE]]" >&2; exit 2 ;;
 esac
 
 repo=$PWD

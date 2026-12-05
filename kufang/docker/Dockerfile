@@ -76,7 +76,7 @@ RUN set -eu; \
         composer install --no-scripts --no-interaction --prefer-dist --no-progress
 COPY . .
 COPY --from=frontend /app/public/build public/build
-RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache storage/framework/sessions storage/logs \
+RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache/quality storage/framework/sessions storage/logs \
         vendor/pestphp/pest/.temp vendor/pestphp/pest-plugin-mutate/.temp \
     && composer dump-autoload --optimize --no-scripts \
     && php artisan package:discover \

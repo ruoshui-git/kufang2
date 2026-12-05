@@ -4,6 +4,7 @@ namespace App\Domain\Stock;
 
 use App\Domain\Access\Access;
 use App\Domain\Media\Media;
+use App\Domain\People\Attribution;
 use App\Domain\People\PostingContacts;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
@@ -151,6 +152,8 @@ final class Posting
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective);
         (new PostingContacts($this->store))->check($kind === 'checkout' ? $input['memberId'] : null, $input['donorId'] ?? null);
+        $attribution = new Attribution($this->store, $this->access);
+        $snapshots = $attribution->snapshots($input, $places);
         $this->replacement($input);
         ApiError::require($input['lines'] !== [], 'INVALID_FIELD', '/lines');
         $lines = $kind === 'settle' ? $this->settlements($input['lines'], $effective) : $this->operations($kind, $input['purpose'] ?? $kind, $input['lines']);
@@ -160,15 +163,58 @@ final class Posting
             $this->event($kind, $effective, $input, null, $expired), $places, $lines, $this->locks,
             ['input' => $input], $kind === 'checkout' ? $input : null,
         );
+        $attribution->save($id, $snapshots);
         (new Media($this->store))->attach($input['evidence'] ?? [], $id, $this->access, $this->now, $this->evidenceIndices);
 
         return $id;
+    }
+
+    /** @param array<array-key,mixed> $input */
+    public function declareOpening(array $input): string
+    {
+        $place = $input['placeId'];
+        $itemId = $input['itemId'];
+        $this->access->action('open_stock', [$place]);
+        $this->live([$place]);
+        [$effective] = $this->time($input['effectiveAt'], [$place]);
+        $this->boundary([$place], $effective);
+        $this->requireFirstStock($itemId, $place);
+        $item = $this->item($itemId, true);
+        try {
+            $lines = $this->operations('opening_declaration', 'opening_declaration', [[
+                'itemId' => $itemId, 'to' => $place, 'entryUnit' => $item->base_unit, 'qty' => $input['qty'],
+                'condition' => $input['condition'], 'allocations' => $input['allocations'],
+            ]]);
+        } catch (ApiError $error) {
+            $field = $error->field;
+            if ($field !== null && str_starts_with($field, '/lines/0/')) {
+                $field = substr($field, strlen('/lines/0'));
+            }
+            throw new ApiError($error->error, $field);
+        }
+        $event = $this->ledger->publish($this->event('opening_declaration', $effective, $input, null), [$place],
+            $lines, $this->locks, ['input' => $input]);
+        $this->store->table('opening_declaration')->insert(['event_id' => $event, 'item_id' => $itemId, 'place_id' => $place]);
+
+        return $event;
+    }
+
+    private function requireFirstStock(string $item, string $place): void
+    {
+        $liveEffects = $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
+            ->join('event as e', 'e.id', '=', 'd.event_id')
+            ->where(['h.item_id' => $item, 'h.place_id' => $place])
+            ->where('e.kind', '<>', 'reverse')
+            ->whereNotExists($this->store->table('event as inverse')->whereColumn('inverse.original_id', 'e.id')->where('inverse.kind', 'reverse'));
+        $openLoan = $this->store->loan()->where(['a.item_id' => $item, 'la.source_place_id' => $place])->where('la.remaining', '>', 0);
+        ApiError::require(! $liveEffects->exists() && ! $openLoan->exists(), 'REFERENCE_IN_USE');
     }
 
     public static function operation(string $kind, string $purpose): string
     {
         return match ($kind) {
             'checkout' => 'lend',
+            'opening_declaration' => 'open_stock',
             'issue' => match ($purpose) {
                 'dispose' => 'dispose',
                 'loss' => 'adjust',

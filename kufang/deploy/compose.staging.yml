@@ -1,0 +1,171 @@
+x-php: &php
+  image: ${KUFANG_IMAGE_REPOSITORY:-kufang-staging}:${KUFANG_IMAGE_TAG:-unselected}
+  pull_policy: never
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  user: www-data
+  read_only: true
+
+x-app-env: &app-env
+  P3B_PROFILE: production
+  KUFANG_DISPOSABLE: '0'
+  KUFANG_P3A_TEST_HOOKS:
+  APP_ENV: production
+  APP_DEBUG: 'false'
+  APP_LOCALE: zh_CN
+  APP_FALLBACK_LOCALE: en
+  APP_URL: https://${KUFANG_PUBLIC_HOST:?Set KUFANG_PUBLIC_HOST}
+  ASSET_URL: https://${KUFANG_PUBLIC_HOST:?Set KUFANG_PUBLIC_HOST}
+  KUFANG_PUBLIC_ORIGIN: https://${KUFANG_PUBLIC_HOST:?Set KUFANG_PUBLIC_HOST}
+  LOG_CHANNEL: stderr
+  DB_CONNECTION: pgsql
+  DB_HOST: db
+  DB_PORT: '5432'
+  DB_DATABASE: kufang
+
+x-runtime-env: &runtime-env
+  <<: *app-env
+  APP_KEY: ${KUFANG_APP_KEY:?Run deploy.sh init}
+  KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:?Run deploy.sh init}
+  SESSION_DRIVER: database
+  SESSION_SECURE_COOKIE: 'true'
+  CACHE_STORE: database
+
+x-worker-env: &worker-env
+  <<: *runtime-env
+  DB_USERNAME: kufang_worker_runtime
+  DB_PASSWORD: ${KUFANG_WORKER_DB_PASSWORD:?Run deploy.sh init}
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  db:
+    <<: *restart
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    cpus: 0.50
+    mem_limit: 320m
+    memswap_limit: 320m
+    entrypoint: [/kufang-db/start]
+    environment:
+      POSTGRES_DB: kufang
+      POSTGRES_USER: kufang_bootstrap
+      POSTGRES_PASSWORD: ${KUFANG_BOOTSTRAP_DB_PASSWORD:?Run deploy.sh init}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      KUFANG_DB_SUBNET: ${KUFANG_DB_SUBNET:?Set KUFANG_DB_SUBNET}
+      KUFANG_DISPOSABLE: '0'
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ../docker/postgres:/kufang-db:ro
+    healthcheck:
+      test: [CMD-SHELL, "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -Xw -h 127.0.0.1 -U kufang_bootstrap -d kufang -Atqc 'SELECT 1'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  web:
+    <<: [*php, *restart]
+    cpus: 0.75
+    mem_limit: 448m
+    memswap_limit: 448m
+    # Keep Nginx and PHP upload spools on disk and within the existing limits.
+    read_only: false
+    environment:
+      <<: *runtime-env
+      DB_USERNAME: kufang_runtime
+      DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:?Run deploy.sh init}
+      KUFANG_TRUSTED_PROXIES: ${KUFANG_EDGE_PEER:?Set KUFANG_EDGE_PEER}
+    networks: [default, edge]
+    volumes:
+      - media:/var/lib/kufang/private
+    command: [web]
+    healthcheck:
+      test:
+        - CMD
+        - php
+        - -r
+        - >-
+          if (!str_contains((@get_headers('http://127.0.0.1:8320/up')[0] ?? ''), ' 200 ')) exit(1);
+          try {
+              $$db = new PDO('pgsql:host=db;dbname=kufang', getenv('DB_USERNAME'), getenv('DB_PASSWORD'));
+              $$db->exec('SET ROLE kufang_app');
+              $$db->query('SELECT 1 FROM kufang.account LIMIT 0');
+          } catch (PDOException) { exit(1); }
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${KUFANG_EDGE_NETWORK:-kufang-edge}
+      - traefik.http.routers.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.entrypoints=websecure
+      - traefik.http.routers.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.rule=Host(`${KUFANG_PUBLIC_HOST:?Set KUFANG_PUBLIC_HOST}`)
+      - traefik.http.routers.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.tls=true
+      - traefik.http.routers.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.tls.certresolver=le
+      - traefik.http.routers.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.service=${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}
+      - traefik.http.services.${KUFANG_ROUTER_NAME:?Set KUFANG_ROUTER_NAME}.loadbalancer.server.port=8320
+
+  worker:
+    <<: [*php, *restart]
+    cpus: 0.25
+    mem_limit: 160m
+    memswap_limit: 160m
+    environment:
+      <<: *worker-env
+      KUFANG_DRAFT_WORKER_DB_USERNAME: kufang_draft_worker
+      KUFANG_DRAFT_WORKER_DB_PASSWORD: ${KUFANG_DRAFT_WORKER_DB_PASSWORD:?Run deploy.sh init}
+    volumes:
+      - media:/var/lib/kufang/private
+    tmpfs:
+      - /tmp:mode=1777,size=32m
+    command: [worker]
+
+  scheduler:
+    <<: [*php, *restart]
+    cpus: 0.20
+    mem_limit: 112m
+    memswap_limit: 112m
+    environment: *worker-env
+    tmpfs:
+      - /tmp:mode=1777,size=8m
+    command: [php, artisan, schedule:work, --no-interaction]
+
+  migrate:
+    <<: *php
+    profiles: [tools]
+    cpus: 0.15
+    mem_limit: 112m
+    memswap_limit: 112m
+    environment:
+      <<: *app-env
+      DB_USERNAME: kufang_migration
+      DB_PASSWORD: ${KUFANG_MIGRATION_DB_PASSWORD:?Run deploy.sh init}
+    command: [php, artisan, migrate, --force, --no-interaction]
+
+  operator:
+    <<: *php
+    profiles: [tools]
+    cpus: 0.15
+    mem_limit: 128m
+    memswap_limit: 128m
+    environment:
+      <<: *app-env
+      DB_USERNAME: kufang_operator
+      DB_PASSWORD: ${KUFANG_OPERATOR_DB_PASSWORD:?Run deploy.sh init}
+    entrypoint: [/usr/local/bin/start, /usr/local/bin/operator]
+    command: []
+
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${KUFANG_DB_SUBNET:?Set KUFANG_DB_SUBNET}
+  edge:
+    name: ${KUFANG_EDGE_NETWORK:-kufang-edge}
+    external: true
+
+volumes:
+  postgres:
+  media:

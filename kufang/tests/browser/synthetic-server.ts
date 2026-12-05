@@ -286,11 +286,23 @@ function inertiaPage(req: IncomingMessage, res: ServerResponse, url: URL, cookie
     props.data = resource === 'holdings' ? owner ? browse(data, url.searchParams) : { rows: [], nextCursor: null }
       : owner ? privateData(data, resource, id) : undefined
     if (!props.data) return send(res, 404)
+    const visible = owner ? data.places.filter(place => !data.denyOrigin || place.id !== data.seed.origin) : []
+    const placeOptions = visible.map(place => ({
+      ...place, codePath: place.parentId ? `SYN/${place.code}` : place.code, storable: place.selectable, retired: false,
+    }))
+    const display = {
+      places: Object.fromEntries(placeOptions.map(place => [place.id, place])),
+      items: Object.fromEntries((owner ? data.items : []).map(item => [item.id, item])),
+      lots: {}, units: {},
+    }
+    if (resource === 'holdings') props.data = { ...(props.data as object), display }
+    else props.display = display
     const draft = resource === 'drafts' ? props.data as Draft : undefined
+    if (draft?.kind === 'transfer' || resource === 'loans') props.placeOptions = placeOptions.filter(place => place.selectable)
     if (inertia && draft?.kind === 'receipt' && draft.status === 'draft') {
       const q = url.searchParams.get('itemQ')?.toLowerCase() ?? ''
       props.itemOptions = data.items.filter(item => item.name.toLowerCase().includes(q) || item.code.toLowerCase().includes(q))
-      props.placeOptions = data.places.filter(place => !data.denyOrigin || place.id !== data.seed.origin)
+      props.placeOptions = placeOptions
     }
   }
   const destination = url.pathname + url.search

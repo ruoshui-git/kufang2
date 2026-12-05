@@ -16,12 +16,12 @@ final class Wire
 
     private const LAST_SITE_INSTANT = '9999-12-31T23:59:59.999999Z';
 
-    public const GLOBAL_GRANTS = ['catalog_read', 'catalog_write', 'manage_grants'];
+    public const GLOBAL_GRANTS = ['catalog_read', 'catalog_write', 'manage_grants', 'manage_people'];
 
     public const SCOPED_GRANTS = [
         'read', 'receipt', 'issue', 'dispose', 'transfer', 'lend', 'settle', 'damage', 'repair',
         'count', 'adjust', 'correct', 'recover_custody', 'backdate', 'commission', 'retire_place',
-        'approve', 'report', 'attach',
+        'approve', 'report', 'attach', 'manage_places', 'open_stock',
     ];
 
     public const FILTER = [
@@ -124,30 +124,69 @@ final class Wire
             'code' => 'code', 'aliases' => ['set', 'code', '', false], 'name' => 'nonempty', 'description' => 'text',
             'category' => '?text', 'variant' => '?text', 'baseUnit' => 'nonempty', 'tracking' => 'none|lot|serial',
             'isSet' => 'bool', 'compositionNote' => '?text',
+            'categoryId' => ['optional', '?uuid'],
             'conversions' => ['set', ['entryUnit' => 'nonempty', 'factor' => 'factor'], 'entryUnit', false],
         ];
         $lot = ['manufacturedOn' => '?date', 'precision' => 'day|month|range|unknown', 'first' => '?date', 'last' => '?date', 'sourceNote' => '?text'];
+        $attribution = array_fill_keys(['activityId', 'recorderId', 'handlerId', 'witnessId'], ['omitNull', 'uuid']);
+        $category = ['parentId' => '?uuid', 'label' => 'nonempty'];
+        $place = ['parentId' => '?uuid', 'code' => 'segment', 'label' => 'nonempty', 'storable' => 'bool'];
+        $member = ['displayName' => 'nonempty', 'active' => 'bool'];
+        $person = $member + ['scopes' => ['set', ['placeId' => 'uuid', 'role' => 'recorder|handler|witness'], 'roleScope', false]];
+        $type = ['label' => 'nonempty', 'position' => 'integer', 'active' => 'bool'];
+        $activity = ['typeId' => 'uuid', 'label' => 'nonempty', 'startsOn' => '?activityDate',
+            'endsOn' => '?activityDate', 'archived' => 'bool', 'placeIds' => ['set', 'uuid', '', false]];
+        $unitCategory = ['label' => 'nonempty'];
+        $unit = $unitCategory + ['categoryCode' => 'nonempty', 'scale' => 'scale'];
+        $new = ['id' => 'uuid'];
+        $version = ['expectedVersion' => 'version'];
         $target = ['key' => self::KEY, 'qty' => 'nonnegative'];
         $expected = ['expectedRevision' => 'integer'];
 
         return match ($command) {
             'POST /items' => ['id' => 'uuid'] + $item,
             'PUT /items/{id}' => ['aliases' => ['optional', $item['aliases']]] + $item + ['retired' => 'bool', 'expectedVersion' => 'version'],
+            'DELETE /items/{id}', 'DELETE /catalog/categories/{id}', 'DELETE /activities/types/{id}', 'DELETE /activities/{id}' => $version,
+            'POST /catalog/categories' => $new + $category,
+            'PUT /catalog/categories/{id}' => $version + $category,
+            'POST /catalog/unit-categories' => ['code' => 'nonempty'] + $unitCategory,
+            'PUT /catalog/unit-categories/{code}' => ['code' => ['optional', 'nonempty']] + $unitCategory,
+            'POST /catalog/units' => ['code' => 'nonempty'] + $unit,
+            'PUT /catalog/units/{code}' => ['code' => ['optional', 'nonempty']] + $unit,
+            'POST /places' => $new + ['kind' => 'temple|area|room|shelf'] + $place,
+            'PUT /places/{id}' => $expected + ['parentId' => ['optional', '?uuid']] + $place,
+            'DELETE /places/{id}' => $expected,
+            'POST /people/members' => $new + $member,
+            'PUT /people/members/{id}' => $version + $member,
+            'POST /people/attributions' => $new + $person,
+            'PUT /people/attributions/{id}' => $version + $person,
+            'POST /activities/types' => $new + $type,
+            'PUT /activities/types/{id}' => $version + $type,
+            'POST /activities' => $new + $activity,
+            'PUT /activities/{id}' => $version + $activity,
+            'POST /drafts/{id}/receipt-lots' => $version + [
+                'input' => 'body', 'newLots' => ['set', $lot + ['lineIndex' => 'integer', 'allocationIndex' => 'integer'], 'coordinate', false, 5000],
+            ],
+            'POST /openings/declare' => ['placeId' => 'uuid', 'itemId' => 'uuid', 'effectiveAt' => 'instant',
+                'qty' => 'positive', 'condition' => 'fit|damaged', 'allocations' => ['list', $allocation, 5000], 'note' => '?text'],
+            'PUT /units/tracked/{id}' => $version + ['manufacturerSerial' => '?text'],
+            'PUT /identifiers/{kind}/{id}/barcodes' => ['barcodes' => ['set', 'nonempty', '', false, 1000]],
+            'PUT /preferences/destinations/{kind}' => ['placeId' => '?uuid'],
             'POST /lots' => ['id' => 'uuid', 'itemId' => 'uuid', 'code' => 'nonempty'] + $lot,
             'PUT /lots/{id}' => ['expectedVersion' => 'version'] + $lot,
             'POST /units/tracked' => ['id' => 'uuid', 'itemId' => 'uuid', 'assetTag' => 'nonempty', 'manufacturerSerial' => '?text'],
             'POST /places/{id}/retire', 'POST /rooms/{id}/go-live' => $expected,
-            'POST /receipts' => $at + [
+            'POST /receipts' => $at + $attribution + [
                 'donorId' => '?uuid', 'declared' => ['nullable', ['amount' => 'nonnegative', 'currency' => 'currency']],
                 'evidence' => ['set', ['uploadId' => 'uuid', 'filename' => 'text', 'required' => 'bool'], 'uploadId', true],
                 'lines' => ['list', $line + ['to' => 'uuid'], 1000],
             ],
-            'POST /issues' => $at + [
+            'POST /issues' => $at + $attribution + [
                 'purpose' => 'distribution|dispose|loss',
                 'lines' => ['list', $line + ['from' => 'uuid', 'condition' => 'fit|damaged', 'confirmExpired' => 'defaultFalse'], 1000],
             ],
-            'POST /transfers' => $at + ['lines' => ['list', $line + ['from' => 'uuid', 'to' => 'distinctDestination', 'condition' => 'fit|damaged'], 1000]],
-            'POST /loans' => $at + [
+            'POST /transfers' => $at + $attribution + ['lines' => ['list', $line + ['from' => 'uuid', 'to' => 'distinctDestination', 'condition' => 'fit|damaged'], 1000]],
+            'POST /loans' => $at + $attribution + [
                 'memberId' => 'uuid', 'dueOn' => '?date',
                 'lines' => ['list', $line + ['from' => 'uuid', 'loanAllocationIds' => ['list', 'uuid', 5000]], 1000],
             ],
@@ -217,6 +256,9 @@ final class Wire
                 $pointer = $path.'/'.str_replace(['~', '/'], ['~0', '~1'], (string) $key);
                 ApiError::require(isset($rule[$key]), 'INVALID_FIELD', $pointer);
                 $member = $rule[$key];
+                if (is_array($member) && ($member[0] ?? '') === 'omitNull' && ! isset($members[$key])) {
+                    continue;
+                }
                 if (! array_key_exists($key, $members)) {
                     if (is_array($member) && ($member[0] ?? '') === 'optional') {
                         continue;
@@ -241,7 +283,7 @@ final class Wire
         if ($kind === 'nullable') {
             return $value === null ? null : self::normalize($value, $child, $path, $selectedPlaces);
         }
-        if ($kind === 'optional') {
+        if (in_array($kind, ['optional', 'omitNull'], true)) {
             return self::normalize($value, $child, $path, $selectedPlaces);
         }
         ApiError::require(is_array($value), 'INVALID_FIELD', $path);
@@ -277,6 +319,8 @@ final class Wire
         return match ($key) {
             '' => $value,
             'key' => self::keyTuple($value['key']),
+            'coordinate' => [$value['lineIndex'], $value['allocationIndex']],
+            'roleScope' => [$value['placeId'], $value['role']],
             'grant' => [$value['name'], $value['placeId']],
             default => $value[$key],
         };
@@ -317,6 +361,9 @@ final class Wire
             'event' => self::matches($value, '/\A[1-9][0-9]{0,18}\z/') && (strlen($value) < 19 || strcmp($value, (string) PHP_INT_MAX) <= 0),
             'pageLimit' => self::matches($value, '/\A[1-9][0-9]{0,2}\z/') && (int) $value <= 200,
             'integer', 'version' => is_int($value) && $value >= ($type === 'version' ? 1 : 0) && $value <= 2147483647,
+            'scale' => is_int($value) && $value >= 0 && $value <= 6,
+            'queryBool' => $value === 'true' || $value === 'false' || $value === '1' || $value === '0',
+            'segment' => is_string($value) && $value !== '' && ! str_contains($value, '/'),
             'bool', 'defaultFalse' => is_bool($value),
             'text' => is_string($value),
             'query', 'nonempty' => is_string($value) && $value !== '',
@@ -324,12 +371,12 @@ final class Wire
             'code' => self::matches($value, '/\A[A-Z0-9][A-Z0-9._:\/-]{0,95}\z/'),
             'currency' => self::matches($value, '/\A[A-Z]{3}\z/'),
             'digest' => self::matches($value, '/\A[0-9a-f]{64}\z/'),
-            'date' => self::validDate($value),
+            'date', 'activityDate' => self::validDate($value),
             'instant' => self::validInstant($value),
             'positive', 'nonnegative', 'nonzero', 'factor' => self::validDecimal($value, $type),
             default => is_string($value) && in_array($value, explode('|', $type), true),
         };
-        ApiError::require($valid, 'INVALID_FIELD', $path);
+        ApiError::require($valid, 'INVALID_FIELD', $type === 'activityDate' ? '/endsOn' : $path);
         if ($type === 'instant') {
             $instant = self::instant($value);
             ApiError::require($instant >= self::FIRST_SITE_INSTANT && $instant <= self::LAST_SITE_INSTANT,
@@ -341,6 +388,7 @@ final class Wire
         return match ($type) {
             'positive', 'nonnegative', 'nonzero', 'factor' => self::decimal($value),
             'query' => strtolower($value),
+            'queryBool' => $value === 'true' || $value === '1',
             'pageLimit' => (int) $value,
             default => $value,
         };
@@ -449,7 +497,7 @@ final class Wire
     /** @param array<array-key, mixed> $input */
     public static function limitAllocations(array $input): void
     {
-        $count = 0;
+        $count = count($input['allocations'] ?? []);
         foreach ($input['lines'] ?? [] as $line) {
             $count += isset($line['allocations']) ? count($line['allocations']) : 1;
         }

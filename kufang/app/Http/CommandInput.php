@@ -36,6 +36,8 @@ final class CommandInput
         $input = Wire::normalize($body, $schema);
         if ($command === 'POST /drafts') {
             $input['input'] = Wire::normalize($input['input'], Wire::schema(Drafts::command($input['kind'])), '/input');
+        } elseif ($command === 'POST /drafts/{id}/receipt-lots') {
+            $input['input'] = Wire::normalize($input['input'], Wire::schema('POST /receipts'), '/input');
         } elseif ($command === 'POST /approvals') {
             $schema = match ($input['command']) {
                 'dispose', 'stock_loss' => array_replace(Wire::schema('POST /issues'), [
@@ -48,6 +50,10 @@ final class CommandInput
                 default => throw new ApiError('INVALID_FIELD', '/command'),
             };
             $input['input'] = Wire::normalize($input['input'], $schema, '/input');
+        }
+
+        if (isset($input['startsOn'], $input['endsOn'])) {
+            ApiError::require($input['startsOn'] <= $input['endsOn'], 'INVALID_FIELD', '/endsOn');
         }
 
         return $input;
@@ -82,6 +88,8 @@ final class CommandInput
             'POST /openings/replace' => 'targets',
             'POST /events/{E}/corrections' => 'adjustments',
             'PUT /admin/grants' => 'grants',
+            'POST /items', 'PUT /items/{id}' => 'conversions',
+            'POST /drafts/{id}/receipt-lots' => 'newLots',
             default => null,
         };
         if ($field === null) {
@@ -120,7 +128,7 @@ final class CommandInput
     /** @return array<string, int> */
     public static function evidenceIndices(string $command, stdClass $body): array
     {
-        $evidenceBody = in_array($command, ['POST /drafts', 'PUT /drafts/{id}'], true) ? $body->input : $body;
+        $evidenceBody = in_array($command, ['POST /drafts', 'PUT /drafts/{id}', 'POST /drafts/{id}/receipt-lots'], true) ? $body->input : $body;
         $indices = [];
         if (is_array($evidenceBody->evidence ?? null)) {
             foreach ($evidenceBody->evidence as $index => $entry) {

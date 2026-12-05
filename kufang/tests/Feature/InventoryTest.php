@@ -7,7 +7,9 @@ use App\Testing\TestExecutionContext as Harness;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use PHPUnit\Framework\Assert;
 
+/** @return array{placeId: string, itemId: string, lotId: ?string, unitId: ?string, condition: string} */
 function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
 {
     return [
@@ -16,6 +18,11 @@ function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = nu
     ];
 }
 
+/**
+ * @param  array<string, mixed>  $endpoints
+ * @param  list<array<string, mixed>>  $damage
+ * @return array<string, mixed>
+ */
 function line(array $endpoints, string $qty = '1', int $item = 3, ?int $lot = null, ?int $unit = null, array $damage = [], string $entry = 'ea', ?string $base = null): array
 {
     return $endpoints + [
@@ -27,11 +34,16 @@ function line(array $endpoints, string $qty = '1', int $item = 3, ?int $lot = nu
     ];
 }
 
+/**
+ * @param  array<string, string>  $headers
+ * @return array{int, array<string, mixed>, list<string>}
+ */
 function receive(int $place, string $qty = '1', int $item = 3, ?int $lot = null, ?int $unit = null, array $headers = []): array
 {
     return send('POST', '/receipts', ['lines' => [line(['to' => uid($place)], $qty, $item, $lot, $unit)]], headers: $headers);
 }
 
+/** @return array{int, int, int, int} */
 function counts(): array
 {
     return fixtureDb()->query('SELECT (SELECT count(*) FROM kufang.event), (SELECT count(*) FROM kufang.stock_delta),
@@ -352,6 +364,11 @@ test('runtime role has no schema ownership and cannot modify posted ledger', fun
     expect((int) $fold)->toBe(0);
 });
 
+/**
+ * @param  array<string, mixed>|null  $body
+ * @param  array<string, string>  $headers
+ * @return resource
+ */
 function sendPending(string $path, ?array $body, array $headers, string $method = 'POST')
 {
     $stream = stream_socket_client(testSocket());
@@ -365,6 +382,10 @@ function sendPending(string $path, ?array $body, array $headers, string $method 
     return $stream;
 }
 
+/**
+ * @param  resource  $stream
+ * @return array{int, array<string, mixed>, list<string>}
+ */
 function pendingResponse($stream): array
 {
     $response = stream_get_contents($stream);
@@ -1129,6 +1150,7 @@ test('P3b login rotates and logout revokes tokens; login failures share a source
     data(send('POST', '/session', $attempt, 180, $origin + ['X-P3A-Clock' => '2026-10-15T16:01:00.000000Z']), 200);
 });
 
+/** @param array<string, string> $env */
 function workerOnce(string $id, array $env = []): string
 {
     $process = proc_open(workerCommand($id), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
@@ -1230,7 +1252,8 @@ test('P3b required evidence is durable, actor-bound and retried without duplicat
     $job = (string) $lookup->fetchColumn();
     workerOnce($job);
     [$status, $thumbnail] = sendRaw('GET', $path.'/thumbnail');
-    expect($status)->toBe(200)->and(array_slice(getimagesizefromstring($thumbnail), 0, 2))->toBe([256, 128]);
+    $dimensions = getimagesizefromstring($thumbnail);
+    expect($status)->toBe(200)->and($dimensions === false ? false : array_slice($dimensions, 0, 2))->toBe([256, 128]);
     $db->prepare("UPDATE kufang.staged_upload SET expires_at = '2026-10-15Z' WHERE id = ?")->execute([$upload['uploadId']]);
     expect(data(send('POST', '/receipts', $body, headers: $key)))->toEqual($posted);
 });
@@ -1313,6 +1336,7 @@ function fixturePng(int $width, int $height): string
     return (string) ob_get_clean();
 }
 
+/** @return array{int, array<string, mixed>, list<string>} */
 function sendUpload(string $bytes, int $actor = 80): array
 {
     return send('POST', '/uploads', $bytes, $actor, [
@@ -1320,6 +1344,7 @@ function sendUpload(string $bytes, int $actor = 80): array
     ]);
 }
 
+/** @return array{uploadId: string, filename: string, required: bool} */
 function evidence(string $upload, bool $required = true): array
 {
     return ['uploadId' => $upload, 'filename' => 'fixture.png', 'required' => $required];
@@ -1330,6 +1355,7 @@ function grantFixture(int $actor, string $name, ?string $place = null, string $m
     fixtureDb()->prepare('INSERT INTO kufang.capability VALUES (?, ?, ?, ?)')->execute([uid($actor), $name, $place, $mode]);
 }
 
+/** @return array{int, string} */
 function operatorCommand(string $command, int $actor, string $reason = 'Synthetic operator request'): array
 {
     $password = (string) getenv('KUFANG_TEST_OPERATOR_DB_PASSWORD');
@@ -1464,6 +1490,7 @@ test('R1-04 checks image headers before decoding and admits one decoder across r
     expect(data(sendUpload($png))['bytes'])->toBe(strlen($png));
 });
 
+/** @return resource */
 function uploadSocket(int $length, string $type = 'image/png', bool $chunked = false)
 {
     $socket = stream_socket_client(testSocket(), timeout: 3);
@@ -1820,7 +1847,7 @@ test('R2-03 the web role cannot alter enablement or password material or become 
     ] as $sql) {
         try {
             $web->exec($sql);
-            test()->fail('The web role performed an operator operation');
+            Assert::fail('The web role performed an operator operation');
         } catch (PDOException $error) {
             expect($error->getCode())->toBe('42501');
         }
@@ -2406,7 +2433,7 @@ test('M1R2 database failures protect private values and correlate the exact API 
             ->and($response->getContent())->toBe('{"error":{"code":"INTERNAL","field":null}}')
             ->and($response->headers->get('Cache-Control'))->toBe('no-store, private');
         $correlationId = $response->headers->get('X-Request-Id');
-        expect($correlationId)->not->toBeNull();
+        Assert::assertNotNull($correlationId);
         $apiLog = file_get_contents($logPath);
         $workerLog = workerOnce($job);
         foreach ([
@@ -2414,8 +2441,10 @@ test('M1R2 database failures protect private values and correlate the exact API 
             [$workerLog, 'draft_post', $job],
         ] as [$log, $operation, $id]) {
             $context = json_encode(['sqlstate' => '23514', 'operation' => $operation, 'correlation_id' => $id], JSON_UNESCAPED_SLASHES);
-            expect($log)->toContain('Database operation failed '.$context)
-                ->not->toContain($private, 'Synthetic rejected note', 'insert into', 'PDOException');
+            expect($log)->toContain('Database operation failed '.$context);
+            foreach ([$private, 'Synthetic rejected note', 'insert into', 'PDOException'] as $detail) {
+                Assert::assertStringNotContainsString($detail, (string) $log);
+            }
         }
         Route::get('/api/v1/fixture-unmapped', static function () use ($private): never {
             throw new LogicException($private);
@@ -2427,9 +2456,11 @@ test('M1R2 database failures protect private values and correlate the exact API 
             ->and($response->getContent())->toBe('{"error":{"code":"INTERNAL","field":null}}')
             ->and($response->headers->get('Cache-Control'))->toBe('no-store, private');
         $correlationId = $response->headers->get('X-Request-Id');
-        expect($correlationId)->not->toBeNull();
+        Assert::assertNotNull($correlationId);
         $context = json_encode(['operation' => 'api/v1/fixture-unmapped', 'correlation_id' => $correlationId], JSON_UNESCAPED_SLASHES);
-        expect(file_get_contents($logPath))->toContain('API operation failed '.$context)->not->toContain($private);
+        $apiLog = file_get_contents($logPath);
+        expect($apiLog)->toContain('API operation failed '.$context);
+        Assert::assertStringNotContainsString($private, (string) $apiLog);
         expect(counts())->toBe($before);
     } finally {
         $db->exec('DROP TRIGGER fixture_private_failure ON kufang.event; DROP FUNCTION kufang.fixture_private_failure()');
@@ -2441,6 +2472,7 @@ test('D-057 a captured session must remain current after the worker checks sourc
     $actor = match ($sessionState) {
         'expired' => 132,
         'missing' => $stale ? 134 : 133,
+        default => throw new LogicException('Unexpected session fixture'),
     };
     seedSessionActor($actor);
     $place = liveFixtureRoom(820 + $actor);
@@ -2551,6 +2583,10 @@ test('R3-07 report revocation after a transient attempt takes priority over cont
     expect($query->fetchColumn())->toBe(0);
 });
 
+/**
+ * @param  array<string, string>  $headers
+ * @return array<string, mixed>
+ */
 function inertiaProps(string $path, int $actor = 80, array $headers = []): array
 {
     [$status, $json, $responseHeaders] = sendRaw('GET', $path, actor: $actor, headers: ['X-Inertia' => 'true'] + $headers);
@@ -2599,8 +2635,11 @@ test('M1 receipt lookup partial props keep the draft and omit unreadable ancesto
         ->and($props['itemOptions'])->toHaveCount(1)
         ->and($props['itemOptions'][0])->toMatchArray([
             'id' => uid(3), 'code' => 'FIXTURE-3', 'baseUnit' => 'ea', 'entryUnits' => ['ea', 'pack'],
-        ])->and($props['placeOptions'])->toBe([
-            ['id' => $place, 'parentId' => null, 'code' => 'M1-811', 'label' => 'Synthetic M1 room 811', 'selectable' => true],
+        ])->and($props['placeOptions'])->toEqual([
+            [
+                'id' => $place, 'parentId' => null, 'code' => 'M1-811', 'codePath' => 'M1-811',
+                'label' => 'Synthetic M1 room 811', 'selectable' => true,
+            ],
         ]);
 });
 

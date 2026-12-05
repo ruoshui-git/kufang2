@@ -23,7 +23,7 @@ final class Catalog
     }
 
     /** @return array<array-key, mixed> */
-    private function itemResult(string $id): array
+    public function itemResult(string $id): array
     {
         $item = $this->store->table('item')->where('id', $id)->first();
         $codes = $this->store->table('item_code')->where('item_id', $id)->orderBy('code')->get();
@@ -44,23 +44,32 @@ final class Catalog
 
     /**
      * @param  array<array-key, mixed>  $input
+     * @param  array<string,int>  $indices
      * @return array<array-key, mixed>
      */
-    public function saveItem(string $id, array $input, string $now, bool $create): array
+    public function saveItem(string $id, array $input, string $now, bool $create, array $indices = []): array
     {
         $query = $this->store->table('item')->where('id', $id);
         $old = $query->first();
         $this->version($create, $old, $input);
+        ApiError::require(! $create || ! $this->store->table('deleted_identity')->where(['kind' => 'item', 'id' => $id])->exists(), 'IDENTITY_CONFLICT');
         $this->access->action('catalog_write');
-        $units = [$input['baseUnit'], ...array_column($input['conversions'], 'entryUnit')];
-        foreach ($units as $unit) {
-            ApiError::require($this->store->table('unit')->where('code', $unit)->exists(), 'NOT_FOUND');
+        $codesInUse = [$input['baseUnit'], ...array_column($input['conversions'], 'entryUnit')];
+        $units = $this->store->table('unit')->whereIn('code', $codesInUse)->get()->keyBy('code');
+        ApiError::require(isset($units[$input['baseUnit']]), 'NOT_FOUND');
+        foreach ($input['conversions'] as $fallback => $conversion) {
+            $unit = $units[$conversion['entryUnit']] ?? null;
+            $index = $indices[Wire::canonical($conversion)] ?? $fallback;
+            ApiError::require($unit !== null && $unit->category_code === $units[$input['baseUnit']]->category_code,
+                'UNREPRESENTABLE_QTY', '/conversions/'.$index.'/entryUnit');
         }
         $codes = $this->store->table('item_code')->where('item_id', $id)->pluck('code')->all();
         $codes = array_unique([...$codes, $input['code'], ...($input['aliases'] ?? [])]);
         foreach ($this->store->table('item_code')->whereIn('code', $codes)->get() as $code) {
             ApiError::require($code->item_id === $id, 'IDENTITY_CONFLICT');
         }
+        ApiError::require(! $this->store->table('scan_reservation')->where('kind', 'item_code')->whereIn('code', $codes)->exists(),
+            'IDENTITY_CONFLICT');
         if ($old !== null) {
             $changed = $old->base_unit !== $input['baseUnit'] || $old->tracking !== $input['tracking'];
             ApiError::require(! $changed || ! $this->store->table('event_line')->where('item_id', $id)->exists(), 'REFERENCE_IN_USE');
@@ -74,6 +83,9 @@ final class Catalog
             'is_set' => $input['isSet'], 'composition_note' => $input['compositionNote'],
             'retired' => $input['retired'] ?? false, 'revision' => ($old->revision ?? 0) + 1,
         ];
+        if (array_key_exists('categoryId', $input)) {
+            $values['category_id'] = $input['categoryId'];
+        }
         if ($create) {
             $this->store->table('item')->insert(['id' => $id] + $values);
         } else {
@@ -94,7 +106,35 @@ final class Catalog
         }
         $this->store->audit($this->access->actor, $now, 'item', $id, $create ? 'create' : 'edit', $input);
 
-        return $this->itemResult($id);
+        return $this->itemResult($id) + (array_key_exists('categoryId', $input)
+            ? ['categoryId' => $input['categoryId']] : []);
+    }
+
+    /** @return array{id:string,deleted:true} */
+    public function deleteItem(string $id, int $version, string $now): array
+    {
+        $query = $this->store->table('item')->where('id', $id);
+        $item = $query->first();
+        ApiError::require($item !== null, 'NOT_FOUND');
+        ApiError::require($item->revision === $version, 'STALE_VERSION');
+        $this->access->action('catalog_write');
+        (new StockDependencies($this->store))->requireEmpty([$id], []);
+        foreach (['holding', 'event_line', 'lot', 'tracked_unit', 'attachment', 'count_row', 'opening_declaration'] as $table) {
+            ApiError::require(! $this->store->table($table)->where('item_id', $id)->exists(), 'REFERENCE_IN_USE');
+        }
+        ApiError::require(! $this->store->table('retained_reference')->where(['target_kind' => 'item', 'target_id' => $id])->exists(),
+            'REFERENCE_IN_USE');
+        foreach ($this->store->table('item_code')->where('item_id', $id)->pluck('code') as $code) {
+            $this->store->table('scan_reservation')->insert(['code' => $code, 'kind' => 'item_code']);
+        }
+        $this->store->table('conversion')->where('item_id', $id)->delete();
+        $this->store->table('item_code')->where('item_id', $id)->delete();
+        $this->store->table('deleted_identity')->insert(['kind' => 'item', 'id' => $id]);
+        (new Identifiers($this->store, $this->access))->removeForDeletion('item', $id);
+        $query->delete();
+        $this->store->audit($this->access->actor, $now, 'item', $id, 'delete', ['version' => $version]);
+
+        return ['id' => $id, 'deleted' => true];
     }
 
     /**
@@ -110,19 +150,9 @@ final class Catalog
         $code = $old->code ?? $input['code'];
         $this->trackedItem($itemId, 'lot');
         $revision = ($old->revision ?? 0) + 1;
+        $this->validateLotDates($input, '');
         $first = $input['first'];
         $last = $input['last'];
-        $valid = match ($input['precision']) {
-            'unknown' => $first === null && $last === null,
-            'day' => $first !== null && $first === $last,
-            'month' => $first !== null && substr($first, -2) === '01'
-                && (new DateTimeImmutable($first))->format('Y-m-t') === $last,
-            'range' => $first !== null && $last !== null && $first <= $last,
-            default => false,
-        };
-        ApiError::require($valid, 'INVALID_FIELD', '/precision');
-        ApiError::require($input['manufacturedOn'] === null || $last === null || $input['manufacturedOn'] <= $last,
-            'INVALID_FIELD', '/manufacturedOn');
 
         if ($create) {
             $this->store->table('lot')->insert(['id' => $id, 'item_id' => $itemId, 'code' => $code]);
@@ -136,6 +166,24 @@ final class Catalog
         unset($input['expectedVersion']);
 
         return ['id' => $id, 'itemId' => $itemId, 'code' => $code, 'version' => $revision] + $input;
+    }
+
+    /** @param array<array-key,mixed> $input */
+    public function validateLotDates(array $input, string $path): void
+    {
+        $first = $input['first'];
+        $last = $input['last'];
+        $valid = match ($input['precision']) {
+            'unknown' => $first === null && $last === null,
+            'day' => $first !== null && $first === $last,
+            'month' => $first !== null && substr($first, -2) === '01'
+                && (new DateTimeImmutable($first))->format('Y-m-t') === $last,
+            'range' => $first !== null && $last !== null && $first <= $last,
+            default => false,
+        };
+        ApiError::require($valid, 'INVALID_FIELD', $path.'/precision');
+        ApiError::require($input['manufacturedOn'] === null || $last === null || $input['manufacturedOn'] <= $last,
+            'INVALID_FIELD', $path.'/manufacturedOn');
     }
 
     /**

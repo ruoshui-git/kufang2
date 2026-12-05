@@ -19,7 +19,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class ApiRequest
 {
-    public function handle(Request $request, string $command): Response
+    /**
+     * @param  null|callable(Store, Access, string, array<string, string>, Request, string): array<array-key, mixed>  $read
+     */
+    public function handle(Request $request, string $command, ?callable $read = null): Response
     {
         try {
             $write = ! str_starts_with($command, 'GET ');
@@ -30,7 +33,7 @@ final class ApiRequest
             $hooks = ExecutionContext::for($store, $request);
             for ($attempt = 0; $attempt < 3; $attempt++) {
                 try {
-                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload): Response {
+                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload, $read): Response {
                         if ($write) {
                             $store->db->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                             $store->db->statement("SET LOCAL lock_timeout = '10s'");
@@ -57,7 +60,13 @@ final class ApiRequest
                         }
                         $target = [];
                         foreach ($request->route()->parameters() as $key => $value) {
-                            $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
+                            $rule = match ($key) {
+                                'E' => 'event',
+                                'code' => 'nonempty',
+                                'kind' => str_contains($command, '/preferences/') ? 'receipt|transfer' : 'item|place|lot|unit',
+                                default => 'uuid',
+                            };
+                            $target[$key] = Wire::normalize($value, $rule, '/'.$key);
                         }
                         if (! $write) {
                             $hooks->gate('Read-Snapshot');
@@ -66,7 +75,9 @@ final class ApiRequest
                                 return (new Media($store))->delivery($target['id'], str_ends_with($command, '/thumbnail'), $access);
                             }
 
-                            return ApiResponse::data(InventoryQueries::read($store, $access, $command, $target, $request, $hooks->now()));
+                            $read ??= InventoryQueries::read(...);
+
+                            return ApiResponse::data($read($store, $access, $command, $target, $request, $hooks->now()));
                         }
                         if ($upload !== null) {
                             $digest = Wire::normalize($request->header('X-Content-Sha256'), 'digest', '/digest');
@@ -74,6 +85,7 @@ final class ApiRequest
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
                         $input = CommandInput::normalize($command, $body);
+                        ApiError::require(! isset($target['code'], $input['code']) || $target['code'] === $input['code'], 'INVALID_FIELD', '/code');
                         $key = CommandInput::requestKey($request, $command);
                         if ($command !== 'PUT /drafts/{id}') {
                             Wire::limitAllocations($input['input']['correction'] ?? $input['input'] ?? $input);
