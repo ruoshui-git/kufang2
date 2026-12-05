@@ -2,9 +2,11 @@
 import { Head } from '@inertiajs/vue3'
 import Shell from '../OperatorShell.vue'
 import { kindName, siteTime } from '../locale'
-import type { Posted, Session } from '../wire'
+import { placeName, roles } from '../admin'
+import type { Display, Posted, Session } from '../wire'
 
-const { data, session } = defineProps<{ data: Posted; session: Session }>()
+type Attribution = Record<'activity' | keyof typeof roles, { id: string; label: string } | null>
+const { data, session, display, attribution } = defineProps<{ data: Posted; session: Session; display?: Display; attribution?: Attribution }>()
 const print = () => window.print()
 </script>
 
@@ -19,15 +21,18 @@ const print = () => window.print()
         <dt>生效时间</dt><dd><time :datetime="data.effectiveAt">{{ siteTime(data.effectiveAt) }}</time></dd>
         <dt>记录时间</dt><dd><time :datetime="data.recordedAt">{{ siteTime(data.recordedAt) }}</time></dd>
         <dt>明细行数</dt><dd>{{ data.lineCount }}</dd>
+        <template v-for="(record, key) in attribution" :key="key">
+          <template v-if="record"><dt>{{ key === 'activity' ? '活动' : roles[key] }}</dt><dd>{{ record.label }}</dd></template>
+        </template>
         <template v-if="data.originalId"><dt>原始凭证</dt><dd>{{ data.originalId }}</dd></template>
-        <dt>涉及库位</dt><dd><ul><li v-for="place in data.placeIds" :key="place">{{ place }}</li></ul></dd>
+        <dt>涉及库位</dt><dd><ul><li v-for="place in data.placeIds" :key="place">{{ placeName(display?.places[place]) }}</li></ul></dd>
         <template v-if="data.loanAllocationIds.length">
           <dt>借用明细编号</dt>
           <dd><ul><li v-for="id in data.loanAllocationIds" :key="id">{{ id }}</li></ul></dd>
         </template>
         <template v-if="data.expiredLotIds.length">
           <dt>已过期批次</dt>
-          <dd><ul><li v-for="id in data.expiredLotIds" :key="id">{{ id }}</li></ul></dd>
+          <dd><ul><li v-for="id in data.expiredLotIds" :key="id">{{ display?.lots[id] ?? '—' }}</li></ul></dd>
         </template>
         <template v-if="data.attachmentIds.length">
           <dt>凭证附件</dt>

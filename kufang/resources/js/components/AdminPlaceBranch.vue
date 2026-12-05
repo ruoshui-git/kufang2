@@ -1,0 +1,24 @@
+<script setup lang="ts">
+import { kinds, placeName } from '../admin'
+import type { PlaceScope } from '../wire'
+
+export type AdminBranch = PlaceScope & { listed: boolean; children: AdminBranch[] }
+defineProps<{ branch: AdminBranch }>()
+const emit = defineEmits<{ select: [id: string]; child: [id: string] }>()
+</script>
+
+<template>
+  <li class="stack">
+    <div class="actions">
+      <UButton v-if="branch.listed" class="touch text-start break-anywhere" color="neutral" variant="ghost"
+        type="button" @click="emit('select', branch.id)">{{ placeName(branch) }}</UButton>
+      <span v-else class="break-anywhere">{{ placeName(branch) }}</span>
+      <small class="muted">{{ kinds[branch.kind] }}<template v-if="!branch.active"> · 已停用</template></small>
+      <UButton v-if="branch.manageable && branch.active" class="touch" color="neutral" variant="outline" size="sm"
+        type="button" :aria-label="`添加下级 · ${branch.label}`" @click="emit('child', branch.id)">添加下级</UButton>
+    </div>
+    <ul v-if="branch.children.length" class="place-children stack">
+      <AdminPlaceBranch v-for="child in branch.children" :key="child.id" :branch="child" @select="emit('select', $event)" @child="emit('child', $event)" />
+    </ul>
+  </li>
+</template>

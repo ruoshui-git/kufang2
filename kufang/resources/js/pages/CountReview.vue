@@ -1,16 +1,34 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
+import ScanLookup from '../components/ScanLookup.vue'
+import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { conditions, siteTime } from '../locale'
-import type { Count, Posted, Session } from '../wire'
+import type { Count, Display, Posted, ScanMatch, Session } from '../wire'
 
-const { data, session } = defineProps<{ data: Count; session: Session }>()
+const { data, session, display } = defineProps<{ data: Count; session: Session; display?: Display }>()
 const { busy, error, submit } = useCommand(() => session)
 const hasDifference = computed(() => data.rows.some(row => row.observed !== null && row.observed !== row.baseline))
 const approvalId = ref('')
 let proposalId: string | undefined
+
+const scanRows = ref<number[]>([])
+const focusedRow = ref<number>()
+const scanned = ref(false)
+async function focusRow(index: number) {
+  focusedRow.value = index
+  await nextTick()
+  document.getElementById(`count-row-${index}`)?.focus()
+}
+function locate(match: ScanMatch) {
+  scanned.value = true
+  focusedRow.value = undefined
+  const key = { item: 'itemId', place: 'placeId', lot: 'lotId', unit: 'unitId' } as const
+  scanRows.value = data.rows.flatMap((row, index) => row.key[key[match.type]] === match.id ? [index] : [])
+  if (scanRows.value.length === 1) void focusRow(scanRows.value[0]!)
+}
 
 async function confirm() {
   const result = await submit<Posted>(`/counts/${data.id}/confirm`, { reviewDigest: data.reviewDigest })
@@ -36,14 +54,26 @@ async function requestApproval() {
       <dt>盘点编号</dt><dd>{{ data.id }}</dd>
       <dt>盘点时间</dt><dd><time :datetime="data.observedAt">{{ siteTime(data.observedAt) }}</time></dd>
     </dl>
-    <div v-if="data.rows.length" class="table-scroll" tabindex="0" role="region" aria-label="盘点明细">
+    <details v-if="data.rows.length" class="panel stack">
+      <summary class="touch cursor-pointer py-3 font-semibold">扫描定位盘点明细</summary>
+      <ScanLookup :disabled="busy" @pick="locate" />
+      <p v-if="scanned && !scanRows.length" class="muted" role="status">此盘点中没有对应明细。</p>
+      <ul v-if="scanRows.length > 1" class="stack" aria-label="可定位的盘点明细">
+        <li v-for="index in scanRows" :key="index">
+          <UButton type="button" class="touch break-anywhere" color="neutral" variant="outline" @click="focusRow(index)">
+            {{ display?.items[data.rows[index]!.key.itemId]?.name ?? '物品' }} · {{ placeName(display?.places[data.rows[index]!.key.placeId]) }} · 第 {{ index + 1 }} 项
+          </UButton>
+        </li>
+      </ul>
+    </details>
+    <div v-if="data.rows.length" class="table-scroll"  tabindex="0" role="region" aria-label="盘点明细">
       <table>
         <thead>
           <tr>
-            <th scope="col">物品编号</th>
+            <th scope="col">物品</th>
             <th scope="col">账面数量</th>
             <th scope="col">实盘数量</th>
-            <th scope="col">库位编号</th>
+            <th scope="col">库位</th>
             <th scope="col">状态</th>
             <th scope="col">批次或单件编号</th>
             <th scope="col">原因</th>
@@ -51,13 +81,13 @@ async function requestApproval() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in data.rows" :key="JSON.stringify(row.key)">
-            <th scope="row" class="identifier">{{ row.key.itemId }}</th>
+          <tr v-for="(row, index) in data.rows" :id="`count-row-${index}`" :key="JSON.stringify(row.key)" tabindex="-1" :class="{ 'bg-emerald-50': focusedRow === index }">
+            <th scope="row" class="identifier">{{ display?.items[row.key.itemId]?.name ?? '—' }}</th>
             <td class="numeric">{{ row.baseline }}</td>
             <td class="numeric">{{ row.observed ?? '未盘点' }}</td>
-            <td class="identifier">{{ row.key.placeId }}</td>
+            <td class="identifier">{{ placeName(display?.places[row.key.placeId]) }}</td>
             <td>{{ conditions[row.key.condition] }}</td>
-            <td>{{ row.key.lotId ?? row.key.unitId ?? '—' }}</td>
+            <td>{{ (row.key.lotId ? display?.lots[row.key.lotId] : row.key.unitId ? display?.units[row.key.unitId] : null) ?? '—' }}</td>
             <td class="verbatim">{{ row.reason ?? '—' }}</td>
             <td>
               <ul v-if="row.damageFrom.length">
