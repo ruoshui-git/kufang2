@@ -21,6 +21,8 @@ kufang/run down
 Both test profiles require launcher-generated credentials and use the `-disposable` Compose
 project suffix, with dedicated PostgreSQL and media volumes. A disposable run of the
 `production` profile uses `-disposable-prod`.
+The launcher checks the Compose owner and disposable label on existing volumes.
+Volumes that lack the expected labels require operator review before reuse.
 `kufang/run verify-ingress` also uses `KUFANG_PROXY_PORT` and `KUFANG_TLS_PROXY_PORT`,
 which default to the app port plus two and three.
 

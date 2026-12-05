@@ -81,7 +81,8 @@ services:
     ports:
       - "127.0.0.1:${KUFANG_PROXY_PORT:-8322}:8320"
       - "127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}:8321"
-    environment: *disposable-env
+    environment:
+      P3B_PROFILE: production
     command:
       - sh
       - -ec
@@ -93,6 +94,7 @@ services:
 
 volumes:
   postgres:
-    name: ${COMPOSE_PROJECT_NAME}_disposable_postgres
+    labels: &disposable-volume
+      net.kufang.disposable: '1'
   media:
-    name: ${COMPOSE_PROJECT_NAME}_disposable_media
+    labels: *disposable-volume

@@ -104,7 +104,9 @@ services:
       DB_USERNAME: kufang_runtime
       DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:-}
       KUFANG_TRUSTED_PROXIES: ${KUFANG_TRUSTED_PROXIES:-}
-      KUFANG_PUBLIC_ORIGIN: https://127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}
+      KUFANG_PUBLIC_ORIGIN: &tls-origin https://127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}
+      APP_URL: *tls-origin
+      ASSET_URL: *tls-origin
 
   worker:
     <<: *php
@@ -145,4 +147,7 @@ networks:
 
 volumes:
   postgres:
+    labels: &persistent-volume
+      net.kufang.disposable: '0'
   media:
+    labels: *persistent-volume

@@ -22,6 +22,7 @@ final class ApiError extends RuntimeException
             'UNSUPPORTED_MEDIA' => 415,
             'INVALID_FIELD', 'UNREPRESENTABLE_QTY', 'ALLOCATION_MISMATCH', 'INVALID_TIME' => 422,
             'THROTTLED' => 429,
+            'INTERNAL' => 500,
             'RETRYABLE' => 503,
             default => 409,
         };

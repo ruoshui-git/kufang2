@@ -113,10 +113,7 @@ final class ApiRequest
                         throw new ApiError('IDENTITY_CONFLICT');
                     }
 
-                    return response()->json(['message' => 'Server Error'], 500, [
-                        'Cache-Control' => 'private, no-store',
-                        'X-Request-Id' => $correlationId,
-                    ]);
+                    return ApiResponse::internal($correlationId);
                 }
             }
         } catch (ApiError $error) {

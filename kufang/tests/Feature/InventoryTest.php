@@ -6,6 +6,7 @@ use App\Domain\Shared\Wire;
 use App\Testing\TestExecutionContext as Harness;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
 {
@@ -2353,7 +2354,7 @@ test('R3-07 a queued draft cannot use a grant that now requires approval', funct
     ])->and(counts())->toBe($before);
 });
 
-test('M1R-03 database failures log only approved details for API and worker writes', function (): void {
+test('M1R2 database failures protect private values and correlate the exact API error envelope', function (): void {
     $place = liveFixtureRoom(979);
     $private = 'synthetic-private-receipt-note';
     $input = ['note' => $private, 'lines' => [line(['to' => $place])]];
@@ -2362,11 +2363,14 @@ test('M1R-03 database failures log only approved details for API and worker writ
     $job = data(send('POST', "/drafts/$draft/queue", ['expectedVersion' => 1]), 202)['jobId'];
     $before = counts();
     $db = fixtureDb();
+    expect($db->query('SHOW log_error_verbosity')->fetchColumn())->toBe('terse')
+        ->and($db->query('SHOW log_min_error_statement')->fetchColumn())->toBe('panic')
+        ->and($db->query('SHOW log_min_messages')->fetchColumn())->toBe('log');
     $db->exec(<<<'SQL'
         CREATE FUNCTION kufang.fixture_private_failure() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NEW.note = 'synthetic-private-receipt-note' THEN
-                RAISE check_violation USING MESSAGE = 'Synthetic rejected note';
+                RAISE check_violation USING MESSAGE = 'Synthetic rejected note: ' || NEW.note, DETAIL = NEW.note;
             END IF;
             RETURN NEW;
         END;
@@ -2399,7 +2403,8 @@ test('M1R-03 database failures log only approved details for API and worker writ
         $response = $kernel->handle($request);
         $kernel->terminate($request, $response);
         expect($response->getStatusCode())->toBe(500)
-            ->and($response->getContent())->not->toContain($private);
+            ->and($response->getContent())->toBe('{"error":{"code":"INTERNAL","field":null}}')
+            ->and($response->headers->get('Cache-Control'))->toBe('no-store, private');
         $correlationId = $response->headers->get('X-Request-Id');
         expect($correlationId)->not->toBeNull();
         $apiLog = file_get_contents($logPath);
@@ -2412,6 +2417,19 @@ test('M1R-03 database failures log only approved details for API and worker writ
             expect($log)->toContain('Database operation failed '.$context)
                 ->not->toContain($private, 'Synthetic rejected note', 'insert into', 'PDOException');
         }
+        Route::get('/api/v1/fixture-unmapped', static function () use ($private): never {
+            throw new LogicException($private);
+        });
+        $request = Request::create(testBaseUrl().'/api/v1/fixture-unmapped', server: ['HTTP_ACCEPT' => 'application/json']);
+        $response = $kernel->handle($request);
+        $kernel->terminate($request, $response);
+        expect($response->getStatusCode())->toBe(500)
+            ->and($response->getContent())->toBe('{"error":{"code":"INTERNAL","field":null}}')
+            ->and($response->headers->get('Cache-Control'))->toBe('no-store, private');
+        $correlationId = $response->headers->get('X-Request-Id');
+        expect($correlationId)->not->toBeNull();
+        $context = json_encode(['operation' => 'api/v1/fixture-unmapped', 'correlation_id' => $correlationId], JSON_UNESCAPED_SLASHES);
+        expect(file_get_contents($logPath))->toContain('API operation failed '.$context)->not->toContain($private);
         expect(counts())->toBe($before);
     } finally {
         $db->exec('DROP TRIGGER fixture_private_failure ON kufang.event; DROP FUNCTION kufang.fixture_private_failure()');

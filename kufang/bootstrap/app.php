@@ -1,7 +1,10 @@
 <?php
 
 use App\Domain\Shared\DatabaseFailure;
+use App\Http\ApiFailure;
+use App\Http\ApiResponse;
 use App\Http\Middleware\PrivateInertia;
+use App\Http\Middleware\PublicWebOrigin;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -10,6 +13,7 @@ use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\Middleware\ValidatePostSize;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -22,10 +26,30 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->remove([TrimStrings::class, ConvertEmptyStringsToNull::class, ValidatePostSize::class]);
         $middleware->encryptCookies(except: ['kufang_session']);
-        $middleware->web(append: [PrivateInertia::class]);
+        $middleware->web(prepend: [PublicWebOrigin::class], append: [PrivateInertia::class]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->report(fn (PDOException|LostConnectionException $error) => DatabaseFailure::report($error, 'database'))->stop();
+        $exceptions->report(function (Throwable $error): ?bool {
+            if (app()->bound('request') && ApiFailure::appliesTo(request())) {
+                ApiFailure::report(request(), $error);
+
+                return false;
+            }
+            if ($error instanceof PDOException || $error instanceof LostConnectionException) {
+                DatabaseFailure::report($error, 'database');
+
+                return false;
+            }
+
+            return null;
+        });
+        $exceptions->respond(function (Response $response, Throwable $error, Request $request): Response {
+            if ($response->getStatusCode() === 500 && ApiFailure::appliesTo($request)) {
+                return ApiResponse::internal(ApiFailure::report($request, $error));
+            }
+
+            return $response;
+        });
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

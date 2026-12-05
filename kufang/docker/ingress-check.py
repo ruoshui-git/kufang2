@@ -6,6 +6,7 @@ import os
 import socket
 import ssl
 import time
+from base64 import b64decode
 from contextlib import ExitStack, closing
 from hashlib import sha256
 from uuid import uuid4
@@ -181,6 +182,24 @@ def check_https_login(actor):
     print("PASS direct HTTP login ignores spoofed forwarding headers")
 
 
+def check_https_urls():
+    origin = f"https://127.0.0.1:{TLS_EDGE}"
+    path = f"/login?fixture={uuid4()}"
+    with closing(http.client.HTTPSConnection("127.0.0.1", TLS_EDGE, timeout=8,
+                 context=ssl._create_unverified_context())) as connection:
+        connection.request("GET", path)
+        with connection.getresponse() as response:
+            markup = response.read()
+            assert response.status == 200, response.status
+            assert f'src="{origin}/build/assets/'.encode() in markup
+    print("PASS TLS page generates asset URLs with the public origin and port")
+
+    with connect(os.environ["SEED_DSN"]) as seed:
+        sessions = [json.loads(b64decode(payload)) for (payload,) in seed.execute("SELECT payload FROM public.sessions")]
+    assert any(session.get("_previous", {}).get("url") == origin + path for session in sessions)
+    print("PASS the stored previous URL includes the public origin and port")
+
+
 if __name__ == "__main__":
     fixture_actor = f"ingress-fixture-{uuid4()}"
     with connect(os.environ["SEED_DSN"]) as fixture:
@@ -189,3 +208,4 @@ if __name__ == "__main__":
     check_precedence_and_deadline()
     check_throttle_identity()
     check_https_login(fixture_actor)
+    check_https_urls()

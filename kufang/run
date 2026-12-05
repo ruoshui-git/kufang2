@@ -67,10 +67,12 @@ if [[ $P3B_PROFILE != production ]]; then
         exit 2
     fi
 fi
-if [[ $KUFANG_STACK == *-disposable || $KUFANG_STACK == *-disposable-prod ]]; then
-    echo 'The -disposable and -disposable-prod Compose project suffixes are reserved' >&2
-    exit 2
-fi
+case "$KUFANG_STACK" in
+    *-disposable|*-disposable-prod|*_disposable|*_disposable-prod)
+        echo 'Stack names ending in -disposable, -disposable-prod, _disposable or _disposable-prod are reserved' >&2
+        exit 2
+        ;;
+esac
 
 compose_project=$KUFANG_STACK
 compose_files=(-f "$app_dir/compose.yml")
@@ -90,6 +92,25 @@ require_disposable() {
         echo "$action requires a disposable stack" >&2
         exit 2
     fi
+}
+
+verify_stack_volumes() {
+    local existing key name labels
+    existing=$(docker volume ls --format '{{.Name}}') || return
+    for key in postgres media; do
+        name=${compose_project}_$key
+        if [[ $'\n'$existing$'\n' != *$'\n'"$name"$'\n'* ]]; then continue; fi
+        labels=$(docker volume inspect --format '{{index .Labels "com.docker.compose.project"}}:{{index .Labels "com.docker.compose.volume"}}:{{index .Labels "net.kufang.disposable"}}' "$name") || return
+        if [[ $labels != "$compose_project:$key:$KUFANG_DISPOSABLE" ]]; then
+            printf 'Refusing volume %s with mismatched project, volume or disposable labels\n' "$name" >&2
+            return 2
+        fi
+    done
+}
+
+compose_with_volumes() {
+    verify_stack_volumes || return
+    "${compose[@]}" "$@"
 }
 
 database_secrets=(
@@ -170,11 +191,11 @@ admin_psql() {
 }
 
 migrate() {
-    "${compose[@]}" run --rm --no-deps -T -e "DB_DATABASE=${1:-kufang}" migrate
+    compose_with_volumes run --rm --no-deps -T -e "DB_DATABASE=${1:-kufang}" migrate
 }
 
 start_stack() {
-    "${compose[@]}" up -d --wait --no-build db
+    compose_with_volumes up -d --wait --no-build db
     local name
     for name in "${database_secrets[@]:1}" "${fixture_secrets[@]}"; do
         printf '%s\n' "${!name:-}"
@@ -187,13 +208,60 @@ start_stack() {
     else
         "${compose[@]}" stop worker scheduler
     fi
-    "${compose[@]}" up -d --wait --no-build "${services[@]}"
+    compose_with_volumes up -d --wait --no-build "${services[@]}"
 }
 
 stop_stack() {
-    local flags=(--remove-orphans)
-    if [[ $KUFANG_DISPOSABLE == 1 ]]; then flags+=(--volumes); fi
-    "${compose[@]}" --profile '*' down "${flags[@]}"
+    if [[ $KUFANG_DISPOSABLE == 1 ]]; then
+        compose_with_volumes --profile '*' down --remove-orphans --volumes
+    else
+        "${compose[@]}" --profile '*' down --remove-orphans
+    fi
+}
+
+verify_test_database_log() {
+    # InventoryTest raises an error containing this synthetic value in both
+    # the primary PostgreSQL message and its detail.
+    if ! "${compose[@]}" logs --no-color db | awk '
+        index($0, "synthetic-private-receipt-note") { leaked = 1 }
+        END { exit leaked }
+    '; then
+        echo 'PostgreSQL log check failed for synthetic private receipt value' >&2
+        return 1
+    fi
+    echo 'PASS PostgreSQL log contains no synthetic private receipt value'
+}
+
+verify_database_marker() {
+    local diagnostic="$P3B_PROFILE requires a disposable database" status output
+    # The probe database is reachable with the same runtime login and has
+    # already run the persistent bootstrap.
+    compose_with_volumes run --rm --no-deps -T --entrypoint php -e DB_DATABASE=kufang_probe app -r '
+        $db = new PDO("pgsql:host=".getenv("DB_HOST").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
+        if ($db->query("SELECT to_regnamespace(\x27kufang_disposable\x27) IS NULL")->fetchColumn() !== true) {
+            exit(1);
+        }
+        try {
+            $db->exec("CREATE SCHEMA kufang_disposable AUTHORIZATION kufang_bootstrap");
+        } catch (PDOException $error) {
+            exit($error->getCode() === "42501" ? 0 : 1);
+        }
+        exit(1);
+    '
+    echo 'PASS the runtime login reaches the persistent database and cannot create its marker'
+    local entrypoint
+    for entrypoint in /usr/local/bin/start php; do
+        local command=(php /app/artisan env --no-ansi)
+        if [[ $entrypoint == php ]]; then command=(/app/artisan env --no-ansi); fi
+        status=0
+        output=$(compose_with_volumes run --rm --no-deps -T --entrypoint "$entrypoint" \
+            -e DB_DATABASE=kufang_probe -e KUFANG_DISPOSABLE=1 app "${command[@]}" 2>&1) || status=$?
+        if [[ $status == 0 || $output != *"$diagnostic"* ]]; then
+            printf 'Expected %s to reject the persistent database, got exit %s\n' "$entrypoint" "$status" >&2
+            return 1
+        fi
+        printf 'PASS %s refused the persistent database despite KUFANG_DISPOSABLE=1\n' "$entrypoint"
+    done
 }
 
 oracle_env() {
@@ -250,6 +318,7 @@ case "$action" in
         build "$@"
         ;;
     up)
+        verify_stack_volumes
         load_secrets
         if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} == 1 ]]; then
             build_if_missing
@@ -260,6 +329,7 @@ case "$action" in
         ;;
     reset)
         require_disposable
+        verify_stack_volumes
         load_secrets
         build_if_missing
         stop_stack
@@ -281,9 +351,10 @@ case "$action" in
         else
             groups=(--exclude-group=production)
         fi
-        "${compose[@]}" run --rm --no-deps -T \
+        compose_with_volumes run --rm --no-deps -T \
             -e KUFANG_TEST_BASE_URL=http://127.0.0.1:8320 test /usr/bin/time \
             -f 'pest wall=%e sec max-process-rss=%M KiB' php vendor/bin/pest "${groups[@]}" "$@"
+        verify_test_database_log
         ;;
     check)
         dev_tools
@@ -322,6 +393,10 @@ case "$action" in
         load_secrets
         admin_psql -d postgres -c 'CREATE DATABASE kufang_probe OWNER kufang_migration TEMPLATE template0'
         trap 'admin_psql -d postgres -c "DROP DATABASE kufang_probe WITH (FORCE)"' EXIT
+        if [[ ${KUFANG_P3A_TEST_HOOKS:-0} == 1 ]]; then
+            admin_psql -d kufang_probe -v disposable=0 -f /kufang-db/database.sql
+            verify_database_marker
+        fi
         admin_psql -d kufang_probe -v disposable=1 -f /kufang-db/database.sql
         migrate kufang_probe
         printf '%s\n' "$KUFANG_FIXTURE_DB_PASSWORD" | "${compose[@]}" exec -T db \
@@ -336,7 +411,7 @@ case "$action" in
         # The overrides inspect filesystem access with the operator container's
         # regular user, read-only root and lack of shared volumes.
         # shellcheck disable=SC2016
-        "${compose[@]}" run --rm --no-deps -T --entrypoint /bin/sh operator -ec '
+        compose_with_volumes run --rm --no-deps -T --entrypoint /bin/sh operator -ec '
             test "$(id -u)" -ne 0
             test ! -w /app/bootstrap/app.php
             test ! -w /app/storage
@@ -350,14 +425,14 @@ case "$action" in
     verify-ingress)
         oracle_env
         trap '"${compose[@]}" rm --stop --force ingress-fixture ingress-https-app' EXIT
-        "${compose[@]}" up -d --wait --no-build ingress-https-app ingress-fixture
+        compose_with_volumes up -d --wait --no-build ingress-https-app ingress-fixture
         shared python docker/ingress-check.py
         ;;
     verify-disposable)
         expect_refusal() {
-            local diagnostic=$1 output status=0
-            shift
-            output=$(env -u KUFANG_SECRETS_FILE -u KUFANG_P3A_TEST_HOOKS "$@" "$app_dir/run" up 2>&1) || status=$?
+            local diagnostic=$1 operation=$2 output status=0
+            shift 2
+            output=$(env -u KUFANG_SECRETS_FILE -u KUFANG_P3A_TEST_HOOKS "$@" "$app_dir/run" "$operation" 2>&1) || status=$?
             if [[ $status != 2 || $output != "$diagnostic" ]]; then
                 printf 'Expected refusal %s (exit 2), got exit %s: %s\n' "$diagnostic" "$status" "$output" >&2
                 return 1
@@ -365,15 +440,36 @@ case "$action" in
             printf 'PASS %s\n' "$diagnostic"
         }
         for profile in dev production-test; do
-            expect_refusal "$profile requires a disposable stack" \
+            expect_refusal "$profile requires a disposable stack" up \
                 "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=0
-            expect_refusal "$profile requires generated disposable credentials" \
+            expect_refusal "$profile requires generated disposable credentials" up \
                 "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=1 KUFANG_SECRETS_FILE=/unused
         done
-        for suffix in -disposable -disposable-prod; do
-            expect_refusal 'The -disposable and -disposable-prod Compose project suffixes are reserved' \
+        for suffix in -disposable -disposable-prod _disposable _disposable-prod; do
+            expect_refusal 'Stack names ending in -disposable, -disposable-prod, _disposable or _disposable-prod are reserved' up \
                 P3B_PROFILE=production KUFANG_DISPOSABLE=0 "KUFANG_STACK=$KUFANG_STACK$suffix"
         done
+        guard_stack=$KUFANG_STACK-guard-$(openssl rand -hex 6)
+        guard_project=$guard_stack-disposable
+        guard_volume=${guard_project}_postgres
+        trap 'docker volume rm "$guard_volume" >/dev/null' EXIT
+        for ownership in foreign persistent; do
+            if [[ $ownership == foreign ]]; then
+                guard_owner=$guard_stack guard_disposable=1
+            else
+                guard_owner=$guard_project guard_disposable=0
+            fi
+            docker volume create --label "com.docker.compose.project=$guard_owner" \
+                --label com.docker.compose.volume=postgres --label "net.kufang.disposable=$guard_disposable" "$guard_volume" >/dev/null
+            for operation in up down; do
+                expect_refusal "Refusing volume $guard_volume with mismatched project, volume or disposable labels" "$operation" \
+                    P3B_PROFILE=dev KUFANG_DISPOSABLE=1 "KUFANG_STACK=$guard_stack"
+            done
+            docker volume inspect "$guard_volume" >/dev/null
+            echo "PASS the $ownership volume survived both refusals"
+            docker volume rm "$guard_volume" >/dev/null
+        done
+        trap - EXIT
         ;;
     metrics)
         for container in $("${compose[@]}" ps -q --status running); do
@@ -428,7 +524,7 @@ case "$action" in
         if [[ $P3B_PROFILE != production && -v P3B_RESET_GATE_BEFORE_COMMIT ]]; then
             operator_flags+=(-e P3B_RESET_GATE_BEFORE_COMMIT)
         fi
-        "${compose[@]}" run --rm --no-deps "${operator_flags[@]}" operator "$action" "$@"
+        compose_with_volumes run --rm --no-deps "${operator_flags[@]}" operator "$action" "$@"
         ;;
     worker-once)
         load_secrets
@@ -439,7 +535,7 @@ case "$action" in
                 if [[ -v $name ]]; then worker_flags+=(-e "$name"); fi
             done
         fi
-        "${compose[@]}" run --rm --no-deps -T "${worker_flags[@]}" worker php artisan "kufang:$action" "$@"
+        compose_with_volumes run --rm --no-deps -T "${worker_flags[@]}" worker php artisan "kufang:$action" "$@"
         ;;
     test-media)
         require_disposable
