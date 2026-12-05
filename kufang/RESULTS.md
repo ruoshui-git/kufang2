@@ -144,3 +144,21 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 ## Outside this verification
 
 **Verified scope.** Separate full `production-test` and `production` gates on the review branch remain root integration checks. Local staging verification used a self-signed certificate and Traefik's file provider. Docker-provider discovery, ACME issuance, deployment to a remote host, production data, the M5 import path and rollback between releases with different schemas are outside this run. [M2 exit gate](../docs/project/briefs/M2-orchestrator.md#exit-gate), [staging runbook](deploy/README.md#reproduce-s4-locally).
+
+# M5 · Intake and uploads
+
+**Verified scope.** M5 uses the frozen intake addendum with D-063 and D-064. D-065 makes the current authoritative uploads snapshot the seed for a fresh v2 database. Subsequent reviewed batches use the parallel v2 importer path. [M5 addendum](../docs/project/contracts/M5.md), [D-063–D-065](../docs/project/DECISIONS.md), [uploads client](../tools/uploads-v2/README.md).
+
+## Current-state snapshot rehearsal
+
+**Verified.** One logical seed applied in 14 independently reviewed groups within the M5 bounds. SQL matched all 49 complete room targets and all 655 positive item-room balances. The register supplied 571 pairs. The current catalog and reviewed count snapshot agreed on 84 supplemental pairs for items without a Capture source. The totals were 4,765 countable units and 187.95 lb, with zero unexplained quantity mismatches. [D-065](../docs/project/DECISIONS.md), [M5 room and observation mapping](../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
+
+**Verified.** The snapshot retained 654 mapped observations, 589 imported and 65 excluded. It recorded 368 explicit skips, including the existing exclusions and the reviewed gaps. There were 76 observations without a reviewed current room, two missing exclusion reasons, 140 Capture photo records without an exact reviewed observation parent, one note difference and the 84 supplemental balances. The 140 photo records resolved to 81 distinct available originals kept privately as reference-only evidence. Another 880 Capture original digests had reviewed links. The source provenance distinguished 1,677 generated image variants from the current catalog originals. [D-065](../docs/project/DECISIONS.md), [client reviewed gaps](../tools/uploads-v2/README.md#reviewed-input-mapping).
+
+**Verified.** PostgreSQL held 538 active and 21 retired catalog items, with 559 covers, 729 gallery associations and 19 manuals. The live acceptance span was 1,239.05 s. Each approval digest matched the exact private preview artifact. With the thumbnail worker paused, all 14 exact saved POSTs returned their original results and left the counts and row hashes of 22 business tables identical. The replay check took 21.01 s. [D-064](../docs/project/DECISIONS.md), [intake apply and replay contract](../docs/project/contracts/M5.md#routes-and-transactional-publication).
+
+## History replay (not required)
+
+**Verified.** The historical baseline applied to a separate disposable stack. Its approved targets matched all 38 positive item-room pairs for 30 items in three rooms, totaling 275 countable units. The apply retained 48 imported observations and associated 44 item media records from 88 originals. Staging took 11.83 s and apply took 2.30 s. The exact saved POST returned the original result. With the thumbnail worker paused, SQL counts and row hashes matched across 22 business tables before and after replay. The private approved artifact was the exact preview report, as required by D-064. [M5 intake and replay](../docs/project/contracts/M5.md#routes-and-transactional-publication), [D-064 and D-065](../docs/project/DECISIONS.md).
+
+**Verified.** Of 55 reviewed historical parts generated from four oversized batches, 40 planned offline. They contained 30 complete room replacements and 429 target rows. The 15 remaining parts required legacy observation mappings, evidence ownership decisions or unresolved place and stock inputs. D-065 superseded historical replay as the repopulation acceptance criterion. [D-065](../docs/project/DECISIONS.md).
