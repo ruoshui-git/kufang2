@@ -66,9 +66,7 @@ final class Posting
     public function time(?string $supplied, array $places): array
     {
         if ($this->pin !== null) {
-            if ($this->pin['explicitBackdate']) {
-                $this->access->action('backdate', $places);
-            }
+            $this->authorizeBackdate($supplied, $places);
             ApiError::require($this->pin['effectiveAt'] <= $this->now, 'INVALID_TIME');
 
             return [$this->pin['effectiveAt'], $this->pin['explicitBackdate']];
@@ -78,12 +76,19 @@ final class Posting
         }
         $max = (new DateTimeImmutable($this->now))->modify('+5 minutes')->format(Wire::INSTANT);
         ApiError::require($supplied <= $max, 'INVALID_TIME');
-        $backdate = $supplied < $this->now;
+
+        return [min($supplied, $this->now), $this->authorizeBackdate($supplied, $places)];
+    }
+
+    /** @param list<string> $places */
+    public function authorizeBackdate(?string $supplied, array $places): bool
+    {
+        $backdate = $this->pin['explicitBackdate'] ?? ($supplied !== null && $supplied < $this->now);
         if ($backdate) {
             $this->access->action('backdate', $places);
         }
 
-        return [min($supplied, $this->now), $backdate];
+        return $backdate;
     }
 
     /** @param list<string> $places */
@@ -123,7 +128,7 @@ final class Posting
      * @param  array<array-key, mixed>  $input
      * @param  list<string>  $places
      */
-    public function basic(string $kind, array $input, array $places): string
+    public function authorizeBasic(string $kind, array $input, array $places): void
     {
         $purpose = $input['purpose'] ?? $kind;
         $operation = self::operation($kind, $purpose);
@@ -133,13 +138,22 @@ final class Posting
                 ApiError::require($this->access->mode('attach', $place) === 'direct', 'FORBIDDEN');
             }
         }
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  list<string>  $places
+     */
+    public function basic(string $kind, array $input, array $places): string
+    {
+        $this->authorizeBasic($kind, $input, $places);
         $this->live($places);
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective);
         (new PostingContacts($this->store))->check($kind === 'checkout' ? $input['memberId'] : null, $input['donorId'] ?? null);
         $this->replacement($input);
         ApiError::require($input['lines'] !== [], 'INVALID_FIELD', '/lines');
-        $lines = $kind === 'settle' ? $this->settlements($input['lines'], $effective) : $this->operations($kind, $purpose, $input['lines']);
+        $lines = $kind === 'settle' ? $this->settlements($input['lines'], $effective) : $this->operations($kind, $input['purpose'] ?? $kind, $input['lines']);
         $this->ledger->validateDamageAmounts($lines, $kind);
         $expired = $this->checkExpiry($lines, $kind, $effective);
         $id = $this->ledger->publish(

@@ -1,5 +1,5 @@
 x-php: &php
-  image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-dev}
+  image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-production}
   init: true
   stop_signal: SIGTERM
   security_opt: [no-new-privileges:true]
@@ -13,7 +13,7 @@ x-php: &php
       condition: service_healthy
 
 x-app-env: &app-env
-  P3B_PROFILE: ${P3B_PROFILE:-dev}
+  P3B_PROFILE: ${P3B_PROFILE:-production}
   KUFANG_P3A_TEST_HOOKS:
   APP_ENV: ${KUFANG_APP_ENV:-local}
   APP_DEBUG: 'false'
@@ -55,7 +55,7 @@ services:
       POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
       POSTGRES_HOST_AUTH_METHOD: scram-sha-256
       KUFANG_DB_SUBNET: ${KUFANG_NETWORK_PREFIX:-10.234.128}.0/24
-      KUFANG_DISPOSABLE: ${KUFANG_DISPOSABLE:-1}
+      KUFANG_DISPOSABLE: '0'
     volumes:
       - postgres:/var/lib/postgresql
       - ./docker/postgres:/kufang-db:ro
@@ -75,7 +75,7 @@ services:
       DB_PASSWORD: ${KUFANG_MIGRATION_DB_PASSWORD:-}
     command: [php, artisan, migrate, --force, --no-interaction]
 
-  app:
+  app: &app
     <<: *php
     cpus: 1.25
     mem_limit: 768m
@@ -94,6 +94,17 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+
+  ingress-https-app:
+    <<: *app
+    profiles: [ingress]
+    ports: []
+    environment:
+      <<: *web-env
+      DB_USERNAME: kufang_runtime
+      DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:-}
+      KUFANG_TRUSTED_PROXIES: ${KUFANG_TRUSTED_PROXIES:-}
+      KUFANG_PUBLIC_ORIGIN: https://127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}
 
   worker:
     <<: *php

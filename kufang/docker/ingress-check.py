@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import socket
+import ssl
 import time
 from contextlib import ExitStack, closing
 from hashlib import sha256
@@ -11,12 +12,14 @@ from uuid import uuid4
 
 from p3a.db import connect
 from p3a.p3b_delivery import image
+from p3a.p3b_support import FIXTURE_PASSWORD, FIXTURE_PHC
 from p3a.setup import principal, seed_principals
 from p3a.wire import CLOCK
 
 
 APP = int(os.environ["P3A_HTTP_PORT"])
 EDGE = int(os.environ["KUFANG_PROXY_PORT"])
+TLS_EDGE = int(os.environ["KUFANG_TLS_PROXY_PORT"])
 ORIGIN = os.environ["BASE_URL"]
 SPOOF = "203.0.113.91"
 IMAGE_TYPE = "image/png"
@@ -123,6 +126,7 @@ def failed_login(port, client):
         }), headers={
             "Content-Type": "application/json", "Origin": ORIGIN, "X-P3A-Clock": CLOCK,
             "X-Kufang-Fixture-Client": str(client), "X-Forwarded-For": SPOOF,
+            "X-Forwarded-Proto": "https", "Forwarded": f"for={SPOOF};proto=https",
         })
         with connection.getresponse() as response:
             result = json.loads(response.read())
@@ -148,6 +152,35 @@ def check_throttle_identity():
     print("PASS trusted and untrusted proxy connections share ingress and throttle identities")
 
 
+def check_https_login(actor):
+    with connect(os.environ["SEED_DSN"]) as seed:
+        seed.execute("UPDATE kufang.account SET password_hash = %s WHERE id = %s", (FIXTURE_PHC, principal(actor).id))
+    body = json.dumps({"login": f"synthetic-{actor}", "password": FIXTURE_PASSWORD})
+    headers = {"Content-Type": "application/json", "X-P3A-Clock": CLOCK}
+    # The disposable edge creates a fresh self-signed loopback certificate on startup.
+    with closing(http.client.HTTPSConnection("127.0.0.1", TLS_EDGE, timeout=8,
+                 context=ssl._create_unverified_context())) as connection:
+        connection.request("POST", "/api/v1/session", body=body, headers=headers | {
+            "Origin": f"https://127.0.0.1:{TLS_EDGE}", "X-Forwarded-Proto": "http",
+        })
+        with connection.getresponse() as response:
+            result = json.loads(response.read())
+            assert response.status == 200, (response.status, result)
+            assert result["data"]["accountId"] == principal(actor).id, result
+    print("PASS login through TLS termination with a trusted proxy")
+
+    with closing(http.client.HTTPConnection("127.0.0.1", APP, timeout=8)) as connection:
+        connection.request("POST", "/api/v1/session", body=body, headers=headers | {
+            "Origin": ORIGIN, "X-Forwarded-Proto": "https", "X-Forwarded-For": SPOOF,
+            "Forwarded": f"for={SPOOF};proto=https",
+        })
+        with connection.getresponse() as response:
+            result = json.loads(response.read())
+            assert response.status == 200, (response.status, result)
+            assert result["data"]["accountId"] == principal(actor).id, result
+    print("PASS direct HTTP login ignores spoofed forwarding headers")
+
+
 if __name__ == "__main__":
     fixture_actor = f"ingress-fixture-{uuid4()}"
     with connect(os.environ["SEED_DSN"]) as fixture:
@@ -155,3 +188,4 @@ if __name__ == "__main__":
     check_slots(fixture_actor)
     check_precedence_and_deadline()
     check_throttle_identity()
+    check_https_login(fixture_actor)

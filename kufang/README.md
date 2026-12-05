@@ -18,6 +18,11 @@ kufang/run down
 
 `kufang/run down` removes the disposable stack and its volumes. Use `P3A_HTTP_PORT` and
 `P3A_DB_PORT` to choose unused local ports, and `KUFANG_STACK` to name an isolated stack.
+Both test profiles require launcher-generated credentials and use the `-disposable` Compose
+project suffix, with dedicated PostgreSQL and media volumes. A disposable run of the
+`production` profile uses `-disposable-prod`.
+`kufang/run verify-ingress` also uses `KUFANG_PROXY_PORT` and `KUFANG_TLS_PROXY_PORT`,
+which default to the app port plus two and three.
 
 ## Milestone gate
 

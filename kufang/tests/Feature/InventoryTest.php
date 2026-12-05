@@ -4,6 +4,8 @@ use App\Domain\Access\Session;
 use App\Domain\Media\Media;
 use App\Domain\Shared\Wire;
 use App\Testing\TestExecutionContext as Harness;
+use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Request;
 
 function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
 {
@@ -1126,7 +1128,7 @@ test('P3b login rotates and logout revokes tokens; login failures share a source
     data(send('POST', '/session', $attempt, 180, $origin + ['X-P3A-Clock' => '2026-10-15T16:01:00.000000Z']), 200);
 });
 
-function workerOnce(string $id, array $env = []): void
+function workerOnce(string $id, array $env = []): string
 {
     $process = proc_open(workerCommand($id), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes,
         env_vars: workerEnvironment($env));
@@ -1134,6 +1136,8 @@ function workerOnce(string $id, array $env = []): void
     fclose($pipes[1]);
     fclose($pipes[2]);
     expect(proc_close($process))->toBe(0, $output);
+
+    return $output;
 }
 
 test('P3b current grant replacement preserves the session and controls draft visibility and posting', function (): void {
@@ -1568,7 +1572,7 @@ test('R1-05 account commands revoke sessions, stale jobs fail, and only a new lo
     expect($lookup->fetch(PDO::FETCH_ASSOC))->toBe(['enabled' => true, 'auth_rev' => 3, 'sessions' => 0]);
     workerOnce($job);
     $state = $db->query('SELECT state, error_code FROM kufang.outbox WHERE id='.(int) $job)->fetch(PDO::FETCH_ASSOC);
-    expect($state)->toBe(['state' => 'failed', 'error_code' => 'UNAUTHENTICATED']);
+    expect($state)->toBe(['state' => 'failed', 'error_code' => 'FORBIDDEN']);
     expect($db->query('SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id='.(int) $job)->fetchColumn())->toBe(0);
     $audit = $db->prepare("SELECT action, evidence->>'reason' AS reason, evidence->>'operator' AS operator FROM kufang.audit WHERE object_type='account' AND object_key=? AND actor_id IS NULL ORDER BY id");
     $audit->execute([$account]);
@@ -2228,6 +2232,10 @@ test('D-051 uses the same custody predicate for scan, holdings and report filter
     $state(762, true); // Never stocked and catalog_read.
     data(receive(760, item: 5, unit: 763));
     $state(763, true); // Current, readable custody.
+    $history = '/holdings?placeId='.$a.'&asOf='.rawurlencode(Harness::CLOCK);
+    $historicalUnits = static fn () => array_column(data(send('GET', $history, actor: $actor), 200)['rows'], 'unitId');
+    expect($historicalUnits())->toContain(uid(763));
+    expect(array_column(data(send('GET', '/holdings?unitId='.uid(763), actor: $actor), 200)['rows'], 'unitId'))->toBe([uid(763)]);
     $key = ['Idempotency-Key' => uid(765)];
     $reportBody = ['filters' => ['placeId' => $a, 'unitId' => uid(763)]];
     $report = data(send('POST', '/reports', $reportBody, $actor, $key), 202);
@@ -2238,31 +2246,36 @@ test('D-051 uses the same custody predicate for scan, holdings and report filter
     $zero->execute([$a, uid(763)]);
     expect($zero->fetchColumn())->toBe('0');
     $state(763, false); // Current custody hidden despite the old zero row and catalog_read.
-    $history = '/holdings?placeId='.$a.'&asOf='.rawurlencode(Harness::CLOCK);
-    expect(array_column(data(send('GET', $history, actor: $actor), 200)['rows'], 'unitId'))->not->toContain(uid(763));
+    expect($historicalUnits())->not->toContain(uid(763));
     assertError(send('POST', '/reports', $reportBody, $actor, $key), 404, 'NOT_FOUND');
     assertError(send('POST', '/reports', ['filters' => ['placeId' => $a]], $actor, $key), 404, 'NOT_FOUND');
     grantFixture($actor, 'read', $b);
     grantFixture($actor, 'report', $b);
+    expect($historicalUnits())->toContain(uid(763));
+    expect(array_column(data(send('GET', '/holdings?unitId='.uid(763), actor: $actor), 200)['rows'], 'unitId'))->toBe([uid(763)]);
+    $read = $db->prepare("UPDATE kufang.capability SET mode = ? WHERE name = 'read' AND account_id = ? AND place_id = ?");
+    $read->execute(['deny', uid($actor), $b]);
+    expect($historicalUnits())->not->toContain(uid(763));
+    $read->execute(['direct', uid($actor), $b]);
+    expect($historicalUnits())->toContain(uid(763));
     expect(data(send('POST', '/reports', $reportBody, $actor, $key), 202))->toEqual($report);
 
     $member = uid(767);
     $db->prepare("INSERT INTO kufang.member VALUES (?, 'Synthetic D-051 borrower', true)")->execute([$member]);
-    $readA = $db->prepare("UPDATE kufang.capability SET mode = ? WHERE name = 'read' AND account_id = ? AND place_id = ?");
     data(receive(760, item: 5, unit: 764));
     data(send('POST', '/loans', ['memberId' => $member, 'lines' => [
         line(['from' => $a], item: 5, unit: 764) + ['loanAllocationIds' => [uid(766)]],
     ]]));
     $state(764, true); // Open loan origin is readable.
-    $readA->execute(['deny', uid($actor), $a]);
+    $read->execute(['deny', uid($actor), $a]);
     $state(764, false, $b);
-    $readA->execute(['direct', uid($actor), $a]);
+    $read->execute(['direct', uid($actor), $a]);
     data(send('POST', '/settlements', ['lines' => [[
         'loanAllocationId' => uid(766), 'memberId' => $member, 'qty' => '1',
         'lotId' => null, 'unitId' => uid(764), 'outcome' => 'lost', 'to' => null,
     ]]]));
     $state(764, true); // Terminal custody resolves to the last physical place.
-    $readA->execute(['deny', uid($actor), $a]);
+    $read->execute(['deny', uid($actor), $a]);
     $state(764, false, $b);
     $db->prepare("DELETE FROM kufang.capability WHERE name = 'catalog_read' AND account_id = ?")->execute([uid($actor)]);
     $state(762, false, $b);
@@ -2339,6 +2352,156 @@ test('R3-07 a queued draft cannot use a grant that now requires approval', funct
         'status' => 'failed', 'errorCode' => 'FORBIDDEN', 'eventId' => null,
     ])->and(counts())->toBe($before);
 });
+
+test('M1R-03 database failures log only approved details for API and worker writes', function (): void {
+    $place = liveFixtureRoom(979);
+    $private = 'synthetic-private-receipt-note';
+    $input = ['note' => $private, 'lines' => [line(['to' => $place])]];
+    $draft = uid(989);
+    data(send('POST', '/drafts', ['id' => $draft, 'kind' => 'receipt', 'input' => $input]));
+    $job = data(send('POST', "/drafts/$draft/queue", ['expectedVersion' => 1]), 202)['jobId'];
+    $before = counts();
+    $db = fixtureDb();
+    $db->exec(<<<'SQL'
+        CREATE FUNCTION kufang.fixture_private_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.note = 'synthetic-private-receipt-note' THEN
+                RAISE check_violation USING MESSAGE = 'Synthetic rejected note';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER fixture_private_failure BEFORE INSERT ON kufang.event
+            FOR EACH ROW EXECUTE FUNCTION kufang.fixture_private_failure();
+        SQL);
+    $logPath = tempnam(sys_get_temp_dir(), 'kufang-db-log-');
+    try {
+        $app = require __DIR__.'/../../bootstrap/app.php';
+        $app->useEnvironmentPath('/dev')->loadEnvironmentFrom('null');
+        $kernel = $app->make(Kernel::class);
+        $kernel->bootstrap();
+        // Keep PHPUnit's handlers installed for in-process requests.
+        restore_error_handler();
+        restore_exception_handler();
+        foreach (['pgsql', 'draft_worker'] as $connection) {
+            expect(config("database.connections.$connection.mask_bindings_in_exception_messages"))->toBeTrue();
+        }
+        config(['logging.default' => 'single', 'logging.channels.single.path' => $logPath]);
+        [$session, $csrf] = tokens(80);
+        $request = Request::create(testBaseUrl().'/api/v1/receipts', 'POST',
+            cookies: ['kufang_session' => Wire::base64url($session)],
+            server: [
+                'CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json',
+                'HTTP_X_CSRF_TOKEN' => Wire::base64url($csrf), 'HTTP_IDEMPOTENCY_KEY' => uid(978),
+                'HTTP_X_P3A_CLOCK' => Harness::CLOCK,
+            ],
+            content: Wire::canonical($input));
+        $response = $kernel->handle($request);
+        $kernel->terminate($request, $response);
+        expect($response->getStatusCode())->toBe(500)
+            ->and($response->getContent())->not->toContain($private);
+        $correlationId = $response->headers->get('X-Request-Id');
+        expect($correlationId)->not->toBeNull();
+        $apiLog = file_get_contents($logPath);
+        $workerLog = workerOnce($job);
+        foreach ([
+            [$apiLog, 'POST /receipts', $correlationId],
+            [$workerLog, 'draft_post', $job],
+        ] as [$log, $operation, $id]) {
+            $context = json_encode(['sqlstate' => '23514', 'operation' => $operation, 'correlation_id' => $id], JSON_UNESCAPED_SLASHES);
+            expect($log)->toContain('Database operation failed '.$context)
+                ->not->toContain($private, 'Synthetic rejected note', 'insert into', 'PDOException');
+        }
+        expect(counts())->toBe($before);
+    } finally {
+        $db->exec('DROP TRIGGER fixture_private_failure ON kufang.event; DROP FUNCTION kufang.fixture_private_failure()');
+        unlink($logPath);
+    }
+});
+
+test('M1R-04 a captured session must remain current after the worker checks source freshness', function (string $sessionState, bool $stale): void {
+    $actor = match ($sessionState) {
+        'expired' => 132,
+        'missing' => $stale ? 134 : 133,
+    };
+    seedSessionActor($actor);
+    $place = liveFixtureRoom(820 + $actor);
+    grantFixture($actor, 'read', $place);
+    grantFixture($actor, 'receipt', $place);
+    $draft = uid(830 + $actor);
+    data(send('POST', '/drafts', [
+        'id' => $draft, 'kind' => 'receipt', 'input' => ['lines' => [line(['to' => $place])]],
+    ], $actor));
+    $job = data(send('POST', "/drafts/$draft/queue", ['expectedVersion' => 1], $actor), 202)['jobId'];
+    if ($stale) {
+        data(send('DELETE', "/drafts/$draft", ['expectedVersion' => 1], $actor), 200);
+    }
+    $db = fixtureDb();
+    $db->prepare($sessionState === 'expired'
+        ? "UPDATE kufang.auth_session SET expires_at = '2026-10-15T16:00:00Z' WHERE account_id = ?"
+        : 'DELETE FROM kufang.auth_session WHERE account_id = ?')->execute([uid($actor)]);
+    $before = counts();
+    workerOnce($job);
+    $state = $db->prepare('SELECT state, error_code, (SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id = o.id) AS effects
+        FROM kufang.outbox o WHERE id = ?');
+    $state->execute([$job]);
+    expect($state->fetch(PDO::FETCH_ASSOC))->toBe([
+        'state' => 'failed', 'error_code' => $stale ? 'STALE_VERSION' : 'FORBIDDEN', 'effects' => 0,
+    ])->and(counts())->toBe($before);
+})->with([
+    'expired session' => ['expired', false],
+    'missing session' => ['missing', false],
+    'stale source and missing session' => ['missing', true],
+]);
+
+test('M1R-05 a transient draft attempt honors a backdate revocation before retry or exhaustion', function (int $attempt): void {
+    $actor = 135 + $attempt;
+    seedSessionActor($actor);
+    $place = liveFixtureRoom(980 + $attempt);
+    foreach (['read', 'receipt', 'backdate'] as $grant) {
+        grantFixture($actor, $grant, $place);
+    }
+    $draft = uid(990 + $attempt);
+    data(send('POST', '/drafts', [
+        'id' => $draft, 'kind' => 'receipt',
+        'input' => ['effectiveAt' => '2026-10-15T15:59:00Z', 'lines' => [line(['to' => $place])]],
+    ], $actor));
+    $job = data(send('POST', "/drafts/$draft/queue", ['expectedVersion' => 1], $actor), 202)['jobId'];
+    $db = fixtureDb();
+    $lookup = $db->prepare('SELECT state, tries, error_code, (SELECT count(*) FROM kufang.outbox_effect WHERE outbox_id = o.id) AS effects
+        FROM kufang.outbox o WHERE id = ?');
+    $clock = static fn (int $second) => sprintf('2026-10-15T16:00:%02d.000000Z', $second);
+    $before = counts();
+    $seconds = [0, 1, 3, 7, 15];
+    foreach (array_slice($seconds, 0, $attempt - 1) as $index => $second) {
+        workerOnce($job, ['P3B_WORKER_CLOCK' => $clock($second), 'P3B_WORKER_FAULT' => 'transient-before-publish']);
+        $lookup->execute([$job]);
+        expect($lookup->fetch(PDO::FETCH_ASSOC))->toBe(['state' => 'ready', 'tries' => $index + 1, 'error_code' => null, 'effects' => 0]);
+    }
+    $gate = 92230 + $attempt;
+    $db->exec("SELECT pg_advisory_lock(1345536257, $gate)");
+    $process = proc_open(workerCommand($job), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, env_vars: workerEnvironment([
+        'P3B_WORKER_CLOCK' => $clock($seconds[$attempt - 1]),
+        'P3B_WORKER_FAULT' => 'transient-before-publish',
+        'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate,
+    ]));
+    try {
+        gatePid($db, $gate, 8);
+        $lookup->execute([$job]);
+        expect($lookup->fetch(PDO::FETCH_ASSOC))->toBe(['state' => 'leased', 'tries' => $attempt, 'error_code' => null, 'effects' => 0]);
+        $db->prepare("UPDATE kufang.capability SET mode = 'deny' WHERE account_id = ? AND name = 'backdate' AND place_id = ?")
+            ->execute([uid($actor), $place]);
+    } finally {
+        $db->exec("SELECT pg_advisory_unlock(1345536257, $gate)");
+        $output = stream_get_contents($pipes[1]).stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        expect(proc_close($process))->toBe(0, $output);
+    }
+    $lookup->execute([$job]);
+    expect($lookup->fetch(PDO::FETCH_ASSOC))->toBe(['state' => 'failed', 'tries' => $attempt, 'error_code' => 'FORBIDDEN', 'effects' => 0])
+        ->and(counts())->toBe($before);
+})->with(['first attempt' => 1, 'fifth attempt' => 5]);
 
 test('R3-07 report revocation after a transient attempt takes priority over continued retries', function (): void {
     $actor = 128;

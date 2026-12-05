@@ -7,6 +7,7 @@ use App\Domain\Drafts\Drafts;
 use App\Domain\Media\Media;
 use App\Domain\Reports\Reports;
 use App\Domain\Shared\ApiError;
+use App\Domain\Shared\DatabaseFailure;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
@@ -14,6 +15,7 @@ use App\Domain\Stock\Posting;
 use App\Domain\Stock\WriteScope;
 use DateTimeImmutable;
 use DateTimeZone;
+use Illuminate\Database\LostConnectionException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 use PDOException;
@@ -191,8 +193,10 @@ final class Worker
                 'draft_post' => $this->draft($job),
                 default => throw new \LogicException('Claimed unsupported job'),
             };
-        } catch (PDOException|RuntimeException $error) {
-            if (! $error instanceof ApiError) {
+        } catch (LostConnectionException|RuntimeException $error) {
+            if ($error instanceof PDOException || $error instanceof LostConnectionException) {
+                DatabaseFailure::report($error, $job->topic, (string) $job->id);
+            } elseif (! $error instanceof ApiError) {
                 report($error);
             }
             $completed = $this->retry($job, $error instanceof ApiError && $error->error !== 'RETRYABLE' ? $error->error : null);
@@ -295,13 +299,12 @@ final class Worker
                 try {
                     [$access, $draft] = $this->currentDraft($store, $job);
                     $body = Drafts::input($draft);
-                    $scope = new WriteScope($store, $access);
-                    $scope->discover(Drafts::command($draft->kind), $body, []);
-                    $places = array_keys($scope->places);
-                    $access->action(Posting::operation($draft->kind, $body['purpose'] ?? $draft->kind), $places);
-                    if (($body['evidence'] ?? []) !== []) {
-                        $access->action('attach', $places);
-                    }
+                    [, $places, $locks] = $this->draftScope($store, $access, $draft, $body);
+                    $now = $this->clock();
+                    $access->assertSessionAt($now, 'FORBIDDEN');
+                    $posting = new Posting($store, $access, $locks, $now);
+                    $posting->authorizeBasic($draft->kind, $body, $places);
+                    $posting->authorizeBackdate($body['effectiveAt'], $places);
                     $error = null;
                 } catch (ApiError $denied) {
                     $error = match ($denied->error) {
@@ -454,23 +457,40 @@ final class Worker
         // Lock accounts and the captured session before the receipt and draft.
         // Evaluate source freshness before returning any authorization error.
         $access = null;
-        $denied = null;
         try {
             $access = Access::fromSession($store, $this->context($store), $payload['sessionDigest'], true, checkedAt: $this->clock());
         } catch (ApiError $error) {
-            $denied = $error;
+            if ($error->error !== 'UNAUTHENTICATED') {
+                throw $error;
+            }
         }
         $store->guard('receipt', Wire::canonical(array_values($receipt)));
         $store->guard('draft', $id);
         $draft = $store->table('draft')->where('id', $id)->lockForUpdate()->first();
         ApiError::require($draft !== null && ! $draft->removed && $draft->event_id === null
             && $draft->version === $payload['expectedVersion'], 'STALE_VERSION');
-        if ($denied !== null) {
-            throw $denied;
-        }
-        ApiError::require($access->actor === $job->actor_id && $draft->owner_id === $access->actor, 'FORBIDDEN');
+        ApiError::require($access !== null && $access->actor === $job->actor_id && $draft->owner_id === $access->actor, 'FORBIDDEN');
 
         return [$access, $draft, $receipt];
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $body
+     * @return array{WriteScope, list<string>, array<string, stdClass>}
+     */
+    private function draftScope(Store $store, Access $access, stdClass $draft, array $body): array
+    {
+        $scope = new WriteScope($store, $access);
+        $scope->discover(Drafts::command($draft->kind), $body, []);
+        $scope->resources[] = ['type' => 'draft', 'id' => $draft->id, 'ownerId' => $access->actor];
+        $places = array_keys($scope->places);
+        sort($places, SORT_STRING);
+        $locks = $access->lockPlaces($places);
+        $scope->guardMasters();
+        $access->clearItemVisibility();
+        WriteScope::visibleStored($store, $access, $scope->targets());
+
+        return [$scope, $places, $locks];
     }
 
     private function draft(stdClass $job): bool
@@ -485,22 +505,14 @@ final class Worker
             $id = $draft->id;
             $input = ['expectedVersion' => $draft->version];
             $drafts = new Drafts($store, $access);
-            $scope = new WriteScope($store, $access);
-            $scope->discover(Drafts::command($draft->kind), Drafts::input($draft), []);
-            $scope->resources[] = ['type' => 'draft', 'id' => $id, 'ownerId' => $access->actor];
-            $places = array_keys($scope->places);
-            sort($places, SORT_STRING);
-            $locks = $access->lockPlaces($places);
-            $scope->guardMasters();
-            $access->clearItemVisibility();
-            WriteScope::visibleStored($store, $access, $scope->targets());
+            [$scope, $places, $locks] = $this->draftScope($store, $access, $draft, Drafts::input($draft));
             $now = $this->clock();
-            $access->assertSessionAt($now);
+            $access->assertSessionAt($now, 'FORBIDDEN');
             // Posting obtains upload and digest guards too. This transaction is
             // rolled back in full if the leased token has stopped owning the job.
             $result = $drafts->change('POST /drafts/{id}/confirm', $id, $input, $draft, $locks, $places, $now);
             $fresh = $this->clock();
-            $access->assertSessionAt($fresh);
+            $access->assertSessionAt($fresh, 'FORBIDDEN');
             if (! self::fence($store, $job, $fresh)) {
                 throw new ApiError('RETRYABLE');
             }

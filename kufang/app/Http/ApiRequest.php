@@ -6,6 +6,7 @@ use App\Domain\Access\Access;
 use App\Domain\Access\Session;
 use App\Domain\Media\Media;
 use App\Domain\Shared\ApiError;
+use App\Domain\Shared\DatabaseFailure;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
@@ -92,22 +93,30 @@ final class ApiRequest
                     }
 
                     return $response;
-                } catch (LostConnectionException) {
+                } catch (LostConnectionException $exception) {
+                    DatabaseFailure::report($exception, $command);
                     throw new ApiError('RETRYABLE');
                 } catch (PDOException $exception) {
                     $state = (string) ($exception->errorInfo[0] ?? $exception->getCode());
                     if (in_array($state, ['40001', '40P01'], true) && $attempt < 2) {
                         continue;
                     }
+                    $correlationId = DatabaseFailure::report($exception, $command);
                     if (str_starts_with($state, '57P') || str_starts_with($state, '08')
                         || (new LostConnectionDetector)->causedByLostConnection($exception->getPrevious() ?? $exception)) {
                         throw new ApiError('RETRYABLE');
                     }
-                    throw match ($state) {
-                        '40001', '40P01', '55P03' => new ApiError('RETRYABLE'),
-                        '23505' => new ApiError('IDENTITY_CONFLICT'),
-                        default => $exception,
-                    };
+                    if (in_array($state, ['40001', '40P01', '55P03'], true)) {
+                        throw new ApiError('RETRYABLE');
+                    }
+                    if ($state === '23505') {
+                        throw new ApiError('IDENTITY_CONFLICT');
+                    }
+
+                    return response()->json(['message' => 'Server Error'], 500, [
+                        'Cache-Control' => 'private, no-store',
+                        'X-Request-Id' => $correlationId,
+                    ]);
                 }
             }
         } catch (ApiError $error) {

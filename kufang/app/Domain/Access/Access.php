@@ -87,9 +87,9 @@ final class Access
         return new self($store, $id, '9999-12-31T23:59:59.999999Z');
     }
 
-    public function assertSessionAt(string $now): void
+    public function assertSessionAt(string $now, string $error = 'UNAUTHENTICATED'): void
     {
-        ApiError::require($this->expiresAt > $now, 'UNAUTHENTICATED');
+        ApiError::require($this->expiresAt > $now, $error);
     }
 
     public function mode(string $name, ?string $place = null): string

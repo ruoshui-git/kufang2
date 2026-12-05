@@ -33,7 +33,18 @@ FROM base AS production
 ENV P3B_PROFILE=production
 RUN /usr/bin/time -f 'composer-install-production wall=%e sec max-process-rss=%M KiB' \
     composer install --no-dev --no-scripts --no-interaction --prefer-dist --no-progress
-COPY . .
+COPY artisan ./
+COPY app/Console app/Console
+COPY app/Domain app/Domain
+COPY app/Http app/Http
+COPY app/Providers app/Providers
+COPY bootstrap bootstrap
+COPY config config
+COPY database database
+COPY public public
+COPY resources/views resources/views
+COPY routes routes
+COPY docker/upload-deadline.lua docker/verify-production-files docker/
 COPY --from=frontend /app/public/build public/build
 COPY --from=frontend /app/frontend-artifacts.sha256 ./
 COPY docker/fpm-opcache.ini /usr/local/etc/php/conf.d/zzz-kufang-opcache.ini
@@ -44,6 +55,11 @@ RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache sto
     && chown -R www-data:www-data storage
 USER www-data
 CMD ["web"]
+
+FROM production AS production-test
+ENV P3B_PROFILE=production-test
+COPY app/Testing app/Testing
+COPY docker/ingress-fixture.conf docker/
 
 FROM base AS dev
 ENV P3B_PROFILE=dev

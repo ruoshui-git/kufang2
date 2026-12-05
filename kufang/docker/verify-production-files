@@ -5,6 +5,12 @@ if command -v node >/dev/null || command -v pnpm >/dev/null; then
     echo 'Node build tools found in the production image' >&2
     exit 1
 fi
+for path in /app/app/Testing /app/tests; do
+    if [ -e "$path" ] || [ -L "$path" ]; then
+        printf 'Test code found in the production image: %s\n' "$path" >&2
+        exit 1
+    fi
+done
 
 found=$(find / -xdev \( -type d -name node_modules -o -iname '*lightningcss*.node' \
     -o -iname '*axe-core*' -o -name 'axe.js' -o -name 'axe.min.js' \) -print)

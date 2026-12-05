@@ -19,12 +19,14 @@ export KUFANG_DISPOSABLE=1
 export KUFANG_USE_EXISTING_IMAGE=1
 # Each run owns fresh credentials and a local fixture origin.
 unset KUFANG_P3A_TEST_HOOKS KUFANG_SECRETS_FILE BASE_URL READ_DSN SEED_DSN KUFANG_PUBLIC_ORIGIN
-if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$KUFANG_STACK") \
-   || -n $(docker volume ls -q --filter "label=com.docker.compose.project=$KUFANG_STACK") \
-   || -n $(docker network ls -q --filter "label=com.docker.compose.project=$KUFANG_STACK") ]]; then
-    echo "Docker resources already exist for $KUFANG_STACK" >&2
-    exit 1
-fi
+for project in "$KUFANG_STACK" "$KUFANG_STACK-disposable" "$KUFANG_STACK-disposable-prod"; do
+    if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$project") \
+       || -n $(docker volume ls -q --filter "label=com.docker.compose.project=$project") \
+       || -n $(docker network ls -q --filter "label=com.docker.compose.project=$project") ]]; then
+        echo "Docker resources already exist for $project" >&2
+        exit 1
+    fi
+done
 
 destination=${KUFANG_GATE_REPORTS:-${TMPDIR:-/tmp}}
 mkdir -p -- "$destination"
@@ -164,6 +166,7 @@ failed=0
 run sha256sum kufang/composer.lock kufang/pnpm-lock.yaml docs/project/CONTRACTS.md \
     docs/project/contract/schema.sql docs/project/contract/probes.sql || failed=1
 run publication || failed=1
+run "$launcher" verify-disposable || failed=1
 run "$launcher" shared-tests || failed=1
 if ! grep -Eq '^Ran 45 tests? in ' "$log"; then
     echo 'Missing 45-test offline runner summary' | tee -a "$log" >&2

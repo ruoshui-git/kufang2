@@ -1,9 +1,26 @@
+x-disposable-env: &disposable-env
+  KUFANG_DISPOSABLE: '1'
+
 services:
   db:
+    environment: *disposable-env
     ports:
       - "127.0.0.1:${P3A_DB_PORT:-8321}:5432"
     volumes:
       - ../docs/project/contract/probes.sql:/probes.sql:ro
+
+  migrate:
+    environment: *disposable-env
+  app:
+    environment: *disposable-env
+  ingress-https-app:
+    environment: *disposable-env
+  worker:
+    environment: *disposable-env
+  scheduler:
+    environment: *disposable-env
+  operator:
+    environment: *disposable-env
 
   test:
     image: ${KUFANG_STACK:-kufang2-m1-s3}-app:dev
@@ -17,6 +34,7 @@ services:
     memswap_limit: 512m
     network_mode: service:app
     environment:
+      <<: *disposable-env
       P3B_PROFILE: ${P3B_PROFILE:-dev}
       KUFANG_P3A_TEST_HOOKS:
       APP_ENV: testing
@@ -52,12 +70,29 @@ services:
     cpus: 0.25
     mem_limit: 64m
     memswap_limit: 64m
+    depends_on:
+      app:
+        condition: service_healthy
+      ingress-https-app:
+        condition: service_healthy
     networks:
       default:
         ipv4_address: ${KUFANG_NETWORK_PREFIX:-10.234.128}.3
     ports:
       - "127.0.0.1:${KUFANG_PROXY_PORT:-8322}:8320"
+      - "127.0.0.1:${KUFANG_TLS_PROXY_PORT:-8323}:8321"
+    environment: *disposable-env
     command:
       - sh
       - -ec
-      - mkdir -p /tmp/kufang-edge && exec nginx -c /app/docker/ingress-fixture.conf -g 'daemon off;'
+      - |
+        install -d -m 700 /tmp/kufang-edge
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+          -subj /CN=kufang-fixture -keyout /tmp/kufang-edge/key.pem -out /tmp/kufang-edge/cert.pem
+        exec nginx -c /app/docker/ingress-fixture.conf -g 'daemon off;'
+
+volumes:
+  postgres:
+    name: ${COMPOSE_PROJECT_NAME}_disposable_postgres
+  media:
+    name: ${COMPOSE_PROJECT_NAME}_disposable_media

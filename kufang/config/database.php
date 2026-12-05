@@ -9,6 +9,7 @@ $postgres = [
     'search_path' => 'kufang, public',
     'timezone' => 'UTC',
     'sslmode' => env('DB_SSLMODE', 'prefer'),
+    'mask_bindings_in_exception_messages' => true,
     'options' => [PDO::ATTR_EMULATE_PREPARES => false],
 ];
 

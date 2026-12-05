@@ -17,6 +17,9 @@ final class AppServiceProvider extends ServiceProvider
             throw new RuntimeException('production refuses KUFANG_P3A_TEST_HOOKS');
         }
         if (in_array($profile, ['dev', 'production-test'], true) && config('kufang.test_hooks')) {
+            if (! config('kufang.disposable')) {
+                throw new RuntimeException("$profile requires a disposable stack");
+            }
             $this->app->register(TestServiceProvider::class);
         }
     }

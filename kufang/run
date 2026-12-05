@@ -16,7 +16,7 @@ case "$P3B_PROFILE" in
     production-test)
         default_disposable=1
         export KUFANG_P3A_TEST_HOOKS=1
-        export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production
+        export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production-test
         ;;
     production)
         default_disposable=0
@@ -36,12 +36,13 @@ esac
 export KUFANG_STACK=${KUFANG_STACK:-kufang2-m1-s3}
 export KUFANG_DISPOSABLE=${KUFANG_DISPOSABLE:-$default_disposable}
 export P3A_HTTP_PORT=${P3A_HTTP_PORT:-8320}
-if [[ ! $P3A_HTTP_PORT =~ ^[1-9][0-9]{0,4}$ ]] || ((P3A_HTTP_PORT > 65533)); then
-    echo 'P3A_HTTP_PORT must be a numeric TCP port between 1 and 65533' >&2
+if [[ ! $P3A_HTTP_PORT =~ ^[1-9][0-9]{0,4}$ ]] || ((P3A_HTTP_PORT > 65532)); then
+    echo 'P3A_HTTP_PORT must be a numeric TCP port between 1 and 65532' >&2
     exit 2
 fi
 export P3A_DB_PORT=${P3A_DB_PORT:-$((P3A_HTTP_PORT + 1))}
 export KUFANG_PROXY_PORT=${KUFANG_PROXY_PORT:-$((P3A_HTTP_PORT + 2))}
+export KUFANG_TLS_PROXY_PORT=${KUFANG_TLS_PROXY_PORT:-$((P3A_HTTP_PORT + 3))}
 export KUFANG_NETWORK_PREFIX=${KUFANG_NETWORK_PREFIX:-10.234.$((P3A_HTTP_PORT % 256))}
 export KUFANG_PUBLIC_ORIGIN=${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:$P3A_HTTP_PORT}
 if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
@@ -56,12 +57,32 @@ if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
     exit 2
 fi
-
-compose=(docker compose --project-name "$KUFANG_STACK" -f "$app_dir/compose.yml")
-if [[ $KUFANG_DISPOSABLE == 1 ]]; then
-    compose+=(-f "$app_dir/compose.disposable.yml")
+if [[ $P3B_PROFILE != production ]]; then
+    if [[ $KUFANG_DISPOSABLE != 1 ]]; then
+        echo "$P3B_PROFILE requires a disposable stack" >&2
+        exit 2
+    fi
+    if [[ -v KUFANG_SECRETS_FILE ]]; then
+        echo "$P3B_PROFILE requires generated disposable credentials" >&2
+        exit 2
+    fi
 fi
-generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$KUFANG_STACK
+if [[ $KUFANG_STACK == *-disposable || $KUFANG_STACK == *-disposable-prod ]]; then
+    echo 'The -disposable and -disposable-prod Compose project suffixes are reserved' >&2
+    exit 2
+fi
+
+compose_project=$KUFANG_STACK
+compose_files=(-f "$app_dir/compose.yml")
+if [[ $KUFANG_DISPOSABLE == 1 ]]; then
+    compose_project+=-disposable
+    if [[ $P3B_PROFILE == production ]]; then
+        compose_project+=-prod
+    fi
+    compose_files+=(-f "$app_dir/compose.disposable.yml")
+fi
+compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
+generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$compose_project
 secrets_file=${KUFANG_SECRETS_FILE:-$generated_dir/credentials}
 
 require_disposable() {
@@ -328,9 +349,31 @@ case "$action" in
         ;;
     verify-ingress)
         oracle_env
-        "${compose[@]}" up -d --wait --no-build ingress-fixture
-        trap '"${compose[@]}" rm --stop --force ingress-fixture' EXIT
+        trap '"${compose[@]}" rm --stop --force ingress-fixture ingress-https-app' EXIT
+        "${compose[@]}" up -d --wait --no-build ingress-https-app ingress-fixture
         shared python docker/ingress-check.py
+        ;;
+    verify-disposable)
+        expect_refusal() {
+            local diagnostic=$1 output status=0
+            shift
+            output=$(env -u KUFANG_SECRETS_FILE -u KUFANG_P3A_TEST_HOOKS "$@" "$app_dir/run" up 2>&1) || status=$?
+            if [[ $status != 2 || $output != "$diagnostic" ]]; then
+                printf 'Expected refusal %s (exit 2), got exit %s: %s\n' "$diagnostic" "$status" "$output" >&2
+                return 1
+            fi
+            printf 'PASS %s\n' "$diagnostic"
+        }
+        for profile in dev production-test; do
+            expect_refusal "$profile requires a disposable stack" \
+                "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=0
+            expect_refusal "$profile requires generated disposable credentials" \
+                "P3B_PROFILE=$profile" KUFANG_DISPOSABLE=1 KUFANG_SECRETS_FILE=/unused
+        done
+        for suffix in -disposable -disposable-prod; do
+            expect_refusal 'The -disposable and -disposable-prod Compose project suffixes are reserved' \
+                P3B_PROFILE=production KUFANG_DISPOSABLE=0 "KUFANG_STACK=$KUFANG_STACK$suffix"
+        done
         ;;
     metrics)
         for container in $("${compose[@]}" ps -q --status running); do
@@ -403,7 +446,7 @@ case "$action" in
         "${compose[@]}" exec -T app php artisan "kufang:$action" "$@"
         ;;
     *)
-        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|metrics|password-reset|account-disable|account-enable|worker-once|test-media}" >&2
+        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-disable|account-enable|worker-once|test-media}" >&2
         exit 2
         ;;
 esac

@@ -2,6 +2,7 @@
 
 return [
     'profile' => env('P3B_PROFILE', 'dev'),
+    'disposable' => (string) env('KUFANG_DISPOSABLE', '') === '1',
     'hook_flag_present' => env('KUFANG_P3A_TEST_HOOKS') !== null,
     'test_hooks' => (string) env('KUFANG_P3A_TEST_HOOKS', '') === '1',
     'public_origin' => env('KUFANG_PUBLIC_ORIGIN', env('APP_URL', 'http://localhost')),
