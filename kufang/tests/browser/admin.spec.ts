@@ -16,6 +16,11 @@ async function capture(page: Page, name: string) {
   await test.info().attach(name, { path, contentType: 'image/png' })
 }
 
+function waitForDraftReload(page: Page, id: string) {
+  return page.waitForResponse(response => response.request().isNavigationRequest()
+    && response.frame() === page.mainFrame() && new URL(response.url()).pathname === `/drafts/${id}`)
+}
+
 async function adminFixture(page: Page, baseURL?: string, workflows = false) {
   const origin = fixtureOrigin(baseURL)
   const scenario = await seedScenario(origin, workflows)
@@ -156,7 +161,8 @@ test('place move confirmation, people, activities and account grants', async ({ 
     id: seed.outsider.accountId, login: seed.outsider.login, enabled: true,
   })
 
-  const outsider = await page.context().browser()!.newContext({ baseURL })
+  const { viewport, deviceScaleFactor, isMobile, hasTouch } = test.info().project.use
+  const outsider = await page.context().browser()!.newContext({ baseURL, viewport, deviceScaleFactor, isMobile, hasTouch })
   try {
     await wire(outsider.request, '/session', { method: 'POST', origin: fixtureOrigin(baseURL), data: { login: seed.outsider.login, password: seed.outsider.password } })
     const denied = await outsider.request.get('/admin/access')
@@ -294,31 +300,34 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   await page.getByLabel('有效期精度').selectOption('day')
   await page.getByLabel('有效期起始日期').fill('2027-01-01')
   const split = page.waitForResponse(response => response.url().endsWith(`/drafts/${draft.id}/receipt-lots`))
-  const reopened = page.waitForEvent('framenavigated')
+  const reopened = waitForDraftReload(page, draft.id)
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await split).status()).toBe(200)
-  await reopened
+  expect((await reopened).status()).toBe(200)
   const changed = await wire<Draft>(page.request, `/drafts/${draft.id}`)
   if (changed.kind !== 'receipt') throw new Error('Expected a receipt draft.')
   expect(changed.input.lines[0]!.allocations[0]!.lotId).not.toBe(lot)
   await expect(page.getByText('草稿生成')).toBeVisible()
 
-  await page.goto(`/drafts/${workflows.transfer.id}`)
+  const { id: transferId } = workflows.transfer
+  await page.goto(`/drafts/${transferId}`)
   await page.getByLabel('默认目标库位').selectOption(seed.countPlace)
   await page.getByLabel('目标库位', { exact: true }).selectOption('')
-  const navigated = page.waitForEvent('framenavigated')
+  const navigated = waitForDraftReload(page, transferId)
   await page.getByRole('button', { name: '保存草稿' }).click()
-  await navigated
+  expect((await navigated).status()).toBe(200)
   await expect(page.getByRole('button', { name: '保存草稿' })).toBeDisabled()
   expect(await wire<{ place: PlaceSummary }>(page.request, '/preferences/destinations/transfer')).toMatchObject({ place: { id: seed.countPlace } })
+  expect(await wire<Draft>(page.request, `/drafts/${transferId}`)).toMatchObject({ input: { lines: [{ to: seed.countPlace }] } })
   await expect(page.locator('main')).toContainText(lampName)
   await page.getByLabel('默认目标库位').selectOption('')
   await page.getByLabel('目标库位', { exact: true }).selectOption(seed.destination)
-  const overridesSaved = page.waitForEvent('framenavigated')
+  const overridesSaved = waitForDraftReload(page, transferId)
   await page.getByRole('button', { name: '保存草稿' }).click()
-  await overridesSaved
+  expect((await overridesSaved).status()).toBe(200)
   await expect(page.getByLabel('目标库位', { exact: true })).toHaveValue(seed.destination)
   expect(await wire(page.request, '/preferences/destinations/transfer')).toEqual({ place: null })
+  expect(await wire<Draft>(page.request, `/drafts/${transferId}`)).toMatchObject({ input: { lines: [{ to: seed.destination }] } })
 
   await page.goto(`/counts/${workflows.count.id}`)
   await page.getByText('扫描定位盘点明细', { exact: true }).click()
