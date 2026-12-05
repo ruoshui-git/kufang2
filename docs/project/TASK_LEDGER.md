@@ -91,5 +91,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 7.4 | M5R client and uploads fixes (04, 08, 09, 10) | worktree, `t3/m5-client-fixes` + uploads `v2-path` | codex_ws3 / gpt-6.2-sol high | `7a638515` | `t3/m5-client-fixes` @ 25266bf; uploads `v2-path` @ 6c7db71 (local) | Done: 47 client + 13 wrapper tests; production refused; snapshot command matches rehearsal totals exactly |
 | 7.5 | M5 root gate at 8222aa1 (fixes integrated) | kufang2-m5verify | root | — | — | Stopped: superseded by the M5R2 fixes |
 | 7.6 | M5R2 fix confirmation check | own detached worktree (read-only) | codex / gpt-6.2-sol high | `fbb53d2e` | — | Done: don't merge; M5R-01..09 fixed; M5R2-01..07 (1 High) |
-| 7.7 | M5R2 snapshot client fixes (01–05, 07) | worktree, `t3/m5-snapshot-fixes` | codex_ws3 / gpt-6.2-sol high | `6114f00e` | — | Running |
+| 7.7 | M5R2 snapshot client fixes (01–05, 07) | worktree, `t3/m5-snapshot-fixes` | codex_ws3 / gpt-6.2-sol high | `6114f00e` | `t3/m5-snapshot-fixes` @ 46bfecd | Done: 77 client tests (29 fail on 8222aa1); private rerun matches stock totals exactly; 559 items' media projected/unverified (count-only export) need `--accept-projected-media`, skips 368 → 927 |
 | 7.8 | M5R2-06 stale-version precedence | worktree, `t3/m5-stale-version` | codex_ws4 / gpt-6.2-sol high | `8561d43a` | — | Running |
