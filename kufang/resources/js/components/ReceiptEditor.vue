@@ -168,8 +168,7 @@ function updateDirty() {
     })
     valid &&= !!(itemId && to && entryUnit && positiveQuantity(qty))
     if (tracking(row) === 'none' && (row.original?.qty !== qty || row.original?.entryUnit !== entryUnit || row.original?.itemId !== itemId)) {
-      const base = row.item?.baseUnit ?? findOption(row)?.baseUnit
-      const factor = entryUnit === base ? '1' : row.item?.conversions.find(unit => unit.entryUnit === entryUnit)?.factor
+      const factor = entryUnit === baseUnit(row) ? '1' : row.item?.conversions.find(unit => unit.entryUnit === entryUnit)?.factor
       const quantity = factor === undefined ? null : baseQuantity(qty, factor)
       valid &&= quantity !== null && positiveQuantity(quantity)
       if (quantity !== null) allocations = [emptyAllocation(quantity)]
@@ -210,6 +209,10 @@ function defaultChanged() {
 
 function findOption(row: Row) {
   return items.value.find(item => item.id === row.line.itemId) ?? row.option
+}
+
+function baseUnit(row: Row) {
+  return row.item?.baseUnit ?? findOption(row)?.baseUnit ?? props.display?.items[row.line.itemId]?.baseUnit
 }
 
 function tracking(row: Row) {
@@ -660,7 +663,7 @@ function save() {
       }
 
       let factor = '1'
-      if (line.entryUnit !== findOption(row)?.baseUnit) {
+      if (line.entryUnit !== baseUnit(row)) {
         row.item ??= await getItem(line.itemId)
         if (!row.item) return
         if (line.entryUnit !== row.item.baseUnit) {

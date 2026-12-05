@@ -415,7 +415,7 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await write('/items', { ...retiredItem, id: retiredId })
   await write(`/items/${retiredId}`, { ...retiredItem, expectedVersion: 1, retired: true }, 'PUT')
 
-  await page.goto(draftPath)
+  await page.goto(`${draftPath}?itemQ=missing-receipt-catalog-filter`)
   const undo = page.getByRole('button', { name: '撤销暂存' })
   const quantity = (line: number) => receiptRow(page, line).getByLabel('数量', { exact: true })
   const lamp = `SYN-LAMP-${seed.tag.toUpperCase()}`
