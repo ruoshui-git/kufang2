@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import type { Account, CatalogItem, Draft, Grant, PlaceSummary, Session } from '../../resources/js/wire.ts'
+import type { Account, CatalogItem, Draft, Grant, HoldingsData, PlaceSummary, Session } from '../../resources/js/wire.ts'
 import { connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M2 admin tests exercise the real Laravel/PostgreSQL service.')
@@ -341,6 +341,10 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
 
 test('M2R-05 receipt item scans stage one locally and undo only the latest eligible scan', async ({ page, baseURL }) => {
   const { seed, draft, write } = await adminFixture(page, baseURL)
+  const draftPath = `/drafts/${draft.id}`
+  const stockPath = `/holdings?placeId=${seed.origin}&itemId=${seed.lamp}`
+  const untouched = await wire<Draft>(page.request, draftPath)
+  const originalStock = (await wire<HoldingsData>(page.request, stockPath)).rows
   const lotCode = `LOT-SCAN-${seed.tag.toUpperCase()}`
   const lotId = randomUUID()
   await write('/items', { ...simpleItem, id: lotId, code: lotCode, tracking: 'lot' })
@@ -350,7 +354,7 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await write('/items', { ...retiredItem, id: retiredId })
   await write(`/items/${retiredId}`, { ...retiredItem, expectedVersion: 1, retired: true }, 'PUT')
 
-  await page.goto(`/drafts/${draft.id}`)
+  await page.goto(draftPath)
   await page.getByText('扫描入库明细', { exact: true }).click()
   const scan = page.getByLabel('扫描或输入编码')
   const staged = page.getByRole('button', { name: '撤销暂存' })
@@ -372,7 +376,7 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await staged.click()
   await expect(quantity(1)).toHaveValue('3')
   await expect(staged).toHaveCount(0)
-  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toEqual(draft)
+  expect(await wire<Draft>(page.request, draftPath)).toEqual(untouched)
 
   await scanCode(lotCode)
   const lotLine = page.getByRole('group', { name: '第 2 项' })
@@ -398,6 +402,7 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await expect(staged).toHaveCount(0)
   await scanCode(lamp)
   await expect(quantity(1)).toHaveValue('8')
+  expect((await wire<HoldingsData>(page.request, stockPath)).rows).toEqual(originalStock)
   await capture(page, 'receipt-staged-item')
   const saved = waitForDraftReload(page, draft.id)
   await page.getByRole('button', { name: '保存草稿' }).click()
@@ -405,8 +410,8 @@ test('M2R-05 receipt item scans stage one locally and undo only the latest eligi
   await expect(quantity(1)).toHaveValue('8')
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page).toHaveURL(/\/events\/\d+\/print$/)
-  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({ status: 'posted', input: { lines: [{ qty: '8' }] } })
-  await page.goto(`/drafts/${draft.id}`)
+  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines: [{ qty: '8' }] } })
+  await page.goto(draftPath)
   await expect(page.getByText('已入账', { exact: true })).toBeVisible()
   await expect(staged).toHaveCount(0)
 })
