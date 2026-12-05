@@ -133,6 +133,8 @@ function validLine(line: MovementLine) {
 }
 const valid = computed(() => rows.value.length > 0 && rows.value.length <= 1000 && timeValid.value
   && !note.value.includes('\0') && rows.value.every(row => validLine(row.line)))
+const canSave = computed(() => hasSaveToRetry.value || (valid.value
+  && (!saved.value || dirty.value || (kind === 'transfer' && destination.value !== remembered.value))))
 const attributionPlaces = computed(() => [...new Set(rows.value.flatMap(({ line }) => [line.from, ...(line.to ? [line.to] : [])]))].sort())
 
 function buffer() {
@@ -145,7 +147,7 @@ function buffer() {
   })
 }
 async function save() {
-  if (!valid.value && !hasSaveToRetry.value) return
+  if (!canSave.value) return
   if (!hasSaveToRetry.value) buffer()
   await editor.run(async navigate => {
     const existing = saved.value
@@ -363,7 +365,7 @@ const errorText = computed(() => {
           <OperationAttribution v-if="kind === 'transfer'" :model-value="attribution" operation="transfer" :place-ids="attributionPlaces"
             :editor="editor" :disabled="disabled" @update:model-value="attribution = $event; buffer()" />
           <UButton v-if="rows.length || hasSaveToRetry" class="touch w-fit" type="submit"
-            :disabled="disabled || !!blocking || (!valid && !hasSaveToRetry)">保存草稿</UButton>
+            :disabled="disabled || !!blocking || !canSave">保存草稿</UButton>
         </form>
         <MovementSource v-if="!disabled" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
           :fefo="isIssue" :as-of="wireTime()" :editor="editor" @condition="condition = $event" @select="add" />
