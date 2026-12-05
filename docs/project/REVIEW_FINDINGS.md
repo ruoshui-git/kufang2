@@ -236,6 +236,9 @@ Verdict: don't merge. Root accepted all seven; rulings in D-060.
 ### Root UI notes from the M2 screenshots (`85e3a3e`; for M3 UX-01/02)
 - **RN-M2-01 · Low:** on desktop, the holdings `状态` and `有效期` columns are squeezed until each character wraps onto its own line. Give short columns `white-space: nowrap` and a minimum width.
 - **RN-M2-02 · Low:** the account page shows `./kufang/run …` operator commands. On staging and production the operator runs the deploy script's `operator` verb, so the page should show the command for the running profile (configurable).
+- **RN-STG-01 · Medium (M6):** the deploy trusts one Traefik IP (`KUFANG_EDGE_PEER`), but Traefik's address on the shared edge network is dynamic (the network has no user-configured subnet, so it can't be pinned without recreating the network and ERPNext staging's attachment). If Traefik restarts on a new address, v2 stops trusting the forwarded scheme and sign-in can fail (fails closed). Recovery: update the peer in the private `.env` and recreate web. M6: pin the edge address or trust the edge subnet only for that network.
+- **RN-STG-02 · Low (M6):** `deploy.sh` defaults the project and router to `kufang-staging`, which collides on the shared host with ERPNext staging's project and router. The first deployment used `kufang-v2` overrides. M6: change the defaults to `kufang-v2` and say so in the runbook.
+- **RN-STG-03 · Low (M6):** public responses carry no HSTS or CSP headers and reveal the nginx version. M6 hardening: add them at the app's nginx (not the shared edge).
 
 ## Review M2R2 (M2R fixes `85e3a3e..eaa1da4`, reviewer codex_ws5, task `142fa802`)
 Verdict: don't merge. M2R-01, 02, 03, 04, 06 and 07 fixed; M2R-05 partially fixed. Five new receipt-editor scan defects, all accepted by root:
