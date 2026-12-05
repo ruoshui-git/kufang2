@@ -480,4 +480,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - Operators can merge duplicate rows themselves by editing; the server accepts several lines for the same item and destination.
   - Manual lot selection still merges an explicitly chosen duplicate lot within one line (M2R2-03). Quantity arithmetic normalizes trailing fractional zeros (M2R3-05).
 - **M2R3-06:** `unitScales` is recomputed on every receipt page response, including partial reloads, and is `null` without `catalog_read`.
+- **Addendum after M2R4 (general rule for every scan in every editor):**
+  - **Bind at start:** a scan binds, when it starts, to stable identities: the row key and, for a lot or serial lookup, a stable allocation key, plus the destination and mode. When the result arrives, it applies only if every bound target still exists unchanged; otherwise it's discarded with a message. Never re-resolve "the first blank" or "the active row" at response time.
+  - **No merging from scans:** the top-level scanner assigns a lot only to the bound empty allocation. If that lot is already on the line, it tells the operator and changes nothing. Duplicate-lot merging stays only in the explicit allocation picker.
+  - **Undo:** an undo that removes the active row makes the scan's source row active again. If the source row is gone, there's no active row until the operator picks one.
+  - **Pending scans:** these are tracked at the draft level. Save and confirm are disabled until every pending scan has applied, been discarded or been cancelled.
 - **Approved by:** root under D-046.
