@@ -166,9 +166,11 @@ final class IntakePlans
             return new CommandResult(json_decode($accepted->result, false, 512, JSON_THROW_ON_ERROR), $accepted->http_status, true);
         }
 
+        $latest = (clone $versions)->orderByDesc('version')->first(['version', 'scope']);
+        $stale = $accepted !== null || ($latest !== null && $version < $latest->version);
         // Exact matches have the same submitted references as the retained scope.
         // Changed requests must authorize their own references before a conflict.
-        $fresh = $receipt === null && $accepted === null;
+        $fresh = $receipt === null && ! $stale;
         $lineage = new IntakeLineage($this->store, $input);
         $lineage->guard();
         $this->access->lockTopology($fresh && array_any($plan['catalog'], static fn ($row) => $row['entity'] === 'place'
@@ -191,7 +193,6 @@ final class IntakePlans
             }
         }
 
-        $latest = (clone $versions)->orderByDesc('version')->first(['version', 'scope']);
         $retained = $accepted ?? $latest;
         if ($retained !== null) {
             $this->visibleStored($retained->scope);
@@ -208,7 +209,7 @@ final class IntakePlans
             IntakeScope::visibleStored($this->access, $this->store, $targets['intakeScope']);
             throw new ApiError('KEY_CONFLICT');
         }
-        ApiError::require($accepted === null && ($latest === null || $version > $latest->version), 'STALE_VERSION');
+        ApiError::require(! $stale, 'STALE_VERSION');
         ApiError::require(($sourceOwner === null || $sourceOwner->id === $id)
             && ($owner === null || $sourceOwner?->id === $id), 'IDENTITY_CONFLICT');
         $this->baselines($input, $catalog, $lineage, $rooms, false);

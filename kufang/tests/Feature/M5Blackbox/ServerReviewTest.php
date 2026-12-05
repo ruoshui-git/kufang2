@@ -68,6 +68,29 @@ test('M5R-02 exact replay ignores hidden scope introduced by later openings', fu
     expect($f->snapshot())->toBe($before);
 })->with(['same key' => [850], 'unused key' => [851]]);
 
+test('M5R2-06 lower unaccepted versions authorize submitted scope without reading later openings', function (bool $submitHiddenItem): void {
+    $f = new Intake;
+    $owner = Intake::LIMITED;
+    $f->native->grant($owner, ['commission'], Intake::ROOM);
+    $latest = plan(850, [room(Intake::ROOM)], version: 2);
+    $accepted = accept($f->call('POST', '/apply', $f->approved($latest, $owner), 850, $owner));
+
+    $f->nativeOpening(room(Intake::ROOM, [target(Intake::ROOM, '1')], 1));
+    $f->nativeOpening(room(Intake::ROOM, [], 2));
+    $f->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid($owner)]);
+    \assertError(\send('GET', '/items/'.uid(Intake::ITEM), actor: $owner), 404, 'NOT_FOUND');
+    sameValue(accept($f->call('GET', statusPath($latest), actor: $owner), 200), $accepted);
+
+    $rooms = [room(Intake::ROOM, [], 1, $accepted['rooms'][0]['eventId'])];
+    $older = $submitHiddenItem ? plan(850, catalog: [change(Intake::ITEM)]) : plan(850, $rooms);
+    $f->denied('/apply', attested($older), 851, $submitHiddenItem ? 404 : 409,
+        $submitHiddenItem ? 'NOT_FOUND' : 'STALE_VERSION', actor: $owner);
+    reject($f->call('GET', statusPath($older), actor: $owner), 404, 'NOT_FOUND');
+
+    // A new version with the same readable references still inspects the later native before-image.
+    $f->denied('/apply', attested(plan(850, $rooms, version: 3)), 851, 404, 'NOT_FOUND', actor: $owner);
+})->with(['readable submission' => [false], 'hidden submitted item' => [true]]);
+
 test('M5R-03 predecessor evidence uses the opening scope before inspecting retained item media', function (bool $scoped): void {
     $f = new Intake;
     $stage = stagePng($f, 850);
