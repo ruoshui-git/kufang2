@@ -9,14 +9,18 @@ from .basis import unique_index
 from .model import (
     InputError,
     Object,
+    array,
     base_unit,
+    boolean,
     canonical,
     code,
     digest,
     exact_sum,
+    integer,
     object_,
     parse,
     quantity,
+    records,
     sha,
     stable,
     string,
@@ -40,12 +44,55 @@ def local_input(path: Path) -> Path:
     return path
 
 
+def optional_text(value, context: str) -> None:
+    if value is not None and (not isinstance(value, str) or "\x00" in value):
+        raise InputError(f"{context} must be text or null")
+
+
+def text_fields(
+    row: Object,
+    context: str,
+    *,
+    required: tuple[str, ...] = (),
+    optional: tuple[str, ...] = (),
+) -> None:
+    for key in required:
+        string(row.get(key), f"{context}.{key}")
+    for key in optional:
+        optional_text(row.get(key), f"{context}.{key}")
+
+
+def erp_check(value, context: str) -> bool:
+    # The ERPNext projection stores Check columns as 0/1. Some snapshots
+    # already normalize them to JSON booleans.
+    if type(value) is int and value in (0, 1):
+        return value == 1
+    return boolean(value, context)
+
+
 def topology(rows: list[Object]) -> tuple[Object, Object]:
-    warehouses = unique_index(rows, lambda row: row["name"])
+    warehouses = unique_index(
+        rows, lambda row: string(row.get("name"), "warehouse.name")
+    )
+    for row in warehouses.values():
+        text_fields(
+            row,
+            "warehouse",
+            required=("kind", "label"),
+            optional=(
+                "parent",
+                "local_label",
+                "short_label",
+                "full_label",
+                "path",
+                "native_name",
+            ),
+        )
+        boolean(row.get("direct"), "warehouse.direct")
     physical = {
         name: row
         for name, row in warehouses.items()
-        if row["kind"] in {"room", "area"} and not row["direct"]
+        if row["kind"] in {"room", "area", "shelf"} and not row["direct"]
     }
     places: Object = {}
     aliases = defaultdict(set)
@@ -58,7 +105,7 @@ def topology(rows: list[Object]) -> tuple[Object, Object]:
         require(name not in visiting, "warehouse hierarchy contains a cycle")
         visiting.add(name)
         row = physical[name]
-        parent = visit(row["parent"]) if row["parent"] in physical else None
+        parent = visit(row["parent"]) if row.get("parent") in physical else None
         label = string(row.get("local_label") or row["label"], "warehouse label")
         segment = string(row.get("short_label") or label, "warehouse path component")
         require("/" not in segment, "warehouse path component needs a reviewed mapping")
@@ -66,18 +113,26 @@ def topology(rows: list[Object]) -> tuple[Object, Object]:
         require(path not in places, "warehouse paths are ambiguous")
         kind = row["kind"] if parent else "temple"
         require(
-            row["kind"] != "room" or parent is not None, "room lacks a physical parent"
+            row["kind"] not in {"room", "shelf"} or parent is not None,
+            "storage place lacks a physical parent",
         )
         places[path] = {
             "kind": kind,
             "sourceKey": f"uploads-warehouse:{name}",
             "label": label,
-            "storable": kind == "room",
+            "storable": kind in {"room", "shelf"},
         }
         if parent:
             places[path]["parent"] = parent
+        if kind == "shelf":
+            require(
+                places[parent]["kind"] in {"room", "shelf"},
+                "shelf lacks a parent room",
+            )
+            places[path]["room"] = places[parent].get("room", parent)
         for alias in (
             name,
+            path,
             segment,
             label,
             *(row.get(key) for key in ("label", "full_label", "path", "native_name")),
@@ -91,8 +146,10 @@ def topology(rows: list[Object]) -> tuple[Object, Object]:
     for name in sorted(physical):
         visit(name)
     for name, row in warehouses.items():
-        if row["direct"] and row["parent"] in paths:
-            aliases[name].add(paths[row["parent"]])
+        if row["direct"] and row.get("parent") in paths:
+            for alias in (name, row.get("path"), row.get("native_name")):
+                if alias:
+                    aliases[alias].add(paths[row["parent"]])
     return places, dict(aliases)
 
 
@@ -115,17 +172,18 @@ class SnapshotInputs:
         verified = self.document("verify", projection.with_name("verify.json"))
         recon = self.document("reconciliation", reconciliation)
         require(
-            recon["catalog_used"]
+            string(recon.get("catalog_used"), "reconciliation.catalog_used")
             == local_input(catalog).relative_to(self.uploads).as_posix(),
             "reconciliation must refer to the selected catalog export",
         )
         require(
-            verified["ok"] is True
-            and self.projected["stock_mode"]
-            == verified["stock_mode"]
+            boolean(verified.get("ok"), "verify.ok")
+            and string(self.projected.get("stock_mode"), "projection.stock_mode")
+            == string(verified.get("stock_mode"), "verify.stock_mode")
             == "initial_count"
             and all(
-                digest(self.projected[key], key) == verified[key]
+                digest(self.projected.get(key), f"projection.{key}")
+                == digest(verified.get(key), f"verify.{key}")
                 for key in ("package_sha256", "stock_intent_sha256")
             ),
             "initial-count projection lacks a matching successful verification",
@@ -134,29 +192,60 @@ class SnapshotInputs:
         clock = datetime.strptime(taken_at, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         self.clock = clock.astimezone(ZoneInfo("America/New_York"))
         self.ref = "current-state-" + taken_at.lower()
-        self.places, self.aliases = topology(self.projected["warehouses"])
+        self.places, self.aliases = topology(
+            records(self.projected.get("warehouses"), "warehouses")
+        )
         self.rooms = {
             path for path, row in self.places.items() if row["kind"] == "room"
         }
         require(bool(self.rooms), "initial-count projection contains no rooms")
         self.items = unique_index(
-            catalog_data["items"], lambda row: code(row["item_code"])
+            records(catalog_data.get("items"), "catalog items"),
+            lambda row: code(row.get("item_code")),
         )
         self.raw_items = unique_index(
-            self.projected["items"], lambda row: row["item_code"]
+            records(self.projected.get("items"), "projection items"),
+            lambda row: code(row.get("item_code")),
         )
         self.categories = unique_index(
-            self.projected["item_groups"], lambda row: row["name"]
+            records(self.projected.get("item_groups"), "projection item groups"),
+            lambda row: string(row.get("name"), "category.name"),
         )
-        self.lots = unique_index(self.projected["batches"], lambda row: row["name"])
+        self.lots = unique_index(
+            records(self.projected.get("batches"), "projection batches"),
+            lambda row: string(row.get("name"), "batch.name"),
+        )
+        for row in self.categories.values():
+            optional_text(row.get("parent_item_group"), "category.parent_item_group")
+        for row in self.lots.values():
+            code(row.get("item"))
+            optional_text(row.get("expiry_date"), "batch.expiry_date")
         self.item_refs: dict[str, str] = {}
         self.projection = defaultdict(list)
-        self.stock = self.check_stock()
+        self.stock_by_place = self.check_stock()
+        room_amounts = defaultdict(list)
+        for (place, item), qty in self.stock_by_place.items():
+            room_amounts[self.parent_room(place), item].append(qty)
+        self.stock = {
+            pair: exact_sum(amounts) for pair, amounts in room_amounts.items()
+        }
         self.stock_by_room = {room: {} for room in self.rooms}
-        for (room, item), qty in self.stock.items():
-            self.stock_by_room[room][item] = qty
+        for (place, item), qty in self.stock_by_place.items():
+            self.stock_by_room[self.parent_room(place)][place, item] = qty
         rows = register_rows(self.register)
-        self.sources = unique_index(recon["entries"], lambda row: row["entry_id"])
+        self.sources = unique_index(
+            records(recon.get("entries"), "reconciliation entries"),
+            lambda row: string(row.get("entry_id"), "reconciliation.entry_id"),
+        )
+        for row in self.sources.values():
+            text_fields(
+                row,
+                "reconciliation entry",
+                required=("collection_id", "item_id", "status"),
+                optional=("item_code", "warehouse"),
+            )
+            if row.get("live_balance") is not None:
+                quantity(row["live_balance"], aggregate=True)
         register_index = unique_index(
             [row for row in rows if row["entry_id"]], lambda row: row["entry_id"]
         )
@@ -168,25 +257,44 @@ class SnapshotInputs:
             row["Item 编号"] for row in rows if row["状态"] == "no_capture_source"
         }
         require(
-            supplements == {row["item_code"] for row in recon["no_capture_source"]}
+            supplements
+            == {
+                code(row.get("item_code"))
+                for row in records(recon.get("no_capture_source"), "no Capture source")
+            }
             and supplements <= self.items.keys(),
             "register and reconciliation no-Capture-source items differ",
         )
         self.register_stock = self.check_register(register_index, supplements)
         self.collect_observations(register_index)
         self.history = self.history_pins(history)
-        self.attachment_rows = [
-            row
-            for row in self.projected["files"]
-            if row["attached_to_field"] != "ti_image_variant"
-        ]
-        self.variants = len(self.projected["files"]) - len(self.attachment_rows)
+        self.catalog_files = (
+            self.original_files(catalog_data["files"], "catalog files")
+            if "files" in catalog_data
+            else None
+        )
+        files = records(self.projected.get("files"), "projection files")
+        self.attachment_rows = self.original_files(files, "projection files")
+        self.variants = len(files) - len(self.attachment_rows)
         counts = Counter(row["attached_to_name"] for row in self.attachment_rows)
         require(
             counts
             == Counter({key: row["photo_count"] for key, row in self.items.items()}),
             "archived source-original counts disagree with the catalog",
         )
+
+    def original_files(self, value, context: str) -> list[Object]:
+        originals = []
+        for row in records(value, context):
+            optional_text(row.get("attached_to_field"), "attachment.attached_to_field")
+            if row.get("attached_to_field") == "ti_image_variant":
+                continue
+            owner = code(row.get("attached_to_name"))
+            require(
+                owner in self.items, "attachment refers to an item outside the catalog"
+            )
+            originals.append(row)
+        return originals
 
     def read(self, label: str, path: Path) -> bytes:
         resolved = local_input(path)
@@ -197,9 +305,23 @@ class SnapshotInputs:
     def document(self, label: str, path: Path) -> Object:
         return object_(parse(self.read(label, path)), label)
 
+    def parent_room(self, place: str) -> str:
+        return self.places[place].get("room", place)
+
+    def holding_places(self, value: str | None) -> set[str]:
+        return {
+            path
+            for path in self.aliases.get(value, set())
+            if self.places[path]["kind"] in {"room", "shelf"}
+        }
+
+    def location(self, value: str) -> str | None:
+        places = self.holding_places(value)
+        return next(iter(places)) if len(places) == 1 else None
+
     def room(self, value: str | None) -> str | None:
-        candidates = self.rooms & self.aliases.get(value, set())
-        return next(iter(candidates)) if len(candidates) == 1 else None
+        rooms = {self.parent_room(place) for place in self.holding_places(value)}
+        return next(iter(rooms)) if len(rooms) == 1 else None
 
     def gap(
         self,
@@ -223,6 +345,8 @@ class SnapshotInputs:
         )
 
     def amount(self, item: str, value, *, aggregate: bool = False):
+        if item not in self.items:
+            raise InputError("stock references an unknown catalog item")
         unit = base_unit(self.items[item]["stock_uom"])
         return quantity(value, UNIT_SCALES[unit], aggregate=aggregate)
 
@@ -234,66 +358,101 @@ class SnapshotInputs:
         stock = {}
         for key, item in self.items.items():
             raw = self.raw_items[key]
+            text_fields(
+                item,
+                "catalog item",
+                required=("item_name", "stock_uom", "ti_import_ref", "category"),
+                optional=("notes",),
+            )
+            text_fields(
+                raw,
+                "projection item",
+                required=("item_name", "stock_uom", "ti_import_ref", "item_group"),
+                optional=("description", "image"),
+            )
+            disabled = boolean(item.get("disabled"), "catalog item.disabled")
+            raw_disabled = erp_check(raw.get("disabled"), "projection item.disabled")
+            raw["has_batch_no"] = erp_check(
+                raw.get("has_batch_no"), "projection item.has_batch_no"
+            )
+            serial = erp_check(
+                raw.get("has_serial_no"), "projection item.has_serial_no"
+            )
+            integer(item.get("photo_count"), "catalog item.photo_count")
             require(
                 all(
                     item[name] == raw[name]
-                    for name in ("item_name", "stock_uom", "disabled", "ti_import_ref")
+                    for name in ("item_name", "stock_uom", "ti_import_ref")
                 )
+                and disabled == raw_disabled
                 and item["category"] == raw["item_group"]
                 and item["category"] in self.categories,
                 "catalog item metadata disagrees with the initial-count projection",
             )
             require(
-                not raw["has_serial_no"],
+                not serial,
                 "serial stock requires a reviewed tracked-unit mapping",
             )
             base_unit(item["stock_uom"])
             self.item_refs[key] = string(item["ti_import_ref"], "item import reference")
-            if item["notes"] != raw["description"]:
+            if item.get("notes") != raw.get("description"):
                 self.gap(
                     "catalog_note_differs_from_prior_reviewed_snapshot",
                     (key,),
                     "Use the current catalog note. The older stock projection has a different note.",
                 )
-            for balance in item["balances"]:
-                room = self.room(balance["warehouse"])
-                pair = room, key
+            for balance in records(item.get("balances"), "catalog balances"):
+                place = self.location(
+                    string(balance.get("warehouse"), "catalog balance.warehouse")
+                )
+                pair = place, key
                 qty = self.amount(key, balance["qty"], aggregate=True)
                 require(
-                    room is not None and pair not in stock and qty > 0,
+                    place is not None and pair not in stock and qty > 0,
                     "invalid or duplicate positive catalog balance",
                 )
-                require(not item["disabled"], "retired item has positive stock")
+                require(not disabled, "retired item has positive stock")
                 stock[pair] = qty
         require(
             len(set(self.item_refs.values())) == len(self.items),
             "duplicate item import reference",
         )
-        projected_rooms = set()
-        for location, row in self.projected["initial_count"]["rooms"].items():
-            room = self.room(location)
+        projected_places = set()
+        initial = object_(self.projected.get("initial_count"), "initial_count")
+        for location, row in object_(
+            initial.get("rooms"), "initial-count rooms"
+        ).items():
+            place = self.location(string(location, "initial-count location"))
             require(
-                room is not None and room not in projected_rooms,
-                "initial-count room identity is ambiguous",
+                place is not None and place not in projected_places,
+                "initial-count location identity is ambiguous",
             )
-            projected_rooms.add(room)
-            for balance in row["balances"]:
-                key = balance["item_code"]
+            projected_places.add(place)
+            for balance in records(
+                object_(row, "initial-count room").get("balances"),
+                "initial-count balances",
+            ):
+                key = code(balance.get("item_code"))
                 qty = self.amount(key, balance["qty"])
                 require(qty > 0, "initial-count balances must be positive")
-                ref = balance["batch_no"]
+                ref = balance.get("batch_no")
+                optional_text(ref, "initial-count balance.batch_no")
                 require(
-                    bool(ref) == bool(self.raw_items[key]["has_batch_no"]),
+                    bool(ref) == self.raw_items[key]["has_batch_no"],
                     "initial-count lot tracking disagrees with the item",
                 )
                 if ref:
                     require(
-                        self.lots[ref]["item"] == key
-                        and bool(self.lots[ref]["expiry_date"]),
+                        ref in self.lots
+                        and self.lots[ref]["item"] == key
+                        and bool(self.lots[ref].get("expiry_date")),
                         "lot lacks the expected item or expiry",
                     )
-                self.projection[room, key].append(balance)
-        require(projected_rooms == self.rooms, "initial-count room scope is incomplete")
+                self.projection[place, key].append(balance)
+        require(
+            {self.parent_room(place) for place in projected_places} == self.rooms,
+            "initial-count room scope is incomplete",
+        )
         require(
             stock
             == {
@@ -303,16 +462,18 @@ class SnapshotInputs:
             "catalog and initial-count balances differ",
         )
         bins = {}
-        for row in self.projected["bins"]:
-            if not row["actual_qty"]:
+        for row in records(self.projected.get("bins"), "projection bins"):
+            location = string(row.get("warehouse"), "bin.warehouse")
+            key = code(row.get("item_code"))
+            amount = self.amount(key, row.get("actual_qty"), aggregate=True)
+            if not amount:
                 continue
-            room = self.room(row["warehouse"])
-            key = row["item_code"]
+            place = self.location(location)
             require(
-                room is not None and (room, key) not in bins,
+                place is not None and (place, key) not in bins,
                 "initial-count bin identity is ambiguous",
             )
-            bins[room, key] = self.amount(key, row["actual_qty"], aggregate=True)
+            bins[place, key] = amount
         require(bins == stock, "catalog and initial-count bins differ")
         return stock
 
@@ -331,11 +492,11 @@ class SnapshotInputs:
                 continue
             # The register's display room is Capture text. The reconciliation
             # carries the resolved warehouse for the online quantity.
-            room = self.room(src["warehouse"])
+            room = self.room(src.get("warehouse"))
             qty = self.amount(key, row["线上数量(本房间)"], aggregate=True)
             require(
                 room is not None
-                and qty == self.amount(key, src["live_balance"], aggregate=True)
+                and qty == self.amount(key, src.get("live_balance"), aggregate=True)
                 and base_unit(row["单位(线上)"])
                 == base_unit(self.items[key]["stock_uom"]),
                 "register and reconciliation balance, unit or room differs",
@@ -369,12 +530,21 @@ class SnapshotInputs:
         self.collections = {}
         entries = {}
         for owner, document in self.capture_documents("collections"):
-            collection = document["collection"]
+            collection = object_(document.get("collection"), "Capture collection")
+            text_fields(
+                collection, "Capture collection", required=("id",), optional=("name",)
+            )
+            if "revision" in collection:
+                integer(collection["revision"], "Capture collection.revision", 1)
             require(
                 self.collections.setdefault(collection["id"], collection) == collection,
                 "conflicting Capture collection",
             )
-            for row in document["entries"]:
+            for row in records(document.get("entries"), "Capture collection entries"):
+                text_fields(
+                    row, "Capture entry", required=("id", "collection_id", "item_id")
+                )
+                integer(row.get("revision"), "Capture entry.revision", 1)
                 require(
                     entries.setdefault(row["id"], (owner, row)) == (owner, row),
                     "conflicting Capture entry",
@@ -384,10 +554,19 @@ class SnapshotInputs:
         photos_by_item = defaultdict(set)
         self.conflicting_photos = set()
         for owner, document in self.capture_documents("items"):
-            item = document["item"]["id"]
-            for photo in document["photos"]:
+            raw_item = object_(document.get("item"), "Capture item")
+            item = string(raw_item.get("id"), "Capture item.id")
+            for photo in records(document.get("photos"), "Capture photos"):
+                text_fields(
+                    photo,
+                    "Capture photo",
+                    required=("id", "item_id"),
+                    optional=("sha256", "deleted_at"),
+                )
                 if photo.get("deleted_at"):
                     continue
+                if photo.get("sha256"):
+                    digest(photo["sha256"], "Capture original digest")
                 require(
                     photo["item_id"] == item, "Capture photo and source item differ"
                 )
@@ -397,7 +576,10 @@ class SnapshotInputs:
                 photos_by_item[owner, item].add(photo_id)
         refs = defaultdict(set)
         ledger = self.document("ledger", self.uploads / "ledger/capture-ledger.json")
-        for row in ledger["entries"]:
+        for row in records(ledger.get("entries"), "Capture ledger entries"):
+            text_fields(
+                row, "Capture ledger entry", required=("entry_id",), optional=("batch",)
+            )
             if row.get("batch"):
                 refs[row["entry_id"]].add(row["batch"])
         claimed = defaultdict(set)
@@ -480,6 +662,10 @@ class SnapshotInputs:
             }
             if item:
                 spec["item"] = self.item_refs[item]
+            if spec["contributesStock"] and any(
+                place != room and key == item for place, key in self.stock_by_room[room]
+            ):
+                spec["wholeRoomStock"] = True
             if reason_text:
                 spec["reason"] = reason_text
             if row.get("导入后修改"):
@@ -508,10 +694,13 @@ class SnapshotInputs:
                 "invalid historical batch reference",
             )
             folder = child(self.uploads, f"batches/{ref}")
-            paths = sorted(set(archives.get(ref, [])))
-            require(
-                all(isinstance(path, str) for path in paths),
-                "invalid archived review document path",
+            paths = sorted(
+                {
+                    string(path, "archived review document path")
+                    for path in array(
+                        archives.get(ref, []), "archived review documents"
+                    )
+                }
             )
             config = folder / "batch.json"
             record = {}

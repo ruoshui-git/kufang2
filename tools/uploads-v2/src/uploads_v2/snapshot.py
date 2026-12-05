@@ -41,6 +41,7 @@ class Part:
     media: set[tuple[str, str, str]] = field(default_factory=set)
     gaps: set[str] = field(default_factory=set)
     retire: set[str] = field(default_factory=set)
+    split_reasons: set[str] = field(default_factory=set)
 
     def join(self, other: "Part") -> "Part":
         return Part(
@@ -50,6 +51,7 @@ class Part:
             self.media | other.media,
             self.gaps | other.gaps,
             self.retire | other.retire,
+            self.split_reasons | other.split_reasons,
         )
 
 
@@ -77,12 +79,13 @@ class SnapshotSeed:
         collections = set()
         lots = set()
         for room in part.rooms:
-            for item in source.stock_by_room[room]:
+            for place, item in source.stock_by_room[room]:
+                places.add(place)
                 items.add(item)
                 lots.update(
                     row["batch_no"]
-                    for row in source.projection[room, item]
-                    if row["batch_no"]
+                    for row in source.projection[place, item]
+                    if row.get("batch_no")
                 )
         for entry in part.entries:
             spec = source.observations[entry]
@@ -99,7 +102,7 @@ class SnapshotSeed:
         categories = {source.items[item]["category"] for item in items}
         for category in sorted(categories):
             seen = {category}
-            while category := source.categories[category]["parent_item_group"]:
+            while category := source.categories[category].get("parent_item_group"):
                 require(
                     category not in seen, "catalog category hierarchy contains a cycle"
                 )
@@ -107,7 +110,7 @@ class SnapshotSeed:
                 categories.add(category)
         return places, items, collections, lots, categories
 
-    def fits(self, part: Part) -> bool:
+    def exceeded_limits(self, part: Part) -> set[str]:
         places, items, collections, lots, categories = self.dependencies(part)
         originals = [
             {asset.digest: asset for asset in self.media.observations[entry].values()}
@@ -119,26 +122,35 @@ class SnapshotSeed:
         }
         for original in originals:
             assets.update(original)
-        return (
-            len(part.rooms) <= MAX_BASIS_ROOMS
-            and len(places) + len(items) + len(lots) + len(categories) <= MAX_ROWS
-            and sum(
-                len(self.source.projection[room, item])
-                for room in part.rooms
-                for item in self.source.stock_by_room[room]
-            )
-            <= MAX_ROWS
-            and len(collections) + len(part.entries) <= MAX_ROWS
-            and len(part.gaps)
-            + sum(
-                self.source.observations[entry]["status"] in SKIPPED_STATUSES
-                for entry in part.entries
-            )
-            <= MAX_ROWS
-            and len(assets) <= 256
-            and sum(asset.size for asset in assets.values()) <= 256 * 1024 * 1024
-            and len(part.media) + sum(map(len, originals)) <= MAX_ROWS
+        targets = sum(
+            len(self.source.projection[pair])
+            for room in part.rooms
+            for pair in self.source.stock_by_room[room]
         )
+        skips = len(part.gaps) + sum(
+            self.source.observations[entry]["status"] in SKIPPED_STATUSES
+            for entry in part.entries
+        )
+        counts = {
+            "rooms": (len(part.rooms), MAX_BASIS_ROOMS),
+            "catalog_rows": (
+                len(places) + len(items) + len(lots) + len(categories),
+                MAX_ROWS,
+            ),
+            "target_rows": (targets, MAX_ROWS),
+            "source_rows": (len(collections) + len(part.entries), MAX_ROWS),
+            "skips": (skips, MAX_ROWS),
+            "evidence_count": (len(assets), 256),
+            "evidence_bytes": (
+                sum(asset.size for asset in assets.values()),
+                256 * 1024 * 1024,
+            ),
+            "media_and_evidence_link_rows": (
+                len(part.media) + sum(map(len, originals)),
+                MAX_ROWS,
+            ),
+        }
+        return {name for name, (count, limit) in counts.items() if count > limit}
 
     def pack(self) -> list[Part]:
         source = self.source
@@ -148,22 +160,35 @@ class SnapshotSeed:
         for entry, spec in sorted(source.observations.items()):
             entries_by_room[spec["location"]].append(entry)
 
-        def add(unit: Part, start: int = 0, preferred: int | None = None) -> int:
+        def add(
+            unit: Part,
+            start: int = 0,
+            preferred: int | None = None,
+            after_limits: set[str] | None = None,
+        ) -> int:
             indices = list(range(start, len(parts)))
             if preferred is not None:
                 indices.remove(preferred)
                 indices.insert(0, preferred)
+            reasons = set(after_limits or ())
             for index in indices:
                 if parts[index].rooms.keys() & unit.rooms.keys():
                     continue
                 joined = parts[index].join(unit)
-                if self.fits(joined):
+                exceeded = self.exceeded_limits(joined)
+                if not exceeded:
                     parts[index] = joined
                     return index
+                reasons.update(exceeded)
             require(
-                self.fits(unit),
+                not self.exceeded_limits(unit),
                 "a complete room, observation or catalog operation exceeds intake plan limits",
             )
+            if parts:
+                require(
+                    bool(reasons), "an additional snapshot part lacks a split reason"
+                )
+                unit.split_reasons.update(reasons)
             parts.append(unit)
             return len(parts) - 1
 
@@ -172,23 +197,30 @@ class SnapshotSeed:
             overflow = []
             for entry in entries_by_room[room]:
                 combined = block.join(Part(entries={entry}))
-                if self.fits(combined):
+                exceeded = self.exceeded_limits(combined)
+                if not exceeded:
                     block = combined
                 else:
-                    overflow.append(entry)
+                    overflow.append((entry, exceeded))
             index = add(block)
             openers[room] = index
-            for entry in overflow:
+            for entry, limits in overflow:
                 # Continue with the entire target so this observation can point to
                 # exactly the reviewed room stock after the opening.
                 for follow in range(index + 1, len(parts)):
                     if parts[follow].rooms.get(room) == "verify":
                         combined = parts[follow].join(Part(entries={entry}))
-                        if self.fits(combined):
+                        exceeded = self.exceeded_limits(combined)
+                        if not exceeded:
                             parts[follow] = combined
                             break
+                        limits.update(exceeded)
                 else:
-                    add(Part(rooms={room: "verify"}, entries={entry}), start=index + 1)
+                    add(
+                        Part(rooms={room: "verify"}, entries={entry}),
+                        start=index + 1,
+                        after_limits=limits,
+                    )
 
         preferred_for_item = {}
         for room, item in sorted(source.stock):
@@ -213,24 +245,23 @@ class SnapshotSeed:
             available = set().union(
                 *(self.dependencies(part)[1] for part in parts[:-1])
             )
-            remaining_slots = MAX_ROWS - len(source.places)
-            require(
-                remaining_slots > 0,
-                "retirement room scope exceeds intake catalog limits",
-            )
             retirement = Part(retire=retired)
             combined = parts[-1].join(retirement)
-            if retired <= available and self.fits(combined):
+            limits = self.exceeded_limits(combined)
+            if retired <= available and not limits:
                 parts[-1] = combined
             else:
+                if retired - available:
+                    limits.add("retirement_after_create")
                 # Keep each retirement's complete reviewed room scope.
                 for item in sorted(retired):
-                    if parts[-1].retire and self.fits(
-                        parts[-1].join(Part(retire={item}))
-                    ):
+                    unit = Part(retire={item})
+                    if parts[-1].retire:
+                        limits = self.exceeded_limits(parts[-1].join(unit))
+                    if parts[-1].retire and not limits:
                         parts[-1].retire.add(item)
                     else:
-                        add(Part(retire={item}), start=len(parts))
+                        add(unit, start=len(parts), after_limits=limits)
         return parts
 
     def asset_file(self, asset: Asset) -> Path:
@@ -311,7 +342,11 @@ class SnapshotSeed:
             row = source.places[place]
             identifier = stable("place", row["sourceKey"])
             mapping["places"][place] = (
-                {"id": identifier, "kind": row["kind"]}
+                {
+                    "id": identifier,
+                    "kind": row["kind"],
+                    **({"room": row["room"]} if row["kind"] == "shelf" else {}),
+                }
                 if ("place", identifier) in self.state["catalog"]
                 else row
             )
@@ -330,7 +365,7 @@ class SnapshotSeed:
                 fixtures["categories"].append(
                     {
                         "name": category,
-                        "parent": source.categories[category]["parent_item_group"]
+                        "parent": source.categories[category].get("parent_item_group")
                         or None,
                     }
                 )
@@ -344,15 +379,15 @@ class SnapshotSeed:
                 else {"sourceKey": ref}
             )
         for room, action in sorted(group.rooms.items()):
-            for item, amount in sorted(source.stock_by_room[room].items()):
+            for (place, item), amount in sorted(source.stock_by_room[room].items()):
                 target = {
-                    "warehouse": room,
+                    "warehouse": place,
                     "item_seed_key": source.item_refs[item],
                     "target_quantity": decimal_text(amount),
                     "stock_uom": source.items[item]["stock_uom"],
                 }
-                for row in source.projection[room, item]:
-                    if lot := row["batch_no"]:
+                for row in source.projection[place, item]:
+                    if lot := row.get("batch_no"):
                         target.setdefault("batches", []).append(
                             {
                                 "batch_id": lot,
@@ -427,10 +462,10 @@ class SnapshotSeed:
                     {
                         "seed_key": ref,
                         "item_name": values["item_name"],
-                        "note_hint": values["notes"],
+                        "note_hint": values.get("notes"),
                         "stock_uom": values["stock_uom"],
                         "item_group": values["category"],
-                        "has_batch_no": bool(source.raw_items[item]["has_batch_no"]),
+                        "has_batch_no": source.raw_items[item]["has_batch_no"],
                         "photos": photos,
                         "documents": documents,
                     }
@@ -524,6 +559,7 @@ class SnapshotSeed:
             "planId": plan["planId"],
             "offlineReviewDigest": bundle["reviewDigest"],
             "requiresLiveBasis": True,
+            "splitReasons": sorted(group.split_reasons),
             "inputHashes": bundle["inputHashes"],
             "counts": {
                 key: len(plan[key])
@@ -619,16 +655,27 @@ class SnapshotSeed:
             for (room, item), qty in source.stock.items()
         }
         stock = defaultdict(list)
+        stock_by_place = defaultdict(list)
         for room in self.state["rooms"].values():
             for row in room["targets"]:
-                stock[room["roomId"], row["key"]["itemId"]].append(row["qty"])
-        actual = {
-            key: exact_sum(source.amount(self.item_code(key[1]), qty) for qty in rows)
-            for key, rows in stock.items()
+                item = row["key"]["itemId"]
+                quantity = source.amount(self.item_code(item), row["qty"])
+                stock[room["roomId"], item].append(quantity)
+                stock_by_place[row["key"]["placeId"], item].append(quantity)
+        actual = {key: exact_sum(rows) for key, rows in stock.items()}
+        expected_places = {
+            (
+                stable("place", source.places[place]["sourceKey"]),
+                stable("item", source.item_refs[item]),
+            ): qty
+            for (place, item), qty in source.stock_by_place.items()
         }
         catalog = self.state["catalog"]
         require(
-            actual == expected and len(self.state["rooms"]) == len(source.rooms),
+            actual == expected
+            and {key: exact_sum(rows) for key, rows in stock_by_place.items()}
+            == expected_places
+            and len(self.state["rooms"]) == len(source.rooms),
             "planned room openings do not reproduce the source inventory",
         )
         for item, row in source.items.items():
@@ -636,7 +683,7 @@ class SnapshotSeed:
                 catalog["item", stable("item", source.item_refs[item])]["values"][
                     "retired"
                 ]
-                == bool(row["disabled"]),
+                == row["disabled"],
                 "planned item retirement differs from the current catalog",
             )
         counts = Counter()
@@ -661,6 +708,9 @@ class SnapshotSeed:
             "schemaVersion": 1,
             "snapshotRef": source.ref,
             "parts": len(parts),
+            "splitReasons": dict(
+                Counter(reason for part in parts for reason in part["splitReasons"])
+            ),
             "rooms": len(self.state["rooms"]),
             "catalogItems": len(source.items),
             "positivePairs": len(actual),
@@ -670,6 +720,7 @@ class SnapshotSeed:
             "mappedObservations": counts["observations"],
             "skips": counts["skips"],
             "catalogMedia": counts["media"],
+            "projectedUnverifiedMediaItems": self.media.unverified_items,
             "privateReferenceOnlyDigests": len(refs),
             "dispositionsByReason": dict(
                 Counter(row["category"] for row in source.gaps)
@@ -710,6 +761,7 @@ def build_snapshot(
     archives: list[Path],
     history: Path | None,
     output: Path,
+    accept_projected_media: bool = False,
 ) -> Object:
     uploads, output = local_input(uploads), local_input(output)
     require(
@@ -736,7 +788,7 @@ def build_snapshot(
         reconciliation,
         history,
     )
-    media = SnapshotMedia(source, store, archives)
+    media = SnapshotMedia(source, store, archives, accept_projected_media)
     output.mkdir(mode=0o700)
     try:
         return SnapshotSeed(source, media, output).write()

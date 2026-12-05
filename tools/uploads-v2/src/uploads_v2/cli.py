@@ -70,6 +70,11 @@ def parser() -> argparse.ArgumentParser:
     )
     snapshot.add_argument("--photo-store", type=Path, required=True)
     snapshot.add_argument(
+        "--accept-projected-media",
+        action="store_true",
+        help="acknowledge projected media whose identity the current export cannot establish",
+    )
+    snapshot.add_argument(
         "--media-archive",
         type=Path,
         action="append",
@@ -242,6 +247,7 @@ def run(
             archives=args.media_archive,
             history=args.history_review,
             output=args.directory,
+            accept_projected_media=args.accept_projected_media,
         ), 0
 
     if args.command == "plan":
