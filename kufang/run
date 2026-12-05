@@ -316,7 +316,11 @@ tool() {
 }
 
 php_tool() {
-    tool php-tool --memory=768m --memory-swap=768m "$KUFANG_STACK-app:dev" "$@"
+    local mounts=()
+    if [[ $action == check ]]; then
+        mounts=(--mount "type=volume,source=$KUFANG_STACK-quality,target=/app/storage/framework/cache/quality")
+    fi
+    tool php-tool --memory=768m --memory-swap=768m "${mounts[@]}" "$KUFANG_STACK-app:dev" "$@"
 }
 
 frontend_tool() {
@@ -379,7 +383,7 @@ case "$action" in
     check)
         dev_tools
         status=0
-        php_tool php vendor/bin/pint --test || status=1
+        php_tool php vendor/bin/pint --test --cache-file=/app/storage/framework/cache/quality/pint.json || status=1
         php_tool php vendor/bin/phpstan analyse --memory-limit=512M --no-progress || status=1
         frontend_tool pnpm check || status=1
         frontend_tool pnpm lint || status=1
