@@ -96,7 +96,7 @@ test('login, partial stock filters, asset mismatch and ordered keyset pages', as
   const initial = await initialDocument
   await privateResponse(initial, true)
   expect(await initial.headerValue('content-type')).toContain('text/html')
-  expect(await initial.text()).toContain(lampName)
+  expect(await initial.text()).toContain(seed.lamp)
   await expect(page.getByRole('heading', { name: '库存', exact: true })).toBeVisible()
   await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
   await expect(page.locator('script[type="application/json"][data-page="app"]')).toHaveCount(0)
@@ -162,13 +162,14 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   const view = `/drafts/${draft.id}`
 
   await test.step('receipt lookup preserves draft lines, then saves a converted quantity', async () => {
-    await privateResponse(await page.goto(view), true)
+    const fixtureCode = (item: 'LAMP' | 'BOWL') => `SYN-${item}-${seed.tag.toUpperCase()}`
+    await privateResponse(await page.goto(`${view}?itemQ=${fixtureCode('LAMP')}`), true)
     await expect(page.getByRole('heading', { name: '审核入库草稿' })).toBeVisible()
     await expect(page.getByText(receiptNote)).toBeVisible()
     const qty = page.getByLabel('数量', { exact: true })
     await qty.fill('3')
     await page.getByRole('button', { name: lampName }).click()
-    await page.getByLabel('按名称或编码搜索物品').fill(bowlName)
+    await page.getByLabel('按名称或编码搜索物品').fill(fixtureCode('BOWL'))
     const response = page.waitForResponse(result => isResponse(result, view, 'GET'))
     await page.getByRole('button', { name: '搜索物品' }).click()
     const lookup = await response
@@ -176,7 +177,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     const lookupProps = (await lookup.json()).props
     expect(lookupProps.data).toBeUndefined()
     expect(lookupProps.itemOptions).toEqual([expect.objectContaining({ id: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]) })])
-    expect(new URL(lookup.url()).searchParams.get('itemQ')).toBe(bowlName)
+    expect(new URL(lookup.url()).searchParams.get('itemQ')).toBe(fixtureCode('BOWL'))
     await expect(qty).toHaveValue('3')
     await expect(page.getByText(receiptNote)).toBeVisible()
     await page.getByLabel('搜索结果').selectOption(seed.bowl)

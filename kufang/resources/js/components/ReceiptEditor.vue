@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { router, usePage } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import FieldInput from './FieldInput.vue'
 import PlacePicker from './PlacePicker.vue'
 import { ApiError, api, handleAccessError } from '../api'
@@ -11,8 +11,8 @@ import type { ItemOption, PlaceOption, ReceiptInput, ReceiptItem, ReceiptLine } 
 const props = defineProps<{
   id: string
   input: ReceiptInput
-  itemOptions: ItemOption[]
-  placeOptions: PlaceOption[]
+  itemOptions?: ItemOption[]
+  placeOptions?: PlaceOption[]
   busy: boolean
   error?: ApiError
 }>()
@@ -47,13 +47,19 @@ const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
 const disabled = computed(() => props.busy || searching.value || preparing.value)
+const items = computed(() => props.itemOptions ?? [])
+const places = computed(() => props.placeOptions ?? [])
+
+onMounted(() => {
+  if (props.itemOptions === undefined || props.placeOptions === undefined) search()
+})
 
 function updateDirty() {
   dirty.value = JSON.stringify(rows.value.map(({ line }) => line)) !== initialLines
 }
 
 function findOption(row: Row) {
-  return props.itemOptions.find(item => item.id === row.line.itemId) ?? row.option
+  return items.value.find(item => item.id === row.line.itemId) ?? row.option
 }
 
 function tracking(row: Row) {
@@ -63,9 +69,9 @@ function tracking(row: Row) {
   return 'none'
 }
 
-function search(row: Row) {
+function search(row?: Row) {
   if (disabled.value) return
-  selectedRow.value = row.key
+  if (row) selectedRow.value = row.key
   lookupError.value = ''
   const params = new URLSearchParams()
   if (itemQ.value !== '') params.set('itemQ', itemQ.value)
@@ -100,7 +106,7 @@ async function getItem(id: string) {
 
 async function chooseItem(row: Row, event: Event) {
   const picker = event.target as HTMLSelectElement
-  const option = props.itemOptions.find(item => item.id === picker.value)
+  const option = items.value.find(item => item.id === picker.value)
   if (!option || option.id === row.line.itemId) return
 
   preparing.value = true
@@ -203,22 +209,22 @@ async function save() {
           </div>
           <p v-if="lookupError" class="error" role="alert">{{ lookupError }}</p>
           <p v-else class="muted" role="status">
-            {{ searching ? '正在搜索…' : itemOptions.length ? `找到 ${itemOptions.length} 个可选物品` : '没有符合条件的物品。' }}
+            {{ searching ? '正在搜索…' : items.length ? `找到 ${items.length} 个可选物品` : '没有符合条件的物品。' }}
           </p>
           <label :for="`item-${row.key}`">搜索结果</label>
           <select :id="`item-${row.key}`" class="touch" :value="row.line.itemId"
             :aria-invalid="invalid(index, 'itemId') || undefined"
             :aria-describedby="invalid(index, 'itemId') ? 'draft-error' : undefined" @change="chooseItem(row, $event)">
             <option v-if="!row.line.itemId" value="" disabled>选择物品</option>
-            <option v-else-if="!itemOptions.some(item => item.id === row.line.itemId)" :value="row.line.itemId">
+            <option v-else-if="!items.some(item => item.id === row.line.itemId)" :value="row.line.itemId">
               {{ row.option?.name ?? row.line.itemId }}
             </option>
-            <option v-for="item in itemOptions" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option>
+            <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option>
           </select>
         </div>
       </div>
 
-      <PlacePicker v-model="row.line.to" :field-name="`place-${row.key}`" :places="placeOptions"
+      <PlacePicker v-model="row.line.to" :field-name="`place-${row.key}`" :places="places"
         :disabled="disabled" :invalid="invalid(index, 'to')" @update:model-value="updateDirty" />
 
       <div class="fields">

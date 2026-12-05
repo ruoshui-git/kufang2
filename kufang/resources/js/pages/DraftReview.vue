@@ -7,7 +7,7 @@ import { errorMessage, useCommand } from '../api'
 import { conditions, kindName, siteTime, unitName } from '../locale'
 import type { Draft, ItemOption, PlaceOption, Posted, ReceiptInput, Session } from '../wire'
 
-const { data, session, itemOptions = [], placeOptions = [] } = defineProps<{
+const { data, session, itemOptions, placeOptions } = defineProps<{
   data: Draft
   session: Session
   itemOptions?: ItemOption[]

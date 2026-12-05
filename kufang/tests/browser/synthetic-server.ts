@@ -287,7 +287,7 @@ function inertiaPage(req: IncomingMessage, res: ServerResponse, url: URL, cookie
       : owner ? privateData(data, resource, id) : undefined
     if (!props.data) return send(res, 404)
     const draft = resource === 'drafts' ? props.data as Draft : undefined
-    if (draft?.kind === 'receipt' && draft.status === 'draft') {
+    if (inertia && draft?.kind === 'receipt' && draft.status === 'draft') {
       const q = url.searchParams.get('itemQ')?.toLowerCase() ?? ''
       props.itemOptions = data.items.filter(item => item.name.toLowerCase().includes(q) || item.code.toLowerCase().includes(q))
       props.placeOptions = data.places.filter(place => !data.denyOrigin || place.id !== data.seed.origin)
