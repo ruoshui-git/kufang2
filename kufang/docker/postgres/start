@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+case "$KUFANG_DB_SUBNET" in
+    *[!0-9./]*) exit 2 ;;
+esac
+
+app_roles=kufang_runtime,kufang_migration,kufang_operator,kufang_backup,kufang_worker_runtime,kufang_draft_worker
+{
+    printf '%s\n' 'local postgres,kufang,kufang_probe kufang_bootstrap scram-sha-256'
+    printf '%s\n' 'host kufang kufang_bootstrap 127.0.0.1/32 scram-sha-256'
+    printf 'local kufang %s scram-sha-256\n' "$app_roles"
+    printf 'host kufang %s %s scram-sha-256\n' "$app_roles" "$KUFANG_DB_SUBNET"
+    if [ "$KUFANG_DISPOSABLE" = 1 ]; then
+        printf 'local kufang,kufang_probe %s,fixture_owner,oracle_reader scram-sha-256\n' "$app_roles"
+        printf 'host kufang,kufang_probe %s,fixture_owner,oracle_reader %s scram-sha-256\n' "$app_roles" "$KUFANG_DB_SUBNET"
+    fi
+    printf '%s\n' 'local all all reject' 'host all all all reject'
+} > /tmp/kufang-pg_hba.conf
+
+exec docker-entrypoint.sh postgres \
+    -c hba_file=/tmp/kufang-pg_hba.conf \
+    -c password_encryption=scram-sha-256 \
+    -c timezone=UTC -c shared_buffers=64MB -c max_connections=60

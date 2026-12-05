@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+IFS= read -r PGPASSWORD
+export PGPASSWORD
+exec "$@"

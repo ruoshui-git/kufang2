@@ -1,0 +1,56 @@
+services:
+  db:
+    ports:
+      - "127.0.0.1:${P3A_DB_PORT:-8321}:5432"
+    volumes:
+      - ../docs/project/contract/probes.sql:/probes.sql:ro
+
+  test:
+    image: ${KUFANG_STACK:-kufang2-m1-s3}-app:dev
+    profiles: [tools]
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: www-data
+    cpus: 0.75
+    mem_limit: 512m
+    memswap_limit: 512m
+    network_mode: service:app
+    environment:
+      P3B_PROFILE: ${P3B_PROFILE:-dev}
+      KUFANG_P3A_TEST_HOOKS:
+      APP_ENV: testing
+      APP_KEY: ${KUFANG_APP_KEY:-}
+      LOG_CHANNEL: stderr
+      APP_URL: http://127.0.0.1:8320
+      KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:8320}
+      KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_DATABASE: kufang
+      DB_USERNAME: kufang_runtime
+      DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:-}
+      KUFANG_FIXTURE_DB_PASSWORD: ${KUFANG_FIXTURE_DB_PASSWORD:-}
+    volumes:
+      - media:/var/lib/kufang/private
+
+  ingress-fixture:
+    image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-dev}
+    profiles: [ingress]
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: www-data
+    cpus: 0.25
+    mem_limit: 64m
+    memswap_limit: 64m
+    networks:
+      default:
+        ipv4_address: ${KUFANG_NETWORK_PREFIX:-10.234.128}.3
+    ports:
+      - "127.0.0.1:${KUFANG_PROXY_PORT:-8322}:8320"
+    command:
+      - sh
+      - -ec
+      - mkdir -p /tmp/kufang-edge && exec nginx -c /app/docker/ingress-fixture.conf -g 'daemon off;'

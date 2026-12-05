@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Nginx validates each address/CIDR after the token check prevents config syntax.
+mkdir -p /tmp/kufang-nginx
+trusted_proxies=${KUFANG_TRUSTED_PROXIES:-}
+read -r -a proxies <<< "${trusted_proxies//,/ }"
+for proxy in "${proxies[@]}"; do
+    if [[ ! $proxy =~ ^[0-9a-fA-F.:/]+$ || $proxy != *[.:]* ]]; then
+        echo 'KUFANG_TRUSTED_PROXIES must contain IP addresses or CIDRs' >&2
+        exit 2
+    fi
+    printf 'set_real_ip_from %s;\n' "$proxy"
+done > /tmp/kufang-nginx/trusted-proxies.conf
+
+nginx -t -q
+php-fpm -F -y /usr/local/etc/kufang-fpm.conf &
+fpm=$!
+nginx -g 'daemon off;' &
+nginx=$!
+
+stop() {
+    kill -QUIT "$nginx" "$fpm" 2>/dev/null || true
+    wait "$nginx" "$fpm" || true
+}
+trap 'stop; exit 0' TERM INT
+status=0
+wait -n "$fpm" "$nginx" || status=$?
+stop
+exit "$status"
