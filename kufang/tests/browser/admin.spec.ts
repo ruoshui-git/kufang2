@@ -425,11 +425,12 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await expect(receiptRow(page, 2)).toHaveCount(0)
   await expect(undo).toHaveCount(0)
 
+  await quantity(1).fill('')
   await scanReceipt(page, lamp)
   await expect(quantity(2)).toHaveValue('1')
   await scanReceipt(page, lamp)
   await expect(quantity(3)).toHaveValue('1')
-  await expect(quantity(1)).toHaveValue('2')
+  await expect(quantity(1)).toHaveValue('')
   await expect(quantity(2)).toHaveValue('1')
   expect(await wire<Draft>(page.request, draftPath)).toEqual(untouched)
 
@@ -455,16 +456,13 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await expect(receiptRow(page, 4)).toHaveCount(0)
   await receiptRow(page, 3).getByRole('button', { name: '移除此项' }).click()
 
+  const lines = [receiptLine(seed.lamp, seed.origin, '5'), receiptLine(seed.lamp, seed.origin)]
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines } })
   expect((await wire<HoldingsData>(page.request, stockPath)).rows).toEqual(originalStock)
   await capture(page, 'receipt-staged-item')
-  const saved = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await saved).status()).toBe(200)
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page).toHaveURL(/\/events\/\d+\/print$/)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines: [
-    receiptLine(seed.lamp, seed.origin, '5'), receiptLine(seed.lamp, seed.origin),
-  ] } })
+  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines } })
 })
 
 test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same place', async ({ page, baseURL }) => {
