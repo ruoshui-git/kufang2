@@ -9,6 +9,7 @@ from typing import TypeVar
 from .basis import Basis, BasisClient, Identities, Selection, Selector, fetch_basis
 from .client import APIError
 from .model import (
+    MAX_ROWS,
     InputError,
     Object,
     base_unit,
@@ -40,20 +41,31 @@ def read_items(
         catalog.update(result.catalog)
         known_codes.update(result.codes)
 
-    for chunk in groups(sorted(ids), 1000):
+    for chunk in groups(sorted(ids), MAX_ROWS):
         retain(fetch_basis(Selection(catalog=set(chunk)), client, None))
 
-    # UUIDs can be batched. Until a code is resolved, it can be another
-    # spelling of any other unresolved code. A successful lookup supplies
-    # every spelling for that UUID, allowing the remaining aliases to be skipped.
-    for selector in sorted(codes):
-        if selector[2] in known_codes:
-            continue
+    def resolve(chunk: list[Selector]) -> None:
+        pending = [selector for selector in chunk if selector[2] not in known_codes]
+        if not pending:
+            return
         try:
-            retain(fetch_basis(Selection(catalog={selector}), client, None))
+            retain(fetch_basis(Selection(catalog=set(pending)), client, None))
         except APIError as exc:
-            if (exc.status, exc.code) != (404, "NOT_FOUND"):
+            missing = (exc.status, exc.code) == (404, "NOT_FOUND")
+            # The basis route uses the bare selector pointer for duplicates
+            # discovered after code-to-UUID resolution.
+            duplicate = (exc.status, exc.code) == (422, "INVALID_FIELD") and any(
+                exc.field == f"/catalog/{index}" for index in range(1, len(pending))
+            )
+            if not (missing or duplicate):
                 raise
+            if len(pending) > 1:
+                middle = len(pending) // 2
+                resolve(pending[:middle])
+                resolve(pending[middle:])
+
+    for chunk in groups(sorted(codes), MAX_ROWS):
+        resolve(chunk)
     return catalog
 
 

@@ -1,7 +1,10 @@
 import json
+import struct
 from base64 import b64decode
 from hashlib import md5, sha256
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zlib import crc32
 
 import pytest
 from conftest import put, snapshot, write_register
@@ -74,6 +77,11 @@ def seed_inputs(tmp_path):
                 "category": row["item_group"],
                 "notes": row["description"],
                 "photo_count": int(bool(row["image"])),
+                "attachments": (
+                    [{"file_url": row["image"], "sha256": current_digest}]
+                    if row["image"]
+                    else []
+                ),
                 "balances": source_balances.get(row["item_code"], []),
             }
             for row in items
@@ -321,3 +329,286 @@ def test_snapshot_refuses_inconsistent_stock_inputs(seed_inputs, wrong_source, c
     assert cli.main(args) == 1
     assert json.loads(capfd.readouterr().out)["error"]["code"] == "SNAPSHOT_MISMATCH"
     assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("image", "/private/replaced-cover.png"),
+        ("file_url", "/private/stale.png"),
+        ("file_name", "stale.png"),
+        ("name", "current-file-id-missing-from-projection"),
+        ("content_hash", "a" * 32),
+        ("sha256", "a" * 64),
+    ],
+)
+def test_snapshot_rejects_stale_media_even_when_acknowledged(
+    seed_inputs, field, value, capfd
+):
+    args, out, _, _, _, catalog, _ = seed_inputs
+    data = json.loads(catalog.read_bytes())
+    row = data["items"][0]
+    if field == "image":
+        row[field] = value
+    else:
+        row["attachments"][0][field] = value
+    put(catalog, data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "SNAPSHOT_MISMATCH"
+    assert not out.exists()
+    assert cli.main([*args, "--accept-projected-media"]) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "SNAPSHOT_MISMATCH"
+    assert not out.exists()
+
+
+def test_snapshot_rejects_stale_gallery_with_matching_cover_and_attachment_count(
+    seed_inputs, capfd
+):
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    projected = json.loads(projection.read_bytes())
+    gallery = {
+        **projected["files"][0],
+        "attached_to_field": None,
+        "file_name": "gallery.png",
+        "file_url": "/private/gallery.png",
+        "content_hash": md5(
+            PNG + b"synthetic Original", usedforsecurity=False
+        ).hexdigest(),
+    }
+    projected["files"].append(gallery)
+    put(projection, projected)
+    data = json.loads(catalog.read_bytes())
+    data["items"][0]["photo_count"] = 2
+    data["items"][0]["attachments"].append({**gallery, "content_hash": "a" * 32})
+    put(catalog, data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "SNAPSHOT_MISMATCH"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("keep_cover", [False, True])
+def test_snapshot_requires_acknowledgement_for_unidentified_media(
+    seed_inputs, keep_cover, capfd
+):
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    data = json.loads(catalog.read_bytes())
+    row = data["items"][0]
+    del row["attachments"]
+    if keep_cover:
+        row["photo_count"] = 2
+        projected = json.loads(projection.read_bytes())
+        projected["files"].append(
+            {
+                **projected["files"][0],
+                "file_name": "gallery.png",
+                "file_url": "/private/gallery.png",
+                "content_hash": md5(
+                    PNG + b"synthetic Original", usedforsecurity=False
+                ).hexdigest(),
+            }
+        )
+        put(projection, projected)
+    else:
+        del row["image"]
+    put(catalog, data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "PROJECTED_MEDIA"
+    assert not out.exists()
+    assert cli.main([*args, "--accept-projected-media"]) == 0
+    report = json.loads(capfd.readouterr().out)
+    assert report["projectedUnverifiedMediaItems"] == 1
+    assert report["skips"] == 5
+    crosswalk = json.loads((out / "crosswalk.private.json").read_bytes())
+    assert any(
+        gap["disposition"] == "projected, unverified against current"
+        for gap in crosswalk["dispositions"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("input_name", "path", "bad"),
+    [
+        ("both", ("items", 2, "disabled"), "false"),
+        ("catalog", ("items", 0, "photo_count"), True),
+        ("catalog", ("items", 0, "item_name"), []),
+        ("both", ("items", 0, "ti_import_ref"), 9),
+        ("projection", ("items", 1, "has_batch_no"), "false"),
+        ("projection", ("warehouses", 0, "direct"), 0),
+        ("projection", ("bins", 0, "actual_qty"), False),
+        ("projection", ("files", 0, "file_url"), 7),
+    ],
+)
+def test_snapshot_rejects_malformed_source_types(
+    seed_inputs, input_name, path, bad, capfd
+):
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    paths = (
+        [catalog, projection]
+        if input_name == "both"
+        else [catalog if input_name == "catalog" else projection]
+    )
+    for source_path in paths:
+        data = json.loads(source_path.read_bytes())
+        node = data
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = bad
+        put(source_path, data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "INVALID_INPUT"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("direct", [0, 1])
+def test_snapshot_keeps_shelf_stock_in_its_parent_room_target(
+    seed_inputs, direct, capfd
+):
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    data = json.loads(catalog.read_bytes())
+    data["items"][0]["balances"] = [
+        {"warehouse": "TEMPLE/A/SHELF", "qty": 3 - direct},
+    ]
+    if direct:
+        data["items"][0]["balances"].append({"warehouse": "A", "qty": direct})
+    put(catalog, data)
+    data = json.loads(projection.read_bytes())
+    data["warehouses"].append(
+        {
+            "name": "SHELF",
+            "label": "SHELF",
+            "kind": "shelf",
+            "parent": "A",
+            "direct": False,
+        }
+    )
+    rows = data["initial_count"]["rooms"]
+    rows["A-DIRECT"]["balances"] = (
+        [{"item_code": "COUNT", "qty": direct, "batch_no": None}] if direct else []
+    )
+    rows["SHELF"] = {
+        "balances": [{"item_code": "COUNT", "qty": 3 - direct, "batch_no": None}]
+    }
+    data["bins"][0]["actual_qty"] = direct
+    data["bins"].append(
+        {"warehouse": "SHELF", "item_code": "COUNT", "actual_qty": 3 - direct}
+    )
+    put(projection, data)
+    reconciliation = Path(args[args.index("--reconciliation") + 1])
+    data = json.loads(reconciliation.read_bytes())
+    data["entries"][0]["warehouse"] = "SHELF"
+    put(reconciliation, data)
+    assert cli.main(args) == 0
+    report = json.loads(capfd.readouterr().out)
+    assert report["rooms"] == 3
+    assert report["positivePairs"] == 2
+    assert report["registerTotalsByUnit"] == {"ea": "3"}
+    manifest = json.loads((out / "snapshot-manifest.private.json").read_bytes())
+    part = out / manifest["parts"][0]["path"]
+    plan = json.loads((part / "offline-plan.private.json").read_bytes())["plan"]
+    room_id = stable("place", "uploads-warehouse:A")
+    shelf_id = stable("place", "uploads-warehouse:SHELF")
+    room = next(row for row in plan["rooms"] if row["roomId"] == room_id)
+    expected = {shelf_id: str(3 - direct)}
+    if direct:
+        expected[room_id] = str(direct)
+    assert {row["key"]["placeId"]: row["qty"] for row in room["targets"]} == expected
+    assert {
+        key["placeId"] for key in plan["observations"][0]["reviewedTargets"]
+    } == expected.keys()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["encrypted", "local-encrypted", "declared", "actual", "total", "directory"],
+)
+def test_snapshot_refuses_unsafe_archives_without_output(
+    seed_inputs, failure, monkeypatch, capfd
+):
+    args, out, _, store, _, _, _ = seed_inputs
+    folder = store / "other"
+    folder.mkdir()
+    archive = folder / "sample.zip"
+    with ZipFile(archive, "w", compression=ZIP_DEFLATED) as handle:
+        handle.writestr("sample.png", b"x" * 130)
+        if failure == "total":
+            handle.writestr("another.png", b"x" * 130)
+    data = bytearray(archive.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    if failure == "encrypted":
+        struct.pack_into("<H", data, central + 8, 1)
+    elif failure == "local-encrypted":
+        struct.pack_into("<H", data, 6, 1)
+    elif failure == "declared":
+        struct.pack_into("<I", data, central + 24, 999)
+    elif failure == "actual":
+        # Both headers describe a one-byte original with a valid CRC for
+        # its prefix. A ZIP reader that truncates at one would accept it.
+        struct.pack_into("<I", data, 22, 1)
+        struct.pack_into("<I", data, central + 24, 1)
+        struct.pack_into("<I", data, 14, crc32(b"x"))
+        struct.pack_into("<I", data, central + 16, crc32(b"x"))
+    archive.write_bytes(data)
+    monkeypatch.setattr("uploads_v2.snapshot_media.MAX_BODY", 200)
+    monkeypatch.setattr(
+        "uploads_v2.snapshot_media.MAX_ARCHIVE_EXPANDED_BYTES", 250, raising=False
+    )
+    if failure == "directory":
+        monkeypatch.setattr(
+            "uploads_v2.snapshot_media.MAX_ARCHIVE_DIRECTORY_BYTES", 1, raising=False
+        )
+    if failure != "actual":
+
+        def unopened(*_args, **_kwargs):
+            pytest.fail("validate archive metadata before opening a member")
+
+        monkeypatch.setattr(ZipFile, "open", unopened)
+    assert cli.main(args) == 1
+    expected = (
+        "LIMIT" if failure in {"declared", "total", "directory"} else "INVALID_ARCHIVE"
+    )
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == expected
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("compression", [ZIP_DEFLATED, ZIP_STORED])
+def test_snapshot_verifies_and_loads_a_current_attachment_from_an_archive(
+    seed_inputs,
+    compression,
+    capfd,
+):
+    args, out, _, store, _, catalog, _ = seed_inputs
+    folder = store / "other"
+    folder.mkdir()
+    value = sha256(PNG).hexdigest()
+    (store / "originals" / value[:2] / (value + ".png")).unlink()
+    with ZipFile(folder / "sample.zip", "w", compression=compression) as handle:
+        handle.writestr("media/cover.png", PNG)
+    data = json.loads(catalog.read_bytes())
+    [cover] = data["items"][0].pop("attachments")
+    data["files"] = [{**cover, "attached_to_name": "COUNT", "is_cover": True}]
+    put(catalog, data)
+    assert cli.main(args) == 0
+    report = json.loads(capfd.readouterr().out)
+    assert report["projectedUnverifiedMediaItems"] == 0
+    assert report["catalogMedia"] == 1
+    assert file_sha(out / "media" / (value + ".png")) == value
+
+
+def test_snapshot_reports_split_for_retirement_and_for_plan_bounds(
+    seed_inputs, monkeypatch, capfd
+):
+    args, out, _, _, _, _, _ = seed_inputs
+    assert cli.main(args) == 0
+    assert json.loads(capfd.readouterr().out)["parts"] == 2
+    manifest = json.loads((out / "snapshot-manifest.private.json").read_bytes())
+    assert manifest["parts"][1]["splitReasons"] == ["retirement_after_create"]
+
+    monkeypatch.setattr("uploads_v2.snapshot.MAX_BASIS_ROOMS", 1)
+    narrower = out.parent / "narrower"
+    assert cli.main([*args[:-1], str(narrower)]) == 0
+    manifest = json.loads((narrower / "snapshot-manifest.private.json").read_bytes())
+    assert [part["splitReasons"] for part in manifest["parts"]] == [
+        [],
+        ["rooms"],
+        ["rooms"],
+    ]

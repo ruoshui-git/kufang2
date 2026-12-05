@@ -378,6 +378,9 @@ class Observations:
                 "_contributes": reviewed.get(
                     "contributesStock", map_row.get("stock") == "movements"
                 ),
+                "_wholeRoomStock": boolean(
+                    reviewed.get("wholeRoomStock", False), "observation.wholeRoomStock"
+                ),
             }
             if reviewed.get("existing") is True:
                 self.planner.selection.observations.add(identifier)
@@ -421,10 +424,24 @@ class Observations:
             item = self.planner.item(full["_item"]) if full["_item"] else None
             room = full["_room"]
             keys = set(projection.references[room, entry])
-            stock_pair = (room, row["placeId"], item)
+            whole_room = full["_wholeRoomStock"]
+            if whole_room and row["placeId"] != room:
+                raise InputError(
+                    "whole-room stock requires an observation mapped to its room"
+                )
+
+            def holding_matches(place: str, item_id: str) -> bool:
+                return item_id == item and (whole_room or place == row["placeId"])
+
             if full["_metadataOnly"] and (
                 keys
-                or (full["_contributes"] and stock_pair in projection.changed_pairs)
+                or (
+                    full["_contributes"]
+                    and any(
+                        room == changed_room and holding_matches(place, item_id)
+                        for changed_room, place, item_id in projection.changed_pairs
+                    )
+                )
             ):
                 raise InputError("metadata-only source edit cannot drive a replacement")
             if keys and (
@@ -451,7 +468,7 @@ class Observations:
                 keys.update(
                     key
                     for key in projection.current[room]
-                    if key[:2] == (row["placeId"], item)
+                    if holding_matches(key[0], key[1])
                 )
             if row["status"] in ("pending", "excluded", "deferred"):
                 skips.append(

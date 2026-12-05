@@ -4,8 +4,9 @@ import pytest
 from conftest import basis, item, put, room, target, uid, write_register
 
 from uploads_v2.cli import main
+from uploads_v2.client import APIError
 from uploads_v2.model import stable
-from uploads_v2.reconcile import reconcile
+from uploads_v2.reconcile import read_items, reconcile
 from uploads_v2.source import register_rows
 
 
@@ -107,9 +108,8 @@ def test_live_reconcile_coalesces_canonical_code_and_alias_in_the_same_room(
     class Client:
         def basis(self, selection):
             catalog = selection["catalog"]
-            assert len(catalog) <= 1, (
-                "basis rejects repeated selectors for the same item"
-            )
+            if len(catalog) > 1:
+                raise APIError(422, "INVALID_FIELD", "/catalog/1")
             successful_selectors.extend(catalog)
             return basis(
                 [room(uid(2), *targets), room(uid(3))] if selection["roomIds"] else [],
@@ -137,6 +137,48 @@ def test_live_reconcile_coalesces_canonical_code_and_alias_in_the_same_room(
     assert result["observations"]["native"] == {"imported": 2}
     assert len(successful_selectors) == 1
     assert ("id" if has_stock else "code") in successful_selectors[0]
+
+
+def test_live_lookup_batches_a_large_register_and_isolates_missing_codes():
+    codes = ["A-ALIAS", "A-CANON", "B-MISSING", *[f"C-{i:04}" for i in range(1200)]]
+    natives = {code: item(uid(i + 10), code) for i, code in enumerate(codes[3:])}
+    shared = item(uid(1), "A-CANON", aliases=["A-ALIAS"])
+    natives.update({"A-CANON": shared, "A-ALIAS": shared})
+    calls = []
+
+    class Client:
+        def basis(self, selection):
+            selectors = selection["catalog"]
+            calls.append(len(selectors))
+            assert len(selectors) <= 1000
+            rows = []
+            for index, selector in enumerate(selectors):
+                if selector["code"] not in natives:
+                    raise APIError(404, "NOT_FOUND")
+                row = natives[selector["code"]]
+                if row in rows:
+                    raise APIError(422, "INVALID_FIELD", f"/catalog/{index}")
+                rows.append(row)
+            return basis([], rows)
+
+    catalog = read_items(set(), {("item", "code", code) for code in codes}, Client())
+    assert len(catalog) == 1201
+    assert calls[0] == 1000
+    assert len(calls) < 30
+
+
+def test_live_lookup_does_not_split_an_unrelated_api_failure():
+    calls = []
+
+    class Client:
+        def basis(self, selection):
+            calls.append(selection)
+            raise APIError(422, "INVALID_FIELD", "/catalog/0/code")
+
+    with pytest.raises(APIError, match="INVALID_FIELD"):
+        read_items(set(), {("item", "code", "A"), ("item", "code", "B")}, Client())
+    assert len(calls) == 1
+    assert len(calls[0]["catalog"]) == 2
 
 
 def test_reconcile_cli_needs_accepted_artifacts_even_with_saved_basis(batch, capfd):
