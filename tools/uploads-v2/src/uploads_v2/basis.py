@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from .client import APIError
 from .model import (
     MAX_ROWS,
     InputError,
@@ -21,6 +22,7 @@ from .model import (
 )
 
 ENTITIES = ("category", "place", "item", "lot", "unit")
+MAX_BASIS_ROOMS = 32
 type Selector = tuple[str, str, str]
 
 
@@ -149,8 +151,7 @@ class Selection:
 
     def validate(self) -> None:
         if (
-            len(self.rooms) > 32
-            or len(self.catalog) > MAX_ROWS
+            len(self.catalog) > MAX_ROWS
             or len(self.covers) > MAX_ROWS
             or len(self.collections) + len(self.observations) > MAX_ROWS
         ):
@@ -278,6 +279,26 @@ class Basis:
         return row
 
 
+def read_basis(selection: Selection, client: BasisClient) -> Object:
+    room_ids = sorted(selection.rooms)
+    if len(room_ids) <= MAX_BASIS_ROOMS:
+        try:
+            return client.basis(selection.body())
+        except APIError as error:
+            if error.status != 413 or len(room_ids) < 2:
+                raise
+    # A response can also exceed the target-row limit. Bisect room-only data
+    # while keeping the other pinned references together in the first read.
+    middle = len(room_ids) // 2
+    left = read_basis(replace(selection, rooms=set(room_ids[:middle])), client)
+    right = read_basis(Selection(rooms=set(room_ids[middle:])), client)
+    return {
+        name: records(left.get(name), f"basis {name}")
+        + records(right.get(name), f"basis {name}")
+        for name in ("rooms", "catalog", "observations", "collections", "covers")
+    }
+
+
 def fetch_basis(
     selection: Selection, client: BasisClient | None, offline: Object | None
 ) -> Basis:
@@ -288,6 +309,6 @@ def fetch_basis(
         result = Basis(offline)
     else:
         assert client is not None
-        result = Basis(client.basis(selection.body()))
+        result = Basis(read_basis(selection, client))
     result.assert_selection(selection)
     return result

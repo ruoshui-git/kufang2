@@ -16,6 +16,8 @@ from conftest import (
     write_register,
 )
 
+from uploads_v2.basis import Selection, fetch_basis
+from uploads_v2.client import APIError
 from uploads_v2.model import (
     InputError,
     canonical,
@@ -26,6 +28,37 @@ from uploads_v2.model import (
 )
 from uploads_v2.planner import plan_batch
 from uploads_v2.source import load_inputs, tree_hash
+
+
+@pytest.mark.parametrize(
+    ("room_count", "response_limit", "call_sizes"),
+    [(45, 32, [22, 23]), (8, 4, [8, 4, 4])],
+)
+def test_fetches_complete_room_basis_across_bounded_reads(
+    room_count, response_limit, call_sizes
+):
+    room_ids = {uid(index) for index in range(1, room_count + 1)}
+    item_id = uid(100)
+    calls = []
+
+    class Client:
+        def basis(self, selection):
+            calls.append(selection)
+            if len(selection["roomIds"]) > response_limit:
+                raise APIError(413, "LIMIT")
+            return basis(
+                rooms=[room(identifier) for identifier in selection["roomIds"]],
+                catalog=[item(row["id"], "SYNTH-X") for row in selection["catalog"]],
+            )
+
+    result = fetch_basis(
+        Selection(rooms=room_ids, catalog={("item", "id", item_id)}), Client(), None
+    )
+
+    assert result.rooms.keys() == room_ids
+    assert list(result.catalog) == [("item", item_id)]
+    assert [len(call["roomIds"]) for call in calls] == call_sizes
+    assert calls[-1]["catalog"] == []
 
 
 def load(batch, *, photos=False):

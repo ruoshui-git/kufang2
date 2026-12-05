@@ -30,18 +30,6 @@ def groups(sequence: list[T], size: int) -> list[list[T]]:
     return [sequence[index : index + size] for index in range(0, len(sequence), size)]
 
 
-def online_rooms(room_ids: list[str], client: BasisClient) -> list[Basis]:
-    try:
-        return [fetch_basis(Selection(rooms=set(room_ids)), client, None)]
-    except APIError as exc:
-        if exc.status != 413 or len(room_ids) < 2:
-            raise
-    middle = len(room_ids) // 2
-    return online_rooms(room_ids[:middle], client) + online_rooms(
-        room_ids[middle:], client
-    )
-
-
 def reconcile(
     register: list[dict[str, str]],
     mapping: Object,
@@ -65,12 +53,7 @@ def reconcile(
             raise InputError(
                 "an intake client or a verified basis snapshot is required"
             )
-        room_state = {
-            room: row
-            for chunk in groups(sorted(rooms), 32)
-            for basis in online_rooms(chunk, client)
-            for room, row in basis.rooms.items()
-        }
+        room_state = fetch_basis(Selection(rooms=rooms), client, None).rooms
 
     actual: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     for room, state in room_state.items():
