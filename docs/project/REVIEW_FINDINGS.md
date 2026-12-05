@@ -247,3 +247,6 @@ Verdict: don't merge. M2R-01, 02, 03, 04, 06 and 07 fixed; M2R-05 partially fixe
 | M2R2-03 | Medium | A repeat lot scan appends a blank allocation; choosing the same lot duplicates it and confirmation fails `ALLOCATION_MISMATCH` | Fix: merge into the existing allocation for the same lot; test save and confirm |
 | M2R2-04 | Medium | Undo is cleared before a save succeeds; a rejected save loses it | Fix: disable undo while saving; discard only after success |
 | M2R2-05 | Medium | A serial-scan row freezes the active row's resolved destination even when that row uses the default | Fix: carry default-vs-explicit; resolve `to` at save |
+
+### Root gate finding (2026-12-05)
+- **RN-GATE-01 · Medium · fixed in `5f9506b`:** `scripts/m-gate.sh` sets `KUFANG_USE_EXISTING_IMAGE=1`, so a rerun under the same `KUFANG_STACK` reused that stack's dev tools image from an earlier commit. At `eaa1da4`, production-test Pest ran the 155 tests of `85e3a3e` instead of 162. The dev profile (fresh dev image, same test selection) and every runner check (fresh profile images) were valid. M1 evidence is unaffected for the same reason: dev Pest and the runners were fresh at `b954840`. The gate now removes a stack's images left from earlier runs before it starts.
