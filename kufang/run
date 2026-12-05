@@ -201,17 +201,18 @@ shared() {
 }
 
 tool() {
-    local container=$1 image=$2
-    shift 2
-    docker run --rm --name "$KUFANG_STACK-$container" --cpus=0.75 --memory=768m --memory-swap=768m "$image" "$@"
+    local container=$1
+    shift
+    docker run --rm --name "$KUFANG_STACK-$container" --cpus=0.75 "$@"
 }
 
 php_tool() {
-    tool php-tool "$KUFANG_STACK-app:dev" "$@"
+    tool php-tool --memory=768m --memory-swap=768m "$KUFANG_STACK-app:dev" "$@"
 }
 
 frontend_tool() {
-    tool frontend-tool "$KUFANG_STACK-frontend:local" "$@"
+    tool frontend-tool --memory=1152m --memory-swap=1152m --env NODE_OPTIONS=--max-old-space-size=768 \
+        "$KUFANG_STACK-frontend:local" "$@"
 }
 
 dev_tools() {
