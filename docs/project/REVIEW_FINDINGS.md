@@ -316,3 +316,16 @@ Verdict: don't merge. All ten accepted. Server fixes go to the ws4 worker; clien
 | M5R-08 | Medium | Reconciliation fails when the register has both an item's canonical code and an alias | Fix: coalesce resolved aliases to one item UUID; test |
 | M5R-09 | Medium | The staging runbook's reconcile example omits `--accepted` and would exit 3 | Fix: show the accepted artifacts in the example |
 | M5R-10 | Medium | No reusable procedure builds the snapshot seed from current uploads data | Fix: reusable snapshot builder in the client with synthetic tests, plus the private cross-check procedure in the runbook |
+
+## Review M5R2 (fix confirmation `5c406c8..8222aa1`, uploads `e667e94..6c7db71`; reviewer codex personal, task `fbb53d2e`)
+Verdict: don't merge. M5R-01..09 fixed. M5R-10 partial: the snapshot builder feeds the staging seed, so its gaps block. Server fix → ws4 worker; client fixes → ws3 worker.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M5R2-01 | High | The snapshot accepts stale cover or gallery bytes when the attachment count is unchanged | Fix: compare projected media with the current catalog export's per-attachment identity where it exists. Where the export lacks identity, mark the item's media "projected, unverified against current". The builder refuses unless the reviewer passes an explicit acknowledgement flag, and the report counts it as an explained gap |
+| M5R2-02 | Medium | Malformed `disabled: "false"` strings pass and generate a retirement | Fix: validate source field types before comparing or using them |
+| M5R2-03 | Medium | Stock on an explicit shelf is rejected | Fix: map a shelf to a native shelf holding inside its parent room's complete target; reconcile the register at room level |
+| M5R2-04 | Medium | Archive scanning opens encrypted or oversized members before checking them; uncaught error | Fix: validate members before decompressing, bound the work, return a structured error |
+| M5R2-05 | Medium | Live reconciliation lost batched lookups (one call per code; trips the 120/min token window) | Fix: restore bounded batches; split only on missing selectors or duplicate resolved identities |
+| M5R2-06 | Medium | A never-accepted lower version runs latest-opening discovery before the stale-version check (NOT_FOUND instead of STALE_VERSION) | Fix: classify stale versions under the plan guard and authorize submitted and retained scope before current holdings |
+| M5R2-07 | Low (contract issue) | A retired item needs separate create and retire steps, so the synthetic snapshot splits into two parts under the real bounds | Root ruling (clarifies D-065): a split is allowed where the plan bounds **or native operation ordering** require it. The report states each split's reason |
