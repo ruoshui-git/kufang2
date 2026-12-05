@@ -140,31 +140,25 @@ test('M2 grant replacement validates capability scope and approval mode at the s
     $place = uid(993);
     fixtureDb()->prepare("INSERT INTO kufang.place (id,code,label,kind,storable) VALUES (?,'ACCESS-T','Fixture temple','temple',false)")
         ->execute([$place]);
-    try {
-        $grants = [['name' => 'read', 'placeId' => null, 'mode' => 'direct']];
-        $replace = static fn (array $grants) => send('PUT', '/admin/grants', ['accountId' => uid(82), 'grants' => $grants]);
-        assertError($replace([...$grants, ['name' => 'manage_people', 'placeId' => $place, 'mode' => 'direct']]),
-            422, 'INVALID_FIELD', '/grants/1');
-        assertError($replace([...$grants, ['name' => 'open_stock', 'placeId' => $place, 'mode' => 'approval']]),
-            422, 'INVALID_FIELD', '/grants/1');
-        assertError($replace([...$grants, ['name' => 'manage_places', 'placeId' => uid(994), 'mode' => 'direct']]), 404, 'NOT_FOUND');
-        expect(data(send('GET', '/admin/accounts/'.uid(82).'/grants'), 200)['grants'])->toBe([]);
-        $accepted = data($replace([
-            ...$grants,
-            ['name' => 'adjust', 'placeId' => $place, 'mode' => 'approval'],
-            ['name' => 'dispose', 'placeId' => $place, 'mode' => 'approval'],
-            ['name' => 'manage_places', 'placeId' => $place, 'mode' => 'direct'],
-            ['name' => 'open_stock', 'placeId' => $place, 'mode' => 'deny'],
-            ['name' => 'manage_people', 'placeId' => null, 'mode' => 'direct'],
-        ]), 200);
-        $fetched = data(send('GET', '/admin/accounts/'.uid(82).'/grants'), 200);
-        expect(Wire::canonical($fetched))->toBe(Wire::canonical($accepted));
-        expect(data(send('GET', '/session', actor: 82), 200)['accountId'])->toBe(uid(82));
-    } finally {
-        $db = fixtureDb();
-        $db->prepare('DELETE FROM kufang.capability WHERE place_id = ?')->execute([$place]);
-        $db->prepare('DELETE FROM kufang.place WHERE id = ?')->execute([$place]);
-    }
+    $grants = [['name' => 'read', 'placeId' => null, 'mode' => 'direct']];
+    $replace = static fn (array $grants) => send('PUT', '/admin/grants', ['accountId' => uid(82), 'grants' => $grants]);
+    assertError($replace([...$grants, ['name' => 'manage_people', 'placeId' => $place, 'mode' => 'direct']]),
+        422, 'INVALID_FIELD', '/grants/1');
+    assertError($replace([...$grants, ['name' => 'open_stock', 'placeId' => $place, 'mode' => 'approval']]),
+        422, 'INVALID_FIELD', '/grants/1');
+    assertError($replace([...$grants, ['name' => 'manage_places', 'placeId' => uid(994), 'mode' => 'direct']]), 404, 'NOT_FOUND');
+    expect(data(send('GET', '/admin/accounts/'.uid(82).'/grants'), 200)['grants'])->toBe([]);
+    $accepted = data($replace([
+        ...$grants,
+        ['name' => 'adjust', 'placeId' => $place, 'mode' => 'approval'],
+        ['name' => 'dispose', 'placeId' => $place, 'mode' => 'approval'],
+        ['name' => 'manage_places', 'placeId' => $place, 'mode' => 'direct'],
+        ['name' => 'open_stock', 'placeId' => $place, 'mode' => 'deny'],
+        ['name' => 'manage_people', 'placeId' => null, 'mode' => 'direct'],
+    ]), 200);
+    $fetched = data(send('GET', '/admin/accounts/'.uid(82).'/grants'), 200);
+    expect(Wire::canonical($fetched))->toBe(Wire::canonical($accepted));
+    expect(data(send('GET', '/session', actor: 82), 200)['accountId'])->toBe(uid(82));
 });
 
 test('M2 grant replacement replays only while the administrator keeps current authority', function (): void {
