@@ -561,3 +561,18 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **Moved to the backlog:** M5R3-02 (separate direct and shelf register rows), -03 (an oversized basis response doesn't split), -04 (BZIP2 ZIP rejected), -05 (recursive matcher depth) and -06 (the packer ignores the JSON byte bound). Each fails closed with a structured error or a refused build. None can admit wrong stock or media. The real current data doesn't hit them: the private rerun matched exactly. They go to M6 hardening.
   - Further builder findings go to M6 unless they can admit wrong stock, media or scope.
 - **Approved by:** root under D-046.
+
+## D-067: M3 freeze rulings (CONTRACT ISSUES M3-01..05) — root decision under D-046 (2026-12-05)
+- **Freezes** `docs/project/contracts/M3.md` at `integration/m3` `8dfb192` plus these rulings.
+- **M3-01 · count clock: native rule.** The frozen §2 time rule governs counts: a preview up to +5 minutes ahead is clamped to now, and confirm checks the pinned applied instant (runner `counts.py` clock case). REQ-CNT-02's "60 seconds ahead" is read as satisfied by that rule; no separate editor or release clock rule is added.
+- **M3-02 · draft kinds: accepted as recommended.** The draft-kind expansion in M3.md §D is frozen, together with the linked-version precedence for direct and approval finalization. Existing native review endpoints stay. A stale linked version can't post through any entry point.
+- **M3-03 · signed copy after posting: accepted.** Section E's append-only signed-copy route is frozen. It needs direct `attach` and an active receipt, uses native media admission (JPEG/PNG), and evidence retention is guarded. A posted receipt never loses an earlier signed copy.
+- **M3-04 · approval-mode agent recounts: no atomic agent approval in R1.**
+  - Transaction-mode intake applies only operations the token's account may complete with direct authority, such as recounts within its authority and matches.
+  - Where a signed adjustment needs a distinct second approver, intake returns the native `APPROVAL_REQUIRED` with no effect. The operation is then completed through the native UI review by a distinct approver.
+  - The external attestation (D-063 M5-04) is never treated as a second principal.
+- **M3-05 · flagged observations in live rooms: they stay pending.**
+  - Transaction-mode schema v2 rejects `resolveReview: true` with 422 `INVALID_FIELD` at that flag.
+  - Flags are cleared only by the D-064 commissioning paths (verify or complete replacement while the room is still commissioning).
+  - Live-room flags remain visible for follow-up. A rule for clearing them from live evidence is a later decision.
+- **Approved by:** root under D-046.
