@@ -186,3 +186,27 @@ Both engines apply the canonical schema unchanged.
 | P3B-R3-08 | Medium | Both | Serial filters are authorized by a retained zero holding row (PHP); Rust holdings browse has no unit visibility check | Deferred: P4 contract decision (D-044) |
 | P3B-R3-09 | Medium | Rust | D-043's predicate also applied to posting/draft references (a depleted item at a readable place gives 404) | Deferred: P4 contract decision (D-044) |
 | P3B-R3-10 | Medium | Runner | The refusal probe accepts near-miss diagnostics | Accepted: root fix (D-044) |
+
+## Review M1R (production app M1 at `feb5a42`, reviewer codex personal, task `86a2a5b5`)
+Verdict: don't merge until the High findings and the D-047 outcome mismatch are fixed.
+
+| ID | Severity | Origin | Finding | Disposition |
+|---|---|---|---|---|
+| M1R-01 | High | M1 | `production-test` (hooks on) can start against a persistent stack: it accepts `KUFANG_DISPOSABLE=0`, shares the default Compose project name with production, and accepts supplied credentials | Fix: hook-enabled profiles require a disposable stack and refuse persistent volumes |
+| M1R-02 | High | Prototype | Login fails behind an HTTPS-terminating proxy: the external scheme isn't passed to PHP, so the origin check returns 403 | Fix: pass the edge-verified scheme only from trusted proxy peers; test the HTTPS edge and direct-peer spoofing |
+| M1R-03 | High | Prototype | Raw DB exceptions (worker and API) can put bound private values in logs | Fix: mask bindings, report an allowlist (SQLSTATE, operation, correlation id), test with a synthetic private value |
+| M1R-04 | Medium | Prototype | A queued draft whose captured session was revoked ends `UNAUTHENTICATED`; D-047 requires `FORBIDDEN` | Fix: map missing, expired or revoked sessions to `FORBIDDEN`, after the `STALE_VERSION` check |
+| M1R-05 | Medium | M1 | The retry path doesn't recheck `backdate`, so revoked backdating after a transient failure can end `RETRYABLE` | Fix: share posting authorization with retry disposition; test early and final attempts |
+| M1R-06 | Low | M1 | The D-051 holdings tests only assert 200 and absence; they'd pass if browse dropped every unit | Fix: assert the row is present, absent, then present again |
+| M1R-07 | Low | M1 (root) | The production image copies `app/Testing` and `tests/` (registration is guarded, but the code ships) | Fix: exclude test code from the production image; `verify-production-files` checks it |
+
+## Review M1R2 (M1 fixes `feb5a42..77ddc8d`, reviewer codex personal, task `bfedc494`)
+Verdict: don't merge. Status of the M1R findings: M1R-02, 04, 05, 06 and 07 fixed; M1R-01 and 03 partially fixed.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M1R2-01 | High | A persistent project `X_disposable` and a disposable project `X` resolve to the same volume names, so disposable teardown can delete a persistent volume | Fix: project-scoped volume names; check the ownership and disposable labels before mounting or deleting; reject colliding names; regression test in `verify-disposable` |
+| M1R2-02 | Medium | The image trusts a caller-supplied `KUFANG_DISPOSABLE=1`: a direct `docker run` against a persistent DB passes both checks | Fix: the test provider and entrypoint require a marker in the database that only the disposable bootstrap creates; test the entrypoint against a persistent DB |
+| M1R2-03 | Medium | PostgreSQL's own log can still contain private row values (DETAIL, statements) | Fix: `log_error_verbosity=terse`, no statement logging for the app DB; the regression also checks the DB log |
+| M1R2-04 | Low | `HTTP_HOST $host` drops a non-default external port, so Laravel stores a wrong previous URL | Fix: derive URLs from the configured public origin (force the root URL and scheme) or pass the validated authority; assert through the TLS fixture |
+| M1R2-05 | Low | CONTRACT ISSUE: the 500 body falls outside the v1 error envelope | Resolved by D-054 / 1.0.26: `INTERNAL` envelope + `X-Request-Id`; test the exact body, headers and log correlation |

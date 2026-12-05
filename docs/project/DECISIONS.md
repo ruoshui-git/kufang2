@@ -393,3 +393,7 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - Worker generation, publication and artifact reads keep the frozen-leaf scope of 1.0.15 (P3B-03): leaf places are frozen at request time, and current `read` + `report` on them is rechecked at publication and on artifact access. Rows at those leaves are visible by custody anyway.
 - No new worker grants.
 - **Approved by:** root under D-046.
+
+## D-054: Unexpected server failures use the error envelope (contract 1.0.26) — root decision under D-046 (2026-12-04)
+- **CONTRACT ISSUE M1R2-05.** An unmapped server-side failure returns HTTP 500 with `{"error":{"code":"INTERNAL","field":null}}`, `Cache-Control: private, no-store`, and an `X-Request-Id` header equal to the correlation ID in the allowlisted server log. The body never includes exception text, SQL, bindings or stack traces.
+- **Approved by:** root under D-046.
