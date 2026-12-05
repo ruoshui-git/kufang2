@@ -1,0 +1,122 @@
+# Kufang staging runbook
+
+**Verified.** The [M2 brief](../../docs/project/briefs/M2-orchestrator.md#staging-deploy-profile) assigns the staging deployment to root. The [staging profile](compose.staging.yml) uses the Laravel production image for FPM and Nginx, the worker, the scheduler and one-shot tools. PostgreSQL 18.7 is digest-pinned. Only web joins the existing external `kufang-edge` network. The database and tools use the project's internal network. The profile publishes no ports. The six service caps total 1,280 MiB and 2 vCPUs. [D-055 and D-056](../../docs/project/DECISIONS.md#d-055-stagingsample-server-authority-v2-runs-in-parallel-with-erpnext-2026-12-04)
+
+## Prepare the release
+
+**Recommendation.** Use the same integrated commit for the production image and the checkout containing the Compose and PostgreSQL support files on the staging host. Choose a unique tag for each image. Keep the current and preceding images on the host for rollback. Build and transfer the release with the following commands from the build checkout. Supply the authorized SSH target in `STAGING_SSH_TARGET`. [Production build target](../docker/Dockerfile), [release image check](deploy.sh)
+
+```bash
+export KUFANG_STACK=kufang2-m2-release
+image_tag=$(git rev-parse --short=12 HEAD)
+P3B_PROFILE=production kufang/run build
+docker tag "$KUFANG_STACK-app:production" "kufang-staging:$image_tag"
+docker save "kufang-staging:$image_tag" | ssh "$STAGING_SSH_TARGET" docker load
+printf 'Release tag %s\n' "$image_tag"
+```
+
+## Initialize the host once
+
+**Recommendation.** From the staging checkout, identify the Traefik container's address on `kufang-edge` and provision a stable assignment for it. Use a single IP address and update the private deployment file and recreate web if that address changes. Keep Traefik's `websecure` entrypoint and `le` resolver in service. At the public edge, leave insecure forwarded-header trust disabled. If there is an upstream proxy, configure forwarding trust only for that proxy. Nginx checks the TCP peer before using forwarded IP or scheme. It passes only the resolved values to PHP. [M1 ingress contract](../../docs/project/contracts/M1.md#profiles-and-upload-admission), [Nginx peer check](../docker/web), [FastCGI parameters](../docker/fastcgi.conf)
+
+```bash
+docker network inspect kufang-edge \
+  --format '{{range .Containers}}{{println .Name .IPv4Address .IPv6Address}}{{end}}'
+read -r -p 'Public DNS name: ' KUFANG_PUBLIC_HOST
+read -r -p 'Exact Traefik IP on kufang-edge, without a CIDR suffix: ' KUFANG_EDGE_PEER
+read -r -p 'Unused private IPv4 subnet in CIDR notation: ' KUFANG_DB_SUBNET
+export KUFANG_PUBLIC_HOST KUFANG_EDGE_PEER KUFANG_DB_SUBNET
+kufang/deploy/deploy.sh init
+```
+
+**Verified.** Initialization writes a mode-600 `.env` to `${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}` and refuses to overwrite it. The defaults are project `kufang-staging`, image repository `kufang-staging`, router and service name `kufang-staging` and network `kufang-edge`. Set `KUFANG_PROJECT`, `KUFANG_IMAGE_REPOSITORY` or `KUFANG_ROUTER_NAME` before initialization if an existing project, repository or router uses that name. Keep the state directory private and outside the checkout. Keep its `.env` with the recovery material. [Initialization](deploy.sh), [Compose labels and secrets](compose.staging.yml)
+
+## Deploy and create the first administrator
+
+**Recommendation.** Run the following on the staging host. Enter the tag printed by the release build. `up` waits for PostgreSQL, stops any current app processes, provisions roles, runs forward migrations and waits for web readiness before starting the worker and scheduler. Check the real HTTPS URL from an authorized client after `status` reports healthy web and database services. [Release and migration flow](deploy.sh), [health checks](compose.staging.yml)
+
+```bash
+read -r -p 'Loaded release tag: ' image_tag
+kufang/deploy/deploy.sh up "$image_tag"
+kufang/deploy/deploy.sh status
+kufang/deploy/deploy.sh logs web db worker scheduler
+```
+
+**Verified.** On an empty account table, D-059's operator command creates one account, grants it all frozen capabilities and writes one operator audit entry. Read the password with terminal echo disabled and supply one line on stdin. Sign in at the public HTTPS hostname, create ordinary accounts through `operator account-create` with their passwords on stdin and grant access from the administrator account. Use `operator password-reset --account UUID --reason REASON` from a terminal. `account-disable` and `account-enable` take the same account and reason arguments. [D-059](../../docs/project/DECISIONS.md#d-059-first-administrator-bootstrap-contract-issue-m2-06--root-decision-under-d-046-2026-12-04), [operator entry](../docker/operator)
+
+```bash
+read -r -p 'Initial administrator login: ' admin_login
+set +x
+IFS= read -r -s -p 'Initial administrator password: ' first_password
+printf '\n' >&2
+printf '%s\n' "$first_password" |
+  kufang/deploy/deploy.sh operator account-create \
+    --login "$admin_login" --reason 'Initial staging administrator' --first-admin
+unset first_password
+```
+
+## Back up, upgrade and roll back
+
+**Recommendation.** Run `backup` before each release and retain its returned path and the previous image tag. `backup` uses the read-only PostgreSQL role and writes a private timestamped custom-format archive to the deployment state's `archives/` directory. Back up the private media volume separately when attachment or report files must be recovered alongside the database. [Backup implementation](deploy.sh), [M1 backup role](../../docs/project/contracts/M1.md#postgresql-roles-and-migrations)
+
+```bash
+kufang/deploy/deploy.sh backup
+kufang/deploy/deploy.sh up "$image_tag"
+kufang/deploy/deploy.sh status
+```
+
+**Verified.** `migrate` reruns the forward deployment flow on the last successfully activated image. If a new `up` fails, inspect `status` and `logs`, fix the issue and retry `up` with that tag. Rollback starts the previous image with the existing database and media volumes. Review schema compatibility before choosing this path. For an incompatible migration, recover the pre-upgrade archive into a fresh project and use its matching image. [Activation and rollback](deploy.sh)
+
+```bash
+read -r -p 'Previously loaded release tag: ' previous_tag
+kufang/deploy/deploy.sh rollback "$previous_tag"
+kufang/deploy/deploy.sh status
+```
+
+## Restore a database into a fresh project
+
+**Recommendation.** Before switching traffic, stop the original project with `down` to release its Traefik route. Preserve the original volumes and state. Choose a fresh project name, state directory and unused private subnet. Reuse the saved deployment settings and keys in the new private state file. When needed, restore the corresponding private media archive into the new project's media volume before making the recovered app available. The database restore uses the bootstrap role, restores the archived owners and permissions, and refuses an active deployment or nonempty Kufang schema. [Restore and removal commands](deploy.sh), [Persistent volumes](compose.staging.yml)
+
+```bash
+state_dir=${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}
+read -r -p 'Fresh, nonexisting recovery state directory: ' recovery_dir
+read -r -p 'Unused recovery project name: ' recovery_project
+read -r -p 'Unused private recovery subnet in CIDR notation: ' recovery_subnet
+read -r -p 'Database archive path: ' archive
+read -r -p 'Loaded image tag matching the archive: ' restore_tag
+(
+  set -e
+  umask 077
+  mkdir -m 700 -- "$recovery_dir"
+  sed -e "s|^KUFANG_PROJECT=.*|KUFANG_PROJECT=$recovery_project|" \
+      -e "s|^KUFANG_DB_SUBNET=.*|KUFANG_DB_SUBNET=$recovery_subnet|" \
+      "$state_dir/.env" > "$recovery_dir/.env"
+  kufang/deploy/deploy.sh down
+  export KUFANG_DEPLOY_DIR=$recovery_dir
+  kufang/deploy/deploy.sh restore "$archive"
+  kufang/deploy/deploy.sh up "$restore_tag"
+  kufang/deploy/deploy.sh status
+)
+```
+
+## Remove the stack
+
+**Verified.** `down` removes the project's containers and internal network and retains PostgreSQL and media. After verifying an independent copy of the data and state you intend to keep, use `down --volumes` to delete both named volumes. The external `kufang-edge` and its Traefik service are managed outside this project. Archive the private state directory separately or remove it when decommissioning. [Removal command](deploy.sh), [Network and volume definitions](compose.staging.yml)
+
+```bash
+kufang/deploy/deploy.sh down
+# Permanently delete this project's database and media volumes.
+kufang/deploy/deploy.sh down --volumes
+```
+
+## Reproduce S4 locally
+
+**Recommendation.** Use a local Docker context with Compose, Bash, OpenSSL, curl and Python 3. Run the following from the repository root. The fixture binds TLS on loopback port 8350 by default. Set `KUFANG_VERIFY_PORT` to another free port in 8350–8359 when needed. It uses a disposable Traefik v3.7 bridge, a self-signed certificate and synthetic accounts. It translates the checked Compose labels to Traefik's file provider for the local TLS test. This leaves Docker-provider discovery and ACME issuance to root's staging check. The default rollback test derives a distinct image with identical code and schema. Pass an optional compatible previous production image as the second image argument for release-to-release verification. [Fixture](verify-local.sh), [Route checks](verify-compose.py)
+
+```bash
+env KUFANG_STACK=kufang2-m2-s4-build P3B_PROFILE=production kufang/run build
+scripts/m-gate.sh staging kufang2-m2-s4-build-app:production
+docker image rm kufang2-m2-s4-build-app:production kufang2-m2-s4-build-frontend:local
+```
+
+**Recommendation.** The existing quality gate uses the named volume `$KUFANG_STACK-quality` for Pint and PHPStan. It persists across disposable tool containers and stack resets. To remove that cache for a particular stack, run `docker volume rm "$KUFANG_STACK-quality"` after all quality tool containers for that stack exit. [Launcher](../run), [D-056](../../docs/project/DECISIONS.md#d-056-php-toolchain-stays-composer--pint--larastan--pest-mago-on-watch--root-decision-under-d-046-2026-12-04)
