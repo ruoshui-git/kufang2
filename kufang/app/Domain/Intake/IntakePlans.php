@@ -147,20 +147,42 @@ final class IntakePlans
             ->whereRaw('intake_text_key(source_part_ref) IS NOT DISTINCT FROM intake_text_key(?)', [$source['partRef']])->first();
         ApiError::require(($owner === null || $owner->account_id === $this->access->actor)
             && ($sourceOwner === null || $sourceOwner->account_id === $this->access->actor), 'NOT_FOUND');
+        $versions = $this->store->table('intake_plan_version')->where('plan_id', $id);
+        $accepted = (clone $versions)->where('version', $version)->first();
+        $digest = self::digest(self::APPLY, [], ['plan' => $plan, 'approval' => $input->approval]);
+        if ($receipt !== null && hash_equals($receipt->digest, $digest)) {
+            $this->access->lockTopology();
+            $targets = json_decode($receipt->targets, true, 512, JSON_THROW_ON_ERROR);
+            IntakeScope::visibleStored($this->access, $this->store, $targets['intakeScope']);
+            $checkToken($hooks->now());
+
+            return self::replay($receipt);
+        }
+        if ($receipt === null && $accepted !== null && hash_equals($accepted->request_digest, $digest)) {
+            $this->access->lockTopology();
+            $this->visibleStored($accepted->scope);
+            $checkToken($hooks->now());
+
+            return new CommandResult(json_decode($accepted->result, false, 512, JSON_THROW_ON_ERROR), $accepted->http_status, true);
+        }
+
+        // Exact matches have the same submitted references as the retained scope.
+        // Changed requests must authorize their own references before a conflict.
+        $fresh = $receipt === null && $accepted === null;
         $lineage = new IntakeLineage($this->store, $input);
         $lineage->guard();
-        $this->access->lockTopology(array_any($plan['catalog'], static fn ($row) => $row['entity'] === 'place'
+        $this->access->lockTopology($fresh && array_any($plan['catalog'], static fn ($row) => $row['entity'] === 'place'
             && in_array($row['operation'], ['create', 'update'], true)));
-        [, , $prospective] = $this->discover($input, $lineage, true);
+        [, , $prospective] = $this->discover($input, $lineage, $fresh);
         $locked = $this->access->lockPlaces(array_keys($prospective->guards->places));
         // A native writer can publish while we wait for a room lock. Refresh the
         // pre-state and discover its exact stock references before taking master guards.
         $this->access->refreshPlaces();
-        [, , $discovered] = $this->discover($input, $lineage, true);
+        [, , $discovered] = $this->discover($input, $lineage, $fresh);
         $this->restartIf(array_diff_key($discovered->guards->places, $locked) !== []);
         $discovered->guards->guardMasters();
         $this->access->clearItemVisibility();
-        [$catalog, , $scope, $rooms] = $this->discover($input, $lineage, true);
+        [$catalog, , $scope, $rooms] = $this->discover($input, $lineage, $fresh);
         $this->restartIf(array_diff_key($scope->guards->places, $locked) !== []);
         foreach ($scope->guards->masters as $table => $ids) {
             foreach ($ids as $guard => $exclusive) {
@@ -169,8 +191,6 @@ final class IntakePlans
             }
         }
 
-        $versions = $this->store->table('intake_plan_version')->where('plan_id', $id);
-        $accepted = (clone $versions)->where('version', $version)->first();
         $latest = (clone $versions)->orderByDesc('version')->first(['version', 'scope']);
         $retained = $accepted ?? $latest;
         if ($retained !== null) {
@@ -183,26 +203,15 @@ final class IntakePlans
                 $this->visibleStored($sourceScope);
             }
         }
-        $digest = self::digest(self::APPLY, [], ['plan' => $plan, 'approval' => $input->approval]);
         if ($receipt !== null) {
             $targets = json_decode($receipt->targets, true, 512, JSON_THROW_ON_ERROR);
             IntakeScope::visibleStored($this->access, $this->store, $targets['intakeScope']);
-            ApiError::require(hash_equals($receipt->digest, $digest), 'KEY_CONFLICT');
-            $checkToken($hooks->now());
-
-            return self::replay($receipt);
+            throw new ApiError('KEY_CONFLICT');
         }
-        if ($accepted !== null) {
-            ApiError::require(hash_equals($accepted->request_digest, $digest), 'STALE_VERSION');
-            $checkToken($hooks->now());
-
-            return new CommandResult(json_decode($accepted->result, false, 512, JSON_THROW_ON_ERROR), $accepted->http_status, true);
-        }
-        ApiError::require($latest === null || $version > $latest->version, 'STALE_VERSION');
+        ApiError::require($accepted === null && ($latest === null || $version > $latest->version), 'STALE_VERSION');
         ApiError::require(($sourceOwner === null || $sourceOwner->id === $id)
             && ($owner === null || $sourceOwner?->id === $id), 'IDENTITY_CONFLICT');
         $this->baselines($input, $catalog, $lineage, $rooms, false);
-        $catalogOrder = $catalog->ordered();
         $rooms->guardDigests($plan['evidence']);
         $hooks->gate('After-Guards');
         $now = $hooks->now();
@@ -211,7 +220,7 @@ final class IntakePlans
         $approval = $input->approval;
         ApiError::require($approval !== null, 'APPROVAL_REQUIRED');
         ApiError::require(hash_equals($review, $approval['reviewDigest']), 'REVIEW_REQUIRED', '/approval/reviewDigest');
-        $this->checks($input, $catalog, $lineage, $scope, $rooms, $now, false);
+        $catalogOrder = $this->checks($input, $catalog, $lineage, $scope, $rooms, $now, false);
 
         if ($owner === null) {
             $this->store->table('intake_plan')->insert(['id' => $id, 'account_id' => $this->access->actor] + $identity);
@@ -256,22 +265,14 @@ final class IntakePlans
     }
 
     /** @return array<array-key, mixed> */
-    private function discover(IntakeInput $input, ?IntakeLineage $lineage = null, bool $latest = false): array
+    private function discover(IntakeInput $input, ?IntakeLineage $lineage = null, bool $fresh = true): array
     {
         $catalog = new IntakeCatalog($this->store, $this->access, $input);
         $lineage ??= new IntakeLineage($this->store, $input);
         $scope = new IntakeScope($this->store, $this->access, $input, $catalog);
-        $scope->discover($lineage);
-        if ($latest) {
-            foreach ($input->plan['rooms'] as $row) {
-                $opening = IntakeRooms::latest($this->store, $row['roomId']);
-                if ($opening !== null && (string) $opening->event_id !== $row['previousOpeningEventId']) {
-                    $scope->event((string) $opening->event_id);
-                }
-            }
-        }
+        $scope->discover($lineage, $fresh);
 
-        return [$catalog, $lineage, $scope, new IntakeRooms($this->store, $this->access, $input, $scope, $this->evidence)];
+        return [$catalog, $lineage, $scope, new IntakeRooms($this->store, $this->access, $input, $scope)];
     }
 
     private function visibleStored(string $scope): void
@@ -300,7 +301,8 @@ final class IntakePlans
         }
     }
 
-    private function checks(IntakeInput $input, IntakeCatalog $catalog, IntakeLineage $lineage, IntakeScope $scope, IntakeRooms $rooms, string $now, bool $preview): void
+    /** @return array<array-key, mixed> */
+    private function checks(IntakeInput $input, IntakeCatalog $catalog, IntakeLineage $lineage, IntakeScope $scope, IntakeRooms $rooms, string $now, bool $preview): array
     {
         $submittedRooms = $input->submitted('rooms');
         foreach ($submittedRooms as $row) {
@@ -329,7 +331,7 @@ final class IntakePlans
                 $this->check(fn () => $rooms->comparison($row, $now), $preview);
             }
         }
-        $this->check(fn () => $catalog->ordered(), $preview);
+        $catalogOrder = $this->check($catalog->ordered(...), $preview);
         foreach (['quantity', 'allocation', 'custody'] as $check) {
             foreach ($submittedRooms as $row) {
                 foreach ($input->submittedTargets($row) as $target) {
@@ -353,6 +355,8 @@ final class IntakePlans
             $this->check(fn () => ApiError::require($this->evidence->available($row, $now), 'FILE_REQUIRED',
                 $input->path('evidence', $row).'/digest'), $preview);
         }
+
+        return $catalogOrder ?? [];
     }
 
     /** @param array<array-key, mixed> $link */
@@ -377,16 +381,24 @@ final class IntakePlans
         $projected->action('attach', array_values(array_unique(array_filter([$parent, $observation['placeId']]))));
     }
 
-    private function check(callable $check, bool $preview): void
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $check
+     * @return T|null
+     */
+    private function check(callable $check, bool $preview): mixed
     {
         try {
-            $check();
+            return $check();
         } catch (ApiError $error) {
             if (! $preview || in_array($error->error, ['NOT_FOUND', 'LIMIT'], true)) {
                 throw $error;
             }
             $finding = ['severity' => 'blocker', 'code' => $error->error, 'field' => $error->field];
             $this->findings[] = $finding;
+
+            return null;
         }
     }
 

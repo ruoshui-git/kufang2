@@ -91,33 +91,6 @@ final class IntakeEvidence
         return false;
     }
 
-    /** @return array<array-key, mixed> */
-    public function priorDigests(\stdClass $opening): array
-    {
-        $identity = ['plan_id' => $opening->plan_id, 'version' => $opening->version, 'room_id' => $opening->room_id];
-        $files = $this->store->table('intake_evidence_link')->where($identity)->pluck('digest')->all();
-        $sources = $this->store->table('intake_opening_observation as o')
-            ->join('intake_observation_revision as r', static fn ($join) => $join->on('r.observation_id', '=', 'o.observation_id')
-                ->on('r.revision', '=', 'o.observation_revision'))
-            ->join('intake_collection_revision as c', static fn ($join) => $join->on('c.collection_id', '=', 'r.collection_id')
-                ->on('c.revision', '=', 'r.collection_revision'))
-            ->where(['o.plan_id' => $opening->plan_id, 'o.version' => $opening->version, 'o.room_id' => $opening->room_id])
-            ->get(['r.snapshot as observation', 'c.snapshot as collection']);
-        foreach ($sources as $source) {
-            foreach ([$source->observation, $source->collection] as $snapshot) {
-                $accepted = json_decode($snapshot, true, 512, JSON_THROW_ON_ERROR);
-                $files = [...$files, ...array_column($accepted['files'], 'digest')];
-            }
-        }
-        $media = $this->store->table('intake_media as m')->join('attachment as a', 'a.id', '=', 'm.attachment_id')
-            ->where(['m.plan_id' => $opening->plan_id, 'm.version' => $opening->version])
-            ->where(fn ($query) => $query->whereNull('a.place_id')->orWhereIn('a.place_id', [
-                $opening->room_id, ...$this->access->descendants($opening->room_id),
-            ]))->pluck('a.digest')->all();
-
-        return array_values(array_unique([...$files, ...$media]));
-    }
-
     /** @param array<array-key, mixed> $row */
     public function associate(array $row, string $type, string $now): string
     {

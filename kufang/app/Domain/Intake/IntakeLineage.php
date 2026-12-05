@@ -173,11 +173,16 @@ final class IntakeLineage
     {
         $old = $this->observation($row['id']);
         if ($row['resolveReview']) {
-            $this->checkResolution($row, $old, $projected, $rooms);
+            $this->checkResolution($row, $old, $rooms);
 
             return;
         }
-        if ($row['reviewedTargets'] !== [] || ! $this->needsReview($row, $old, $this->snapshot('observation', $row, $old))) {
+        if ($row['reviewedTargets'] !== []) {
+            ApiError::require($rooms->reviewedRoom($row) !== null, 'INVALID_FIELD', $this->input->path('observations', $row).'/reviewedTargets');
+
+            return;
+        }
+        if (! $this->needsReview($row, $old, $this->snapshot('observation', $row, $old))) {
             return;
         }
         $places = $this->store->table('intake_opening_observation')->where('observation_id', $row['id'])->pluck('room_id')->all();
@@ -189,26 +194,16 @@ final class IntakeLineage
     }
 
     /** @param array<array-key, mixed> $row */
-    private function checkResolution(array $row, ?stdClass $old, Access $projected, IntakeRooms $rooms): void
+    private function checkResolution(array $row, ?stdClass $old, IntakeRooms $rooms): void
     {
         $path = $this->input->path('observations', $row).'/resolveReview';
-        $roomId = $projected->places[$row['placeId']]->room_id ?? null;
         ApiError::require($old?->needs_review === true && $row['status'] === 'imported'
-            && $row['itemId'] !== null && $roomId !== null && $row['reviewedTargets'] !== [], 'INVALID_FIELD', $path);
-        $room = array_find($this->input->plan['rooms'], static fn ($candidate) => $candidate['roomId'] === $roomId);
+            && $row['itemId'] !== null && $row['reviewedTargets'] !== [], 'INVALID_FIELD', $path);
+        $room = $rooms->reviewedRoom($row);
         ApiError::require($room !== null, 'INVALID_FIELD', $path);
         if ($room['action'] === 'verify') {
             $basis = $rooms->preview($room);
             ApiError::require($basis['beforeDigest'] === $basis['targetDigest'], 'INVALID_FIELD', $path);
-        }
-        $targets = [];
-        foreach ($room['targets'] as $target) {
-            if ($target['qty'] !== '0') {
-                $targets[Wire::canonical($target['key'])] = true;
-            }
-        }
-        foreach ($row['reviewedTargets'] as $key) {
-            ApiError::require($key['itemId'] === $row['itemId'] && isset($targets[Wire::canonical($key)]), 'INVALID_FIELD', $path);
         }
     }
 

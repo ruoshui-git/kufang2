@@ -13,6 +13,9 @@ final class IntakeScope
     /** @var array<array-key, mixed> */
     private array $refs = [];
 
+    /** @var array<string, list<string>> */
+    private array $eventDigests = [];
+
     public readonly WriteScope $guards;
 
     public readonly Access $projected;
@@ -27,21 +30,29 @@ final class IntakeScope
         $this->projected = $catalog->projected();
     }
 
-    public function discover(IntakeLineage $lineage): void
+    public function discover(IntakeLineage $lineage, bool $fresh): void
     {
         foreach ($this->input->plan['rooms'] as $row) {
             $room = $row['roomId'];
+            $replacing = $fresh && $row['action'] === 'replace';
             $this->reference('place', $room);
-            foreach ([...$this->access->descendants($room, true, true), ...$this->projected->descendants($room, true, true)] as $leaf) {
-                $this->reference('place', $leaf);
-            }
             if ($row['previousOpeningEventId'] !== null) {
-                $this->event($row['previousOpeningEventId']);
+                $this->event($row['previousOpeningEventId'], $replacing);
             }
             foreach ($row['targets'] as $target) {
                 $this->holding($target['key']);
             }
+            if (! $fresh) {
+                continue;
+            }
             $places = $this->access->descendants($room, true, true);
+            foreach ([...$places, ...$this->projected->descendants($room, true, true)] as $leaf) {
+                $this->reference('place', $leaf);
+            }
+            $opening = IntakeRooms::latest($this->store, $room);
+            if ($opening !== null && (string) $opening->event_id !== $row['previousOpeningEventId']) {
+                $this->event((string) $opening->event_id, $replacing);
+            }
             foreach ($this->store->table('holding')->whereIn('place_id', $places)->where('qty', '>', 0)->cursor() as $holding) {
                 $this->holding(Store::key($holding));
             }
@@ -152,29 +163,70 @@ final class IntakeScope
         }
     }
 
-    public function event(string $id): void
+    private function event(string $id, bool $replacing): void
     {
-        foreach ($this->access->visibleEvent($id) as $place) {
+        if (isset($this->eventDigests[$id])) {
+            return;
+        }
+        $places = $this->access->visibleEvent($id);
+        foreach ($places as $place) {
             $this->reference('place', $place);
         }
+        $items = [];
         $native = $this->store->table('opening_revision')->where('event_id', $id)->first();
         if ($native !== null) {
             foreach ([$native->before_rows, $native->target_rows] as $rows) {
                 foreach (json_decode($rows, true, 512, JSON_THROW_ON_ERROR) as $row) {
                     $this->holding($row['key']);
+                    $items[] = $row['key']['itemId'];
                 }
             }
         }
-        $observations = $this->store->table('intake_opening as o')->join('intake_opening_observation as l', static fn ($join) => $join
-            ->on('o.plan_id', '=', 'l.plan_id')->on('o.version', '=', 'l.version')->on('o.room_id', '=', 'l.room_id'))
+        $opening = $this->store->table('intake_opening')->where('event_id', $id)->first();
+        if ($opening === null) {
+            $this->eventDigests[$id] = [];
+
+            return;
+        }
+        $identity = ['plan_id' => $opening->plan_id, 'version' => $opening->version, 'room_id' => $opening->room_id];
+        $observations = $this->store->table('intake_opening_observation as l')
             ->join('intake_observation_revision as r', static fn ($join) => $join
                 ->on('r.observation_id', '=', 'l.observation_id')->on('r.revision', '=', 'l.observation_revision'))
             ->join('intake_collection_revision as c', static fn ($join) => $join
                 ->on('r.collection_id', '=', 'c.collection_id')->on('r.collection_revision', '=', 'c.revision'))
-            ->where('o.event_id', $id)->get(['r.*', 'c.place_id as collection_place_id']);
+            ->where(['l.plan_id' => $opening->plan_id, 'l.version' => $opening->version, 'l.room_id' => $opening->room_id])
+            ->get(['r.*', 'c.place_id as collection_place_id', 'c.snapshot as collection_snapshot']);
         foreach ($observations as $observation) {
             $this->observation($observation);
+            $items[] = $observation->item_id;
         }
+        if (! $replacing) {
+            return;
+        }
+        $digests = $this->store->table('intake_evidence_link')->where($identity)->pluck('digest')->all();
+        foreach ($observations as $observation) {
+            foreach ([$observation->snapshot, $observation->collection_snapshot] as $snapshot) {
+                $digests = [...$digests, ...array_column(json_decode($snapshot, true, 512, JSON_THROW_ON_ERROR)['files'], 'digest')];
+            }
+        }
+        // The event places and linked revisions retain the scope at opening time.
+        $media = $this->store->table('intake_media as m')->join('attachment as a', 'a.id', '=', 'm.attachment_id')
+            ->where(['m.plan_id' => $opening->plan_id, 'm.version' => $opening->version])
+            ->where(fn ($query) => $query->whereIn('a.place_id', $places)
+                ->orWhere(fn ($query) => $query->whereNull('a.place_id')->whereIn('a.item_id', array_unique($items))))
+            ->get(['a.item_id', 'a.place_id', 'a.digest']);
+        foreach ($media as $attachment) {
+            $this->reference('item', $attachment->item_id);
+            $this->reference('place', $attachment->place_id);
+            $digests[] = $attachment->digest;
+        }
+        $this->eventDigests[$id] = array_values(array_unique($digests));
+    }
+
+    /** @return list<string> */
+    public function eventDigests(string $id): array
+    {
+        return $this->eventDigests[$id];
     }
 
     /** @param array<array-key, mixed> $key */

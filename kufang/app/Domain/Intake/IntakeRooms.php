@@ -32,7 +32,6 @@ final class IntakeRooms
         private readonly Access $access,
         private readonly IntakeInput $input,
         private readonly IntakeScope $scope,
-        private readonly IntakeEvidence $media,
     ) {
         $byEntity = [];
         foreach ($input->plan['catalog'] as $row) {
@@ -249,9 +248,9 @@ final class IntakeRooms
     {
         $digests = array_column($evidence, 'digest');
         foreach ($this->input->plan['rooms'] as $row) {
-            $prior = $this->current($row)['prior'];
-            if ($prior !== null && $row['action'] === 'replace') {
-                $digests = [...$digests, ...$this->media->priorDigests($prior)];
+            $previous = $this->current($row)['previousOpeningEventId'];
+            if ($previous !== null && $row['action'] === 'replace') {
+                $digests = [...$digests, ...$this->scope->eventDigests($previous)];
             }
         }
         sort($digests, SORT_STRING);
@@ -281,9 +280,34 @@ final class IntakeRooms
             ApiError::require(Wire::digest(json_decode($native->{$kind.'_rows'}, true, 512, JSON_THROW_ON_ERROR)) === $digest,
                 'FILE_REQUIRED', $path);
         }
-        foreach ($this->media->priorDigests($prior) as $digest) {
+        foreach ($this->scope->eventDigests($state['previousOpeningEventId']) as $digest) {
             ApiError::require(Media::read($digest) !== null, 'FILE_REQUIRED', $path);
         }
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $observation
+     * @return array<array-key, mixed>|null
+     */
+    public function reviewedRoom(array $observation): ?array
+    {
+        $id = $this->scope->projected->places[$observation['placeId']]->room_id ?? null;
+        $room = array_find($this->input->plan['rooms'], static fn ($candidate) => $candidate['roomId'] === $id);
+        if ($room === null) {
+            return null;
+        }
+        $targets = [];
+        foreach ($room['targets'] as $target) {
+            if ($target['qty'] !== '0') {
+                $targets[Wire::canonical($target['key'])] = true;
+            }
+        }
+        if (array_any($observation['reviewedTargets'], static fn ($key) => $key['itemId'] !== $observation['itemId']
+            || ! isset($targets[Wire::canonical($key)]))) {
+            return null;
+        }
+
+        return $room;
     }
 
     /**
@@ -298,13 +322,16 @@ final class IntakeRooms
         $previous = $state['previousOpeningEventId'];
         $native = $state['native'];
         $prior = $state['prior'];
-        $source = $prior->reviewed_opening_at ?? $native->effective_at ?? null;
+        // A verify can retain the source time of a native opening before any intake replacement.
+        $anchor = $this->store->table('intake_opening')->where('room_id', $id)->whereNotNull('reviewed_opening_at')
+            ->orderByRaw('coalesce(event_id, previous_event_id)')->value('reviewed_opening_at');
+        $source = $anchor ?? $native->effective_at ?? null;
         $reviewed = $source === null ? null : Wire::instant($source);
         $effective = $event = null;
         $revision = $this->access->places[$id]->revision;
         $outcome = 'unchanged';
-        $places = $this->access->descendants($id, true, true);
         if ($row['action'] === 'replace') {
+            $places = $this->access->descendants($id, true, true);
             $command = new Commissioning($this->store, $this->access, $this->access->places, $now);
             try {
                 $result = $command->opening(['roomId' => $id, 'expectedRevision' => $revision, 'targets' => $row['targets']],
@@ -329,7 +356,7 @@ final class IntakeRooms
             if ($observation['status'] !== 'imported' || $observation['reviewedTargets'] === []) {
                 continue;
             }
-            if (array_any($observation['reviewedTargets'], static fn ($key) => in_array($key['placeId'], $places, true))) {
+            if (($this->access->places[$observation['placeId']]->room_id ?? null) === $id) {
                 $this->store->table('intake_opening_observation')->insert($identity + [
                     'observation_id' => $observation['id'], 'observation_revision' => $observations[$observation['id']]['revision'],
                 ]);

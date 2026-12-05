@@ -20,13 +20,15 @@ final class Media
 
     public const PROFILE = 'thumbnail';
 
+    private const NATIVE_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+
     public function __construct(private readonly Store $store) {}
 
     /** @return array{bytes: string, type: string} */
     public static function upload(Request $request): array
     {
         $type = strtolower((string) $request->header('Content-Type'));
-        ApiError::require(in_array($type, ['image/jpeg', 'image/png'], true), 'UNSUPPORTED_MEDIA');
+        ApiError::require(in_array($type, self::NATIVE_IMAGE_TYPES, true), 'UNSUPPORTED_MEDIA');
         $limit = 16 * 1024 * 1024;
         ApiError::require((int) $request->server('CONTENT_LENGTH') <= $limit, 'LIMIT');
         $stream = $request->getContent(true);
@@ -243,7 +245,9 @@ final class Media
         foreach ($evidence as $entry) {
             $upload = $uploads[$entry['uploadId']];
             $pointer = '/evidence/'.$indices[$upload->id].'/uploadId';
+            $type = $this->store->table('blob')->where('digest', $upload->digest)->value('media_type');
             ApiError::require($upload->actor_id === $access->actor && Wire::instant($upload->expires_at) > $now
+                && in_array($type, self::NATIVE_IMAGE_TYPES, true)
                 && self::read($upload->digest) !== null, 'FILE_REQUIRED', $pointer);
             $this->store->table('attachment')->insert([
                 'id' => (string) Str::uuid(), 'digest' => $upload->digest, 'event_id' => $event,
@@ -260,8 +264,10 @@ final class Media
         ApiError::require($attachment !== null, 'NOT_FOUND');
         $this->authorize($attachment, $access);
         $digest = $attachment->digest;
+        $blob = $this->store->table('blob')->where('digest', $digest)->first();
+        $pdf = $blob?->media_type === 'application/pdf';
         if ($thumbnail) {
-            ApiError::require($attachment->report_id === null && $attachment->role !== 'manual', 'NOT_FOUND');
+            ApiError::require($attachment->report_id === null && $attachment->role !== 'manual' && ! $pdf, 'NOT_FOUND');
             $derivative = $this->store->table('derivative')->where('original_digest', $digest)->where('profile', self::PROFILE)->value('digest');
             if ($derivative === null) {
                 $state = $this->store->table('outbox')->where('topic', 'thumbnail')
@@ -269,8 +275,8 @@ final class Media
                 throw new ApiError($state === 'failed' ? 'NOT_FOUND' : 'FILE_PENDING');
             }
             $digest = $derivative;
+            $blob = $this->store->table('blob')->where('digest', $digest)->first();
         }
-        $blob = $this->store->table('blob')->where('digest', $digest)->first();
         $bytes = self::read($digest);
         ApiError::require($blob !== null && $bytes !== null, 'FILE_REQUIRED');
 
@@ -278,8 +284,8 @@ final class Media
             'Cache-Control' => 'private, no-store', 'Content-Type' => $blob->media_type,
             'Content-Length' => (string) strlen($bytes), 'X-Content-Type-Options' => 'nosniff',
             'Content-Disposition' => match (true) {
+                $blob->media_type === 'application/pdf' || $attachment->role === 'manual' => 'attachment; filename="manual.pdf"; filename*=UTF-8\'\''.rawurlencode($attachment->filename),
                 $attachment->report_id !== null => 'attachment; filename="holdings.csv"',
-                $attachment->role === 'manual' => 'attachment; filename="manual.pdf"; filename*=UTF-8\'\''.rawurlencode($attachment->filename),
                 default => 'inline',
             },
         ]);
