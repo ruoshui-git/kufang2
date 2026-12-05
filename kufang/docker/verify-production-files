@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+if command -v node >/dev/null || command -v pnpm >/dev/null; then
+    echo 'Node build tools found in the production image' >&2
+    exit 1
+fi
+
+found=$(find / -xdev \( -type d -name node_modules -o -iname '*lightningcss*.node' \
+    -o -iname '*axe-core*' -o -name 'axe.js' -o -name 'axe.min.js' \) -print)
+if [ -n "$found" ]; then
+    printf 'Build/test implementation found in the production image:\n%s\n' "$found" >&2
+    exit 1
+fi
+
+sha256sum --check --strict --quiet /app/frontend-artifacts.sha256
+actual=$(find public -type f \( -path 'public/build/*' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.css' \) | wc -l)
+test "$actual" -eq "$(wc -l < /app/frontend-artifacts.sha256)"
+printf '%s\n' 'PASS production image contains the audited frontend assets without build/test tools'

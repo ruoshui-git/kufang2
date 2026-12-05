@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# log is intentionally scoped separately in each profile's subshell.
+# shellcheck disable=SC2030,SC2031
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -48,12 +50,14 @@ timed() {
     run /usr/bin/time -f "$label wall=%e sec launcher-max-rss=%M KiB" "$@"
 }
 
+# Invoked through run() to capture the command's output and status.
+# shellcheck disable=SC2317
 publication() (
-    git diff --check HEAD
+    git diff --check HEAD || return
     # Scan the published tree, excluding any ignored local dependencies and data.
-    archive=$(mktemp -d)
+    archive=$(mktemp -d) || return
     trap 'rm -rf -- "$archive"' EXIT
-    git archive HEAD | tar -x -C "$archive"
+    git archive HEAD | tar -x -C "$archive" || return
     git ls-files -z | python3 -c '
 import sys
 from pathlib import PurePosixPath
@@ -65,19 +69,20 @@ for name in sys.stdin.buffer.read().decode().split("\0"):
     path = PurePosixPath(name)
     if ((path.name.startswith(".env") and path.name != ".env.example")
         or path.name in {"auth.json", "id_rsa", "id_ed25519"}
-        or path.suffix.lower() in {".key", ".pem", ".p12", ".dump", ".sql.gz"}
-        or path.name.endswith(".local.md")
+        or path.suffix.lower() in {".key", ".pem", ".p12", ".dump"}
+        or path.name.endswith((".local.md", ".sql.gz"))
         or {"credentials", "backups"}.intersection(path.parts)):
         print(f"Publication path needs review: {name}", file=sys.stderr)
         failed = True
 sys.exit(failed)
-'
+' || return
     docker run --rm --name "$KUFANG_STACK-publication" --cpus=0.5 --memory=256m --memory-swap=256m \
         --mount "type=bind,source=$archive,target=/scan,readonly" \
         ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
-        dir --no-banner --redact /scan
+        dir --no-banner --redact --config /scan/kufang/docker/gitleaks.toml /scan
 )
 
+# shellcheck disable=SC2317
 parity() {
     python3 - "$1" <<'PY'
 import json
@@ -100,8 +105,9 @@ profile_gate() (
     export P3B_PROFILE=$1
     local out=$reports/$P3B_PROFILE status=0
     mkdir -p -- "$out"
-    log=$out/gate.log
+    local log=$out/gate.log
 
+    # shellcheck disable=SC2317
     cleanup() {
         local result=$1
         run "$launcher" down || result=1
@@ -120,7 +126,10 @@ profile_gate() (
     run "$launcher" verify-roles || status=1
 
     if [[ $P3B_PROFILE == production ]]; then
-        timed production-http-smoke "$launcher" production-smoke http || status=1
+        timed cold-production-http-smoke "$launcher" production-smoke http || status=1
+        run "$launcher" metrics || status=1
+        timed reset-for-warm-production-smoke "$launcher" reset || return
+        timed warm-production-http-smoke "$launcher" production-smoke http || status=1
         run "$launcher" metrics || status=1
         return "$status"
     fi

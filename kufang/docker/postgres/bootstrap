@@ -7,7 +7,7 @@ for name in runtime migration operator backup worker draft_worker fixture oracle
     IFS= read -r value
     export "kufang_$name=$value"
 done
-export PGPASSWORD=$POSTGRES_PASSWORD
+export PGPASSWORD="$POSTGRES_PASSWORD"
 psql -X -q -v ON_ERROR_STOP=1 -v "disposable=$KUFANG_DISPOSABLE" \
     -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /kufang-db/roles.sql
 exec psql -X -q -v ON_ERROR_STOP=1 -v "disposable=$KUFANG_DISPOSABLE" \

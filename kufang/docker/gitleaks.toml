@@ -1,0 +1,19 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "The prototype client's sessionStorage field name"
+condition = "AND"
+paths = ['''/prototypes/client/src/privacy\.ts$''']
+regexTarget = "match"
+regexes = ['''^csrfKey = 'kufang\.p3b\.csrf'$''']
+
+[[rules.allowlists]]
+description = "The frozen runner's boolean fixture assertion"
+condition = "AND"
+paths = ['''/prototypes/shared/src/p3a/p3b_auth\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*session\(case, identity, auth, valid=operation == "grants"\)\s*$''']

@@ -37,6 +37,7 @@ ALTER ROLE oracle_reader LOGIN NOINHERIT PASSWORD :'oracle';
 GRANT kufang_migration TO fixture_owner WITH INHERIT TRUE, SET TRUE;
 GRANT kufang_app, kufang_worker TO fixture_owner WITH INHERIT FALSE, SET TRUE;
 GRANT pg_read_all_stats, pg_signal_backend TO fixture_owner;
+GRANT SET ON PARAMETER deadlock_timeout TO fixture_owner;
 ALTER ROLE oracle_reader SET default_transaction_read_only TO on;
 \endif
 

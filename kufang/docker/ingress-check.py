@@ -6,8 +6,12 @@ import os
 import socket
 import time
 from contextlib import ExitStack, closing
+from hashlib import sha256
+from uuid import uuid4
 
 from p3a.db import connect
+from p3a.p3b_delivery import image
+from p3a.setup import principal, seed_principals
 
 
 APP = int(os.environ["P3A_HTTP_PORT"])
@@ -45,13 +49,30 @@ def expect_upload(peer, status, code=None):
     print(f"PASS upload {status} {code or ''}".rstrip())
 
 
-def check_slots():
+def upload_behind_edge(actor):
+    payload = image(width=11, height=7)
+    identity = principal(actor)
+    digest = sha256(payload).hexdigest()
+    with closing(http.client.HTTPConnection("127.0.0.1", EDGE, timeout=8)) as http:
+        http.request("POST", "/api/v1/uploads", body=payload, headers={
+            "Content-Type": IMAGE_TYPE, "Origin": ORIGIN, "X-P3A-Clock": NOW,
+            "Cookie": f"kufang_session={identity.session}", "X-CSRF-Token": identity.csrf,
+            "X-Kufang-Fixture-Client": "2", "X-Forwarded-For": SPOOF,
+            "X-Content-Sha256": digest, "Idempotency-Key": str(uuid4()),
+        })
+        with http.getresponse() as response:
+            result = json.loads(response.read())
+            assert response.status == 201, (response.status, result)
+            data = result["data"]
+            assert data["digest"] == digest and data["bytes"] == len(payload), data
+    print("PASS second client behind the same trusted edge stages a synthetic image")
+
+
+def check_slots(actor):
     # The held bodies occupy Nginx's access phase before PHP receives them.
     with closing(upload_socket(EDGE)) as first:
         time.sleep(0.15)
-        with closing(upload_socket(EDGE, client=2, length=1)) as second:
-            second.sendall(b"x")
-            expect_upload(second, 415, "UNSUPPORTED_MEDIA")
+        upload_behind_edge(actor)
         with closing(upload_socket(EDGE, forwarded="203.0.113.92")) as spoof:
             expect_upload(spoof, 503, "RETRYABLE")
         first.sendall(b"x" * 128)
@@ -125,6 +146,9 @@ def check_throttle_identity():
 
 
 if __name__ == "__main__":
-    check_slots()
+    fixture_actor = f"ingress-fixture-{uuid4()}"
+    with connect(os.environ["SEED_DSN"]) as fixture:
+        seed_principals(fixture, (fixture_actor,))
+    check_slots(fixture_actor)
     check_precedence_and_deadline()
     check_throttle_identity()

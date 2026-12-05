@@ -36,6 +36,10 @@ esac
 export KUFANG_STACK=${KUFANG_STACK:-kufang2-m1-s3}
 export KUFANG_DISPOSABLE=${KUFANG_DISPOSABLE:-$default_disposable}
 export P3A_HTTP_PORT=${P3A_HTTP_PORT:-8320}
+if [[ ! $P3A_HTTP_PORT =~ ^[1-9][0-9]{0,4}$ ]] || ((P3A_HTTP_PORT > 65533)); then
+    echo 'P3A_HTTP_PORT must be a numeric TCP port between 1 and 65533' >&2
+    exit 2
+fi
 export P3A_DB_PORT=${P3A_DB_PORT:-$((P3A_HTTP_PORT + 1))}
 export KUFANG_PROXY_PORT=${KUFANG_PROXY_PORT:-$((P3A_HTTP_PORT + 2))}
 export KUFANG_NETWORK_PREFIX=${KUFANG_NETWORK_PREFIX:-10.234.$((P3A_HTTP_PORT % 256))}
@@ -108,11 +112,12 @@ load_secrets() {
             printf 'Missing or invalid value for %s in the credential file\n' "$name" >&2
             exit 2
         fi
-        export "$name"
+        export "${name?}"
     done
     if [[ ${KUFANG_P3A_TEST_HOOKS:-0} == 1 ]]; then
         # The frozen HTTP cursor golden uses the shared runner's public test key.
         printf -v KUFANG_CURSOR_KEY_HEX '%064d' 0
+        export KUFANG_CURSOR_KEY_HEX
     fi
 }
 
@@ -158,6 +163,8 @@ start_stack() {
     local services=(app)
     if [[ $P3B_PROFILE == production ]]; then
         services+=(worker scheduler)
+    else
+        "${compose[@]}" stop worker scheduler
     fi
     "${compose[@]}" up -d --wait --no-build "${services[@]}"
 }
@@ -208,10 +215,10 @@ frontend_tool() {
 }
 
 dev_tools() {
-    if ! docker image inspect "$KUFANG_STACK-app:dev" >/dev/null 2>&1; then
+    if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-app:dev" >/dev/null 2>&1; then
         build_target dev "$KUFANG_STACK-app:dev"
     fi
-    if ! docker image inspect "$KUFANG_STACK-frontend:local" >/dev/null 2>&1; then
+    if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-frontend:local" >/dev/null 2>&1; then
         build_target frontend "$KUFANG_STACK-frontend:local"
     fi
 }
@@ -276,10 +283,16 @@ case "$action" in
         trap 'rm -rf -- "$audit_dir"' EXIT
         if php_tool composer licenses --locked --format=json > "$audit_dir/composer.json" \
             && frontend_tool pnpm licenses list --json > "$audit_dir/pnpm.json"; then
-            python3 docker/licenses.py "$audit_dir/composer.json" "$audit_dir/pnpm.json" || status=1
+            python3 docker/licenses.py "$audit_dir/composer.json" "$audit_dir/pnpm.json" pnpm-lock.yaml || status=1
         else
             status=1
         fi
+        if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-app:production" >/dev/null 2>&1; then
+            build_target production "$KUFANG_STACK-app:production" || exit 1
+        fi
+        docker run --rm --read-only --user 0 --entrypoint /app/docker/verify-production-files \
+            --name "$KUFANG_STACK-production-files" --cpus=0.5 --memory=128m --memory-swap=128m \
+            "$KUFANG_STACK-app:production" || status=1
         exit "$status"
         ;;
     probes)

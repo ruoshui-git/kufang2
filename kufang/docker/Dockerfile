@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends time && rm -rf 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN /usr/bin/time -f 'pnpm-install wall=%e sec max-process-rss=%M KiB' pnpm install --frozen-lockfile
 COPY . .
-RUN /usr/bin/time -f 'vite-build wall=%e sec max-process-rss=%M KiB' pnpm build
+RUN /usr/bin/time -f 'vite-build wall=%e sec max-process-rss=%M KiB' node docker/build-frontend.mjs
 
 FROM composer:2.11.3@sha256:5b2137f112f939a92788ceb5e55f54859d9dbf467a44037cf7760bdda949f365 AS composer
 
@@ -35,6 +35,7 @@ RUN /usr/bin/time -f 'composer-install-production wall=%e sec max-process-rss=%M
     composer install --no-dev --no-scripts --no-interaction --prefer-dist --no-progress
 COPY . .
 COPY --from=frontend /app/public/build public/build
+COPY --from=frontend /app/frontend-artifacts.sha256 ./
 COPY docker/fpm-opcache.ini /usr/local/etc/php/conf.d/zzz-kufang-opcache.ini
 RUN mkdir -p bootstrap/cache storage/framework/views storage/framework/cache storage/framework/sessions storage/logs \
     && composer dump-autoload --no-dev --optimize --no-scripts \
