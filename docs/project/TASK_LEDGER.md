@@ -89,5 +89,7 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 7.2 | M5R independent review (brief `briefs/M5-review.md`) | own detached worktree (read-only) | codex / gpt-6.2-sol high | `9d6bb9c5` | — | Done: don't merge; M5R-01..10 (4 High) |
 | 7.3 | M5R server fixes (01, 02, 03, 05, 06, 07) | worktree, `t3/m5-server-fixes` | codex_ws4 / gpt-6.2-sol high | `2a2f42cc` | `t3/m5-server-fixes` @ 8dd7761 | Done: 11 regressions fail on 5c406c8; dev Pest 243/8,000, runner exact, browser 70 (offline build steps unverified) |
 | 7.4 | M5R client and uploads fixes (04, 08, 09, 10) | worktree, `t3/m5-client-fixes` + uploads `v2-path` | codex_ws3 / gpt-6.2-sol high | `7a638515` | `t3/m5-client-fixes` @ 25266bf; uploads `v2-path` @ 6c7db71 (local) | Done: 47 client + 13 wrapper tests; production refused; snapshot command matches rehearsal totals exactly |
-| 7.5 | M5 root gate at 8222aa1 (fixes integrated) | kufang2-m5verify | root | — | — | Running |
-| 7.6 | M5R2 fix confirmation check | own detached worktree (read-only) | codex / gpt-6.2-sol high | `fbb53d2e` | — | Running |
+| 7.5 | M5 root gate at 8222aa1 (fixes integrated) | kufang2-m5verify | root | — | — | Stopped: superseded by the M5R2 fixes |
+| 7.6 | M5R2 fix confirmation check | own detached worktree (read-only) | codex / gpt-6.2-sol high | `fbb53d2e` | — | Done: don't merge; M5R-01..09 fixed; M5R2-01..07 (1 High) |
+| 7.7 | M5R2 snapshot client fixes (01–05, 07) | worktree, `t3/m5-snapshot-fixes` | codex_ws3 / gpt-6.2-sol high | `6114f00e` | — | Running |
+| 7.8 | M5R2-06 stale-version precedence | worktree, `t3/m5-stale-version` | codex_ws4 / gpt-6.2-sol high | `8561d43a` | — | Running |
