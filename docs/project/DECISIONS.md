@@ -412,3 +412,22 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - It never runs the existing ERPNext tools, never reads `credentials/` or `backups/` beyond what the v2 path needs for its own v2 credentials, and never writes to ERPNext.
 - **Plan change:** intake and the uploads v2 path (former M5) move ahead of operations (M3), right after M2. The first staging deployment happens with M2, so real data can flow into v2 early.
 - **Approved by:** owner (instruction); deployment shape and ordering by root under D-046.
+
+## D-056: PHP toolchain stays Composer + Pint + Larastan + Pest; Mago on watch — root decision under D-046 (2026-12-04)
+- **Owner question:** is Mago, or another Rust-based PHP tool in the spirit of `uv`, worth using? Research: `docs/investigation/T-php-tooling.md` (ledger 5.11).
+- **Evidence (Verified, 1 CPU / 1 GiB cap, `2453078`):**
+
+  | Tool | Cold | Warm | Findings |
+  |---|---|---|---|
+  | Mago 1.63.2 format | 0.15 s | 0.09 s | would reformat 46 of 52 files |
+  | Pint | 3.5 s | 0.2 s | — |
+  | Mago analyze | 1.9 s | 1.6 s | 1,862 diagnostics, including Laravel query-builder inference gaps |
+  | Larastan level 6, app + routes | 6.7 s | 0.56 s | 0 diagnostics |
+
+  Every warm run is already under a second, so the speed gain doesn't justify the reformat churn or the loss of Larastan's Laravel understanding.
+- **Decision:**
+  - Keep Composer, Pint, Larastan, Pest and PHP-FPM + Nginx.
+  - Persist the Pint and PHPStan caches across disposable containers.
+  - Extend Larastan's scope to `tests/` and fix its 40 findings (in M2).
+  - Mago is on watch: revisit at M6 or when it gains a Laravel analyzer extension. No optional second linter for now.
+- **Approved by:** root under D-046.
