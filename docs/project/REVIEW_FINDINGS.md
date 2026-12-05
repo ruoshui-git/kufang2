@@ -210,3 +210,12 @@ Verdict: don't merge. Status of the M1R findings: M1R-02, 04, 05, 06 and 07 fixe
 | M1R2-03 | Medium | PostgreSQL's own log can still contain private row values (DETAIL, statements) | Fix: `log_error_verbosity=terse`, no statement logging for the app DB; the regression also checks the DB log |
 | M1R2-04 | Low | `HTTP_HOST $host` drops a non-default external port, so Laravel stores a wrong previous URL | Fix: derive URLs from the configured public origin (force the root URL and scheme) or pass the validated authority; assert through the TLS fixture |
 | M1R2-05 | Low | CONTRACT ISSUE: the 500 body falls outside the v1 error envelope | Resolved by D-054 / 1.0.26: `INTERNAL` envelope + `X-Request-Id`; test the exact body, headers and log correlation |
+
+## Review M1R3 (M1 fix round 2 `77ddc8d..18952a6`, reviewer codex personal, task `e33acecf`)
+Verdict: don't merge (M1R3-01). Status: M1R2-02/03/04/05 and M1R-03 fixed; M1R2-01 and M1R-01 partial until M1R3-01.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M1R3-01 | High | Compose also selects volumes by project labels, so a legacy-named volume with the project's labels escaped the launcher's two-name check | Root fix in the next commit after 18952a6: refuse any project-labeled volume other than the two expected names; `verify-disposable` regression (16/16) |
+| M1R3-02 | Medium | The entrypoint probe ran Artisan, which refuses by itself, so removing the entrypoint check wouldn't fail the test; the marker probe only tried owner-qualified CREATE | Root fix: the entrypoint probe runs `true` and requires exit 2; plain and owner-qualified `CREATE SCHEMA` probed as the runtime login and `kufang_app` |
+| M1R3-03 | Low | The PostgreSQL log threshold also hides WARNING/ERROR operational messages, such as transaction-ID wraparound warnings | Deferred to M6: monitored transaction-ID age and DB health checks |
