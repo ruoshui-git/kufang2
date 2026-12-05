@@ -219,3 +219,16 @@ Verdict: don't merge (M1R3-01). Status: M1R2-02/03/04/05 and M1R-03 fixed; M1R2-
 | M1R3-01 | High | Compose also selects volumes by project labels, so a legacy-named volume with the project's labels escaped the launcher's two-name check | Root fix in the next commit after 18952a6: refuse any project-labeled volume other than the two expected names; `verify-disposable` regression (16/16) |
 | M1R3-02 | Medium | The entrypoint probe ran Artisan, which refuses by itself, so removing the entrypoint check wouldn't fail the test; the marker probe only tried owner-qualified CREATE | Root fix: the entrypoint probe runs `true` and requires exit 2; plain and owner-qualified `CREATE SCHEMA` probed as the runtime login and `kufang_app` |
 | M1R3-03 | Low | The PostgreSQL log threshold also hides WARNING/ERROR operational messages, such as transaction-ID wraparound warnings | Deferred to M6: monitored transaction-ID age and DB health checks |
+
+## Review M2R (M2 at `85e3a3e`, reviewer codex_ws3, task `cffdc039`; first attempt `1a06b184` stopped on a usage limit)
+Verdict: don't merge. Root accepted all seven; rulings in D-060.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M2R-01 | High | Old full-path place aliases confirm hidden ancestry | Fix: aliases record ancestor IDs and match only when those are currently visible |
+| M2R-02 | High | Grant reads expose place UUIDs the caller can't read | Fix (D-060): whole grant document 404 when any scope is hidden |
+| M2R-03 | High | Keyed preference replay returns a now-hidden parent and path | Fix: recheck every disclosed place before replay; ancestor-revocation test |
+| M2R-04 | High | Ready report page shows a currently hidden unit's asset tag | Fix: apply D-051 to the display lookup; frozen report authorization unchanged |
+| M2R-05 | Medium | Item scan doesn't stage one unit with undo (SCN-02) | Fix: quantity-one staging and guarded undo; repeat-scan test |
+| M2R-06 | Medium | An explicit destination override follows the default after reopen | Fix (D-060): reopened lines keep their concrete `to` |
+| M2R-07 | Medium | M1-valid codes containing `/` can collide in the M2 path backfill | Fix (D-060): migration refuses with a diagnostic; `/` forbidden in new codes |

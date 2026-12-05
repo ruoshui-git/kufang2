@@ -463,3 +463,10 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - the runtime and operator roles can't call the routine's internals directly;
   - the new administrator can log in, grant another account, and post.
 - **Approved by:** root under D-046.
+
+## D-060: M2R review rulings — root decision under D-046 (2026-12-05)
+- **M2R-02, grant documents:** global `manage_grants` gives no place visibility. `GET /admin/accounts/{id}/grants` and the account page return 404 for the whole grant document when any grant scope names a place the caller can't read; rows are never filtered, so whole-set replacement stays safe. This matches ACL-02 whole-document visibility and the frozen write route, which already gives 404 for a hidden place.
+- **M2R-06, editor defaults:** a reopened draft never re-binds a saved line to the common default. Saved lines keep their concrete `to`; the default fills only rows created in the current editing session and rows the operator explicitly sets to "use default". No editor metadata goes on the frozen wire.
+- **M2R-07, legacy codes:** no M1 data has been deployed, so no identity-preserving mapping is needed. The M2 migration refuses, with an actionable diagnostic, any existing local code containing `/` or any flattened path collision. A constraint forbids `/` in new local codes.
+- **M2R-01, M2R-03, M2R-04, M2R-05:** defects, fixed as the reviewer recommends (alias matches recheck the current visibility of the alias's recorded ancestors; preference replay rechecks every place the original summary disclosed; supplementary unit labels apply the D-051 predicate; item scans stage quantity one with a guarded undo).
+- **Approved by:** root under D-046.
