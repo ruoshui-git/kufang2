@@ -43,22 +43,7 @@ final class Ledger
      */
     public function publish(array $event, array $places, array $lines, array $locks, array $audit = [], ?array $checkout = null, ?array $recovery = null, ?array $opening = null): string
     {
-        $legs = [];
-        $serials = [];
-        $loans = [];
-        foreach ($lines as $lineIndex => $line) {
-            foreach ($line['allocations'] as $allocationIndex => $allocation) {
-                foreach ($allocation['legs'] as $leg) {
-                    $legs[] = $leg + ['line' => $lineIndex + 1, 'allocation' => $allocationIndex + 1, 'pointer' => $line['pointer']];
-                }
-                if ($allocation['unitId'] !== null) {
-                    $serials[$allocation['unitId']] = true;
-                }
-                if ($allocation['loan'] !== null) {
-                    $loans[$allocation['loan']['id']] = true;
-                }
-            }
-        }
+        [$legs, $serials, $loans] = self::effects($lines);
         $this->validateDamageSources($legs, $event['effective_at']);
         $holdings = $this->holdings($legs, $event['kind'], $event['effective_at'], $event['recorded_at']);
         $id = (string) $this->store->table('event')->insertGetId($event + ['actor_id' => $this->access->actor]);
@@ -146,6 +131,32 @@ final class Ledger
     }
 
     /**
+     * @param  array<array-key, mixed>  $lines
+     * @return array<array-key, mixed>
+     */
+    public static function effects(array $lines): array
+    {
+        $legs = [];
+        $serials = [];
+        $loans = [];
+        foreach ($lines as $lineIndex => $line) {
+            foreach ($line['allocations'] as $allocationIndex => $allocation) {
+                foreach ($allocation['legs'] as $leg) {
+                    $legs[] = $leg + ['line' => $lineIndex + 1, 'allocation' => $allocationIndex + 1, 'pointer' => $line['pointer']];
+                }
+                if ($allocation['unitId'] !== null) {
+                    $serials[$allocation['unitId']] = true;
+                }
+                if ($allocation['loan'] !== null) {
+                    $loans[$allocation['loan']['id']] = true;
+                }
+            }
+        }
+
+        return [$legs, $serials, $loans];
+    }
+
+    /**
      * @param  array<array-key, mixed>  $legs
      * @return array<array-key, mixed>
      */
@@ -172,16 +183,7 @@ final class Ledger
             ];
         }
 
-        foreach ($legs as $leg) {
-            $qty = BigDecimal::of($leg['qty']);
-            if ($qty->isNegative()) {
-                $identity = Wire::canonical($leg['key']);
-                $gross = $holdings[$identity]['withdrawn']->minus($qty);
-                ApiError::require($gross->isLessThanOrEqualTo($holdings[$identity]['qty']),
-                    $kind === 'reverse' ? 'DEPENDENCY' : 'INSUFFICIENT_STOCK', $kind === 'reverse' ? null : $leg['pointer']);
-                $holdings[$identity]['withdrawn'] = $gross;
-            }
-        }
+        $holdings = self::withdrawals($legs, $holdings, $kind);
 
         // Same-event credits cannot fund a historical gross debit even when its net is zero.
         if ($effective < $recorded) {
@@ -192,6 +194,27 @@ final class Ledger
                     ApiError::require($holding['withdrawn']->isLessThanOrEqualTo($book),
                         $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
                 }
+            }
+        }
+
+        return $holdings;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $legs
+     * @param  array<array-key, mixed>  $holdings
+     * @return array<array-key, mixed>
+     */
+    public static function withdrawals(array $legs, array $holdings, string $kind): array
+    {
+        foreach ($legs as $leg) {
+            $qty = BigDecimal::of($leg['qty']);
+            if ($qty->isNegative()) {
+                $identity = Wire::canonical($leg['key']);
+                $gross = $holdings[$identity]['withdrawn']->minus($qty);
+                ApiError::require($gross->isLessThanOrEqualTo($holdings[$identity]['qty']),
+                    $kind === 'reverse' ? 'DEPENDENCY' : 'INSUFFICIENT_STOCK', $kind === 'reverse' ? null : $leg['pointer']);
+                $holdings[$identity]['withdrawn'] = $gross;
             }
         }
 
@@ -266,8 +289,11 @@ final class Ledger
         }
     }
 
-    /** @param array<array-key, mixed> $legs */
-    private function validateDamageSources(array $legs, string $effective): void
+    /**
+     * @param  array<array-key, mixed>  $legs
+     * @param  array<array-key, BigDecimal>  $priorConsumption
+     */
+    public function validateDamageSources(array $legs, string $effective, array $priorConsumption = []): void
     {
         $consumed = [];
         foreach ($legs as $leg) {
@@ -284,6 +310,9 @@ final class Ledger
                 ApiError::require(! $this->store->table('damage_use')->where('effect_id', $id)->where('qty', '<', 0)->exists(), 'DEPENDENCY', $pointer);
 
                 $used = $consumed[$id] ?? BigDecimal::of($this->store->table('damage_use')->where('arrival_id', $id)->sum('qty'));
+                if (! isset($consumed[$id])) {
+                    $used = $used->plus($priorConsumption[$id] ?? '0');
+                }
                 $consumed[$id] = $used->plus($use['qty']);
                 ApiError::require(! $consumed[$id]->isNegative() && $consumed[$id]->isLessThanOrEqualTo($arrival->qty),
                     'DEPENDENCY', $pointer);

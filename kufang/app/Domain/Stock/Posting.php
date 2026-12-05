@@ -64,7 +64,7 @@ final class Posting
      * @param  list<string>  $places
      * @return array<array-key, mixed>
      */
-    public function time(?string $supplied, array $places): array
+    public function time(?string $supplied, array $places, bool $checkBackdate = true): array
     {
         if ($this->pin !== null) {
             $this->authorizeBackdate($supplied, $places);
@@ -78,7 +78,8 @@ final class Posting
         $max = (new DateTimeImmutable($this->now))->modify('+5 minutes')->format(Wire::INSTANT);
         ApiError::require($supplied <= $max, 'INVALID_TIME');
 
-        return [min($supplied, $this->now), $this->authorizeBackdate($supplied, $places)];
+        return [min($supplied, $this->now), $checkBackdate
+            ? $this->authorizeBackdate($supplied, $places) : $supplied < $this->now];
     }
 
     /** @param list<string> $places */
@@ -151,22 +152,46 @@ final class Posting
         $this->live($places);
         [$effective] = $this->time($input['effectiveAt'], $places);
         $this->boundary($places, $effective);
-        (new PostingContacts($this->store))->check($kind === 'checkout' ? $input['memberId'] : null, $input['donorId'] ?? null);
-        $attribution = new Attribution($this->store, $this->access);
-        $snapshots = $attribution->snapshots($input, $places);
-        $this->replacement($input);
-        ApiError::require($input['lines'] !== [], 'INVALID_FIELD', '/lines');
-        $lines = $kind === 'settle' ? $this->settlements($input['lines'], $effective) : $this->operations($kind, $input['purpose'] ?? $kind, $input['lines']);
-        $this->ledger->validateDamageAmounts($lines, $kind);
+        $snapshots = $this->basicReferences($kind, $input, $places);
+        $lines = $this->basicLines($kind, $input, $effective);
         $expired = $this->checkExpiry($lines, $kind, $effective);
         $id = $this->ledger->publish(
             $this->event($kind, $effective, $input, null, $expired), $places, $lines, $this->locks,
             ['input' => $input], $kind === 'checkout' ? $input : null,
         );
-        $attribution->save($id, $snapshots);
+        (new Attribution($this->store, $this->access))->save($id, $snapshots);
         (new Media($this->store))->attach($input['evidence'] ?? [], $id, $this->access, $this->now, $this->evidenceIndices);
 
         return $id;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  list<string>  $places
+     * @return array<array-key, mixed>
+     */
+    public function basicReferences(string $kind, array $input, array $places): array
+    {
+        (new PostingContacts($this->store))->check($kind === 'checkout' ? $input['memberId'] : null, $input['donorId'] ?? null);
+        $snapshots = (new Attribution($this->store, $this->access))->snapshots($input, $places);
+        $this->replacement($input);
+
+        return $snapshots;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @param  (callable(stdClass, array<array-key, mixed>, string): void)|null  $subset
+     * @return array<array-key, mixed>
+     */
+    public function basicLines(string $kind, array $input, string $effective, ?callable $subset = null): array
+    {
+        ApiError::require($input['lines'] !== [], 'INVALID_FIELD', '/lines');
+        $lines = $kind === 'settle' ? $this->settlements($input['lines'], $effective)
+            : $this->operations($kind, $input['purpose'] ?? $kind, $input['lines'], $subset);
+        $this->ledger->validateDamageAmounts($lines, $kind);
+
+        return $lines;
     }
 
     /** @param array<array-key,mixed> $input */
@@ -241,7 +266,7 @@ final class Posting
      * @param  array<array-key, mixed>  $input
      * @return array<array-key, mixed>
      */
-    private function operations(string $kind, string $purpose, array $input): array
+    private function operations(string $kind, string $purpose, array $input, ?callable $subset = null): array
     {
         $converted = [];
         foreach ($input as $index => $line) {
@@ -273,6 +298,9 @@ final class Posting
                 $trace = $allocation['lotId'] ?? $allocation['unitId'] ?? '';
                 ApiError::require(! isset($distinct[$trace]), 'ALLOCATION_MISMATCH', $allocationPath);
                 $distinct[$trace] = true;
+                if ($subset !== null) {
+                    $subset($item, $allocation, $allocationPath);
+                }
                 $a = $this->allocation($item, $allocation, $allocationPath);
                 $total = $total->plus($a['qty']);
                 $condition = $line['condition'] ?? ($kind === 'repair' ? 'damaged' : 'fit');
@@ -350,14 +378,14 @@ final class Posting
      * @param  array<array-key, mixed>  $lines
      * @return array<array-key, mixed>
      */
-    private function checkExpiry(array $lines, string $kind, string $effective): array
+    public function checkExpiry(array $lines, string $kind, string $effective, bool $includeIssues = false): array
     {
         $lots = [];
         foreach ($lines as $line) {
             foreach ($line['allocations'] as $allocation) {
                 $lot = $allocation['lot'];
                 if ($lot !== null && $lot->expiry_last !== null && Wire::siteDate($effective) > $lot->expiry_last) {
-                    if ($kind === 'receipt') {
+                    if ($kind === 'receipt' || ($includeIssues && $line['purpose'] === 'distribution')) {
                         $lots[$allocation['lotId']] = true;
                     }
                     if ($line['purpose'] === 'distribution') {
