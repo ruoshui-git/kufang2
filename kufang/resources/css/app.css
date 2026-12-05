@@ -77,3 +77,8 @@ td.identifier { min-width: 10rem; overflow-wrap: anywhere; }
   .content { width: 100%; padding: 0; }
   .panel { border: 0; padding: 0; }
 }
+
+.place-picker { max-height: 19rem; overflow: auto; padding-inline: 0.5rem; border: 1px solid #dce7e1; border-radius: 0.5rem; }
+.place-children { border-inline-start: 2px solid #dce7e1; padding-inline-start: clamp(0.25rem, 2vw, 0.75rem); }
+.place-choice { display: flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+.place-choice input { accent-color: var(--accent); }

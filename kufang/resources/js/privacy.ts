@@ -50,8 +50,8 @@ function conceal() {
   router.clearHistory()
 }
 
-export function takeInitialPage(page: { props: { session?: unknown }; encryptHistory?: boolean }) {
-  currentSession = (page.props.session ?? null) as Session | null
+export function takeInitialPage(page: { props: object; encryptHistory?: boolean }) {
+  currentSession = 'session' in page.props ? page.props.session as Session | null : null
   page.encryptHistory = true
   removeInitialProps()
 }
