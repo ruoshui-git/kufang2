@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+trap 'exit 0' TERM INT
+while true; do
+    php artisan kufang:worker-once || echo 'Kufang worker poll failed' >&2
+    sleep 1
+done

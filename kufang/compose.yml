@@ -1,0 +1,132 @@
+x-php: &php
+  image: ${KUFANG_STACK:-kufang2-m1-s3}-app:${KUFANG_ARTIFACT:-dev}
+  init: true
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  user: www-data
+  cpus: 0.75
+  mem_limit: 384m
+  memswap_limit: 384m
+
+x-app-env: &app-env
+  P3B_PROFILE: ${P3B_PROFILE:-dev}
+  KUFANG_P3A_TEST_HOOKS:
+  APP_ENV: ${KUFANG_APP_ENV:-local}
+  APP_DEBUG: 'false'
+  APP_LOCALE: zh_CN
+  APP_FALLBACK_LOCALE: en
+  APP_URL: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:8320}
+  KUFANG_PUBLIC_ORIGIN: ${KUFANG_PUBLIC_ORIGIN:-http://127.0.0.1:8320}
+  LOG_CHANNEL: stderr
+  DB_CONNECTION: pgsql
+  DB_HOST: db
+  DB_PORT: '5432'
+  DB_DATABASE: kufang
+
+x-web-env: &web-env
+  <<: *app-env
+  APP_KEY: ${KUFANG_APP_KEY:-}
+  KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
+  SESSION_DRIVER: database
+  SESSION_SECURE_COOKIE: 'true'
+  CACHE_STORE: database
+
+x-worker-env: &worker-env
+  <<: *web-env
+  DB_USERNAME: kufang_worker_runtime
+  DB_PASSWORD: ${KUFANG_WORKER_DB_PASSWORD:-}
+
+services:
+  db:
+    image: postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+    cpus: 0.75
+    mem_limit: 384m
+    memswap_limit: 384m
+    entrypoint: [/kufang-db/start]
+    environment:
+      POSTGRES_DB: kufang
+      POSTGRES_USER: kufang_bootstrap
+      POSTGRES_PASSWORD: ${KUFANG_BOOTSTRAP_DB_PASSWORD:-}
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      KUFANG_DB_SUBNET: ${KUFANG_NETWORK_PREFIX:-10.234.128}.0/24
+      KUFANG_DISPOSABLE: ${KUFANG_DISPOSABLE:-1}
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./docker/postgres:/kufang-db:ro
+    healthcheck:
+      # The image starts its initialization server on a Unix socket only.
+      test: [CMD-SHELL, "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -Xw -h 127.0.0.1 -U kufang_bootstrap -d kufang -Atqc 'SELECT 1'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    <<: *php
+    profiles: [tools]
+    environment:
+      <<: *app-env
+      DB_USERNAME: kufang_migration
+      DB_PASSWORD: ${KUFANG_MIGRATION_DB_PASSWORD:-}
+    command: [php, artisan, migrate, --force, --no-interaction]
+
+  app:
+    <<: *php
+    cpus: 1.25
+    mem_limit: 768m
+    memswap_limit: 768m
+    environment:
+      <<: *web-env
+      DB_USERNAME: kufang_runtime
+      DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:-}
+      KUFANG_TRUSTED_PROXIES: ${KUFANG_TRUSTED_PROXIES:-}
+    ports:
+      - "127.0.0.1:${P3A_HTTP_PORT:-8320}:8320"
+    volumes:
+      - media:/var/lib/kufang/private
+    healthcheck:
+      test: [CMD, php, -r, "exit(str_contains((@get_headers('http://127.0.0.1:8320/up')[0] ?? ''), ' 200 ') ? 0 : 1);"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  worker:
+    <<: *php
+    profiles: [jobs]
+    restart: unless-stopped
+    environment:
+      <<: *worker-env
+      KUFANG_DRAFT_WORKER_DB_USERNAME: kufang_draft_worker
+      KUFANG_DRAFT_WORKER_DB_PASSWORD: ${KUFANG_DRAFT_WORKER_DB_PASSWORD:-}
+    volumes:
+      - media:/var/lib/kufang/private
+    command: [worker]
+
+  scheduler:
+    <<: *php
+    profiles: [jobs]
+    restart: unless-stopped
+    environment: *worker-env
+    command: [php, artisan, schedule:work, --no-interaction]
+
+  operator:
+    <<: *php
+    profiles: [tools]
+    read_only: true
+    entrypoint: [/usr/local/bin/start, /usr/local/bin/operator]
+    environment:
+      <<: *app-env
+      DB_USERNAME: kufang_operator
+      DB_PASSWORD: ${KUFANG_OPERATOR_DB_PASSWORD:-}
+    command: []
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${KUFANG_NETWORK_PREFIX:-10.234.128}.0/24
+          ip_range: ${KUFANG_NETWORK_PREFIX:-10.234.128}.128/25
+
+volumes:
+  postgres:
+  media:

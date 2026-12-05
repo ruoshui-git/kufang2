@@ -1,0 +1,154 @@
+"""Verify ingress limits and the network identities used by Kufang login."""
+
+import http.client
+import json
+import os
+import socket
+import time
+from contextlib import ExitStack, closing
+from hashlib import sha256
+from uuid import uuid4
+
+from p3a.db import connect
+from p3a.p3b_delivery import image
+from p3a.setup import principal, seed_principals
+
+
+APP = int(os.environ["P3A_HTTP_PORT"])
+EDGE = int(os.environ["KUFANG_PROXY_PORT"])
+ORIGIN = os.environ["BASE_URL"]
+NOW = "2026-10-15T00:00:00Z"
+SPOOF = "203.0.113.91"
+IMAGE_TYPE = "image/png"
+SIZE = 16 * 1024 * 1024
+
+
+def upload_socket(port, *, client=1, content_type=IMAGE_TYPE, length=128, forwarded=SPOOF):
+    peer = socket.create_connection(("127.0.0.1", port), timeout=15)
+    try:
+        peer.sendall((
+            "POST /api/v1/uploads HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"Content-Type: {content_type}\r\nContent-Length: {length}\r\n"
+            f"X-Kufang-Fixture-Client: {client}\r\nX-Forwarded-For: {forwarded}\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode())
+    except BaseException:
+        peer.close()
+        raise
+    return peer
+
+
+def expect_upload(peer, status, code=None):
+    with http.client.HTTPResponse(peer) as response:
+        response.begin()
+        payload = response.read()
+        assert response.status == status, (status, response.status, payload)
+        if code:
+            assert json.loads(payload) == {"error": {"code": code, "field": None}}, payload
+    print(f"PASS upload {status} {code or ''}".rstrip())
+
+
+def upload_behind_edge(actor):
+    payload = image(width=11, height=7)
+    identity = principal(actor)
+    digest = sha256(payload).hexdigest()
+    with closing(http.client.HTTPConnection("127.0.0.1", EDGE, timeout=8)) as http:
+        http.request("POST", "/api/v1/uploads", body=payload, headers={
+            "Content-Type": IMAGE_TYPE, "Origin": ORIGIN, "X-P3A-Clock": NOW,
+            "Cookie": f"kufang_session={identity.session}", "X-CSRF-Token": identity.csrf,
+            "X-Kufang-Fixture-Client": "2", "X-Forwarded-For": SPOOF,
+            "X-Content-Sha256": digest, "Idempotency-Key": str(uuid4()),
+        })
+        with http.getresponse() as response:
+            result = json.loads(response.read())
+            assert response.status == 201, (response.status, result)
+            data = result["data"]
+            assert data["digest"] == digest and data["bytes"] == len(payload), data
+    print("PASS second client behind the same trusted edge stages a synthetic image")
+
+
+def check_slots(actor):
+    # The held bodies occupy Nginx's access phase before PHP receives them.
+    with closing(upload_socket(EDGE)) as first:
+        time.sleep(0.15)
+        upload_behind_edge(actor)
+        with closing(upload_socket(EDGE, forwarded="203.0.113.92")) as spoof:
+            expect_upload(spoof, 503, "RETRYABLE")
+        first.sendall(b"x" * 128)
+        expect_upload(first, 415, "UNSUPPORTED_MEDIA")
+
+    with closing(upload_socket(APP)) as first:
+        time.sleep(0.15)
+        with closing(upload_socket(APP, client=2, forwarded="203.0.113.93")) as other:
+            expect_upload(other, 503, "RETRYABLE")
+        first.sendall(b"x" * 128)
+        expect_upload(first, 415, "UNSUPPORTED_MEDIA")
+
+    with ExitStack() as held:
+        for client in range(1, 9):
+            held.enter_context(closing(upload_socket(EDGE, client=client)))
+        time.sleep(0.2)
+        with closing(upload_socket(EDGE, client=9)) as ninth:
+            expect_upload(ninth, 503, "RETRYABLE")
+
+
+def check_precedence_and_deadline():
+    for media, status, code in (("text/plain", 415, "UNSUPPORTED_MEDIA"), (IMAGE_TYPE, 413, "LIMIT")):
+        with closing(upload_socket(APP, content_type=media, length=SIZE + 1)) as peer:
+            expect_upload(peer, status, code)
+
+    # Sending one byte below the five-second idle timeout still hits the
+    # twelve-second wall-clock deadline and releases the admission slot.
+    with closing(upload_socket(APP)) as slow:
+        start = time.monotonic()
+        for _ in range(3):
+            time.sleep(3)
+            slow.sendall(b"x")
+        expect_upload(slow, 408)
+        assert 11 <= time.monotonic() - start < 16
+    with closing(upload_socket(APP, length=1)) as peer:
+        peer.sendall(b"x")
+        expect_upload(peer, 415, "UNSUPPORTED_MEDIA")
+
+
+def failed_login(port, client):
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=8)) as http:
+        http.request("POST", "/api/v1/session", body=json.dumps({
+            "login": f"synthetic-ingress-{port}-{client}",
+            "password": "synthetic-invalid-ingress-fixture",
+        }), headers={
+            "Content-Type": "application/json", "Origin": ORIGIN, "X-P3A-Clock": NOW,
+            "X-Kufang-Fixture-Client": str(client), "X-Forwarded-For": SPOOF,
+        })
+        with http.getresponse() as response:
+            result = json.loads(response.read())
+            assert (response.status, result) == (401, {"error": {"code": "UNAUTHENTICATED", "field": None}})
+
+
+def check_throttle_identity():
+    with connect(os.environ["SEED_DSN"]) as seed:
+        seed.execute("TRUNCATE kufang.auth_limit")
+        try:
+            for client in (1, 2):
+                failed_login(EDGE, client)
+            for client in (1, 2):
+                failed_login(APP, client)
+            networks = dict(seed.execute("""
+                SELECT bucket, attempts FROM kufang.auth_limit WHERE bucket LIKE 'network:%'
+            """))
+            assert networks.pop("network:c00002", 0) == 1, networks
+            assert networks.pop("network:c63364", 0) == 1, networks
+            assert "network:cb0071" not in networks and list(networks.values()) == [2], networks
+        finally:
+            seed.execute("TRUNCATE kufang.auth_limit")
+    print("PASS trusted and untrusted proxy connections share ingress and throttle identities")
+
+
+if __name__ == "__main__":
+    fixture_actor = f"ingress-fixture-{uuid4()}"
+    with connect(os.environ["SEED_DSN"]) as fixture:
+        seed_principals(fixture, (fixture_actor,))
+    check_slots(fixture_actor)
+    check_precedence_and_deadline()
+    check_throttle_identity()
