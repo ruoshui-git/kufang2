@@ -482,6 +482,7 @@ final class Worker
      */
     private function draftScope(Store $store, Access $access, stdClass $draft, array $body): array
     {
+        $access->lockTopology();
         $scope = new WriteScope($store, $access);
         $scope->discover(Drafts::command($draft->kind), $body, []);
         $scope->resources[] = ['type' => 'draft', 'id' => $draft->id, 'ownerId' => $access->actor];
@@ -489,6 +490,7 @@ final class Worker
         sort($places, SORT_STRING);
         $locks = $access->lockPlaces($places);
         $scope->guardMasters();
+        $scope->recheckMasters();
         $access->clearItemVisibility();
         WriteScope::visibleStored($store, $access, $scope->targets());
 

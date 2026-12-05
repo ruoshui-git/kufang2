@@ -13,7 +13,7 @@ use stdClass;
 final class Access
 {
     /** @var array<string, stdClass> */
-    public readonly array $places;
+    public array $places;
 
     /** @var array<string, array<string, string>> */
     private array $grants = [];
@@ -25,10 +25,39 @@ final class Access
 
     private function __construct(private readonly Store $store, public readonly string $actor, private readonly string $expiresAt)
     {
-        $this->places = $store->table('place')->get()->keyBy('id')->all();
+        $this->refreshPlaces();
         foreach ($store->table('capability')->where('account_id', $actor)->get() as $row) {
             $this->grants[$row->name][$row->place_id ?? ''] = $row->mode;
         }
+    }
+
+    public function lockTopology(bool $exclusive = false): void
+    {
+        $this->store->guard('place', 'topology', ! $exclusive);
+        $this->refreshPlaces();
+    }
+
+    public function refreshPlaces(): void
+    {
+        $this->places = $this->store->table('place')->get()->keyBy('id')->all();
+        $this->clearItemVisibility();
+    }
+
+    public function placeVisible(string $id): bool
+    {
+        return isset($this->places[$id]) && $this->mode('read', $id) === 'direct';
+    }
+
+    /** @param list<string> $scope */
+    public function modeAtDeletedPlace(string $name, array $scope): string
+    {
+        foreach ($scope as $id) {
+            if (isset($this->places[$id])) {
+                return $this->mode($name, $id);
+            }
+        }
+
+        return $this->mode($name);
     }
 
     /** @param list<string> $participants */
@@ -140,7 +169,7 @@ final class Access
 
     public function visiblePlace(string $id): void
     {
-        ApiError::require(isset($this->places[$id]) && $this->mode('read', $id) === 'direct', 'NOT_FOUND');
+        ApiError::require($this->placeVisible($id), 'NOT_FOUND');
     }
 
     /** @return list<string> */
