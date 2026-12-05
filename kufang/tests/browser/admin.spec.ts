@@ -305,7 +305,8 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   await page.getByRole('button', { name: '撤销暂存' }).click()
   await expect(page.getByLabel('数量', { exact: true })).toHaveCount(1)
   await expect(page.getByRole('button', { name: '撤销暂存' })).toHaveCount(0)
-  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({ version: draft.version })
+  await expect.poll(async () => (await wire<Draft>(page.request, `/drafts/${draft.id}`)).input)
+    .toMatchObject(draft.input)
 
   let cameraRequests = 0
   page.on('request', request => {
@@ -486,13 +487,15 @@ test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same pla
   await expect(receiptRow(page, 3).getByRole('button', { name: '此项使用默认库位' })).toHaveCount(0)
   await expect(receiptRow(page, 4).getByRole('button', { name: '此项使用默认库位' })).toBeVisible()
 
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT'
+    && response.request().postDataJSON()?.input.lines[2]?.to === seed.destination)
   await page.getByLabel('默认目标库位').selectOption(seed.destination)
   await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
   await expect(receiptRow(page, 4).getByRole('button', { name: destinationLabel, exact: true })).toHaveCount(0)
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'scan-destination-modes')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     { ...original, to: seed.destination }, explicit,
     receiptLine(seed.lamp, seed.destination), receiptLine(seed.lamp, seed.origin),
@@ -624,14 +627,16 @@ test('M2R2-03 / M2R3-05 choosing the same lot merges allocations with trailing f
   await allocations.nth(1).fill('1.0000000')
   await lookup.fill(lotCode)
   await lookup.press('Enter')
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT'
+    && response.request().postDataJSON()?.input.lines[0]?.allocations.length === 1)
   await row.getByRole('button', { name: new RegExp(lotCode) }).click()
   await expect(allocations).toHaveCount(1)
   await expect(allocations).toHaveValue('2')
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'manual-merged-lot')
 
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   const confirm = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}/confirm`)
   await page.getByRole('button', { name: '确认入账' }).click()
   expect((await confirm).status()).toBe(201)
@@ -1111,7 +1116,6 @@ test('M2R5-06 the receipt editor stays locked between successful save and docume
   await page.getByText('扫描入库明细', { exact: true }).click()
   await page.getByRole('button', { name: '打开相机' }).click()
   const qty = receiptRow(page, 1).getByLabel('数量', { exact: true })
-  await qty.fill('3')
   const code = page.getByLabel('扫描或输入编码')
   const confirm = page.getByRole('button', { name: '确认入账' })
   await Promise.all([qty, code, confirm].map(control => control.evaluate(element => {
@@ -1133,7 +1137,10 @@ test('M2R5-06 the receipt editor stays locked between successful save and docume
 
   let reloaded: ReturnType<typeof waitForDraftReload> | undefined
   const documentPath = new RegExp(`^https?://[^/]+${path}$`)
-  await delayLookup(page, documentPath, () => page.getByRole('button', { name: '保存草稿' }).click(), async () => {
+  await delayLookup(page, documentPath, async () => {
+    await qty.fill('3')
+    await page.getByRole('button', { name: '保存草稿' }).click()
+  }, async () => {
     await page.waitForTimeout(500)
     reloaded = waitForDraftReload(page, draft.id)
   })
