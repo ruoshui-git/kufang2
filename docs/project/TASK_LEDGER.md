@@ -66,5 +66,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.0 | M2 orchestrator: catalog, places, people, access admin, staging deploy profile | own worktree, `integration/m2` | codex_ws1 / gpt-6.2-sol high | `c3ace59f` | `integration/m2` @ 85e3a3e | Stopped: codex_ws1 out of credits during the final gates; every slice merged and pushed; integrated dev/production-test gates at 85e3a3e left running and checked by root; RESULTS M2 section not written |
 | 6.1 | M2R independent review at 85e3a3e | own detached worktree (read-only) | codex / gpt-6.2-sol high | `1a06b184` | — | Stopped: personal account usage limit; retried as 6.2 |
 | 6.2 | M2R independent review at 85e3a3e (retry) | own detached worktree (read-only) | codex_ws3 / gpt-6.2-sol high | `cffdc039` | — | Done: don't merge; 7 findings (4 High), all accepted (D-060) |
-| 6.3 | M2R fixes (M2R-01..07) + RESULTS M2 section | worktree, `t3/m2-review-fixes` | codex_ws2 / gpt-6.2-sol high | `5c49d9ee` | — | Running |
+| 6.3 | M2R fixes (M2R-01..07) + RESULTS M2 section | worktree, `t3/m2-review-fixes` | codex_ws2 / gpt-6.2-sol high | `5c49d9ee` | — | Stopped: ws2 out of credits before any commit; retried as 6.5 |
 | 6.4 | M2 root gate at 85e3a3e (pre-fix baseline) | kufang2-m2verify | root | — | — | Running |
+| 6.5 | M2R fixes (retry) | worktree, `t3/m2-review-fixes` | codex_ws4 / gpt-6.2-sol high | `8885f1f5` | — | Running |
