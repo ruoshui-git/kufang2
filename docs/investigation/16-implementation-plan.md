@@ -67,7 +67,7 @@ For stock-affecting features, an independent test slice writes black-box cases f
 | **M5** | Intake and agent API | IMP-01..04, INTK-01..08, MED-03, OPN-03: token-authenticated `/api/v1/intake` with preview, apply and idempotent replay; commissioning room targets with expected digests; per-room switch to live; observation and evidence mapping; published limits. **Importer client** `tools/uploads-v2/` (Python, uv), built in this repo against the uploads package format from its `docs/` (read-only, D-046). A local repopulation rehearsal (INTK-09) from current uploads data, aggregates only in committed reports | Preview has no writes; apply is atomic; identical replay writes zero; stale baseline rejected; rehearsal reconciles item and room totals against the uploads register (aggregate) |
 | **M6** | Release readiness | OPS-01..05 and the dropped P3c checks (D-045): capped load smoke at 2 vCPU / 3 GiB and 1.5 GiB stress, R4-1 query plans, pgBackRest backups with WAL archiving, a PITR restore drill with measured RPO/RTO, the §6 release-transition drill (V1→V2 with a leased job), security review, accessibility pass, operator runbook. **Staging deployment plan** (Compose, Traefik labels, secrets, backup target, rollback) prepared and **not executed** | All gates green on a fresh checkout; RPO ≤15 min and RTO ≤2 h measured locally; load smoke with zero lost work; final independent review with no open High findings |
 
-**Order and parallelism:** M1 comes first, because everything depends on it. M2 and M4's media and notifications groundwork can overlap once M1 is merged, as long as no files overlap. M3 needs M2's catalog and places. M5 needs M3's commissioning and operation actions. M6 comes last.
+**Order (revised by D-055):** M1 → M2 (plus the first staging deployment) → M5 (intake API and the parallel kufang-uploads v2 path, so v2 runs on real data next to ERPNext) → M3 → M4 → M6. M5's transaction-mode intake cases that need M3 operations land with M3.
 
 ## Delegation and resources
 - **Accounts:**
@@ -78,9 +78,10 @@ For stock-affecting features, an independent test slice writes black-box cases f
 - **State files:** the ledger, `PROJECT_STATE` and `REVIEW_FINDINGS` are updated at every milestone. Each milestone merges to `main` only after root verification and an independent review.
 
 ## Owner gates (D-046)
-1. Any write to the staging/sample server or any other server needs the owner's confirmation of the concrete plan (prepared in M6).
+1. The production server is never touched. Cutover stays paused.
 2. Production ERPNext and production data stay untouched. Cutover is paused.
-3. `kufang-uploads` and `kufang-capture` are read-only. The v2 importer client lives in `tools/uploads-v2/` and is handed to the owner.
+3. `kufang-capture` is unchanged. `kufang-uploads` gets an additive v2 path in parallel with its ERPNext importer (D-055).
+4. Staging/sample server: root has full authority (D-055). The production server is off-limits.
 
 ## Hand-off package
 - `main` with all milestones merged.

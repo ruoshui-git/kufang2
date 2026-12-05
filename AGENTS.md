@@ -31,7 +31,10 @@ If these are ambiguous for your task, **ask in your report instead of guessing**
   read-only aggregate SQL when their brief says so.
 - **Never** edit, commit, migrate, reset, restart or rebuild anything in those repos or in the running
   `temple_inventory_wsl-*` Docker stack. Read-only SQL (`SELECT`) against `development.localhost` is allowed.
-- **Never** contact staging, production, the VPS, DNS, GitHub settings, or backup storage.
+- **Never** contact staging, production, the VPS, DNS, GitHub settings, or backup storage. Only root deploys to the
+  staging/sample server (D-055).
+- **Exception (D-055):** an M5 worker whose brief says so may add the parallel v2 path to `kufang-uploads` on its
+  own branch, in new files only, leaving the ERPNext importer and workflow unchanged. Kufang Capture stays unchanged.
 
 ## Evidence standard
 - Every claim cites evidence: `path:line` in a repo, an upstream source path, a command with its output,

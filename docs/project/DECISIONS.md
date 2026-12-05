@@ -397,3 +397,18 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 ## D-054: Unexpected server failures use the error envelope (contract 1.0.26) — root decision under D-046 (2026-12-04)
 - **CONTRACT ISSUE M1R2-05.** An unmapped server-side failure returns HTTP 500 with `{"error":{"code":"INTERNAL","field":null}}`, `Cache-Control: private, no-store`, and an `X-Request-Id` header equal to the correlation ID in the allowlisted server log. The body never includes exception text, SQL, bindings or stack traces.
 - **Approved by:** root under D-046.
+
+## D-055: Staging/sample server authority; v2 runs in parallel with ERPNext (2026-12-04)
+- **Owner instruction:** "You're allowed to do anything you like to the staging/sample server. Do not touch the prod server for now. Do not change Kufang Capture. Do build a pipeline/process for interaction btw kufang-uploads and our new server, but as a parallel, not as a replacement, so the laravel version can coexist right now with ERPNext."
+- **Staging/sample server:** root may change it without a per-change confirmation. This replaces D-046 gate 1 for that server; D-014/D-015's confirmation step no longer applies to it. The production server stays off-limits.
+- **Root's deployment plan (Recommendation):**
+  - Remove the unused ERPNext `sample` stack.
+  - Keep the ERPNext `staging` stack, which the uploads workflow uses for staging-first runs.
+  - Run v2 as its own Compose project behind the existing Traefik edge, reusing the `sample` hostname (its DNS already points at this host).
+  - Side effect: the `temple_inventory` repo's automatic sample deployment will fail once the sample stack is gone. That repo isn't changed here.
+- **Kufang Capture** stays unchanged.
+- **kufang-uploads** gets an additive, parallel v2 path. Its existing ERPNext importer, workflow and rules keep working unchanged, so one reviewed batch can be applied to ERPNext as today and to v2 as well.
+  - The v2 path lives in new files and commands, on a branch in the uploads repo, merged by root after verification.
+  - It never runs the existing ERPNext tools, never reads `credentials/` or `backups/` beyond what the v2 path needs for its own v2 credentials, and never writes to ERPNext.
+- **Plan change:** intake and the uploads v2 path (former M5) move ahead of operations (M3), right after M2. The first staging deployment happens with M2, so real data can flow into v2 early.
+- **Approved by:** owner (instruction); deployment shape and ordering by root under D-046.
