@@ -250,6 +250,7 @@ final class Counts
         foreach ($deltas as $delta) {
             $lines[] = $this->posting->adjustment($delta['key'], $delta['qty'], $delta['damage'], 'count', '/observations/'.$delta['index']);
         }
+
         return $lines;
     }
 
