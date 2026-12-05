@@ -91,7 +91,22 @@ reconcile --register CSV --mapping JSON [--accepted FILE ...] [--basis-file JSON
 
 **Verified.** Compare quantities and observations independently from the same privately kept CSV register. Supply accepted `apply` or `status` results with `--accepted`. Each observation status is usable only when its revision still matches the intake basis. The report includes missing/stale status evidence, conflicting register rows, unexplained v2-only quantities, unknown units and exact serial gaps. Run in an isolated rehearsal with no concurrent inventory writes, especially when the read spans several bounded requests. [Reconciliation implementation](src/uploads_v2/reconcile.py), [M5 basis and reconciliation](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
 
-**Verified.** Seed a fresh instance with one reviewed current-state uploads snapshot under D-065. The existing `plan` command consumes a reviewed snapshot projection in the package format. When limits require multiple complete room groups, keep one snapshot `batchRef`, give each group a distinct `--part-ref` and build each against the current basis. The client reads a large reviewed room scope in bounded requests and validates each plan against the apply limits. Include historical references in the snapshot evidence. After the seed, use the same CLI for newly reviewed uploads batches. [D-065](../../docs/project/DECISIONS.md#d-065-repopulation-uses-a-current-state-snapshot-not-a-replay-of-history--root-decision-under-d-046-2026-12-05), [M5 mapping and bounds](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs), [Planner limits](src/uploads_v2/planner.py).
+## Current-state seed
+
+**Verified.** The offline `snapshot` command prepares the D-065 seed from the master register, its matching reconciliation and catalog export, a verified initial-count projection, the local Capture mirror, ledger, and media store. It reads the projection's sibling `verify.json` and cross-checks the room totals and stock before writing packages. Supply the current local paths explicitly.
+
+```sh
+uv run --locked --project "$CLIENT" kufang-uploads-v2 snapshot \
+  --uploads-root "$uploads" --catalog "$catalog" --reconciliation "$reconciliation" \
+  --projection "$initial_count_snapshot" --photo-store "$media_store" \
+  --out "$private_seed_directory"
+```
+
+**Verified.** Use `--register FILE` to select a pinned register copy, `--media-archive DIR` for each local attachment archive, and `--history-review FILE` for a private JSON map of historical batch references to reviewed file paths relative to their batch directory. The output directory must be new, under an existing private parent, outside the uploads checkout and media inputs. It contains the pinned register, per-part packages and mappings, aggregate counts, expected stock, source digests, and explained dispositions. Missing or ambiguous evidence is recorded with a reason. When an original has no authoritative native parent, the package records its private reference and retains the exact bytes it can locate. [Snapshot inputs](src/uploads_v2/snapshot_inputs.py), [Media resolution](src/uploads_v2/snapshot_media.py), [Synthetic coverage](tests/test_snapshot.py).
+
+**Recommendation.** Cross-check the manifest and item-room stock against the master register privately. Review each explained disposition, including supplemental balances for items the register identifies as having no Capture source. Follow `snapshot-manifest.private.json` in order. Run `plan` and `preview` against the current basis for each part and obtain approval of the exact live preview before applying it to the fresh instance. The saved offline basis and plan support package checks. Once the seed is accepted and reconciled, use the normal per-batch workflow for new uploads. [D-065](../../docs/project/DECISIONS.md#d-065-repopulation-uses-a-current-state-snapshot-not-a-replay-of-history--root-decision-under-d-046-2026-12-05), [M5 mapping and bounds](../../docs/project/contracts/M5.md#mapping-the-uploads-inputs).
+
+## Contract notes
 
 **CONTRACT ISSUE.** The basis has explicit selections and returns source revision metadata. It provides neither observation discovery/status nor a native unit-scale snapshot. Reconciliation therefore needs a reviewed room and source inventory, accepted observation results and the reviewed configured scales. Any stock or observations outside that supplied inventory need an authoritative supplement. [M5 basis shape](../../docs/project/contracts/M5.md#routes-and-transactional-publication).
 
