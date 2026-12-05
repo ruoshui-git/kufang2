@@ -70,4 +70,5 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 6.4 | M2 root gate at 85e3a3e (pre-fix baseline) | kufang2-m2verify | root | — | — | Done: all three profiles exit 0; runner 84/0/3 exact counts in dev and production-test; probes 87/87; Pest 155 (3,542 assertions); Playwright 18; production refuses hooks. Screenshots checked |
 | 6.5 | M2R fixes (retry) | worktree, `t3/m2-review-fixes` | codex_ws4 / gpt-6.2-sol high | `8885f1f5` | `t3/m2-review-fixes` @ eaa1da4 → `integration/m2` (ff) | Done: all seven fixed with regression tests; Pest 162, browser 24, runner 84/0/3 exact; staging local 11/11; RESULTS M2 written. Root read the diff |
 | 6.6 | M2 root gate at eaa1da4 | kufang2-m2verify | root | — | — | Running |
-| 6.7 | M2R2 fix re-review at eaa1da4 | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `142fa802` | — | Running |
+| 6.7 | M2R2 fix re-review at eaa1da4 | own detached worktree (read-only) | codex_ws5 / gpt-6.2-sol high | `142fa802` | — | Done: don't merge; 6 of 7 fixed, M2R-05 partial; 5 new editor findings M2R2-01..05 (2 High) |
+| 6.8 | M2R2 receipt-scan fixes | worktree, `t3/m2-scan-fixes` | codex_ws4 / gpt-6.2-sol high | `5415883b` | — | Running |
