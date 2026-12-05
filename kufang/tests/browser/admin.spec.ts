@@ -526,13 +526,10 @@ test('M2R2-02 scans leave whole and fractional box rows intact and add one base 
   await expect(receiptRow(page, 4).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [1, 2]) await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [3, 4]) await expect(receiptRow(page, n).getByLabel('录入单位')).toHaveValue('ea')
-  await capture(page, 'scan-base-unit')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     box, fractional, receiptLine(seed.bowl, seed.origin), receiptLine(seed.bowl, seed.countPlace),
   ] } })
+  await capture(page, 'scan-base-unit')
 })
 
 test('M2R3-02 repeated lot-item scans post one unit for each selected lot', async ({ page, baseURL }) => {
@@ -799,6 +796,8 @@ test('M2R4-04 a pending scan blocks save and confirm until the result can be inc
   await expect(confirm).toBeEnabled()
   const scan = () => scanReceipt(page, `SYN-LAMP-${seed.tag.toUpperCase()}`)
   const itemPath = new RegExp(`/api/v1/items/${seed.lamp}$`)
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT')
   await delayLookup(page, itemPath, () => delayLookup(page, candidatesPath, scan, async () => {
     await expect(confirm).toBeDisabled({ timeout: 1500 })
     await receiptRow(page, 2).getByLabel('数量', { exact: true }).fill('2')
@@ -809,10 +808,7 @@ test('M2R4-04 a pending scan blocks save and confirm until the result can be inc
     await expect(confirm).toBeDisabled()
   })
   await expect(receiptRow(page, 3)).toBeVisible()
-  await expect(save).toBeEnabled()
-  const reload = waitForDraftReload(page, draft.id)
-  await save.click()
-  expect((await reload).status()).toBe(200)
+  expect((await saved).status()).toBe(200)
   await expect(confirm).toBeEnabled()
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     lines[0], receiptLine(seed.bowl, seed.destination, '2'), receiptLine(seed.lamp, seed.origin),
