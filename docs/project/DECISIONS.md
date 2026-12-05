@@ -431,3 +431,9 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - Extend Larastan's scope to `tests/` and fix its 40 findings (in M2).
   - Mago is on watch: revisit at M6 or when it gains a Laravel analyzer extension. No optional second linter for now.
 - **Approved by:** root under D-046.
+
+## D-057: A lost captured session ends a queued job `UNAUTHENTICATED` (contract 1.0.27) — root decision under D-046 (2026-12-04)
+- **Trigger:** the M1 root gate at `2453078` (ledger 5.10). In `dev` and `production-test` the independent runner reported 82/2/3: `operator-disable-enable-revokes-sessions` and `queued-draft-current-grants-version-session` expect `UNAUTHENTICATED`, but the M1R-04 fix had changed the worker to `FORBIDDEN`.
+- **Ruling:** D-047 R3-07 step 2 ("current authorization lost") means lost grants or scope, which give `FORBIDDEN`. A captured session that is missing, expired or revoked, or whose account is disabled, is lost authentication and gives terminal `UNAUTHENTICATED` with no effect. `STALE_VERSION` still wins first. This is what §3, the runner and both P3b engines already did.
+- **Consequence:** M1R-04 was a wrong finding, and root wrongly approved its fix. The fix is reverted; the Pest cases now assert `UNAUTHENTICATED` (stale source still `STALE_VERSION`). Lesson recorded for root: check a reviewer's contract reading against the runner cases before approving.
+- **Approved by:** root under D-046.
