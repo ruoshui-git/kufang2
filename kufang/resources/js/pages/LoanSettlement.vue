@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { Head } from '@inertiajs/vue3'
+import { computed, ref } from 'vue'
+import Shell from '../OperatorShell.vue'
+import FieldInput from '../components/FieldInput.vue'
+import { errorMessage, useCommand } from '../api'
+import type { Loan, Posted, Session } from '../wire'
+
+const { data, session } = defineProps<{ data: Loan; session: Session }>()
+const outstanding = computed(() => data.allocations.filter(allocation => allocation.remaining !== '0'))
+const chosen = ref(outstanding.value[0]?.id ?? '')
+const allocation = computed(() => outstanding.value.find(line => line.id === chosen.value))
+const qty = ref(allocation.value?.remaining ?? '')
+const to = ref(allocation.value?.origin ?? '')
+const outcome = ref<'returned' | 'damaged' | 'lost'>('returned')
+const { busy, error, submit } = useCommand(() => session)
+const fields = { '/lines/0/qty': '数量', '/lines/0/to': '归还库位编号', '/lines/0/outcome': '结算结果' }
+
+function selectAllocation() {
+  qty.value = allocation.value?.remaining ?? ''
+  to.value = allocation.value?.origin ?? ''
+}
+
+async function settle() {
+  const selected = allocation.value
+  if (!selected) return
+  const result = await submit<Posted>('/settlements', {
+    effectiveAt: null,
+    lines: [{
+      loanAllocationId: selected.id,
+      memberId: data.memberId,
+      qty: qty.value,
+      lotId: selected.lotId,
+      unitId: selected.unitId,
+      outcome: outcome.value,
+      to: outcome.value === 'lost' ? null : to.value,
+    }],
+  })
+  if (result) window.location.assign(`/events/${result.eventId}/print`)
+}
+</script>
+
+<template>
+  <Head title="借用结算" />
+  <Shell :session="session">
+    <h1>借用结算</h1>
+    <dl class="details panel">
+      <dt>借用记录</dt><dd>{{ data.checkoutId }}</dd>
+      <dt>借用人编号</dt><dd>{{ data.memberId }}</dd>
+      <dt>应还日期</dt><dd>{{ data.dueOn ?? '未指定' }}</dd>
+    </dl>
+    <p v-if="!outstanding.length">此借用记录已全部结算。</p>
+    <template v-else>
+      <p v-if="error" id="settlement-error" ref="errorSummary" class="error" tabindex="-1" role="alert">
+        {{ errorMessage(error, fields) }}
+      </p>
+      <form class="panel" @submit.prevent="settle">
+        <fieldset :disabled="busy" class="stack">
+          <legend>结算明细</legend>
+          <div class="field">
+            <label for="allocation">借用明细</label>
+            <select id="allocation" v-model="chosen" class="touch" @change="selectAllocation">
+              <option v-for="line in outstanding" :key="line.id" :value="line.id">
+                物品 {{ line.itemId }} · 未还 {{ line.remaining }} · {{ line.id }}
+              </option>
+            </select>
+          </div>
+          <dl v-if="allocation" class="details">
+            <dt>借出库位</dt><dd>{{ allocation.origin }}</dd>
+            <dt>借出数量</dt><dd>{{ allocation.lent }}</dd>
+            <dt>未还数量</dt><dd>{{ allocation.remaining }}</dd>
+            <template v-if="allocation.lotId"><dt>批次</dt><dd>{{ allocation.lotId }}</dd></template>
+            <template v-if="allocation.unitId"><dt>单件编号</dt><dd>{{ allocation.unitId }}</dd></template>
+          </dl>
+          <div class="fields">
+            <FieldInput id="quantity" v-model="qty" label="数量（基本单位）" inputmode="decimal" required
+              :invalid="error?.field === '/lines/0/qty'"
+              :aria-describedby="error?.field === '/lines/0/qty' ? 'settlement-error' : undefined" />
+            <div class="field">
+              <label for="outcome">结算结果</label>
+              <select id="outcome" v-model="outcome" class="touch"
+                :aria-invalid="error?.field === '/lines/0/outcome' || undefined"
+                :aria-describedby="error?.field === '/lines/0/outcome' ? 'settlement-error' : undefined">
+                <option value="returned">完好归还</option>
+                <option value="damaged">损坏归还</option>
+                <option value="lost">遗失</option>
+              </select>
+            </div>
+          </div>
+          <FieldInput v-if="outcome !== 'lost'" id="destination" v-model="to" label="归还库位编号" required
+            :invalid="error?.field === '/lines/0/to'"
+            :aria-describedby="error?.field === '/lines/0/to' ? 'settlement-error' : undefined" />
+          <UButton class="touch w-fit" type="submit" :disabled="busy">{{ busy ? '正在登记…' : '登记结算' }}</UButton>
+        </fieldset>
+      </form>
+    </template>
+  </Shell>
+</template>

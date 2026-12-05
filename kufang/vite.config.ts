@@ -9,5 +9,5 @@ export default defineConfig({
     vue({ template: { transformAssetUrls: { base: null, includeAbsolute: false } } }),
     ui({ router: 'inertia' }),
   ],
-  server: { host: '127.0.0.1', port: 8341, strictPort: true },
+  server: { host: '127.0.0.1', port: Number(process.env.KUFANG_VITE_PORT ?? 8341), strictPort: true },
 })
