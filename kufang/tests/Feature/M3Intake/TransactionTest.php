@@ -302,24 +302,32 @@ test('the expiry side of server time is reviewed and lot versions are checked fi
     assertError($fixture->send('/apply', $body, $nextDay, 717), 409, 'STALE_VERSION');
 });
 
-test('native damage source decrement appears in the next operation basis without allocating a delta ID', function (): void {
+test('native damage decrement and numeric delta order remain exact without allocating preview IDs', function (): void {
     $fixture = transactionFixture();
-    $line = transactionLine('3');
-    unset($line['condition']);
-    data(send('POST', '/damage', ['lines' => [$line + ['to' => uid(Fixture::ROOM)]]], Fixture::ACTOR));
-    $arrived = (string) $fixture->db->query("SELECT d.id FROM stock_delta d JOIN holding h ON h.id=d.holding_id
-        WHERE h.condition='damaged' AND d.qty>0")->fetchColumn();
+    $fixture->db->query("SELECT setval('stock_delta_id_seq', 999999997)");
+    foreach (['3', '1'] as $quantity) {
+        $line = transactionLine($quantity);
+        unset($line['condition']);
+        data(send('POST', '/damage', ['lines' => [$line + ['to' => uid(Fixture::ROOM)]]], Fixture::ACTOR));
+    }
+    [$early, $later] = array_map(strval(...), $fixture->db->query("SELECT d.id FROM stock_delta d
+        JOIN holding h ON h.id=d.holding_id WHERE h.condition='damaged' AND d.qty>0 ORDER BY d.id")->fetchAll(PDO::FETCH_COLUMN));
     $damaged = array_replace(transactionLine('1'), ['condition' => 'damaged']);
-    $damaged['allocations'][0]['damageFrom'] = [['deltaId' => $arrived, 'qty' => '1']];
+    $damaged['allocations'][0]['damageFrom'] = [['deltaId' => $early, 'qty' => '1']];
+    $both = array_replace(transactionLine('2'), ['condition' => 'damaged']);
+    $both['allocations'][0]['damageFrom'] = [['deltaId' => $later, 'qty' => '1'], ['deltaId' => $early, 'qty' => '1']];
     $plan = transactionPlan($fixture, [
         transactionOperation(551, 'transfer', ['lines' => [$damaged + ['to' => uid(TX_SHELF)]]]),
-        transactionOperation(552, 'transfer', ['lines' => [$damaged + ['to' => uid(TX_SHELF)]]]),
+        transactionOperation(552, 'transfer', ['lines' => [$both + ['to' => uid(TX_SHELF)]]]),
     ]);
     [$body, $preview] = transactionApprove($fixture, $plan);
-    expect($preview['operations'][0]['review']['before']['damageSources'])->toBe([['deltaId' => $arrived, 'remaining' => '3']])
-        ->and($preview['operations'][1]['review']['before']['damageSources'])->toBe([['deltaId' => $arrived, 'remaining' => '2']]);
+    expect($preview['operations'][0]['review']['before']['damageSources'])->toBe([['deltaId' => $early, 'remaining' => '3']])
+        ->and($preview['operations'][1]['review']['before']['damageSources'])->toBe([
+            ['deltaId' => $early, 'remaining' => '2'], ['deltaId' => $later, 'remaining' => '1'],
+        ]);
     data($fixture->send('/apply', $body, key: 718));
-    expect($fixture->run('SELECT sum(qty) FROM damage_use WHERE arrival_id = ?', [$arrived])->fetchColumn())->toBe('2');
+    expect($fixture->run('SELECT sum(qty) FROM damage_use WHERE arrival_id = ?', [$early])->fetchColumn())->toBe('2');
+    expect($fixture->run('SELECT sum(qty) FROM damage_use WHERE arrival_id = ?', [$later])->fetchColumn())->toBe('1');
 });
 
 test('business check class takes precedence across operations, and historical gross remains native', function (): void {

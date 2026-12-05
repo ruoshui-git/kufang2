@@ -105,7 +105,7 @@ final class TransactionStock
         }
         $ledger->validateDamageSources($legs, $effective, $prior);
         $ids = array_keys($ids);
-        usort($ids, static fn ($a, $b) => Wire::compareTuple([strlen((string) $a), (string) $a], [strlen((string) $b), (string) $b]));
+        usort($ids, static fn ($a, $b) => (int) $a <=> (int) $b);
         $before = [];
         foreach ($ids as $id) {
             $this->arrivals[$id] ??= BigDecimal::of($this->store->table('stock_delta')->where('id', $id)->value('qty'));
