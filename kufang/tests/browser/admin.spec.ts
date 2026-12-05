@@ -765,11 +765,11 @@ test('M2R4-03 scanning after undo inherits the source row destination', async ({
     await expect(receiptRow(page, 3)).toHaveCount(0)
   })
   await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({
+    input: { lines: [...lines, receiptLine(seed.lamp, seed.destination)] },
+  })
   await capture(page, 'scan-destination-after-undo')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [...lines, receiptLine(seed.lamp, seed.destination)] } })
+  expect((await page.reload())?.status()).toBe(200)
 
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, code)
