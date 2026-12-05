@@ -49,14 +49,7 @@ final class PlaceMaintenance
         }
         if ($move) {
             $newRoom = $newParent === null ? null : $this->access->places[$newParent]->room_id;
-            $oldPath = $this->access->path($id);
-            $newPath = $this->access->path($newParent);
-            $oldTemple = end($oldPath);
-            $newTemple = end($newPath);
             $affected = [...$affected, $old->parent_id, $newParent, $old->room_id, $newRoom];
-            if ($oldTemple !== $newTemple) {
-                $affected = [...$affected, $oldTemple ?: null, $newTemple ?: null];
-            }
         }
 
         return array_values(array_unique(array_filter($affected)));
@@ -88,9 +81,12 @@ final class PlaceMaintenance
 
         $kind = $old->kind ?? $input['kind'];
         $parent = $parentId === null ? null : $locks[$parentId];
+        $moved = $old !== null && $old->parent_id !== $parentId;
+        if ($moved && $parentId !== null) {
+            $this->authorizeTempleChange($id, $parentId);
+        }
         $this->validateTree($id, $kind, $input['storable'], $parent, $old);
         $newRoom = $kind === 'room' ? $id : $parent?->room_id;
-        $moved = $old !== null && $old->parent_id !== $parentId;
         $changedPath = $old === null || $moved || $old->code !== $input['code'];
         $subtree = $old !== null && $changedPath ? $this->access->descendants($id, false) : [$id];
         if ($old !== null && $old->storable && ! $input['storable']) {
@@ -130,6 +126,17 @@ final class PlaceMaintenance
         $this->access->refreshPlaces();
 
         return (new Places($this->store, $this->access))->editingResult($id);
+    }
+
+    private function authorizeTempleChange(string $id, string $parent): void
+    {
+        $fromPath = $this->access->path($id);
+        $toPath = $this->access->path($parent);
+        $from = end($fromPath);
+        $to = end($toPath);
+        if ($from !== false && $to !== false && $from !== $to) {
+            $this->access->action('manage_places', [$from, $to]);
+        }
     }
 
     private function validateTree(string $id, string $kind, bool $storable, ?stdClass $parent, ?stdClass $old): void

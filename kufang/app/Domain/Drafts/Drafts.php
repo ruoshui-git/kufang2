@@ -85,17 +85,19 @@ final class Drafts
         } else {
             ApiError::require($draft !== null && $draft->event_id === null && ! $draft->removed
                 && $input['expectedVersion'] === $draft->version, 'STALE_VERSION');
-            if (in_array($command, ['PUT /drafts/{id}', 'DELETE /drafts/{id}'], true)) {
+            if (in_array($command, ['PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/receipt-lots'], true)) {
                 ApiError::require($draft->version < 2147483647, 'STALE_VERSION');
             }
         }
         $kind = $new ? $input['kind'] : $draft->kind;
         if ($command === 'DELETE /drafts/{id}') {
-            $this->store->table('draft')->where('id', $id)->update(['removed' => true, 'version' => $draft->version + 1]);
+            $version = $draft->version + 1;
+            $this->store->table('draft')->where('id', $id)->update(['removed' => true, 'version' => $version]);
+            $this->store->audit($this->access->actor, $now, 'draft', $id, 'delete', ['version' => $version]);
 
             return ['id' => $id, 'removed' => true];
         }
-        if ($new || $command === 'PUT /drafts/{id}') {
+        if ($new || in_array($command, ['PUT /drafts/{id}', 'POST /drafts/{id}/receipt-lots'], true)) {
             $body = $input['input'];
             $scope = new WriteScope($this->store, $this->access);
             $scope->discover(self::command($kind), $body, []);
@@ -117,6 +119,13 @@ final class Drafts
                 (new ReceiptLots($this->store, $this->access))->carry($id, $draft->version, $version, $body);
             }
 
+            $action = match ($command) {
+                'POST /drafts' => 'create',
+                'POST /drafts/{id}/receipt-lots' => 'generate_lots',
+                default => 'edit',
+            };
+            $this->store->audit($this->access->actor, $now, 'draft', $id, $action, ['version' => $version]);
+
             return ['id' => $id, 'kind' => $kind, 'input' => $body, 'version' => $version, 'status' => 'draft'];
         }
         $stored = json_decode($draft->input, true, 512, JSON_THROW_ON_ERROR);
@@ -130,6 +139,8 @@ final class Drafts
             $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [
                 'draftId' => $id, 'expectedVersion' => $version, 'requestKey' => (string) Str::uuid(), 'sessionDigest' => $session,
             ]);
+
+            $this->store->audit($this->access->actor, $now, 'draft', $id, 'queue', ['version' => $version, 'jobId' => $job]);
 
             return ['jobId' => $job, 'status' => 'queued'];
         }
@@ -157,10 +168,9 @@ final class Drafts
         $this->access->action('receipt', $destinations);
         $origins = new ReceiptLots($this->store, $this->access);
         [$body, $groups] = $origins->resolve($id, $draft->version, $input, $submittedIndices, $now);
-        $saved = $this->change('PUT /drafts/{id}', $id, ['expectedVersion' => $draft->version, 'input' => $body],
+        $saved = $this->change('POST /drafts/{id}/receipt-lots', $id, ['expectedVersion' => $draft->version, 'input' => $body],
             $draft, $locks, $places, $now, evidenceIndices: $evidenceIndices);
         $origins->storeGroups($id, $saved['version'], $groups);
-        $this->store->audit($this->access->actor, $now, 'draft', $id, 'generate_lots', ['version' => $saved['version']]);
 
         return $saved;
     }

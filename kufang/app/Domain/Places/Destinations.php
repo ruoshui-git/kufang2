@@ -32,6 +32,7 @@ final class Destinations
      */
     public function save(string $kind, ?string $id, array $locks, string $now): array
     {
+        $this->store->guard('destination', $this->access->actor.':'.$kind);
         $identity = ['account_id' => $this->access->actor, 'kind' => $kind];
         if ($id === null) {
             $this->store->table('remembered_destination')->where($identity)->delete();
