@@ -70,7 +70,7 @@ RUN set -eu; \
     phpstan_cache="$(composer config cache-files-dir)/phpstan/phpstan"; \
     phpstan_key=$(printf '%s' "$phpstan_dist" | sha1sum | cut -d ' ' -f 1); \
     mkdir -p "$phpstan_cache"; \
-    curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+    curl --fail --silent --show-error --location --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 900 \
         "$phpstan_dist" --output "$phpstan_cache/$phpstan_key.zip"; \
     /usr/bin/time -f 'composer-install-dev wall=%e sec max-process-rss=%M KiB' \
         composer install --no-scripts --no-interaction --prefer-dist --no-progress
