@@ -27,8 +27,8 @@ test('the scheduler enqueues maintenance and digest work for the dedicated worke
     $schedule = new Process([PHP_BINARY, 'artisan', 'schedule:list', '--json'], env: ['CACHE_STORE' => 'array']);
     $schedule->mustRun();
     $commands = array_column(json_decode($schedule->getOutput(), true, 512, JSON_THROW_ON_ERROR), 'command');
-    expect($commands)->toContain('php artisan kufang:media-maintenance', 'php artisan kufang:expiry-digest')
-        ->not->toContain('php artisan kufang:worker-once');
+    expect($commands)->toContain('php artisan kufang:media-maintenance', 'php artisan kufang:expiry-digest');
+    expect(in_array('php artisan kufang:worker-once', $commands, true))->toBeFalse();
 });
 
 test('native postings create one committed intent and other whole readers see the scoped inbox', function (): void {
