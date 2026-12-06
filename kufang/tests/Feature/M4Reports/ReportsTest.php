@@ -185,6 +185,33 @@ test('saved views resolve relative civil dates, preserve versions and enforce ow
     expect(onlyRead('/saved-views', Fixture::WEST)['rows'])->toBe([]);
 })->group('m4-s1');
 
+test('default reconciliation period binds the returned query and preserves totals across pages', function (): void {
+    new Intake;
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '2')));
+    ok(request('POST', '/receipts', receipt(Fixture::OTHER_ROOM, qty: '3')));
+    $first = browse('reconciliation', ['locationDetail' => 'true', 'groupBy' => 'baseUnit', 'limit' => 1]);
+    expect($first['query'])->toMatchArray(['from' => '2026-09-16', 'through' => '2026-10-15']);
+    expect($first['nextCursor'])->not->toBeNull()->and($first['rows'])->toHaveCount(1);
+    expect($first['totals']['rowCount'])->toBe('2')->and($first['totals']['byUnit'][0]['quantities']['closing'])->toBe('5');
+
+    $query = array_filter($first['query'], static fn ($value) => $value !== null);
+    foreach ($query as &$value) {
+        $value = match (true) {
+            is_bool($value) => $value ? 'true' : 'false',
+            is_array($value) => implode(',', $value),
+            default => $value,
+        };
+    }
+    unset($value);
+    $query += ['cursor' => $first['nextCursor'], 'limit' => 2];
+    $second = browse('reconciliation', $query);
+    expect($second['query'])->toBe($first['query'])->and($second['totals'])->toBe($first['totals'])
+        ->and($second['groups'])->toBe($first['groups'])->and($second['nextCursor'])->toBeNull()
+        ->and($second['rows'])->toHaveCount(1)->and($second['rows'][0]['id'])->not->toBe($first['rows'][0]['id']);
+    $query['from'] = '2026-09-17';
+    error(request('GET', '/browse/reconciliation?'.http_build_query($query)), 422, 'INVALID_FIELD', '/cursor');
+})->group('m4-s1');
+
 test('one report snapshot holds page rows, group subtotals and opening/closing through a competing commit', function (): void {
     new Intake;
     ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '2') + ['effectiveAt' => Fixture::EARLIER]));
