@@ -53,6 +53,7 @@ async function load(nextView: View, query: ReportQuery, cursor?: string) {
       return
     }
     failure.value = error instanceof ApiError ? error : new ApiError(0, 'NETWORK')
+    if (failure.value.status === 403 || failure.value.status === 404) formKey.value++
     await nextTick()
     failAlert.value?.focus()
   } finally {
