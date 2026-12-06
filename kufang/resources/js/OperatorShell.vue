@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import { ApiError, api } from './api'
 import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
+import { removeBrowserPush, removeOtherBrowserPush } from './pwa'
 import type { Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
@@ -14,6 +15,10 @@ const busy = ref(false)
 const logoutError = ref<HTMLElement>()
 const failed = ref(false)
 const accessDenied = takeAccessDenial()
+
+onMounted(() => {
+  if (session) void removeOtherBrowserPush(session.accountId)
+})
 
 function focusContent() {
   document.getElementById('main')?.focus()
@@ -29,6 +34,7 @@ async function signOut() {
   busy.value = true
   failed.value = false
   try {
+    await removeBrowserPush(session)
     await api('/session', { method: 'DELETE', csrf })
     requireLogin()
   } catch (error) {
