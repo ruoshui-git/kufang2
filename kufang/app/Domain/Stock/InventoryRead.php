@@ -8,6 +8,7 @@ use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Http\M4\MediaEndpoints;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
 use stdClass;
@@ -49,9 +50,15 @@ final class InventoryRead
             'originalId' => $event->original_id === null ? null : (string) $event->original_id,
             'loanAllocationIds' => $this->store->table('loan_delta')->where('event_id', $id)
                 ->orderBy('line_no')->orderBy('allocation_no')->pluck('loan_allocation_id')->all(),
-            'attachmentIds' => $this->store->table('attachment')->where('event_id', $id)->where('detached', false)->orderBy('id')->pluck('id')->all(),
+            'attachmentIds' => self::legacyEventAttachments($this->store, $id)->orderBy('a.id')->pluck('a.id')->all(),
             'expiredLotIds' => $context['expiredLotIds'] ?? [],
         ];
+    }
+
+    public static function legacyEventAttachments(Store $store, string $id): Builder
+    {
+        return $store->table('attachment as a')->where(['a.event_id' => $id, 'a.detached' => false])
+            ->when(class_exists(MediaEndpoints::class), static fn (Builder $query) => $query->where('a.media_optional', false));
     }
 
     /** @return list<string> */

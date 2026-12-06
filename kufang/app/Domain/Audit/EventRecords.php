@@ -77,8 +77,8 @@ final class EventRecords
         if ($posted['originalId'] !== null && ! $this->readable($posted['originalId'])) {
             $posted['originalId'] = null;
         }
-        $posted['attachmentIds'] = $this->store->table('attachment')->where(['event_id' => $event->id, 'detached' => false])
-            ->orderBy('id')->get(['id', 'place_id'])->filter(fn ($row) => $row->place_id === null || $this->access->placeVisible($row->place_id))
+        $posted['attachmentIds'] = InventoryRead::legacyEventAttachments($this->store, (string) $event->id)
+            ->orderBy('a.id')->get(['a.id', 'a.place_id'])->filter(fn ($row) => $row->place_id === null || $this->access->placeVisible($row->place_id))
             ->pluck('id')->all();
 
         return $posted;
@@ -104,8 +104,9 @@ final class EventRecords
         $places = $this->store->table('event_place')->where('event_id', $id)->orderBy('place_id')->get()
             ->map(static fn ($place) => ['id' => $place->place_id, 'path' => self::json($place->path_at_post)])->all();
         $evidence = self::json($this->store->table('audit')->where(['event_id' => $id, 'action' => 'post'])->value('evidence'));
-        $attachments = $this->store->table('attachment as a')->leftJoin('signed_receipt_evidence as s', 's.attachment_id', '=', 'a.id')
-            ->where(['a.event_id' => $id, 'a.detached' => false])->orderBy('a.id')->get(['a.*', 's.actor_id', 's.attached_at'])
+        $attachments = InventoryRead::legacyEventAttachments($this->store, $id)
+            ->leftJoin('signed_receipt_evidence as s', 's.attachment_id', '=', 'a.id')
+            ->orderBy('a.id')->get(['a.*', 's.actor_id', 's.attached_at'])
             ->filter(fn ($row) => $row->place_id === null || $this->access->placeVisible($row->place_id))
             ->map(static fn ($a) => ['id' => $a->id, 'filename' => $a->filename, 'digest' => $a->digest,
                 'purpose' => $a->actor_id === null ? $a->role : 'signed_copy', 'actorId' => $a->actor_id,
