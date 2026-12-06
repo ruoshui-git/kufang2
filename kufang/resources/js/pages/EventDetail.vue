@@ -2,12 +2,14 @@
 import { Head } from '@inertiajs/vue3'
 import { ref } from 'vue'
 import Shell from '../OperatorShell.vue'
+import EventMedia from '../components/media/EventMedia.vue'
+import type { EventMediaData } from '../media'
 import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { stagedImage } from '../recordEvidence'
 import { conditions, kindName, recordStates, siteTime, unitName } from '../locale'
 import type { EventRecord, Session } from '../wire'
 
-const props = defineProps<{ data: EventRecord; session: Session }>()
+const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null }>()
 const { error, showError, submit } = useCommand(() => props.session)
 const file = ref<File>()
 const uploading = ref(false)
@@ -134,7 +136,8 @@ function place(id: string) {
         </li>
       </ul>
     </section>
-    <section v-if="data.attachments.length || data.canAttachSignedCopy" class="stack">
+    <EventMedia v-if="media" :data="media" :session="session" :signed="data.attachments" />
+    <section v-if="!media && data.attachments.length" class="stack">
       <h2>凭证附件</h2>
       <ul class="stack">
         <li v-for="attachment in data.attachments" :key="attachment.id" class="panel">
@@ -142,7 +145,9 @@ function place(id: string) {
           <p v-if="attachment.attachedAt">签署副本 · {{ siteTime(attachment.attachedAt) }} · {{ attachment.actorId }}</p>
         </li>
       </ul>
-      <form v-if="data.canAttachSignedCopy" class="panel stack" @submit.prevent="attach">
+    </section>
+    <section v-if="data.canAttachSignedCopy" class="stack">
+      <form class="panel stack" @submit.prevent="attach">
         <label for="signed-copy">附加签署副本（JPEG 或 PNG）</label>
         <input id="signed-copy" class="touch" type="file" accept="image/jpeg,image/png" :disabled="uploading" @change="select" />
         <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ errorMessage(error) }}</p>
