@@ -146,7 +146,7 @@ async function reload() {
 }
 function reapply() {
   workflow.reapply()
-  dirty.value = true
+  if (kind === 'receipt' || kind === 'transfer') dirty.value = true
   remount()
 }
 async function reviewCount() {

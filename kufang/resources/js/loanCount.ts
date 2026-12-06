@@ -63,7 +63,10 @@ export function validQuantity(quantity: string, allowZero = false) {
 }
 
 
-export function useEditorPage<Row>(path: string, params: () => Record<string, string | null | undefined>, editor: EditorAsync) {
+export function useEditorPage<Row>(
+  path: string, params: () => Record<string, string | null | undefined>, editor: EditorAsync,
+  options: { cancelOnDispose?: string } = {},
+) {
   const page = shallowRef<PageRows<Row>>({ rows: [], nextCursor: null })
   const busy = ref(false)
   const message = ref('')
@@ -110,7 +113,7 @@ export function useEditorPage<Row>(path: string, params: () => Record<string, st
     }
   }
 
-  onScopeDispose(() => active?.cancel())
+  onScopeDispose(() => active?.cancel(options.cancelOnDispose))
   return { page, busy, message, load }
 }
 
