@@ -606,3 +606,38 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - **M4R-07:** the runbook documents the D-070 matched restore. The rollback command refuses an M4→M3 image downgrade when any M4-only row exists, scheduler-created rows included, and names the restore procedure.
   - A confirmation pass then checks only these fixes and their adjacent callers. After it, a new finding blocks the merge only if it can leak hidden data, admit wrong stock, break the frozen contract error order, or lose an operator's saved work or files. Everything else goes to the M6 backlog with its review ID.
 - **Approved by:** root under D-046.
+
+## D-072: M6 scope and plan — root decision under D-046 (2026-12-06)
+- **Owner instruction:** "You can plan and start it."
+- **Scope.** M6 is the implementation plan's release-readiness milestone, plus the backlog that the review-loop bounds deferred to it (D-066, D-068, D-071).
+  - **Plan items:**
+    - REQ-OPS-01..05;
+    - the three runner cases D-045 deferred, `paired-capped-load`, `timed-peak-with-backup` and `decisive-release-transition-and-physical-restore`, run as drills on the real app;
+    - R4-1 query plans;
+    - pgBackRest with WAL archiving;
+    - a PITR drill with RPO ≤ 15 min and RTO ≤ 2 h measured locally;
+    - the V1→V2 release transition with a leased job;
+    - a security self-review, an accessibility pass, and the operator runbook.
+  - **Backlog:**
+    - RN-STG-01..03, and the client half of RN-STG-04 (the server half landed in M4);
+    - M1R3-03, M3R3-03, M3R4-01;
+    - M4R2-03, M4R2-04, M4R3-02;
+    - M5R3-02..06;
+    - the media retention horizon (M4-01);
+    - the D-056 Mago re-check.
+- **Adaptations to the plan:**
+  - **Staging deployment.** The plan's "staging deployment plan prepared and not executed" is superseded by D-055: v2 already runs on staging. M6 documents the running deployment and its changes, and root executes them.
+  - **Cutover runbook.** It is drafted to fit the one-day write freeze (REQ-OPS-04) and stays unexecuted. Cutover stays paused.
+  - **Off-host backups.** The real off-host target needs an account and credentials only the owner can provide. M6 makes the repository configurable (local POSIX or S3-compatible) and runs every drill against a local repository. Until the owner names a target, staging backs up to a repository on its own host. That gives point-in-time recovery from logical errors, not from losing the host, and REQ-OPS-03 stays partly open.
+- **Freeze questions for root:**
+  - **M6-01:** the latency and throughput thresholds that REQ-OPS-01 left as DECISION NEEDED.
+  - **M6-02:** the media retention horizon tied to the oldest recoverable backup point.
+- **Delegation:**
+  - The orchestrator runs on codex_ws4 (brief `briefs/M6-orchestrator.md`), with workers spread across codex_ws1/2/3/5.
+  - Root's independent reviews run on the personal account: a milestone review and a separate security review.
+  - After merge, root deploys M6 to staging, bootstraps backups there and runs a restore check into a scratch project.
+- **Hand-off.** It follows M6:
+  - a final independent review with no open High finding;
+  - the hand-off package from the implementation plan;
+  - `HANDOFF.md`, listing every root decision under D-046 for the owner.
+- **Approved by:** root under D-046, with the owner's go-ahead to plan and start M6.
