@@ -82,7 +82,7 @@ final class ReportBrowse
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
             if ($all) {
                 foreach (self::SOURCE_FIELDS as $field) {
-                    foreach ($row[$field] ?? [] as $id => $matched) {
+                    foreach (array_keys($row[$field] ?? []) as $id) {
                         $sources[$field][$id] = true;
                     }
                 }

@@ -67,7 +67,7 @@ async function retry() {
     <template v-if="job">
       <dl class="details panel">
         <dt>任务编号</dt><dd class="long">{{ job.id }}</dd>
-        <dt>状态</dt><dd role="status">{{ exportStatuses[job.status] }}</dd>
+        <dt>状态</dt><dd><span role="status">{{ exportStatuses[job.status] }}</span></dd>
         <dt>进度</dt><dd><progress aria-label="导出进度" :value="job.progress" max="100" /> {{ job.progress }}%</dd>
         <template v-if="job.attempt > 0"><dt>尝试次数</dt><dd>{{ job.attempt }}</dd></template>
         <template v-if="job.retryOf">

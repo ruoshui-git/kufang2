@@ -55,7 +55,7 @@ function detach(string $id, int $version, string $time = NOW): array
 function derivePreview(string $attachment, string $time = NOW): void
 {
     $read = static function () use ($attachment, $time): array {
-        [$status] = sendRaw('GET', '/api/v1/attachments/'.$attachment.'/preview', headers: clock($time));
+        [$status] = sendRaw('GET', '/api/v1/attachments/'.$attachment.'/preview', actor: ADMIN, headers: clock($time));
 
         return ['status' => $status];
     };
