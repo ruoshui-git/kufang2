@@ -113,4 +113,4 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 8.13 | M3R3 final confirmation (D-068 scope) `740f6a6..95d9006` | own detached worktree (read-only) | codex / gpt-6.2-sol high | `f1155076` | — | Done: don't merge; M3R2-01/03/04/05 fixed, 02 partial; blockers M3R3-01 (Medium), M3R3-02 (High); M3R3-03 Low → M6 |
 | 8.14 | M3R3 fix H1: count retry read-scope and guarded replay (M3R3-01/02) | worktree, `t3/m3r3-fix-count-retry` from 95d9006 | codex_ws4 / gpt-6.2-sol high | `db062310` | `t3/m3r3-fix-count-retry` @ bfc3d07 | Done: 3 regressions fail on 95d9006; production-test exit 0, Pest 347 (12,583), runner exact, probes 87/87; transfer waits on the replay guard |
 | 8.15 | Final root gate at de3363e (3 profiles) | integration/m3, kufang2-m3verify | root | — | integration/m3 @ de3363e | Running |
-| 8.16 | M3R4 confirmation of M3R3-01/02 only | own detached worktree (read-only) | codex / gpt-6.2-sol high | `7f73a841` | — | Running |
+| 8.16 | M3R4 confirmation of M3R3-01/02 only | own detached worktree (read-only) | codex / gpt-6.2-sol high | `7f73a841` | — | Done: merge; M3R3-01/02 fixed; M3R4-01 Low → M6 |

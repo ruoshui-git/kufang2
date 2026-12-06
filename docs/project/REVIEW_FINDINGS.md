@@ -380,3 +380,10 @@ Verdict: don't merge. M3R2-01, 03, 04 and 05 are fixed. M3R2-02 is partial: fres
 | M3R3-03 | Low | A page break inside one allocation row doesn't repeat the item label | M6 backlog (D-068) |
 
 After H1, root verifies with the red-then-green tests, the full gate and its own reading of the diff, plus one confirmation limited to M3R3-01/02. Further findings follow D-068.
+
+## Review M3R4 (confirmation of M3R3-01/02, `95d9006..de3363e`; reviewer codex personal, task `7f73a841`)
+Verdict: merge. M3R3-01 and M3R3-02 are fixed. The lock order is unchanged. The adjacent callers keep their custody checks. All three regression tests would fail without the fix.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M3R4-01 | Low | No test of a changed draft-review retry where the submitted and stored count IDs differ and each side's custody is hidden independently | M6 backlog (D-068) |
