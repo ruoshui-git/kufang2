@@ -34,10 +34,6 @@ return new class extends Migration
                 END IF;
             END;
             $$;
-
-            GRANT SELECT ON allocation, loan, loan_allocation, loan_delta, serial_presence, custody_recovery,
-                event_line, event_place, opening_revision, member, activity, activity_place, activity_type,
-                event_attribution, count_session, count_row TO kufang_worker;
             SQL);
     }
 
@@ -45,10 +41,6 @@ return new class extends Migration
     {
         DB::unprepared(<<<'SQL'
             DROP TABLE kufang.saved_view;
-            REVOKE SELECT ON kufang.allocation, kufang.loan, kufang.loan_allocation, kufang.loan_delta,
-                kufang.serial_presence, kufang.custody_recovery, kufang.event_line, kufang.event_place,
-                kufang.opening_revision, kufang.member, kufang.activity, kufang.activity_place,
-                kufang.activity_type, kufang.event_attribution, kufang.count_session, kufang.count_row FROM kufang_worker;
             SQL);
     }
 };

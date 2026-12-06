@@ -77,12 +77,6 @@ return new class extends Migration
             GRANT UPDATE (read_at) ON kufang.inbox_notice TO kufang_app;
             GRANT INSERT ON kufang.expiry_digest, kufang.inbox_notice TO kufang_worker;
             GRANT UPDATE (enabled) ON kufang.push_device TO kufang_worker;
-            GRANT SELECT (token_digest, account_id, expires_at) ON kufang.auth_session TO kufang_worker;
-            GRANT SELECT ON kufang.event_place, kufang.allocation,
-                kufang.count_session, kufang.count_row, kufang.opening_revision,
-                kufang.loan_allocation, kufang.loan_delta, kufang.serial_presence, kufang.custody_recovery TO kufang_worker;
-            GRANT UPDATE (token_digest) ON kufang.auth_session TO kufang_worker;
-
             GRANT SELECT ON kufang.notification_preference, kufang.push_device, kufang.expiry_digest, kufang.inbox_notice TO kufang_backup;
             DO $$
             BEGIN
