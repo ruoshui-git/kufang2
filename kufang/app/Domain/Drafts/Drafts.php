@@ -4,6 +4,7 @@ namespace App\Domain\Drafts;
 
 use App\Domain\Access\Access;
 use App\Domain\Counts\Counts;
+use App\Domain\Media\Media;
 use App\Domain\People\Attribution;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
@@ -247,6 +248,8 @@ final class Drafts
         if ($command === 'POST /drafts/{id}/queue') {
             ApiError::require(in_array($kind, ['receipt', 'issue', 'transfer'], true), 'DEPENDENCY');
             ApiError::require($session !== null, 'UNAUTHENTICATED');
+            // Keep the staged bytes guarded through queue publication, beyond the preview savepoint.
+            (new Media($this->store))->guardUploads(array_column($body['evidence'] ?? [], 'uploadId'));
             $this->store->preview(fn () => $posting->basic($kind, $body, $places));
             $version = $draft->version;
             $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [

@@ -17,6 +17,8 @@ use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
 use App\Http\LoanCountQueries;
+use App\Http\M4\Endpoints;
+use App\Http\M4\MediaEndpoints;
 use App\Http\MovementQueries;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -58,6 +60,18 @@ final class PageController
                         $store, $access, 'GET /preferences/display', [], Request::create('/'), $now,
                     ),
                 ];
+                $endpoint = Endpoints::forCommand($query);
+                if ($endpoint !== null) {
+                    try {
+                        return $props + ['data' => $endpoint::read($store, $access, $query, $target, $request, $now)];
+                    } catch (ApiError $error) {
+                        if ($error->error === 'UNAUTHENTICATED') {
+                            throw $error;
+                        }
+
+                        return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
+                    }
+                }
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];
                 }
@@ -122,6 +136,9 @@ final class PageController
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
+                if ($component === 'EventDetail') {
+                    $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
+                }
                 if ($component === 'PrintableRecord') {
                     $kind = match ($query) {
                         'GET /drafts/{id}' => 'draft',
@@ -149,6 +166,9 @@ final class PageController
         }
 
         Inertia::encryptHistory();
+        if (isset($props['status'])) {
+            return Inertia::render('M4ReadError', $props)->toResponse($request)->setStatusCode($props['status']);
+        }
         if ($component === 'DraftReview' && isset($props['movementOptions'])) {
             $component = 'MovementDraft';
         }

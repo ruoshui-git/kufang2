@@ -66,7 +66,13 @@ final class Access
         $digest = Session::tokenDigest($request);
         ApiError::require($digest !== null, 'UNAUTHENTICATED');
 
-        return self::fromSession($store, $harness, $digest, $write, $grantTarget, $revoke, $participants, $write ? (string) $request->header('X-CSRF-Token') : null);
+        $csrf = $write ? (string) $request->header('X-CSRF-Token') : null;
+        // Only session revocation may substitute the same-session logout proof.
+        if ($revoke && $csrf !== null && Session::validLogoutToken($request, $csrf)) {
+            $csrf = null;
+        }
+
+        return self::fromSession($store, $harness, $digest, $write, $grantTarget, $revoke, $participants, $csrf);
     }
 
     /** @param list<string> $participants */

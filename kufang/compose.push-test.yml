@@ -1,0 +1,39 @@
+x-test-push-env: &test-push-env
+  KUFANG_PUSH_TEST_MOCK: '1'
+  KUFANG_PUSH_VAPID_SUBJECT: mailto:test@example.invalid
+  KUFANG_PUSH_VAPID_PUBLIC_KEY: ${KUFANG_TEST_PUSH_PUBLIC:-}
+  KUFANG_PUSH_VAPID_PRIVATE_KEY_FILE: /run/secrets/kufang_push_vapid
+
+services:
+  app:
+    environment: *test-push-env
+  worker:
+    environment: *test-push-env
+    secrets: [kufang_push_vapid]
+  test:
+    environment:
+      <<: *test-push-env
+      KUFANG_M4_S0_CONTROL: /app/tests/bin/m4-control
+    secrets: [kufang_push_vapid]
+  push-mock:
+    image: ${KUFANG_STACK:-kufang2-m4-gate}-app:${KUFANG_ARTIFACT:-dev}
+    profiles: [test-push]
+    init: true
+    user: www-data
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cpus: 0.25
+    mem_limit: 64m
+    memswap_limit: 64m
+    entrypoint: [python3, /mock/push_mock.py]
+    volumes:
+      - ./tests/Feature/M4Notifications/push_mock.py:/mock/push_mock.py:ro
+    healthcheck:
+      test: [CMD, python3, -c, "import socket; socket.create_connection(('127.0.0.1', 8081), 1).close()"]
+      interval: 1s
+      retries: 10
+      timeout: 2s
+
+secrets:
+  kufang_push_vapid:
+    environment: KUFANG_TEST_PUSH_PRIVATE

@@ -4,7 +4,10 @@ namespace App\Domain\Jobs;
 
 use App\Domain\Access\Access;
 use App\Domain\Drafts\Drafts;
+use App\Domain\Exports\ExportWork;
 use App\Domain\Media\Media;
+use App\Domain\Media\MediaWork;
+use App\Domain\Notifications\NotificationWork;
 use App\Domain\Print\PdfRenderer;
 use App\Domain\Print\PrintJobs;
 use App\Domain\Reports\Reports;
@@ -47,7 +50,12 @@ final class Worker
         return $this->explicit ? ExecutionContext::for($store) : new ExecutionContext($store);
     }
 
-    private function clock(): string
+    public function store(): Store
+    {
+        return $this->store;
+    }
+
+    public function clock(): string
     {
         $manual = $this->context->option('P3B_WORKER_CLOCK');
 
@@ -63,7 +71,7 @@ final class Worker
         return (new DateTimeImmutable($now))->modify("+$seconds seconds")->format(Wire::INSTANT);
     }
 
-    private function transaction(callable $work, bool $read = false): mixed
+    public function transaction(callable $work, bool $read = false): mixed
     {
         return $this->store->db->transaction(function () use ($work, $read) {
             if ($read) {
@@ -82,7 +90,21 @@ final class Worker
             array_push($topics, 'draft_post', 'record_pdf');
         }
 
-        return $this->store->table('outbox')->where('schema_version', 1)->whereIn('topic', $topics);
+        return $this->store->table('outbox')->where('schema_version', 1)
+            ->whereIn('topic', [...$topics, ...array_keys(self::m4Handlers())]);
+    }
+
+    /** @return array<string, class-string<ExportWork|MediaWork|NotificationWork>> */
+    private static function m4Handlers(): array
+    {
+        $handlers = ['m4_export' => ExportWork::class];
+        foreach ([MediaWork::class, NotificationWork::class] as $handler) {
+            foreach ($handler::TOPICS as $topic) {
+                $handlers[$topic] = $handler;
+            }
+        }
+
+        return $handlers;
     }
 
     public function poll(): void
@@ -155,14 +177,14 @@ final class Worker
         });
     }
 
-    private static function fence(Store $store, stdClass $job, string $now): bool
+    public static function fence(Store $store, stdClass $job, string $now): bool
     {
         return $store->table('outbox')->where('id', $job->id)->where('state', 'leased')
             ->where('lease_token', $job->lease_token)->where('lease_until', '>', $now)->lockForUpdate()->first() !== null;
     }
 
     /** @param array<array-key, mixed> $outcome */
-    private static function finish(Store $store, stdClass $job, string $now, ?string $error, array $outcome = []): void
+    public static function finish(Store $store, stdClass $job, string $now, ?string $error, array $outcome = []): void
     {
         if ($error === null) {
             $store->table('outbox_effect')->insertOrIgnore([
@@ -175,6 +197,9 @@ final class Worker
         $store->table('outbox')->where('id', $job->id)->update([
             'state' => $error === null ? 'done' : 'failed', 'lease_token' => null, 'lease_until' => null, 'error_code' => $error,
         ]);
+        if ($job->topic === 'm4_export') {
+            ExportWork::notify($store, $job, $now, $error);
+        }
     }
 
     public function once(string $id): bool
@@ -188,13 +213,14 @@ final class Worker
         if ($job === null) {
             return false;
         }
+        $handler = self::m4Handlers()[$job->topic] ?? null;
         try {
             $completed = match ($job->topic) {
                 'holdings_csv' => $this->report($job),
                 'thumbnail' => $this->thumbnail($job),
                 'draft_post' => $this->draft($job),
                 'record_pdf' => $this->printRecord($job),
-                default => throw new \LogicException('Claimed unsupported job'),
+                default => $handler !== null ? $handler::run($this, $job) : throw new \LogicException('Claimed unsupported job'),
             };
         } catch (LostConnectionException|RuntimeException $error) {
             if ($error instanceof PDOException || $error instanceof LostConnectionException) {
@@ -211,7 +237,7 @@ final class Worker
         return true;
     }
 
-    private function beforePublish(Store $store): bool
+    public function beforePublish(Store $store): bool
     {
         try {
             $this->context($store)->cliGate('P3B_WORKER_GATE_BEFORE_PUBLISH');
@@ -226,7 +252,7 @@ final class Worker
         return true;
     }
 
-    private function renew(string $id, string $token): bool
+    public function renew(string $id, string $token): bool
     {
         return $this->transaction(function () use ($id, $token): bool {
             $this->store->db->statement("SET LOCAL statement_timeout = '1s'");
@@ -249,7 +275,7 @@ final class Worker
         } while ($ready === 0 && $this->renew($id, $token));
     }
 
-    private function prepare(stdClass $job, callable $work): mixed
+    public function prepare(stdClass $job, callable $work): mixed
     {
         // A child process has its own PostgreSQL connection and can renew
         // while this worker is in a snapshot transaction or blocked in GD.
@@ -335,7 +361,8 @@ final class Worker
         }
 
         return $this->transaction(function () use ($job, $finish): bool {
-            $error = null;
+            $handler = self::m4Handlers()[$job->topic] ?? null;
+            $error = $handler === null ? null : $handler::currentError($this->store, $job, $this->clock());
             if ($job->report_id !== null && $this->authorizedReport($job) === null) {
                 $error = 'FORBIDDEN';
             }
@@ -367,14 +394,7 @@ final class Worker
 
     private function report(stdClass $job): bool
     {
-        $artifact = $this->prepare($job, function () use ($job): ?array {
-            $artifact = $this->reportSnapshot($job);
-            if ($artifact !== null) {
-                Media::durable($artifact['bytes'], $artifact['digest']);
-            }
-
-            return $artifact;
-        });
+        $artifact = $this->prepare($job, fn () => $this->reportSnapshot($job));
         if (! $this->renew((string) $job->id, $job->lease_token) || ! $this->beforePublish($this->store)) {
             return false;
         }
@@ -417,6 +437,11 @@ final class Worker
             if ($reports === null || $artifact === null) {
                 self::finish($this->store, $job, $now, 'FORBIDDEN');
             } else {
+                Media::durable($artifact['bytes'], $artifact['digest']);
+                $now = $this->clock();
+                if (! self::fence($this->store, $job, $now)) {
+                    return false;
+                }
                 $attachment = $reports->publish($job->report_id, $artifact, $now);
                 self::finish($this->store, $job, $now, null, ['attachmentId' => $attachment]);
             }
@@ -437,10 +462,8 @@ final class Worker
                 throw new ApiError('RETRYABLE');
             }
             $bytes = Media::thumbnail($source, $blob->media_type);
-            $digest = hash('sha256', $bytes);
-            Media::durable($bytes, $digest);
 
-            return [$blob, $bytes, $digest];
+            return [$blob, $bytes, hash('sha256', $bytes)];
         });
         if (! $this->renew((string) $job->id, $job->lease_token) || ! $this->beforePublish($this->store)) {
             return false;
@@ -452,6 +475,11 @@ final class Worker
             foreach ($digests as $id) {
                 $this->store->guard('blob', $id);
             }
+            $now = $this->clock();
+            if (! self::fence($this->store, $job, $now)) {
+                return false;
+            }
+            Media::durable($bytes, $digest);
             $now = $this->clock();
             if (! self::fence($this->store, $job, $now)) {
                 return false;
@@ -624,7 +652,8 @@ final class Worker
     /** @return array<array-key, mixed> */
     public static function job(Store $store, Access $access, string $id): array
     {
-        $row = $store->table('outbox')->where('id', $id)->where('actor_id', $access->actor)->first();
+        $row = $store->table('outbox')->where('id', $id)->where('actor_id', $access->actor)
+            ->whereNotIn('topic', array_keys(self::m4Handlers()))->first();
         ApiError::require($row !== null, 'NOT_FOUND');
         if ($row->report_id !== null) {
             (new Reports($store, $access))->visible($row->report_id);

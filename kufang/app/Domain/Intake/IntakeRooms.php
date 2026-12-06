@@ -247,6 +247,15 @@ final class IntakeRooms
     public function guardDigests(array $evidence): void
     {
         $digests = array_column($evidence, 'digest');
+        $media = new IntakeEvidence($this->store, $this->access);
+        foreach ($this->input->plan['media'] as $row) {
+            if ($row['role'] === 'cover') {
+                $cover = $media->cover($row['itemId'], $row['placeId']);
+                if ($cover !== null) {
+                    $digests[] = $cover;
+                }
+            }
+        }
         foreach ($this->input->plan['rooms'] ?? [] as $row) {
             $previous = $this->current($row)['previousOpeningEventId'];
             if ($previous !== null && $row['action'] === 'replace') {

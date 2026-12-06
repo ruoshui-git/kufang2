@@ -3,6 +3,7 @@
 namespace App\Domain\Stock;
 
 use App\Domain\Access\Access;
+use App\Domain\Notifications\Notifications;
 use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
@@ -126,6 +127,7 @@ final class Ledger
         }
         (new Places($this->store, $this->access))->bump($revisionIds, $locks);
         $this->store->audit($this->access->actor, $event['recorded_at'], 'event', $id, 'post', $audit, $id);
+        Notifications::event($this->store, $id, $event['kind'], $this->access->actor, $event['recorded_at']);
 
         return $id;
     }

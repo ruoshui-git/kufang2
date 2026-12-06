@@ -3,7 +3,9 @@
 namespace App\Domain\Intake;
 
 use App\Domain\Access\Access;
+use App\Domain\Media\ItemMedia;
 use App\Domain\Media\Media;
+use App\Domain\Media\MediaWork;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use Illuminate\Database\Query\Builder;
@@ -22,10 +24,9 @@ final class IntakeEvidence
         ApiError::require(count($types) === 1 && in_array($type, explode('|', IntakeInput::MEDIA_TYPE), true), 'UNSUPPORTED_MEDIA');
         $bytes = self::body($request);
         if ($type === 'application/pdf') {
-            ApiError::require(preg_match('/\A%PDF-(?:1\.[0-7]|2\.0)(?:\r\n|\r|\n)/', $bytes) === 1
-                && preg_match('/(?:\r\n|\r|\n)%%EOF[\x09\x0a\x0c\x0d\x20]*\z/', $bytes) === 1, 'UNSUPPORTED_MEDIA');
+            Media::validatePdf($bytes);
         } else {
-            Media::image($bytes, $type);
+            Media::image($bytes, $type, $request, 'POST /intake/evidence');
         }
 
         return ['type' => $type, 'bytes' => $bytes];
@@ -99,17 +100,22 @@ final class IntakeEvidence
         if ($existing !== null) {
             return $existing;
         }
+        $layout = new ItemMedia($this->store, $this->access);
         if ($row['role'] === 'cover') {
-            $query->update(['detached' => true]);
+            $layout->supersede($row['itemId'], $row['placeId']);
         }
         $id = (string) Str::uuid();
         $this->store->table('attachment')->insert([
             'id' => $id, 'item_id' => $row['itemId'], 'place_id' => $row['placeId'],
             'role' => $row['role'], 'digest' => $row['digest'], 'filename' => $row['filename'], 'required' => false,
         ]);
+        if ($row['role'] === 'gallery') {
+            $layout->append($id, $row['itemId'], $row['placeId']);
+        }
+        $layout->bump($row['itemId'], $row['placeId']);
         if ($type !== 'application/pdf') {
-            $this->store->enqueue('thumbnail', $row['digest'].':'.Media::PROFILE, $this->access->actor, $now,
-                ['originalDigest' => $row['digest'], 'profile' => Media::PROFILE]);
+            MediaWork::queueThumbnail($this->store, $row['digest'], $this->access->actor, $now);
+            MediaWork::queueImage($this->store, $row['digest'], $this->access->actor, $now);
         }
         $this->store->audit($this->access->actor, $now, 'attachment', $id, 'intake_associate', [
             'itemId' => $row['itemId'], 'placeId' => $row['placeId'], 'role' => $row['role'], 'digest' => $row['digest'],

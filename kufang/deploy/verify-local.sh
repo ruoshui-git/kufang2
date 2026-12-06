@@ -3,13 +3,19 @@ set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-if [[ $# != 1 && $# != 2 ]]; then
-    echo "Usage: $0 PRODUCTION_IMAGE [PREVIOUS_IMAGE]" >&2
+m4_media=0
+if [[ ${1:-} == --m4-media ]]; then
+    m4_media=1
+    shift
+fi
+if [[ $# != 2 && ( $# != 1 || $m4_media == 1 ) ]]; then
+    echo "Usage: $0 [--m4-media] PRODUCTION_IMAGE [PREVIOUS_IMAGE]" >&2
     exit 2
 fi
 image=$1
 previous=${2:-}
 prefix=kufang2-m2-s4-verify
+if ((m4_media)); then prefix=kufang2-m4-media-verify; fi
 project=$prefix-stage
 restore_project=$prefix-restore
 edge=$prefix-edge
@@ -239,12 +245,91 @@ before=$(db_sql stage -c "$migrations_sql")
 "${stage[@]}" up candidate
 assert_release "$candidate_id"
 check_login
+if ((m4_media)); then
+    before=$(db_sql stage -c "$migrations_sql")
+    [[ $(db_sql stage -c "SELECT count(*) FROM public.migrations WHERE migration LIKE '%m4_media'") == 1 ]]
+fi
 "${stage[@]}" rollback previous
 assert_release "$previous_id"
 [[ $(db_sql stage -c "$migrations_sql") == "$before" ]]
 [[ $(db_sql stage -c "SELECT count(*) FROM kufang.account WHERE login = 'stage-after-backup'") == 1 ]]
 check_login
 pass 'Upgrade and rollback changed all three running image IDs, preserved migrations and data, and kept TLS login working'
+
+if ((m4_media)); then
+    item=00000000-0000-4000-8000-000000000001
+    place=00000000-0000-4000-8000-000000000002
+    gallery=00000000-0000-4000-8000-000000000003
+    old_cover=00000000-0000-4000-8000-000000000004
+    new_cover=00000000-0000-4000-8000-000000000005
+    csrf=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["csrfToken"])' < "$scratch/body")
+    # Upload genuine image bytes through M3, then reproduce the legacy intake
+    # association writes while the M4 migration is still recorded.
+    for color in 1 2; do
+        KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
+            $image = imagecreatetruecolor(8, 8);
+            imagefill($image, 0, 0, (int) $argv[1]);
+            imagepng($image);
+        ' "$color" > "$scratch/image-$color.png"
+        digest=$(sha256sum "$scratch/image-$color.png" | cut -d' ' -f1)
+        [[ $(edge_curl --cookie "$scratch/cookies" --header "X-CSRF-Token: $csrf" \
+            --header "X-Content-Sha256: $digest" --header 'Content-Type: image/png' \
+            --header "Idempotency-Key: 00000000-0000-4000-8000-00000000000$color" \
+            --data-binary "@$scratch/image-$color.png" --output "$scratch/upload" \
+            --write-out '%{http_code}' "$origin/api/v1/uploads") == 201 ]]
+        if [[ $color == 1 ]]; then old_digest=$digest; else new_digest=$digest; fi
+    done
+    db_sql stage <<SQL
+BEGIN;
+INSERT INTO kufang.unit (code, label, quantity_scale) VALUES ('synthetic-each', '合成', 0);
+INSERT INTO kufang.item (id, name, base_unit, tracking) VALUES ('$item', 'Synthetic media item', 'synthetic-each', 'none');
+INSERT INTO kufang.item_code VALUES ('SYN-M4-REACTIVATION', '$item', true);
+INSERT INTO kufang.place (id, code, label, kind, storable) VALUES ('$place', 'SYN-M4', 'Synthetic temple', 'temple', false);
+INSERT INTO kufang.attachment (id, digest, item_id, place_id, role, required, filename) VALUES
+    ('$gallery', '$old_digest', '$item', '$place', 'gallery', false, 'gallery.png'),
+    ('$old_cover', '$old_digest', '$item', NULL, 'cover', false, 'old.png');
+UPDATE kufang.attachment SET detached = true WHERE id = '$old_cover';
+INSERT INTO kufang.attachment (id, digest, item_id, role, required, filename)
+    VALUES ('$new_cover', '$new_digest', '$item', 'cover', false, 'new.png');
+COMMIT;
+SQL
+    [[ $(db_sql stage -c 'SELECT (SELECT count(*) FROM kufang.m4_media_scope) + (SELECT count(*) FROM kufang.m4_media_item_attachment)') == 0 ]]
+    pass 'M4 activated, rolled back to the M3 image with migrations intact, and accepted M3 media writes'
+
+    "${stage[@]}" up candidate
+    assert_release "$candidate_id"
+    check_login
+    gallery_path=$origin/api/v1/items/$item/media
+    retained_path=$origin/api/v1/attachments/$old_cover/retained/original
+    gallery_status=$(edge_curl --cookie "$scratch/cookies" --output "$scratch/gallery" --write-out '%{http_code}' "$gallery_path")
+    retained_status=$(edge_curl --cookie "$scratch/cookies" --output "$scratch/retained" --write-out '%{http_code}' "$retained_path")
+    printf 'After forward activation: all-scopes HTTP %s, retained cover HTTP %s\n' "$gallery_status" "$retained_status"
+    [[ $gallery_status == 200 ]]
+    python3 - "$place" "$gallery" "$new_cover" "$old_cover" "$retained_status" "$scratch/gallery" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+place, gallery, new_cover, old_cover, retained_status, path = sys.argv[1:]
+scopes = {scope["placeId"]: scope for scope in json.loads(Path(path).read_bytes())["data"]["scopes"]}
+print(f"Scoped gallery present: {place in scopes}. Retained cover HTTP: {retained_status}.")
+assert place in scopes, "M3 gallery scope missing from all-scopes media"
+assert [row["id"] for row in scopes[place]["gallery"]] == [gallery]
+assert scopes[None]["cover"]["id"] == new_cover
+assert [row["id"] for row in scopes[None]["retained"]] == [old_cover]
+assert retained_status == "200"
+PYTHON
+    cmp "$scratch/image-1.png" "$scratch/retained"
+    [[ $(db_sql stage -c "SELECT position FROM kufang.m4_media_item_attachment WHERE attachment_id = '$gallery'") == 1 ]]
+    pass 'Forward activation exposes the M3 gallery and the superseded cover original'
+
+    "${stage[@]}" migrate
+    edge_curl --fail --cookie "$scratch/cookies" "$gallery_path" > "$scratch/gallery-again"
+    edge_curl --fail --cookie "$scratch/cookies" "$retained_path" > "$scratch/retained-again"
+    cmp "$scratch/gallery" "$scratch/gallery-again"
+    cmp "$scratch/retained" "$scratch/retained-again"
+    pass 'Repeated activation preserves the media layout, scope versions and retained bytes'
+fi
 
 "${stage[@]}" down
 docker volume inspect "${project}_postgres" "${project}_media" >/dev/null

@@ -11,8 +11,10 @@ use App\Domain\Stock\WriteScope;
 use DateTimeImmutable;
 use GdImage;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use stdClass;
 use Symfony\Component\HttpFoundation\Response;
 
 final class Media
@@ -21,7 +23,11 @@ final class Media
 
     public const PROFILE = 'thumbnail';
 
-    private const NATIVE_IMAGE_TYPES = ['image/jpeg', 'image/png'];
+    public const PREVIEW = 'preview';
+
+    public const DECODER_TIMEOUT = 'kufang.decoder-timeout';
+
+    public const NATIVE_IMAGE_TYPES = ['image/jpeg', 'image/png'];
 
     public function __construct(private readonly Store $store) {}
 
@@ -35,12 +41,12 @@ final class Media
         $stream = $request->getContent(true);
         $bytes = stream_get_contents($stream, $limit + 1);
         ApiError::require($bytes !== false && strlen($bytes) <= $limit, 'LIMIT');
-        self::image($bytes, $type);
+        self::image($bytes, $type, $request, 'POST /uploads');
 
         return ['bytes' => $bytes, 'type' => $type];
     }
 
-    public static function image(string $bytes, string $type): GdImage
+    public static function image(string $bytes, string $type, ?Request $request = null, ?string $route = null): GdImage
     {
         $info = @getimagesizefromstring($bytes);
         ApiError::require($info !== false && $info['mime'] === $type, 'UNSUPPORTED_MEDIA');
@@ -59,12 +65,48 @@ final class Media
             throw new RuntimeException('Unable to open image decoder permit');
         }
         try {
-            ApiError::require(flock($permit, LOCK_EX | LOCK_NB), 'RETRYABLE');
+            $started = hrtime(true);
+            $deadline = $started + 1_000_000_000;
+            do {
+                if (flock($permit, LOCK_EX | LOCK_NB)) {
+                    return self::decode($bytes);
+                }
+                $remaining = $deadline - hrtime(true);
+                if ($remaining <= 0) {
+                    break;
+                }
+                usleep((int) min(10_000, intdiv($remaining + 999, 1_000)));
+            } while (hrtime(true) < $deadline);
 
-            return self::decode($bytes);
+            if ($request !== null) {
+                $correlationId = (string) Str::uuid();
+                $request->attributes->set(self::DECODER_TIMEOUT, $correlationId);
+                Log::warning('Image decoder permit exhausted', [
+                    'route' => $route,
+                    'wait_ms' => (int) round((hrtime(true) - $started) / 1_000_000),
+                    'correlation_id' => $correlationId,
+                ]);
+            }
+            throw new ApiError('RETRYABLE');
         } finally {
             fclose($permit);
         }
+    }
+
+    /** @return array<string, string> */
+    public static function retryHeaders(Request $request, ApiError $error): array
+    {
+        $correlationId = $request->attributes->get(self::DECODER_TIMEOUT);
+
+        return $error->error === 'RETRYABLE' && is_string($correlationId)
+            ? ['Retry-After' => '1', 'X-Request-Id' => $correlationId]
+            : [];
+    }
+
+    public static function validatePdf(string $bytes): void
+    {
+        ApiError::require(preg_match('/\A%PDF-(?:1\.[0-7]|2\.0)(?:\r\n|\r|\n)/', $bytes) === 1
+            && preg_match('/(?:\r\n|\r|\n)%%EOF[\x09\x0a\x0c\x0d\x20]*\z/', $bytes) === 1, 'UNSUPPORTED_MEDIA');
     }
 
     private static function stillWebp(string $bytes): void
@@ -111,10 +153,20 @@ final class Media
 
     public static function thumbnail(string $bytes, string $type): string
     {
+        return self::resize($bytes, $type, 256, 1);
+    }
+
+    public static function previewImage(string $bytes, string $type): string
+    {
+        return self::resize($bytes, $type, 2048, ImageOrientation::read($bytes, $type));
+    }
+
+    private static function resize(string $bytes, string $type, int $bound, int $orientation): string
+    {
         $source = self::image($bytes, $type);
         $width = imagesx($source);
         $height = imagesy($source);
-        $scale = min(1, 256 / max($width, $height));
+        $scale = min(1, $bound / max($width, $height));
         $w = max(1, (int) round($scale * $width));
         $h = max(1, (int) round($scale * $height));
         $result = imagecreatetruecolor($w, $h);
@@ -124,6 +176,8 @@ final class Media
         imagealphablending($result, false);
         imagesavealpha($result, true);
         imagecopyresampled($result, $source, 0, 0, 0, 0, $w, $h, $width, $height);
+        unset($source);
+        $result = ImageOrientation::apply($result, $orientation);
         ob_start();
         try {
             $written = match ($type) {
@@ -141,14 +195,14 @@ final class Media
         }
     }
 
-    private static function path(string $digest): string
+    public static function archivePath(string $digest): string
     {
-        return self::ROOT.'/'.$digest;
+        return self::ROOT.'/'.Wire::normalize($digest, 'digest');
     }
 
     public static function read(string $digest): ?string
     {
-        $path = self::path($digest);
+        $path = self::archivePath($digest);
         $bytes = is_file($path) ? @file_get_contents($path) : false;
 
         return $bytes !== false && hash_equals($digest, hash('sha256', $bytes)) ? $bytes : null;
@@ -156,7 +210,7 @@ final class Media
 
     public static function durable(string $bytes, string $digest): void
     {
-        $path = self::path($digest);
+        $path = self::archivePath($digest);
         $temporary = tempnam(self::ROOT, '.stage-');
         if ($temporary === false) {
             throw new RuntimeException('Unable to stage private bytes');
@@ -176,21 +230,36 @@ final class Media
             if (! rename($temporary, $path)) {
                 throw new RuntimeException('Unable to publish private path');
             }
-            $directory = fopen(self::ROOT, 'rb');
-            if ($directory === false) {
-                throw new RuntimeException('Unable to open private directory');
-            }
-            try {
-                if (! fsync($directory)) {
-                    throw new RuntimeException('Unable to sync private directory');
-                }
-            } finally {
-                fclose($directory);
-            }
+            self::syncDirectory();
         } finally {
             if (is_file($temporary)) {
                 unlink($temporary);
             }
+        }
+    }
+
+    /** Unlink under the digest guard while a recoverable cleanup intent is leased. */
+    public static function reclaim(string $digest): void
+    {
+        $path = self::archivePath($digest);
+        if (is_file($path) && ! unlink($path)) {
+            throw new RuntimeException('Unable to remove private bytes');
+        }
+        self::syncDirectory();
+    }
+
+    private static function syncDirectory(): void
+    {
+        $directory = fopen(self::ROOT, 'rb');
+        if ($directory === false) {
+            throw new RuntimeException('Unable to open private directory');
+        }
+        try {
+            if (! fsync($directory)) {
+                throw new RuntimeException('Unable to sync private directory');
+            }
+        } finally {
+            fclose($directory);
         }
     }
 
@@ -199,6 +268,7 @@ final class Media
         $this->store->table('blob')->insertOrIgnore([
             'digest' => $digest, 'byte_length' => strlen($bytes), 'media_type' => $type, 'created_at' => $now,
         ]);
+        $this->store->table('m4_media_orphan')->where('digest', $digest)->delete();
     }
 
     /** @return array{uploadId: string, digest: string, bytes: int} */
@@ -216,6 +286,30 @@ final class Media
         return ['uploadId' => $id, 'digest' => $digest, 'bytes' => strlen($bytes)];
     }
 
+    /** @param list<string> $uploadIds
+     * @return array<string,stdClass>
+     */
+    public function guardUploads(array $uploadIds): array
+    {
+        $uploads = [];
+        $ids = array_values(array_unique($uploadIds));
+        sort($ids, SORT_STRING);
+        foreach ($ids as $id) {
+            $this->store->guard('upload', $id);
+            $upload = $this->store->table('staged_upload')->where('id', $id)->first();
+            if ($upload !== null) {
+                $uploads[$id] = $upload;
+            }
+        }
+        $digests = array_unique(array_column($uploads, 'digest'));
+        sort($digests, SORT_STRING);
+        foreach ($digests as $digest) {
+            $this->store->guard('blob', $digest);
+        }
+
+        return $uploads;
+    }
+
     /**
      * @param  array<array-key, mixed>  $evidence
      * @param  array<array-key, mixed>  $indices
@@ -225,21 +319,12 @@ final class Media
         if ($evidence === []) {
             return;
         }
-        $uploads = [];
-        foreach ($evidence as $entry) {
-            $id = $entry['uploadId'];
-            $this->store->guard('upload', $id);
-            $uploads[$id] = $this->store->table('staged_upload')->where('id', $id)->first();
-        }
-        $digests = array_unique(array_map(static fn ($upload) => $upload->digest, $uploads));
-        sort($digests, SORT_STRING);
-        foreach ($digests as $digest) {
-            $this->store->guard('blob', $digest);
-        }
+        $uploads = $this->guardUploads(array_column($evidence, 'uploadId'));
         usort($evidence, static fn ($a, $b) => $indices[$a['uploadId']] <=> $indices[$b['uploadId']]);
         $seen = [];
         foreach ($evidence as $entry) {
-            $upload = $uploads[$entry['uploadId']];
+            $upload = $uploads[$entry['uploadId']] ?? null;
+            ApiError::require($upload !== null, 'FILE_REQUIRED', '/evidence/'.$indices[$entry['uploadId']].'/uploadId');
             ApiError::require(! isset($seen[$upload->digest]), 'IDENTITY_CONFLICT', '/evidence/'.$indices[$upload->id].'/uploadId');
             $seen[$upload->digest] = true;
         }
@@ -254,8 +339,7 @@ final class Media
                 'id' => (string) Str::uuid(), 'digest' => $upload->digest, 'event_id' => $event,
                 'role' => 'evidence', 'filename' => $entry['filename'], 'required' => $entry['required'],
             ]);
-            $this->store->enqueue('thumbnail', $upload->digest.':'.self::PROFILE, $access->actor, $now,
-                ['originalDigest' => $upload->digest, 'profile' => self::PROFILE], event: $event);
+            MediaWork::queueThumbnail($this->store, $upload->digest, $access->actor, $now, $event);
         }
     }
 
@@ -290,33 +374,78 @@ final class Media
         ]);
         $this->store->audit($access->actor, $now, 'attachment', $id, 'signed_receipt',
             ['digest' => $upload->digest, 'uploadId' => $upload->id], $event);
-        $this->store->enqueue('thumbnail', $upload->digest.':'.self::PROFILE, $access->actor, $now,
-            ['originalDigest' => $upload->digest, 'profile' => self::PROFILE], event: $event);
+        MediaWork::queueThumbnail($this->store, $upload->digest, $access->actor, $now, $event);
 
         return ['attachmentId' => $id];
     }
 
     public function delivery(string $id, bool $thumbnail, Access $access): Response
     {
-        $attachment = $this->store->table('attachment')->where('id', $id)->where('detached', false)->first();
-        ApiError::require($attachment !== null, 'NOT_FOUND');
+        $attachment = $this->association($id, $access);
+
+        return $this->bytes($attachment, $thumbnail ? self::PROFILE : null);
+    }
+
+    public function variant(string $id, Access $access, bool $retained): Response
+    {
+        $attachment = $this->association($id, $access, $retained);
+        if ($retained) {
+            return $this->bytes($attachment, null, download: true);
+        }
+        ApiError::require($attachment->report_id === null, 'NOT_FOUND');
+        $type = $this->store->table('blob')->where('digest', $attachment->digest)->value('media_type');
+        if (in_array($type, ['application/pdf', 'text/plain'], true)) {
+            return $this->bytes($attachment, null, download: true);
+        }
+        ApiError::require(in_array($type, [...self::NATIVE_IMAGE_TYPES, 'image/webp'], true), 'NOT_FOUND');
+
+        return $this->bytes($attachment, $attachment->item_id !== null || $attachment->media_optional
+            ? self::PREVIEW : self::PROFILE, preview: true);
+    }
+
+    public function retained(stdClass $attachment): bool
+    {
+        return $attachment->detached && $attachment->role === 'cover'
+            && $this->store->table('m4_media_item_attachment')->where(['attachment_id' => $attachment->id, 'superseded' => true])->exists();
+    }
+
+    public function association(string $id, Access $access, bool $retained = false, bool $receipt = false): stdClass
+    {
+        $attachment = $this->store->table('attachment')->where('id', $id)->first();
+        ApiError::require($attachment !== null
+            && ($receipt || ($retained ? $this->retained($attachment) : ! $attachment->detached)), 'NOT_FOUND');
         $this->authorize($attachment, $access);
-        $digest = $attachment->digest;
+
+        return $attachment;
+    }
+
+    public function archiveOriginal(string $id, Access $access): stdClass
+    {
+        $attachment = $this->association($id, $access);
+        if ($attachment->event_id !== null) {
+            self::wholeEvent($this->store, $access, (string) $attachment->event_id);
+        }
+
+        return $attachment;
+    }
+
+    private function bytes(stdClass $attachment, ?string $profile, bool $download = false, bool $preview = false): Response
+    {
+        $original = $attachment->digest;
+        $digest = $original;
         $blob = $this->store->table('blob')->where('digest', $digest)->first();
-        $pdf = $blob?->media_type === 'application/pdf';
-        if ($thumbnail) {
-            ApiError::require($attachment->report_id === null && $attachment->role !== 'manual' && ! $pdf, 'NOT_FOUND');
-            $derivative = $this->store->table('derivative')->where('original_digest', $digest)->where('profile', self::PROFILE)->value('digest');
-            if ($derivative === null) {
-                $state = $this->store->table('outbox')->where('topic', 'thumbnail')
-                    ->where('effect_key', $digest.':'.self::PROFILE)->value('state');
-                throw new ApiError($state === 'failed' ? 'NOT_FOUND' : 'FILE_PENDING');
+        if ($profile !== null) {
+            ApiError::require($attachment->report_id === null && $attachment->role !== 'manual'
+                && ! in_array($blob?->media_type, ['application/pdf', 'text/plain'], true), 'NOT_FOUND');
+            $digest = $this->store->table('derivative')->where('original_digest', $original)->where('profile', $profile)->value('digest');
+            if ($digest === null) {
+                $state = MediaWork::derivativeState($this->store, $original, $profile);
+                throw new ApiError($state === 'failed' || ($preview && $state === 'done') ? 'NOT_FOUND' : 'FILE_PENDING');
             }
-            $digest = $derivative;
             $blob = $this->store->table('blob')->where('digest', $digest)->first();
         }
         $bytes = self::read($digest);
-        ApiError::require($blob !== null && $bytes !== null, 'FILE_REQUIRED');
+        ApiError::require($blob !== null && $bytes !== null, $preview ? 'NOT_FOUND' : 'FILE_REQUIRED');
 
         return new Response($bytes, 200, [
             'Cache-Control' => 'private, no-store', 'Content-Type' => $blob->media_type,
@@ -324,17 +453,29 @@ final class Media
             'Content-Disposition' => match (true) {
                 $blob->media_type === 'application/pdf' || $attachment->role === 'manual' => 'attachment; filename="manual.pdf"; filename*=UTF-8\'\''.rawurlencode($attachment->filename),
                 $attachment->report_id !== null => 'attachment; filename="holdings.csv"',
+                $download || ($profile === null && $attachment->media_optional) => 'attachment; filename="download"; filename*=UTF-8\'\''.rawurlencode($attachment->filename),
                 default => 'inline',
             },
         ]);
     }
 
-    public function authorize(\stdClass $attachment, Access $access): void
+    public static function wholeEvent(Store $store, Access $access, string $event): WriteScope
+    {
+        $scope = new WriteScope($store, $access);
+        $scope->wholeEvent($event, true);
+        $scope->recheckMasters();
+
+        return $scope;
+    }
+
+    public function authorize(stdClass $attachment, Access $access): void
     {
         if ($attachment->report_id !== null) {
             (new Reports($this->store, $access))->visible($attachment->report_id);
         } elseif ($attachment->event_id !== null) {
-            if ($this->store->table('signed_receipt_evidence')->where('attachment_id', $attachment->id)->exists()) {
+            if ($attachment->media_optional) {
+                self::wholeEvent($this->store, $access, (string) $attachment->event_id);
+            } elseif ($this->store->table('signed_receipt_evidence')->where('attachment_id', $attachment->id)->exists()) {
                 (new WriteScope($this->store, $access))->wholeEvent((string) $attachment->event_id);
             } else {
                 $access->visibleEvent((string) $attachment->event_id);

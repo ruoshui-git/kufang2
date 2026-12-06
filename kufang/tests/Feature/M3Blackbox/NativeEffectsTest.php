@@ -30,7 +30,7 @@ test('multi-destination receipt is atomic and current scope precedes a retained 
         ->and($posted['placeIds'])->toBe([uid(Fixture::ROOM), uid(Fixture::OTHER_ROOM)]);
     expect(array_column($f->native->legs($posted['eventId']), 'qty'))->toBe(['3', '5']);
     expect(balance(Fixture::ROOM)['fit'])->toBe('3')->and(balance(Fixture::OTHER_ROOM)['fit'])->toBe('5');
-    expect($f->count('request_receipt'))->toBe(1)->and($f->count('outbox'))->toBe(0);
+    expect($f->count('request_receipt'))->toBe(1)->and($f->sql("SELECT count(*) FROM outbox WHERE topic != 'notification_fanout'")[0]['count'])->toBe(0);
 
     $f->sql("INSERT INTO capability VALUES (?, 'read', ?, 'deny')", [uid(Fixture::ADMIN), uid(Fixture::OTHER_ROOM)]);
     deny($f, 'POST', '/receipts', receipt(Fixture::ROOM), 404, 'NOT_FOUND', headers: $key);

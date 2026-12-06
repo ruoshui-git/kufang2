@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\PageController;
+use App\Http\M4\Endpoints;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
@@ -46,4 +47,11 @@ foreach ([
 ] as $route => [$name, $component, $query]) {
     Route::get($route, static fn (Request $request, PageController $controller) => $controller->show($request, $component, $query))
         ->name($name);
+}
+
+foreach (Endpoints::available() as $endpoint) {
+    foreach ($endpoint::PAGES as $route => [$name, $component, $query]) {
+        Route::get($route, static fn (Request $request, PageController $controller) => $controller->show($request, $component, $query))
+            ->name($name);
+    }
 }

@@ -101,6 +101,12 @@ if [[ -s $release_file ]]; then
     read -r KUFANG_IMAGE_TAG < "$release_file"
 fi
 compose=(docker compose --env-file "$env_file" --project-name "$KUFANG_PROJECT" -f "$deploy_dir/compose.staging.yml")
+if [[ -n ${KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE:-} ]]; then
+    push_key=$KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE
+    [[ $push_key == /* && -f $push_key && ! -L $push_key && $(stat -c %a -- "$push_key") =~ ^6[04]0$ ]] ||
+        fail 'Set an absolute path to a regular mode-600 or mode-640 VAPID private key file'
+    compose+=(-f "$deploy_dir/compose.push.yml")
+fi
 
 select_image() {
     [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ && $1 != unselected ]] || fail 'Supply a valid local image tag'
@@ -144,15 +150,56 @@ start_application() {
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 45 worker scheduler
 }
 
+image_understands_m4() {
+    local support
+    support=$(docker run --rm --pull=never --name "$KUFANG_PROJECT-m4-compatibility" --network none --read-only \
+        --memory=64m --cpus=0.15 --entrypoint /bin/sh "$KUFANG_IMAGE_REPOSITORY:$KUFANG_IMAGE_TAG" -ec '
+            if [ -f /app/database/migrations/0001_01_01_000010_m4_media.php ]; then
+                printf "m4\n"
+            else
+                printf "legacy\n"
+            fi
+        ') || fail 'Cannot verify target image compatibility'
+    case "$support" in
+        m4) return 0 ;;
+        legacy) return 1 ;;
+        *) fail 'Cannot verify target image compatibility' ;;
+    esac
+}
+
+guard_pre_m4_image() {
+    local has_m4_writes
+    local restore='See "Restore the matched pre-M4 release" in kufang/deploy/README.md.'
+    has_m4_writes=$(db_admin psql -XqAt -v ON_ERROR_STOP=1 < "$deploy_dir/m4-rollback.sql") ||
+        fail "Cannot verify M4 rollback safety. $restore"
+    case "$has_m4_writes" in
+        f) ;;
+        t) fail "M4-only data exists. Refusing to activate a pre-M4 image over this database. $restore" ;;
+        *) fail "Cannot verify M4 rollback safety. $restore" ;;
+    esac
+}
+
 activate() {
     local mode=$1 tag=$2
     select_image "$tag"
     docker network inspect "$KUFANG_EDGE_NETWORK" >/dev/null
     start_database
+    local pre_m4=0
+    if ! image_understands_m4; then
+        pre_m4=1
+        guard_pre_m4_image
+    fi
     "${compose[@]}" stop web worker scheduler
+    # Writers can commit between the preflight and shutdown. Check the quiesced database.
+    if ((pre_m4)); then guard_pre_m4_image; fi
     if [[ $mode != rollback ]]; then
         bootstrap_roles
         "${compose[@]}" run --rm --no-deps -T migrate
+    fi
+    if ((! pre_m4)); then
+        # A recorded M4 migration cannot backfill writes made by an intervening M3 image.
+        db_admin psql -Xq -v ON_ERROR_STOP=1 < "$deploy_dir/m4-media-reconcile.sql" ||
+            fail 'Cannot reconcile M4 media metadata. The application services remain stopped.'
     fi
     start_application
     temp=$(mktemp -- "$state/image-tag.XXXXXXXX")
@@ -201,6 +248,18 @@ case "$action" in
         if [[ $1 == password-reset ]]; then
             [[ -t 0 && -t 1 ]] || fail 'password-reset requires a terminal'
             flags=()
+        fi
+        if [[ $1 == push-keys-generate ]]; then
+            [[ $# == 3 && $2 == --output && $(id -u) != 0 ]] ||
+                fail 'Run operator push-keys-generate --output PATH as the deployment user'
+            push_dir=$(realpath -e -- "$(dirname -- "$3")")
+            push_name=$(basename -- "$3")
+            [[ -d $push_dir && -O $push_dir && -w $push_dir && $push_dir != *:* && $push_name =~ ^[a-zA-Z0-9._-]+$ ]] ||
+                fail 'Use an operator-owned output directory and a simple file name'
+            [[ ! -e $push_dir/$push_name && ! -L $push_dir/$push_name ]] ||
+                fail 'The key output file already exists'
+            flags+=(--user "$(id -u):$(id -g)" --volume "$push_dir:/run/kufang-operator")
+            set -- "$1" --output "/run/kufang-operator/$push_name"
         fi
         "${compose[@]}" run --rm --no-deps "${flags[@]}" operator "$@"
         ;;

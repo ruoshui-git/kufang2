@@ -114,7 +114,9 @@ final class IntakeRequest
                 }
             }
         } catch (ApiError $error) {
-            return ApiResponse::error($error, $error->error === 'THROTTLED' ? ['Retry-After' => Admission::retryAfter($now)] : []);
+            $headers = $error->error === 'THROTTLED' ? ['Retry-After' => Admission::retryAfter($now)] : [];
+
+            return ApiResponse::error($error, $headers + Media::retryHeaders($request, $error));
         } catch (LostConnectionException|PDOException $error) {
             return $this->databaseError($error, $command);
         }

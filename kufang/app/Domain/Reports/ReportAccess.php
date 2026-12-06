@@ -1,0 +1,198 @@
+<?php
+
+namespace App\Domain\Reports;
+
+use App\Domain\Access\Access;
+use App\Domain\Audit\EventRecords;
+use App\Domain\Catalog\Identifiers;
+use App\Domain\People\People;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\Store;
+
+final class ReportAccess
+{
+    private readonly EventRecords $events;
+
+    private readonly People $people;
+
+    /** @var array<array-key, list<string>|null> */
+    private array $eventScopes = [];
+
+    /** @var array<string, list<string>|null> */
+    private array $activityScopes = [];
+
+    /** @var array<string, true>|null */
+    private readonly ?array $documentPlaces;
+
+    /** @param array<array-key,mixed>|null $export */
+    public function __construct(
+        private readonly Store $store,
+        private readonly Access $access,
+        string $now,
+        private readonly ?array $export = null,
+    ) {
+        $this->events = new EventRecords($store, $access, $now);
+        $this->people = new People($store, $access);
+        $this->documentPlaces = isset($export['documentPlaces']) ? array_fill_keys($export['documentPlaces'], true) : null;
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
+    public function places(array $query): array
+    {
+        if ($this->export !== null) {
+            $leaves = $this->export['places'] ?? $this->export;
+            ApiError::require(array_all($leaves, $this->reportPlace(...)), 'FORBIDDEN');
+
+            return array_values($leaves);
+        }
+
+        return array_values(array_intersect($this->access->readableStorablePlaces(), $this->access->descendants($query['placeId'] ?? null)));
+    }
+
+    /** @return list<string> */
+    public function eligiblePlaces(?string $root): array
+    {
+        return array_values(array_filter($this->access->descendants($root, false), $this->access->placeVisible(...)));
+    }
+
+    /** @param array<string,mixed> $query */
+    public function authorize(string $view, array $query): void
+    {
+        if (isset($query['placeId'])) {
+            $this->access->visiblePlace($query['placeId']);
+        }
+        if (isset($query['itemId'])) {
+            $this->access->visibleItem($query['itemId']);
+        }
+        if (isset($query['lotId'])) {
+            ApiError::require((new Identifiers($this->store, $this->access))->lotVisible($query['lotId']), 'NOT_FOUND');
+        }
+        if (isset($query['unitId'])) {
+            $this->access->visibleUnit($query['unitId']);
+        }
+        if (isset($query['recordId'])) {
+            $id = $query['recordId'];
+            $kind = $this->store->table('event')->where('id', $id)->value('kind');
+            ApiError::require($this->event($id) !== null && match ($view) {
+                'loans' => $kind === 'checkout',
+                'counts' => $kind === 'count',
+                'movements' => in_array($kind, explode('|', ReportColumns::KINDS), true),
+                default => false,
+            }, 'NOT_FOUND');
+        }
+        if (isset($query['activityId'])) {
+            ApiError::require($this->activity($query['activityId']) !== null, 'NOT_FOUND');
+        }
+        if (isset($query['memberId'])) {
+            ApiError::require($this->memberVisible($query['memberId']), 'NOT_FOUND');
+        }
+        if (isset($query['typeId'])) {
+            $known = $this->store->table('activity_type')->where('id', $query['typeId'])->exists();
+            ApiError::require($known && ($this->access->mode('manage_people') === 'direct'
+                || $this->activityTypeVisible($query['typeId'])), 'NOT_FOUND');
+        }
+    }
+
+    private function memberVisible(string $id): bool
+    {
+        $member = $this->store->table('member')->where('id', $id)->first();
+        if ($member === null) {
+            return false;
+        }
+        if ($this->access->mode('manage_people') === 'direct' || ($member->active
+            && array_any($this->access->readableStorablePlaces(), fn ($place) => $this->access->mode('lend', $place) === 'direct'))) {
+            return true;
+        }
+        foreach ($this->store->table('loan')->where('member_id', $id)->select('checkout_id')->cursor() as $row) {
+            if ($this->event((string) $row->checkout_id) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function activityTypeVisible(string $id): bool
+    {
+        foreach ($this->store->table('activity')->where('type_id', $id)->select('id')->cursor() as $row) {
+            if ($this->activity($row->id) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<string>|null */
+    public function activity(string $id): ?array
+    {
+        if (array_key_exists($id, $this->activityScopes)) {
+            return $this->activityScopes[$id];
+        }
+        $scope = $this->people->scope('activity', $id);
+        if ($scope === []) {
+            $visible = $this->access->mode('manage_people') === 'direct'
+                && $this->store->table('activity')->where('id', $id)->exists()
+                && ($this->export === null || ($this->access->mode('report') === 'direct' && ($this->export['globalReport'] ?? true)));
+        } else {
+            $visible = array_any($scope, $this->access->placeVisible(...))
+                && ($this->export === null || array_all($scope, $this->reportPlace(...)));
+        }
+
+        return $this->activityScopes[$id] = $visible ? $scope : null;
+    }
+
+    /** @return list<string>|null */
+    public function event(string $id): ?array
+    {
+        if (array_key_exists($id, $this->eventScopes)) {
+            return $this->eventScopes[$id];
+        }
+        if (! $this->events->readable($id)) {
+            return $this->eventScopes[$id] = null;
+        }
+        $scope = $this->access->eventScope($id);
+        // A settlement may retain an origin independently of the event-place projection.
+        $origins = $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
+            ->where('d.event_id', $id)->distinct()->pluck('la.source_place_id')->all();
+        $places = array_values(array_unique([...$scope, ...$origins]));
+        sort($places, SORT_STRING);
+        if ($this->export !== null && ! array_all($places, $this->reportPlace(...))) {
+            return $this->eventScopes[$id] = null;
+        }
+
+        return $this->eventScopes[$id] = $places;
+    }
+
+    /** @param list<int|string> $events */
+    public static function guardEventCustody(Store $store, array $events): void
+    {
+        $units = [];
+        foreach (array_chunk($events, 1_000) as $ids) {
+            // These are the immutable unit references checked by WriteScope::wholeEvent.
+            $allocations = $store->table('allocation')->whereIn('event_id', $ids)
+                ->whereNotNull('tracked_unit_id')->select('tracked_unit_id as unit');
+            $observations = $store->table('count_session as c')->join('count_row as r', 'r.count_id', '=', 'c.id')
+                ->whereIn('c.event_id', $ids)->whereNotNull('r.tracked_unit_id')->select('r.tracked_unit_id as unit');
+            $openings = $store->table('opening_revision')->whereIn('event_id', $ids)
+                ->crossJoin($store->db->raw('LATERAL jsonb_array_elements(before_rows || target_rows) AS holding(entry)'))
+                ->whereRaw("holding.entry->'key'->>'unitId' IS NOT NULL")
+                ->selectRaw("(holding.entry->'key'->>'unitId')::uuid AS unit");
+            foreach ($allocations->union($observations)->union($openings)->pluck('unit') as $unit) {
+                $units[$unit] = true;
+            }
+        }
+        ksort($units, SORT_STRING);
+        foreach (array_keys($units) as $unit) {
+            $store->guard('tracked_unit', $unit, shared: true);
+        }
+    }
+
+    private function reportPlace(string $id): bool
+    {
+        return $this->access->placeVisible($id) && $this->access->mode('report', $id) === 'direct'
+            && ($this->documentPlaces === null || isset($this->documentPlaces[$id]));
+    }
+}

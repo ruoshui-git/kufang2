@@ -36,6 +36,7 @@ x-worker-env: &worker-env
   <<: *runtime-env
   DB_USERNAME: kufang_worker_runtime
   DB_PASSWORD: ${KUFANG_WORKER_DB_PASSWORD:?Run deploy.sh init}
+  KUFANG_MEDIA_RETENTION_SECONDS: ${KUFANG_MEDIA_RETENTION_SECONDS:-}
 
 x-restart: &restart
   restart: unless-stopped
@@ -127,7 +128,8 @@ services:
     cpus: 0.20
     mem_limit: 112m
     memswap_limit: 112m
-    environment: *worker-env
+    environment:
+      <<: *worker-env
     tmpfs:
       - /tmp:mode=1777,size=8m
     command: [php, artisan, schedule:work, --no-interaction]

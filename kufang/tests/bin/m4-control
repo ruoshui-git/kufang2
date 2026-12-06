@@ -1,0 +1,79 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+if (getenv('KUFANG_DISPOSABLE') !== '1' || getenv('KUFANG_P3A_TEST_HOOKS') !== '1'
+    || ! in_array(getenv('P3B_PROFILE'), ['dev', 'production-test'], true)) {
+    fwrite(STDERR, "M4 controls require a disposable test profile.\n");
+    exit(2);
+}
+
+function workerCommand(array $environment, string $command): void
+{
+    $process = proc_open(
+        [PHP_BINARY, dirname(__DIR__, 2).'/artisan', $command],
+        [0 => STDIN, 1 => STDERR, 2 => STDERR],
+        $pipes,
+        env_vars: $environment,
+    );
+    if (! is_resource($process) || proc_close($process) !== 0) {
+        throw new RuntimeException('The disposable worker or scheduler failed.');
+    }
+}
+
+function mock(string $method): string
+{
+    $result = file_get_contents('http://push-mock:8081/deliveries', false, stream_context_create([
+        'http' => ['method' => $method, 'timeout' => 2, 'follow_location' => 0],
+    ]));
+    if ($result === false) {
+        throw new RuntimeException('The disposable push mock is unavailable.');
+    }
+
+    return $result;
+}
+
+try {
+    [, $operation, $clock] = $argv;
+    $environment = [
+        'P3B_WORKER_CLOCK' => $clock,
+        'DB_USERNAME' => 'kufang_worker_runtime',
+        'DB_PASSWORD' => (string) getenv('KUFANG_TEST_WORKER_DB_PASSWORD'),
+    ] + getenv();
+    $origin = 'https://push.kufang.test';
+    $result = match ($operation) {
+        'push-reset' => (function () use ($argv, $origin): object {
+            mock('DELETE');
+            $endpoints = [];
+            foreach (array_slice($argv, 3) as $label) {
+                $endpoints[$label] = $origin.'/push/'.rawurlencode($label);
+            }
+
+            return (object) $endpoints;
+        })(),
+        'push-deliveries' => array_map(
+            static fn (array $delivery): array => ['endpoint' => $origin.$delivery['path']],
+            json_decode(mock('GET'), true, 512, JSON_THROW_ON_ERROR),
+        ),
+        'digest' => (function () use ($environment): object {
+            workerCommand($environment, 'kufang:expiry-digest');
+
+            return (object) [];
+        })(),
+        'sweep' => (function () use ($environment, $argv): object {
+            $environment = ['KUFANG_MEDIA_RETENTION_SECONDS' => $argv[3]] + $environment;
+            workerCommand($environment, 'kufang:media-maintenance');
+            for ($job = 0; $job < 8; $job++) {
+                workerCommand($environment, 'kufang:worker-once');
+            }
+
+            return (object) [];
+        })(),
+        default => throw new InvalidArgumentException('Unknown disposable control.'),
+    };
+    fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR).PHP_EOL);
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage().PHP_EOL);
+    exit(1);
+}

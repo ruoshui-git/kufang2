@@ -1,0 +1,23 @@
+x-push-env: &push-env
+  KUFANG_PUSH_VAPID_SUBJECT: ${KUFANG_PUSH_VAPID_SUBJECT:?Set KUFANG_PUSH_VAPID_SUBJECT}
+  KUFANG_PUSH_VAPID_PUBLIC_KEY: ${KUFANG_PUSH_VAPID_PUBLIC_KEY:?Set KUFANG_PUSH_VAPID_PUBLIC_KEY}
+  KUFANG_PUSH_VAPID_PRIVATE_KEY_FILE: /run/kufang-push/vapid
+  KUFANG_PUSH_ALLOWED_HOSTS: ${KUFANG_PUSH_ALLOWED_HOSTS:?Set KUFANG_PUSH_ALLOWED_HOSTS}
+
+services:
+  web:
+    environment: *push-env
+  worker:
+    environment: *push-env
+    volumes:
+      - type: bind
+        source: ${KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE:?Set KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE}
+        target: /run/kufang-push/vapid
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [default, push-egress]
+
+networks:
+  push-egress:
+    driver: bridge

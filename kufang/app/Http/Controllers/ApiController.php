@@ -37,7 +37,7 @@ final class ApiController
         'POST /loans', 'POST /settlements', 'POST /damage', 'POST /repairs',
         'POST /custody-recoveries', 'POST /events/{E}/corrections', 'POST /counts',
         'POST /counts/{id}/confirm', 'POST /openings/replace', 'POST /rooms/{id}/go-live',
-        'PUT /admin/grants', 'POST /session', 'DELETE /session',
+        'PUT /admin/grants', 'POST /session', 'POST /session/logout-token', 'DELETE /session',
         'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}',
         'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue',
         'POST /approvals', 'POST /approvals/{id}/approve', 'POST /uploads', 'POST /reports',

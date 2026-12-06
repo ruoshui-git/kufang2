@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/vue3'
 import { clearDraftRecovery, recoveryAccountKey, setDraftRecoveryAccount } from './draftRecovery'
+import { removeBrowserPush } from './pwa'
 import type { LoginResult, Session } from './wire'
 
 const csrfKey = 'kufang.csrf'
@@ -67,12 +68,12 @@ export function refreshScope(accessDenied = false) {
   window.location.reload()
 }
 
-export function requireLogin() {
+export function requireLogin(cleanup?: Promise<void>) {
   if (leaving) return
   leaving = true
   forgetLogin()
   conceal()
-  window.location.replace('/login')
+  void (cleanup ?? removeBrowserPush()).then(() => window.location.replace('/login'))
 }
 
 export function installNavigationGuards() {

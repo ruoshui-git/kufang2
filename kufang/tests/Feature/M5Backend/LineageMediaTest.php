@@ -81,7 +81,8 @@ test('M5 checks cover expectations before approval and retains superseded attach
     expect($f->run('SELECT detached FROM attachment WHERE role = ? ORDER BY detached DESC', ['cover'])->fetchAll(PDO::FETCH_COLUMN))
         ->toBe([true, false]);
     expect($f->run('SELECT count(*) FROM intake_media')->fetchColumn())->toBe(2)
-        ->and($f->run('SELECT count(*) FROM outbox')->fetchColumn())->toBe(2);
+        ->and($f->run('SELECT count(*) FROM outbox WHERE topic = ?', ['thumbnail'])->fetchColumn())->toBe(2)
+        ->and($f->run("SELECT count(*) FROM outbox WHERE topic = ? AND payload->>'profile' = ?", ['m4_media_derivative', 'preview'])->fetchColumn())->toBe(2);
     $basis = Fixture::basis();
     $basis['covers'][] = ['itemId' => uid(Fixture::ITEM), 'placeId' => null];
     expect(data($f->send('/basis', $basis), 200)['covers'][0]['digest'])->toBe($previous);

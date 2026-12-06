@@ -24,6 +24,10 @@ use App\Domain\Shared\ApiError;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Http\M4\ExportEndpoints;
+use App\Http\M4\MediaEndpoints;
+use App\Http\M4\NotificationEndpoints;
+use App\Http\M4\ReportEndpoints;
 use stdClass;
 
 final class CommandBus
@@ -373,6 +377,43 @@ final class CommandBus
         $hooks->fault($attempt);
 
         return new CommandResult($result, $status);
+    }
+
+    /**
+     * @param  class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>  $endpoint
+     * @param  array<string, string>  $target
+     * @param  array<array-key, mixed>  $input
+     */
+    public function executeM4(Store $store, Access $access, ExecutionContext $hooks, string $endpoint, string $command,
+        array $target, array $input, string $key, int $attempt, ?string $upload, ?string $session): CommandResult
+    {
+        $receipt = ['actor_id' => $access->actor, 'command' => $command, 'request_key' => $key];
+        $store->guard('receipt', Wire::canonical(array_values($receipt)));
+        $hooks->gate('After-Claim');
+        $stored = $store->table('request_receipt')->where($receipt)->first();
+        $retained = $stored === null ? null : json_decode($stored->targets, true, 512, JSON_THROW_ON_ERROR);
+        $access->lockTopology();
+        $targets = $endpoint::targets($store, $access, $command, $target, $input, $hooks->now(), $retained);
+        if ($stored !== null) {
+            $this->requireMatchingReceipt($stored, $command, $target, $input, 'KEY_CONFLICT');
+            $access->assertSessionAt($hooks->now());
+
+            return new CommandResult(json_decode($stored->response, false, 512, JSON_THROW_ON_ERROR)->data, $stored->http_status, replayed: true);
+        }
+        $hooks->gate('After-Guards');
+        $result = $endpoint::write($store, $access, $command, $target, $input, $hooks->now(), $session, $upload);
+        if ($endpoint === ExportEndpoints::class) {
+            $targets['exportId'] = ((array) $result->data)['id'];
+        }
+        $store->table('request_receipt')->insert($receipt + [
+            'digest' => self::digest($command, $target, $input), 'targets' => Wire::canonical((object) $targets),
+            'response' => Wire::canonical(['data' => $result->data]), 'http_status' => $result->status,
+        ]);
+        $hooks->gate('Before-Commit');
+        $access->assertSessionAt($hooks->now());
+        $hooks->fault($attempt);
+
+        return $result;
     }
 
     /**

@@ -13,13 +13,16 @@ $postgres = [
     'options' => [PDO::ATTR_EMULATE_PREPARES => false],
 ];
 
+$runtime = $postgres + [
+    'username' => env('DB_USERNAME', 'kufang_runtime'),
+    'password' => env('DB_PASSWORD', ''),
+];
+
 return [
     'default' => 'pgsql',
     'connections' => [
-        'pgsql' => $postgres + [
-            'username' => env('DB_USERNAME', 'kufang_runtime'),
-            'password' => env('DB_PASSWORD', ''),
-        ],
+        'pgsql' => $runtime,
+        'export_snapshot' => $runtime,
         'draft_worker' => $postgres + [
             'username' => env('KUFANG_DRAFT_WORKER_DB_USERNAME'),
             'password' => env('KUFANG_DRAFT_WORKER_DB_PASSWORD'),

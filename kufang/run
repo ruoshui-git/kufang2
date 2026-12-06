@@ -49,9 +49,9 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
     export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
 fi
 case "$KUFANG_STACK" in
-    kufang2-m[1235]-*[!a-z0-9_-]*|kufang2-m[1235]-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[1235]-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3- or kufang2-m5-' >&2; exit 2 ;;
+    kufang2-m[12345]-*[!a-z0-9_-]*|kufang2-m[12345]-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m[12345]-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4- or kufang2-m5-' >&2; exit 2 ;;
 esac
 if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
@@ -83,9 +83,49 @@ if [[ $KUFANG_DISPOSABLE == 1 ]]; then
     fi
     compose_files+=(-f "$app_dir/compose.disposable.yml")
 fi
-compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
 generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$compose_project
 secrets_file=${KUFANG_SECRETS_FILE:-$generated_dir/credentials}
+test_push_file=$generated_dir/test-push
+if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production && -f $app_dir/tests/Feature/M4Notifications/push_mock.py ]]; then
+    if [[ $action == up || $action == reset || -s $test_push_file ]]; then
+        compose_files+=(-f "$app_dir/compose.push-test.yml")
+        test_push=1
+    fi
+fi
+compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
+
+load_test_push() {
+    if [[ ${test_push:-0} != 1 || ! -s $test_push_file ]]; then return 0; fi
+    {
+        read -r KUFANG_TEST_PUSH_PUBLIC
+        read -r KUFANG_TEST_PUSH_PRIVATE
+    } < "$test_push_file"
+    [[ $KUFANG_TEST_PUSH_PUBLIC =~ ^[A-Za-z0-9_-]{87}$ && $KUFANG_TEST_PUSH_PRIVATE =~ ^[A-Za-z0-9_-]{43}$ ]] ||
+        { echo 'Invalid disposable VAPID key pair' >&2; return 1; }
+    export KUFANG_TEST_PUSH_PUBLIC KUFANG_TEST_PUSH_PRIVATE
+}
+
+setup_test_push() {
+    if [[ ${test_push:-0} != 1 ]]; then return 0; fi
+    (
+        umask 077
+        flock 9
+        if [[ ! -s $test_push_file ]]; then
+            local temp
+            temp=$(mktemp "$generated_dir/test-push.XXXXXX")
+            trap 'rm -f -- "$temp"' EXIT
+            docker run --rm --name "$KUFANG_STACK-test-vapid" --network none --cpus=0.25 --memory=128m \
+                --entrypoint php "$KUFANG_STACK-app:$KUFANG_ARTIFACT" -r '
+                    require "/app/vendor/autoload.php";
+                    $keys = Minishlink\WebPush\VAPID::createVapidKeys();
+                    printf("%s\n%s\n", $keys["publicKey"], $keys["privateKey"]);
+                ' > "$temp" || return
+            mv -- "$temp" "$test_push_file"
+        fi
+    ) 9>"$generated_dir/test-push.lock"
+    load_test_push
+}
+
 
 require_disposable() {
     if [[ $KUFANG_DISPOSABLE != 1 ]]; then
@@ -169,6 +209,7 @@ load_secrets() {
         printf -v KUFANG_CURSOR_KEY_HEX '%064d' 0
         export KUFANG_CURSOR_KEY_HEX
     fi
+    load_test_push
 }
 
 build_target() {
@@ -203,6 +244,7 @@ migrate() {
 }
 
 start_stack() {
+    setup_test_push || return
     compose_with_volumes up -d --wait --no-build db
     local name
     for name in "${database_secrets[@]:1}" "${fixture_secrets[@]}"; do
@@ -211,6 +253,7 @@ start_stack() {
     migrate
     migrate
     local services=(app)
+    if [[ ${test_push:-0} == 1 ]]; then services+=(push-mock); fi
     if [[ $P3B_PROFILE == production ]]; then
         services+=(worker scheduler)
     else
@@ -362,7 +405,7 @@ case "$action" in
     down)
         stop_stack
         if [[ $KUFANG_DISPOSABLE == 1 && ! -v KUFANG_SECRETS_FILE ]]; then
-            rm -f -- "$secrets_file" "$generated_dir/credentials.lock"
+            rm -f -- "$secrets_file" "$generated_dir/credentials.lock" "$test_push_file" "$generated_dir/test-push.lock"
             rmdir -- "$generated_dir" 2>/dev/null || true
         fi
         ;;
