@@ -51,8 +51,12 @@ class ExportPdf:
             self.table(self.headings, header=True)
 
     def layout(self, text, width, size, bold=False):
+        text = str(text)
+        # This many mandatory breaks cannot fit in the page budget.
+        if text.count("\n") > 4096:
+            raise PageLimit()
         layout = PangoCairo.create_layout(self.context)
-        layout.set_text(str(text), -1)
+        layout.set_text(text, -1)
         layout.set_width(round(width * Pango.SCALE))
         layout.set_wrap(Pango.WrapMode.WORD_CHAR)
         font = Pango.FontDescription("Noto Sans CJK SC")

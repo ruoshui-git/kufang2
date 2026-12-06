@@ -25,6 +25,8 @@ final class ReportStock
         private readonly array $query,
         private readonly string $cutoff,
         private readonly array $places,
+        private readonly ?ReportExportBudget $budget = null,
+        private readonly bool $sourcesOnly = false,
     ) {}
 
     /** @return iterable<array<string,mixed>> */
@@ -158,12 +160,21 @@ final class ReportStock
         $query = $this->store->db->query()->fromSub($input, 'k')
             ->join('item as i', 'i.id', '=', 'k.item_id')
             ->join('item_code as code', static fn ($join) => $join->on('code.item_id', 'i.id')->where('code.canonical', true))
-            ->select('k.*', 'i.name', 'i.base_unit', 'i.description', 'code.code');
+            ->select('k.*');
+        $this->text($query, 'i.name', 'name');
+        $this->text($query, 'i.base_unit', 'base_unit');
+        $this->text($query, 'code.code', 'code');
+        if ($this->budget === null || (! $this->sourcesOnly
+            && (in_array('note', $this->query['columns'], true) || $this->query['sort'] === 'note'))) {
+            $this->text($query, 'i.description', 'description');
+        }
         if ($this->query['lotDetail']) {
-            $query->leftJoin('lot as lot', 'lot.id', '=', 'k.lot_id')->addSelect('lot.code as lot_code');
+            $query->leftJoin('lot as lot', 'lot.id', '=', 'k.lot_id');
+            $this->text($query, 'lot.code', 'lot_code');
         }
         if ($this->query['serialDetail']) {
-            $query->leftJoin('tracked_unit as u', 'u.id', '=', 'k.tracked_unit_id')->addSelect('u.asset_tag');
+            $query->leftJoin('tracked_unit as u', 'u.id', '=', 'k.tracked_unit_id');
+            $this->text($query, 'u.asset_tag', 'asset_tag');
         }
         if ($this->view === 'expiry') {
             $query->leftJoinLateral($this->store->table('lot_revision as r')->whereColumn('r.lot_id', 'k.lot_id')
@@ -174,6 +185,15 @@ final class ReportStock
         }
 
         return $query;
+    }
+
+    private function text(Builder $query, string $column, string $alias): void
+    {
+        if ($this->budget === null) {
+            $query->addSelect($column.' as '.$alias);
+        } else {
+            ReportExportBudget::selectText($query, $column, $alias);
+        }
     }
 
     /** @return iterable<array<string,mixed>> */
@@ -187,7 +207,7 @@ final class ReportStock
             }
         }
         $row = [];
-        foreach ($entries->cursor() as $entry) {
+        foreach ($this->budget === null ? $entries->cursor() : ReportExportBudget::fetch($entries) as $entry) {
             $id = [$this->query['locationDetail'] ? $entry->place_id : null, $entry->item_id,
                 $this->query['lotDetail'] ? $entry->lot_id : null, $this->query['serialDetail'] ? $entry->tracked_unit_id : null];
             if ($row !== [] && $row['id'] !== $id) {
@@ -211,11 +231,12 @@ final class ReportStock
         if ($row === []) {
             $row = [
                 'id' => $id, 'orderId' => $id, 'quantities' => [],
+                '_oversizedText' => $this->budget !== null && ReportExportBudget::oversized($entry),
                 'cells' => [
                     'itemCode' => $entry->code, 'itemName' => $entry->name, 'baseUnit' => $entry->base_unit,
                     'place' => $place === null ? null : $this->access->places[$place]->label,
                     'lot' => $entry->lot_code ?? null, 'serial' => $entry->asset_tag ?? null,
-                    'first' => $entry->expiry_first ?? null, 'last' => $entry->expiry_last ?? null, 'note' => $entry->description,
+                    'first' => $entry->expiry_first ?? null, 'last' => $entry->expiry_last ?? null, 'note' => $entry->description ?? null,
                 ],
                 'groupKeys' => ['place' => $place, 'itemCode' => $entry->item_id, 'lot' => $lot],
                 'placeIds' => [], 'itemIds' => [$entry->item_id => true],

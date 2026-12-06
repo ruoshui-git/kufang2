@@ -46,13 +46,25 @@ final class ExportTable
     private readonly array $groupLabels;
 
     /** @param array<string, mixed> $result */
-    public function __construct(public readonly array $result)
+    public function __construct(public readonly array $result, ?string $format = null)
     {
         $units = array_column($result['totals']['byUnit'], 'baseUnit');
         sort($units, SORT_STRING);
         $columns = [];
         $multiUnitRecords = in_array($result['view'], ['loans', 'movements', 'counts'], true)
             && ($result['query']['layout'] ?? 'records') === 'records' && count($units) > 1;
+        if ($format !== null) {
+            $quantityColumns = count(array_filter($result['columns'], static fn (array $column): bool => $column['type'] === 'quantity'));
+            $width = count($result['columns']) + ($multiUnitRecords ? $quantityColumns * (count($units) - 1) : 0);
+            $cells = $width * (count($result['rows']) + 1);
+            $fits = match ($format) {
+                'xlsx' => $width <= 16_384 && $cells <= 100_000,
+                'csv' => $cells * 3 <= ExportFiles::TABLE_BYTES, // Quoted empty cells still need three bytes each.
+                'pdf' => $width <= 51, // A4 landscape is the widest supported layout.
+                default => false,
+            };
+            ApiError::require($fits, 'LIMIT');
+        }
         foreach ($result['columns'] as $column) {
             if ($column['type'] === 'quantity' && $multiUnitRecords) {
                 foreach ($units as $index => $unit) {

@@ -6,6 +6,10 @@ use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Wire;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\Process\Exception\ProcessSignaledException;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
+use Throwable;
 
 final class ExportFiles
 {
@@ -24,21 +28,31 @@ final class ExportFiles
     /** @var resource */
     private $lock;
 
-    private readonly int $deadline;
+    private readonly ExportDeadline $deadline;
 
-    public function __construct(private readonly string $id)
+    public function __construct(private readonly string $id, ?ExportDeadline $deadline = null)
     {
+        $this->deadline = $deadline ?? new ExportDeadline;
         Wire::normalize($id, 'uuid');
         self::directory(self::ROOT);
         self::directory(self::STAGING);
-        $this->deadline = hrtime(true) + 120_000_000_000;
+        $this->removeAbandonedStages();
         $this->stage = self::STAGING.'/'.Str::uuid();
         self::directory($this->stage);
-        $this->lock = self::open($this->path('lock'), 'x+b');
-        if (! flock($this->lock, LOCK_EX)) {
-            throw new RuntimeException('Cannot lock export workspace');
+        $lock = null;
+        try {
+            $lock = self::open($this->path('lock'), 'x+b');
+            if (! flock($lock, LOCK_EX)) {
+                throw new RuntimeException('Cannot lock export workspace');
+            }
+            $this->lock = $lock;
+        } catch (Throwable $failure) {
+            if ($lock !== null) {
+                fclose($lock);
+            }
+            self::removeStage($this->stage);
+            throw $failure;
         }
-        $this->removeAbandonedStages();
     }
 
     public function path(string $name): string
@@ -48,10 +62,26 @@ final class ExportFiles
 
     public function remaining(): float
     {
-        $seconds = ($this->deadline - hrtime(true)) / 1_000_000_000;
-        ApiError::require($seconds > 0, 'LIMIT');
+        return $this->deadline->remaining();
+    }
 
-        return $seconds;
+    public function run(Process $process, ?callable $output = null): void
+    {
+        $process->setTimeout($this->remaining());
+        try {
+            $status = $process->run($output);
+        } catch (ProcessTimedOutException) {
+            throw new ApiError('LIMIT');
+        } catch (ProcessSignaledException) {
+            // Linux SIGXFSZ from the private file ceiling.
+            throw new ApiError($process->getTermSignal() === 25 ? 'LIMIT' : 'INTERNAL');
+        } finally {
+            $process->stop(0);
+        }
+        ApiError::require($status !== 42, 'LIMIT');
+        ApiError::require($status !== 43, 'FILE_REQUIRED');
+        ApiError::require($status === 0, 'INTERNAL');
+        $this->remaining();
     }
 
     public static function mime(string $extension): string
@@ -73,8 +103,20 @@ final class ExportFiles
         $size = filesize($path);
         ApiError::require($size !== false && $size > 0, 'INTERNAL');
         ApiError::require($size <= $limit, 'LIMIT');
-        $digest = hash_file('sha256', $path);
-        ApiError::require($digest !== false, 'INTERNAL');
+        $input = self::open($path, 'rb');
+        $hash = hash_init('sha256');
+        try {
+            $left = $size;
+            while ($left > 0) {
+                $this->remaining();
+                $read = min($left, 1024 * 1024);
+                ApiError::require(hash_update_stream($hash, $input, $read) === $read, 'INTERNAL');
+                $left -= $read;
+            }
+        } finally {
+            fclose($input);
+        }
+        $digest = hash_final($hash);
 
         return ['path' => $path, 'digest' => $digest, 'bytes' => $size];
     }
@@ -138,6 +180,7 @@ final class ExportFiles
     {
         $cutoff = time() - 900;
         foreach (new \FilesystemIterator(self::STAGING) as $entry) {
+            $this->remaining();
             if (! $entry->isDir() || $entry->getMTime() > $cutoff) {
                 continue;
             }

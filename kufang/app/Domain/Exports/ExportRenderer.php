@@ -5,16 +5,8 @@ namespace App\Domain\Exports;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Wire;
 use Brick\Math\BigDecimal;
-use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
-use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\Settings;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
-use ZipArchive;
 
 final class ExportRenderer
 {
@@ -31,7 +23,7 @@ final class ExportRenderer
         $index = $request['archive']['includeAttachments'] ?? false;
         match ($format) {
             'csv' => self::csv($files, $table, $name),
-            'xlsx' => self::xlsx($files, $table, $name, $index),
+            'xlsx' => self::xlsx($files, $table, $index),
             'pdf' => self::pdf($files, $table, $name, $request['paper']),
             default => throw new ApiError('INTERNAL'),
         };
@@ -50,11 +42,10 @@ final class ExportRenderer
             if ($summary !== null) {
                 $entries['summary.csv'] = $summary;
             }
-            $entries += ExportDependencies::originals($attachments);
             if ($index) {
                 $entries['attachments.json'] = self::attachmentIndex($files, $attachments);
             }
-            $primary = self::archive($files, $entries, $manifest);
+            $primary = self::archive($files, $entries, $manifest, $attachments);
             $manifest['digest'] = $primary['digest'];
         }
 
@@ -110,73 +101,42 @@ final class ExportRenderer
         return $number;
     }
 
-    private static function xlsx(ExportFiles $files, ExportTable $table, string $name, bool $index): void
+    private static function xlsx(ExportFiles $files, ExportTable $table, bool $index): void
     {
-        $defaultCache = Settings::getCache();
-        Settings::setCache(new ExportCellCache($files->path('cells.cache')));
-        $workbook = new Spreadsheet;
-        $precision = ini_set('precision', '15');
+        $input = ExportFiles::open($files->path('workbook.jsonl'), 'xb');
         try {
-            $data = $workbook->getActiveSheet()->setTitle('数据')->freezePane('A2')->setShowSummaryBelow(true);
-            $totals = $workbook->createSheet()->setTitle('合计');
-            $notes = $workbook->createSheet()->setTitle('导出说明');
-            $written = 0;
-            self::sheetRow($data, 1, ExportTable::row($table->headings()), $written);
-            $data->getStyle('1:1')->getFont()->setBold(true);
-            $rowNumber = 1;
-            foreach ($table->sections() as $section) {
+            $bytes = $written = 0;
+            $write = static function (int $sheet, array $row, ?int $depth = null) use ($files, $input, &$bytes, &$written): void {
                 $files->remaining();
+                $written += count($row);
+                ApiError::require($written <= 100_000 && count($row) <= 16_384, 'LIMIT');
+                $values = array_column($row, 'value');
+                ApiError::require(array_all($values, static fn (string $value): bool => mb_strlen($value, 'UTF-8') <= 32_767), 'LIMIT');
+                $line = [$sheet, $depth, $values, array_column($row, 'numeric')];
+                self::append($input, Wire::canonical($line)."\n", $bytes, ExportFiles::TABLE_BYTES);
+            };
+            $write(0, ExportTable::row($table->headings()));
+            foreach ($table->sections() as $section) {
                 if (isset($section['row'])) {
-                    self::sheetRow($data, ++$rowNumber, $table->cells($section['row']), $written);
-                    $data->getRowDimension($rowNumber)->setOutlineLevel($section['depth']);
+                    $write(0, $table->cells($section['row']), $section['depth']);
                 } elseif (isset($section['subtotal'])) {
                     foreach ($section['subtotal'] as $subtotal) {
-                        self::sheetRow($data, ++$rowNumber, $subtotal, $written);
-                        $data->getRowDimension($rowNumber)->setOutlineLevel($section['depth']);
+                        $write(0, $subtotal, $section['depth']);
                     }
                 }
             }
-            $summaryRow = 1;
-            self::sheetRow($totals, $summaryRow, $table->summaryHeadings(), $written);
+            $write(1, $table->summaryHeadings());
             foreach ($table->summaryRows() as $row) {
-                $files->remaining();
-                self::sheetRow($totals, ++$summaryRow, $row, $written);
+                $write(1, $row);
             }
-            $noteRow = 0;
             foreach ($table->restrictions() as $line) {
-                self::sheetRow($notes, ++$noteRow, ExportTable::row([$line]), $written);
+                $write(2, ExportTable::row([$line]));
             }
-            if ($index) {
-                self::sheetRow($notes, ++$noteRow, ExportTable::row(['附件索引']), $written);
-                $notes->getCell('A'.$noteRow)->getHyperlink()->setUrl('attachments.json');
-            }
-            $notes->getColumnDimension('A')->setWidth(100);
-            $writer = new Xlsx($workbook);
-            $writer->setPreCalculateFormulas(false);
-            $writer->setUseDiskCaching(true, dirname($files->path($name)));
-            $writer->save($files->path($name));
-            $files->remaining();
         } finally {
-            $workbook->disconnectWorksheets();
-            Settings::setCache($defaultCache);
-            if ($precision !== false) {
-                ini_set('precision', $precision);
-            }
+            fclose($input);
         }
-    }
-
-    /** @param list<array{key: string, value: string, numeric: bool}> $row */
-    private static function sheetRow(Worksheet $sheet, int $number, array $row, int &$written): void
-    {
-        $written += count($row);
-        ApiError::require($written <= 100_000 && count($row) <= 16_384, 'LIMIT');
-        foreach ($row as $index => $cell) {
-            $coordinate = Coordinate::stringFromColumnIndex($index + 1).$number;
-            $value = $cell['value'];
-            ApiError::require(mb_strlen($value, 'UTF-8') <= 32_767, 'LIMIT');
-            $sheet->setCellValueExplicit($coordinate, $cell['numeric'] ? self::excelNumber($value) : $value,
-                $cell['numeric'] ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
-        }
+        ApiError::require(! $index || $written < 100_000, 'LIMIT');
+        self::formatProcess($files, ExportFiles::TABLE_BYTES, 'xlsx', $index ? '1' : '0');
     }
 
     /** @param array<string, string> $paper */
@@ -186,8 +146,12 @@ final class ExportRenderer
         $output = ExportFiles::open($files->path($name), 'xb');
         try {
             $inputBytes = $outputBytes = 0;
-            $write = static function (array $line) use ($input, &$inputBytes): void {
-                self::append($input, Wire::canonical($line)."\n", $inputBytes, ExportFiles::PDF_BYTES);
+            $write = static function (array $line) use ($files, $input, &$inputBytes): void {
+                $files->remaining();
+                $encoded = Wire::canonical($line)."\n";
+                // Pango lays out a complete row at once before applying the page cap.
+                ApiError::require(strlen($encoded) <= 128 * 1024, 'LIMIT');
+                self::append($input, $encoded, $inputBytes, ExportFiles::PDF_BYTES);
             };
             $write(['paper' => $paper, 'headings' => $table->headings(), 'restrictions' => $table->restrictions()]);
             foreach ($table->sections() as $section) {
@@ -203,18 +167,16 @@ final class ExportRenderer
             }
             rewind($input);
             $process = new Process(['/usr/bin/python3', __DIR__.'/render_export.py']);
-            $process->setTimeout($files->remaining());
             $process->setInput($input);
-            $process->run(static function (string $type, string $chunk) use ($output, &$outputBytes, $process): void {
+            $files->run($process, static function (string $type, string $chunk) use ($output, &$outputBytes, $process): void {
                 if ($type === Process::OUT) {
                     self::append($output, $chunk, $outputBytes, ExportFiles::PDF_BYTES);
                     $process->clearOutput();
+                } else {
+                    $process->clearErrorOutput();
                 }
             });
-            ApiError::require($process->getExitCode() !== 42, 'LIMIT');
-            ApiError::require($process->isSuccessful() && $outputBytes > 0, 'INTERNAL');
-        } catch (ProcessTimedOutException) {
-            throw new ApiError('LIMIT');
+            ApiError::require($outputBytes > 0, 'INTERNAL');
         } finally {
             fclose($input);
             fclose($output);
@@ -224,34 +186,41 @@ final class ExportRenderer
     /**
      * @param  array<string, array{path: string, bytes: int, digest: string}>  $entries
      * @param  array<string, mixed>  $manifest
+     * @param  list<array<string, mixed>>  $attachments
      * @return array{path: string, bytes: int, digest: string}
      */
-    private static function archive(ExportFiles $files, array $entries, array $manifest): array
+    private static function archive(ExportFiles $files, array $entries, array $manifest, array $attachments): array
     {
-        $manifest['entries'] = array_map(static fn (array $entry): string => $entry['digest'], $entries);
-        $json = Wire::canonical($manifest)."\n";
-        ApiError::require(strlen($json) + array_sum(array_column($entries, 'bytes')) <= ExportFiles::ZIP_BYTES, 'LIMIT');
-        $path = $files->path('report.zip');
-        $archive = new ZipArchive;
-        if ($archive->open($path, ZipArchive::CREATE | ZipArchive::EXCL) !== true) {
-            throw new RuntimeException('Cannot open export archive');
-        }
+        $input = ExportFiles::open($files->path('archive.jsonl'), 'xb');
         try {
-            foreach ($entries as $name => $entry) {
+            $bytes = 0;
+            $write = static function (array $entry) use ($files, $input, &$bytes): void {
                 $files->remaining();
-                if (! $archive->addFile($entry['path'], $name, flags: ZipArchive::FL_OPEN_FILE_NOW)) {
-                    throw new RuntimeException('Cannot add export archive member');
-                }
-            }
-            if (! $archive->addFromString('manifest.json', $json) || ! $archive->close()) {
-                throw new RuntimeException('Cannot close export archive');
+                self::append($input, Wire::canonical($entry)."\n", $bytes, ExportFiles::TABLE_BYTES);
+            };
+            $write([$entries, $manifest]);
+            foreach ($attachments as $attachment) {
+                $write($attachment);
             }
         } finally {
-            unset($archive);
+            fclose($input);
         }
-        $files->remaining();
+        self::formatProcess($files, ExportFiles::ZIP_BYTES, 'zip');
 
         return $files->artifact('report.zip', ExportFiles::ZIP_BYTES);
+    }
+
+    private static function formatProcess(ExportFiles $files, int $fileLimit, string ...$arguments): void
+    {
+        $directory = dirname($files->path('lock'));
+        // The workbook writer and ZIP close can spend their entire runtime in
+        // library calls. Bound the child while those calls are still running.
+        $process = new Process([
+            '/usr/bin/prlimit', '--fsize='.$fileLimit, '--', PHP_BINARY, '-d', 'memory_limit=48M',
+            __DIR__.'/render_format.php', $directory, ...$arguments,
+        ], env: ['TMPDIR' => $directory]);
+        $process->disableOutput();
+        $files->run($process);
     }
 
     /** @param list<array<string, mixed>> $attachments

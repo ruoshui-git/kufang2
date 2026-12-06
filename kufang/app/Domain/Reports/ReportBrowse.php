@@ -69,10 +69,11 @@ final class ReportBrowse
         unset($query['limit'], $query['cursor']);
         $sortType = ReportColumns::column($view, $query['sort'])['type'];
 
-        $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical);
+        $rowMode = $scope['rowMode'] ?? null;
+        $budget = $rowMode === null ? null : new ReportExportBudget;
+        $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical, $budget, $rowMode === 'sources');
         $rollup = new ReportTotals($view);
         $groupTotals = $rows = $sources = [];
-        $rowMode = $scope['rowMode'] ?? null;
         $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
         $pageSize = $paging['limit'] + 1;
         $order = static fn ($a, $b) => self::compare($a['_position'], $b['_position'], $query, $sortType);
@@ -82,14 +83,18 @@ final class ReportBrowse
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
             if ($all) {
                 foreach (self::SOURCE_FIELDS as $field) {
-                    foreach (array_keys($row[$field] ?? []) as $id) {
-                        $sources[$field][$id] = true;
+                    foreach ($row[$field] ?? [] as $id => $present) {
+                        if (! isset($sources[$field][$id])) {
+                            $budget?->charge(96 + strlen((string) $id));
+                            $sources[$field][$id] = true;
+                        }
                     }
                 }
             }
             if ($rowMode === 'sources') {
                 continue;
             }
+            $budget?->project($row, $query['columns'], $query['sort'], $query['groupBy']);
             $rollup->add($row);
             $sort = $row['cells'][$query['sort']] ?? null;
             if ($sortType === 'quantity') {
@@ -167,7 +172,7 @@ final class ReportBrowse
     /** @param array<string,mixed> $query
      * @return iterable<array<string,mixed>>
      */
-    private static function relation(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, bool $historical): iterable
+    private static function relation(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, bool $historical, ?ReportExportBudget $budget = null, bool $sourcesOnly = false): iterable
     {
         $places = $visibility->places($query);
         if ($view === 'locations' && $query['q'] !== null) {
@@ -176,10 +181,10 @@ final class ReportBrowse
                 || str_contains(mb_strtolower($access->places[$id]->label), mb_strtolower($query['q']))));
         }
         if (in_array($view, ReportColumns::STOCK, true)) {
-            return (new ReportStock($store, $access, $view, $query, $cutoff, $places))->rows();
+            return (new ReportStock($store, $access, $view, $query, $cutoff, $places, $budget, $sourcesOnly))->rows();
         }
 
-        return (new ReportDocuments($store, $visibility, $view, $query, $cutoff, $places, $historical))->rows();
+        return (new ReportDocuments($store, $visibility, $view, $query, $cutoff, $places, $historical, $budget, $sourcesOnly))->rows();
     }
 
     /** @param list<int|string|bool|null> $a
