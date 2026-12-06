@@ -62,7 +62,15 @@ final class PageController
                 ];
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
-                    return $props + ['data' => $endpoint::read($store, $access, $query, $target, $request, $now)];
+                    try {
+                        return $props + ['data' => $endpoint::read($store, $access, $query, $target, $request, $now)];
+                    } catch (ApiError $error) {
+                        if ($error->error === 'UNAUTHENTICATED') {
+                            throw $error;
+                        }
+
+                        return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
+                    }
                 }
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];
@@ -158,6 +166,9 @@ final class PageController
         }
 
         Inertia::encryptHistory();
+        if (isset($props['status'])) {
+            return Inertia::render('M4ReadError', $props)->toResponse($request)->setStatusCode($props['status']);
+        }
         if ($component === 'DraftReview' && isset($props['movementOptions'])) {
             $component = 'MovementDraft';
         }

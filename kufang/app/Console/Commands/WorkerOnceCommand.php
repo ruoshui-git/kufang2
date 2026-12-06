@@ -5,6 +5,8 @@ namespace App\Console\Commands;
 use App\Domain\Jobs\Worker;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\DatabaseFailure;
+use App\Domain\Shared\ExecutionContext;
+use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use Illuminate\Console\Command;
 use Illuminate\Database\LostConnectionException;
@@ -22,7 +24,8 @@ final class WorkerOnceCommand extends Command
         try {
             $argument = $this->argument('jobId');
             $id = $argument === null ? null : Wire::normalize($argument, 'event');
-            $worker = new Worker(explicit: $id !== null);
+            $explicit = $id !== null || ExecutionContext::for(new Store)->option('P3B_WORKER_CLOCK') !== null;
+            $worker = new Worker(explicit: $explicit);
             if ($id === null) {
                 $worker->poll();
             } else {

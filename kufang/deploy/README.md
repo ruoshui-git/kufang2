@@ -120,3 +120,15 @@ docker image rm kufang2-m2-s4-build-app:production kufang2-m2-s4-build-frontend:
 ```
 
 **Recommendation.** The existing quality gate uses the named volume `$KUFANG_STACK-quality` for Pint and PHPStan. It persists across disposable tool containers and stack resets. To remove that cache for a particular stack, run `docker volume rm "$KUFANG_STACK-quality"` after all quality tool containers for that stack exit. [Launcher](../run), [D-056](../../docs/project/DECISIONS.md#d-056-php-toolchain-stays-composer--pint--larastan--pest-mago-on-watch--root-decision-under-d-046-2026-12-04)
+
+## M4 upgrade and Web Push
+
+**Recommendation.** Use the standard staging upgrade entry point with the verified M4 image. The additive migrations create private export, saved-view, gallery and delivery records. The scheduler backfills previews for current item images and checks opted-in expiry digests. Existing stock and uploaded evidence need no replay. Physical media reclamation remains inactive until M6 configures its backup/media horizon. [M4 contract](../../docs/project/contracts/M4.md), [D-069](../../docs/project/DECISIONS.md#L588).
+
+**Recommendation.** Activate inbox alone with the default profile. To enable Web Push, generate a persistent VAPID pair after the M4 image is active. Use an operator-owned directory outside the repository with mode 0700. The generator writes a new mode-0600 JSON file and refuses to replace it.
+
+```sh
+kufang/deploy/deploy.sh operator push-keys-generate --output /absolute/private-directory/vapid.json
+```
+
+**Recommendation.** Set `KUFANG_PUSH_VAPID_SUBJECT`, the pair's `publicKey` as `KUFANG_PUSH_VAPID_PUBLIC_KEY`, and a comma-separated exact HTTPS push-service host allowlist as `KUFANG_PUSH_ALLOWED_HOSTS` in the deployment settings. Put a separate copy of the VAPID JSON at an absolute path accessible for reading by the worker's container UID or GID, with mode 0600 or 0640. Set `KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE` to that path. The push Compose override mounts only the worker's copy and provides worker egress. Activate the image with these settings to apply the override. Device enrollment and testing run through the inbox. Rotating the pair requires users to enroll their devices again. [Push override](compose.push.yml), [M4 push contract](../../docs/project/contracts/M4.md#f--inbox-device-push-and-daily-digest).

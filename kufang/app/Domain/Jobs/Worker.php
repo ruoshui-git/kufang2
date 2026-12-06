@@ -396,14 +396,7 @@ final class Worker
 
     private function report(stdClass $job): bool
     {
-        $artifact = $this->prepare($job, function () use ($job): ?array {
-            $artifact = $this->reportSnapshot($job);
-            if ($artifact !== null) {
-                Media::durable($artifact['bytes'], $artifact['digest']);
-            }
-
-            return $artifact;
-        });
+        $artifact = $this->prepare($job, fn () => $this->reportSnapshot($job));
         if (! $this->renew((string) $job->id, $job->lease_token) || ! $this->beforePublish($this->store)) {
             return false;
         }
@@ -446,6 +439,11 @@ final class Worker
             if ($reports === null || $artifact === null) {
                 self::finish($this->store, $job, $now, 'FORBIDDEN');
             } else {
+                Media::durable($artifact['bytes'], $artifact['digest']);
+                $now = $this->clock();
+                if (! self::fence($this->store, $job, $now)) {
+                    return false;
+                }
                 $attachment = $reports->publish($job->report_id, $artifact, $now);
                 self::finish($this->store, $job, $now, null, ['attachmentId' => $attachment]);
             }
@@ -484,6 +482,10 @@ final class Worker
                 return false;
             }
             Media::durable($bytes, $digest);
+            $now = $this->clock();
+            if (! self::fence($this->store, $job, $now)) {
+                return false;
+            }
             $media = new Media($this->store);
             $media->record($digest, $bytes, $blob->media_type, $now);
             $this->store->table('derivative')->insertOrIgnore(['original_digest' => $original, 'profile' => $profile, 'digest' => $digest]);

@@ -10,7 +10,7 @@ const LOC_REPETITIONS = 10;
 function writes(Fixture $f): array
 {
     return $f->sql('SELECT (SELECT count(*) FROM event) AS event, (SELECT count(*) FROM request_receipt) AS receipt,
-        (SELECT count(*) FROM audit) AS audit, (SELECT count(*) FROM outbox) AS outbox')[0];
+        (SELECT count(*) FROM audit) AS audit, (SELECT count(*) FROM outbox WHERE topic != \'notification_fanout\') AS outbox')[0];
 }
 
 /** @param array{event:int,receipt:int,audit:int,outbox:int} $before */
