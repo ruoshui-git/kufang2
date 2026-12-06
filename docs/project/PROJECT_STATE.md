@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-05. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
+Updated 2026-12-06. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
@@ -12,6 +12,21 @@ Updated 2026-12-05. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 **M2 catalog, places, people, access admin, staging profile: done** (rows 6.0–6.20). Merged to main as `4366e7a`. Root gate at `26f4d99` green in dev / production-test / production: runner 84/0/3 exact, probes 87/87, Pest 163 (3,653 assertions), Playwright 70 at both viewports with axe, production refuses hooks. Contract v1.0.28 with addendum `contracts/M2.md` (D-058..D-062). Review rounds M2R…M2R6; the D-062 loop bound sent M2R6-01..05 (front-end editor, Medium) to the M3 backlog.
 **First v2 staging deployment: done** (row 6.20). Compose project `kufang-v2` on the staging/sample host at the sample hostname, beside ERPNext staging. The ERPNext sample stack is stopped with its volumes kept, and its deploy script is disabled. Host details and sign-in are in `ENVIRONMENT.local.md`. Follow-ups RN-STG-01..03 (M6).
 **M5 intake API and the parallel uploads path: done** (rows 7.0–7.12). Merged to main as `a56abc6`. Root gate at `ca5a71e` (app identical at `bef1102`) green in dev / production-test / production: runner 84/0/3 exact, probes 87/87, Pest 245 (8,058), Playwright 70, production refuses hooks. Python client `tools/uploads-v2` (78 tests). Contract `contracts/M5.md` with D-063..D-066. Reviews M5R, M5R2, M5R3; builder edge cases that fail closed go to M6 (D-066). kufang-uploads gained `tools/v2/run` and `docs/v2-path.md` (merged to its main, production refused).
+**M3 operator workflows, drafts, audit, print, go-live, intake transaction mode: done** (rows 8.0–8.17). Merged to main as `7e96463` (app identical to `integration/m3` `de3363e`).
+- Root gate at `de3363e` green in dev / production-test / production:
+  - runner 84/0/3 exact;
+  - probes 87/87;
+  - Pest 347 (12,583);
+  - Playwright 110 at 390×844 and 1440×900 with axe;
+  - production refuses hooks.
+- Contract `contracts/M3.md` (D-067). Reviews:
+  - M3R: 8 findings;
+  - M3R2: 5 findings;
+  - M3R3: 2 blockers;
+  - M3R4: merge.
+  The D-068 loop bound sent M3R3-03 and M3R4-01 (Low) to M6.
+- Skipped non-R1 rows: LOAN-04, CNT-04.
+- Staging rooms stay in commissioning until the owner chooses which go live.
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
@@ -24,10 +39,11 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Open
 - **Waiting on the owner:** nothing blocking. Django stops after P3a and an LGPL driver is acceptable (D-036).
   - Staging/sample server: root has full authority (D-055); the production server stays off-limits. Only root deploys.
-- **Accounts (2026-12-05):** codex_ws1 and codex_ws2 out of credits; the personal codex account hit its usage limit. ws3, ws4 and ws5 work.
+- **Accounts:** credits refill on a 5-hour window, so a usage-limit failure is temporary. Re-delegate on another workspace account. Keep the personal account for root reviews.
+- **Resources:** up to 4 heavy workers, one browser suite and one benchmark at a time. After the planned WSL restart onto the 10 GB / 12 CPU profile, re-measure and raise the limit to 5–6.
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
-Order per D-055: M3 (including the editor backlog M2R6-01..05, RN-M2-01/02) → M4 → M6, then hand-off.
-**Running:** M3 orchestrator (ledger 8.0, codex_ws5, task `4bbc5a65`); it stops for root to freeze `contracts/M3.md`.
+Order per D-055: M4 → M6, then hand-off.
+**Running:** M3 staging release (ledger 8.17), then the WSL restart, then the M4 brief.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
