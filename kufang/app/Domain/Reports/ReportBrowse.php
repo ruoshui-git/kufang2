@@ -61,11 +61,12 @@ final class ReportBrowse
         // Export still checks explicit selectors with the ordinary read authorizers.
         ($scope === null ? $visibility : new ReportAccess($store, $access, $now))->authorize($view, $query);
         $cutoff = ReportQuery::cutoff($query, $now);
-        $query = ReportQuery::period($view, $query, $cutoff);
+        $query = ReportQuery::periodDefaults($view, $query, $cutoff);
 
         $paging = $query + ['cursor' => null, 'limit' => 50];
         $resource = 'm4-browse:'.$view;
         $cursor = $all ? null : PageCursor::position($access, $resource, $paging);
+        ReportQuery::validatePeriod($view, $query, $cutoff);
         unset($query['limit'], $query['cursor']);
         $sortType = ReportColumns::column($view, $query['sort'])['type'];
 

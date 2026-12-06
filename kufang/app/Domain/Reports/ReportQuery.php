@@ -152,14 +152,31 @@ final class ReportQuery
      */
     public static function period(string $view, array $query, string $cutoff, string $path = ''): array
     {
-        $day = Wire::siteDate($cutoff);
+        $query = self::periodDefaults($view, $query, $cutoff);
+        self::validatePeriod($view, $query, $cutoff, $path);
+
+        return $query;
+    }
+
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function periodDefaults(string $view, array $query, string $cutoff): array
+    {
         if ($view === 'reconciliation') {
-            $query['through'] ??= $day;
+            $query['through'] ??= Wire::siteDate($cutoff);
             $query['from'] ??= self::shift($query['through'], -29);
-            ApiError::require($query['from'] <= $day, 'INVALID_TIME', $path.'/from');
         }
 
         return $query;
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function validatePeriod(string $view, array $query, string $cutoff, string $path = ''): void
+    {
+        if ($view === 'reconciliation') {
+            ApiError::require($query['from'] <= Wire::siteDate($cutoff), 'INVALID_TIME', $path.'/from');
+        }
     }
 
     public static function start(string $day): string

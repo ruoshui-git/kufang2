@@ -185,6 +185,13 @@ test('saved views resolve relative civil dates, preserve versions and enforce ow
     expect(onlyRead('/saved-views', Fixture::WEST)['rows'])->toBe([]);
 })->group('m4-s1');
 
+test('reconciliation validates the cursor before rejecting a future period', function (): void {
+    (new Fixture)->reset();
+    $path = '/browse/reconciliation?from=2026-10-16&through=2026-10-16';
+    error(request('GET', $path.'&cursor=malformed'), 422, 'INVALID_FIELD', '/cursor');
+    error(request('GET', $path), 422, 'INVALID_TIME', '/from');
+});
+
 test('default reconciliation period binds the returned query and preserves totals across pages', function (): void {
     new Intake;
     ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '2')));
