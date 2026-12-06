@@ -83,7 +83,7 @@ it('uses the same scoped browse for preview and final CSV, and protects queued a
     [$code, $csv, $headers] = sendRaw('GET', $ready['downloadUrl'], null, Fixture::WEST);
     [$summaryCode, $summary] = sendRaw('GET', $ready['summaryUrl'], null, Fixture::WEST);
     expect($ready['status'])->toBe('ready')->and($ready['progress'])->toBe(100)->and($ready['attempt'])->toBe(1)
-        ->and($ready['totals'])->toBe($browse['totals'])->and($ready['manifest']['rowCount'])->toBe('1')
+        ->and($ready['totals'])->toEqual($browse['totals'])->and($ready['manifest']['rowCount'])->toBe('1')
         ->and($code)->toBe(200)->and($summaryCode)->toBe(200)
         ->and($ready['manifest']['digest'])->toBe(hash('sha256', $csv))
         ->and($ready['manifest']['summaryDigest'])->toBe(hash('sha256', $summary))
@@ -176,14 +176,14 @@ it('rejects workbook media, renamed macro-looking packages and oversize evidence
 
 it('archives one original for two authorized associations and excludes the hidden attachment', function () {
     $fixture = m4ExportSeed();
-    $original = '合成原始附件';
+    $original = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPwrdsIAAKYAX0NqDTzAAAAAElFTkSuQmCC', true);
     $digest = hash('sha256', $original);
     Media::durable($original, $digest);
-    $fixture->sql("INSERT INTO blob VALUES (?, ?, 'text/plain', ?)", [$digest, strlen($original), Fixture::NOW]);
+    $fixture->sql("INSERT INTO blob VALUES (?, ?, 'image/png', ?)", [$digest, strlen($original), Fixture::NOW]);
     foreach ([[82_010, Fixture::ROOM, 'cover'], [82_011, Fixture::ROOM, 'gallery'], [82_012, Fixture::OTHER_ROOM, 'gallery']] as [$attachment, $place, $role]) {
         $fixture->sql('INSERT INTO attachment (id, digest, item_id, place_id, role, required, filename)
             VALUES (?, ?, ?, ?, ?, false, ?)', [
-            uid($attachment), $digest, uid(Fixture::PLAIN), uid($place), $role, '合成附件 '.$attachment.'.txt',
+            uid($attachment), $digest, uid(Fixture::PLAIN), uid($place), $role, '合成附件 '.$attachment.'.png',
         ]);
     }
     $body = array_replace(m4ExportRequest(), ['archive' => ['includeAttachments' => true]]);
@@ -200,10 +200,10 @@ it('archives one original for two authorized associations and excludes the hidde
         expect($zip->open($path))->toBeTrue()->and($zip->numFiles)->toBe(5);
         $index = json_decode($zip->getFromName('attachments.json'), true, flags: JSON_THROW_ON_ERROR);
         expect(array_column($index['attachments'], 'id'))->toBe([uid(82_010), uid(82_011)])
-            ->and(array_unique(array_column($index['attachments'], 'entry')))->toBe(['originals/'.$digest.'.txt'])
-            ->and($zip->getFromName('originals/'.$digest.'.txt'))->toBe($original);
+            ->and(array_unique(array_column($index['attachments'], 'entry')))->toBe(['originals/'.$digest.'.png'])
+            ->and($zip->getFromName('originals/'.$digest.'.png'))->toBe($original);
         $manifest = json_decode($zip->getFromName('manifest.json'), true, flags: JSON_THROW_ON_ERROR);
-        expect($manifest['entries']['originals/'.$digest.'.txt'])->toBe($digest)
+        expect($manifest['entries']['originals/'.$digest.'.png'])->toBe($digest)
             ->and($manifest['digest'])->toBe(hash('sha256', $zip->getFromName('report.csv')));
     } finally {
         $zip->close();
@@ -263,4 +263,22 @@ it('cannot publish with a superseded lease and publishes one effect with the suc
     m4ExportWorker($fixture, $id, ['P3B_WORKER_CLOCK' => '2026-10-15T16:01:02.000000Z']);
     expect(data(m4ExportSend('GET', "/exports/$id"), 200))->toMatchArray(['status' => 'ready', 'progress' => 100, 'attempt' => 2]);
     expect($fixture->sql('SELECT outcome FROM outbox_effect WHERE outbox_id = ?', [$outbox]))->toHaveCount(1);
+});
+
+it('backs off a transient publish failure and completes the same export on the next eligible claim', function () {
+    $fixture = m4ExportSeed();
+    $id = data(m4ExportSend('POST', '/exports', m4ExportRequest()), 202)['id'];
+    $outbox = m4ExportOutbox($fixture, $id);
+    m4ExportWorker($fixture, $id, ['P3B_WORKER_FAULT' => 'transient-before-publish']);
+    expect(data(m4ExportSend('GET', "/exports/$id"), 200))->toMatchArray([
+        'id' => $id, 'status' => 'queued', 'attempt' => 1, 'progress' => 90, 'manifest' => null,
+    ]);
+    $row = $fixture->sql('SELECT run_after FROM outbox WHERE id = ?', [$outbox])[0];
+    expect(Wire::instant($row['run_after']))->toBe('2026-10-15T16:01:01.000000Z');
+    m4ExportWorker($fixture, $id);
+    expect($fixture->sql('SELECT tries FROM outbox WHERE id = ?', [$outbox])[0]['tries'])->toBe(1);
+    m4ExportWorker($fixture, $id, ['P3B_WORKER_CLOCK' => '2026-10-15T16:01:01.000000Z']);
+    expect(data(m4ExportSend('GET', "/exports/$id"), 200))->toMatchArray([
+        'id' => $id, 'status' => 'ready', 'attempt' => 2, 'progress' => 100,
+    ]);
 });

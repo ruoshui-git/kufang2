@@ -19,6 +19,12 @@ defineProps<{ totals: ExportTotals }>()
     <template v-if="totals.placeCount != null">
       <dt>库位数</dt><dd>{{ totals.placeCount }}</dd>
     </template>
+    <template v-if="totals.movementCount != null">
+      <dt>流动记录数</dt><dd>{{ totals.movementCount }}</dd>
+    </template>
+    <template v-if="totals.loanCount != null">
+      <dt>借用记录数</dt><dd>{{ totals.loanCount }}</dd>
+    </template>
     <template v-for="unit in totals.byUnit" :key="unit.baseUnit">
       <dt>{{ unit.baseUnit }}</dt>
       <dd>

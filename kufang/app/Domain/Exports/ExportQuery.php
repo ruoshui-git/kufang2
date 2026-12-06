@@ -85,8 +85,10 @@ final class ExportQuery
         if ($all) {
             ApiError::require(count($result['rows']) <= $scope['maxRows'] && (int) $result['totals']['rowCount'] <= $scope['maxRows'], 'LIMIT');
         }
-        $result['restrictions'][] = ['key' => 'exportScope', 'label' => '可导出范围',
+        $restrictions = array_column($result['restrictions'], null, 'key');
+        $restrictions['exportScope'] = ['key' => 'exportScope', 'label' => '可导出范围',
             'value' => implode('、', array_map(static fn (string $place): string => $access->places[$place]->label, $scope['places']))];
+        $result['restrictions'] = array_values($restrictions);
 
         return $result;
     }

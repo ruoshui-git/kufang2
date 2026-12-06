@@ -4,10 +4,20 @@ namespace App\Domain\Exports;
 
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Wire;
+use Brick\Math\BigDecimal;
+use DateTimeImmutable;
+use DateTimeZone;
 use Generator;
 
 final class ExportTable
 {
+    private const COUNTS = [
+        'rowCount' => '明细行数', 'recordCount' => '记录数', 'lineCount' => '业务行数', 'itemCount' => '物品数',
+        'placeCount' => '库位数',
+    ];
+
+    private const ACTIVITY_COUNTS = ['movementCount' => '流动记录数', 'loanCount' => '借用记录数'];
+
     /** @param array<string, mixed> $result
      * @return array<string, mixed>
      */
@@ -83,7 +93,9 @@ final class ExportTable
                 $value = count($value) === 1 ? $value[0]['quantity'] : null;
             }
             $cells[] = [
-                'key' => $column['key'], 'value' => self::text($value), 'raw' => $value,
+                'key' => $column['key'],
+                'value' => $column['type'] === 'instant' && is_string($value) ? self::siteInstant($value).'（纽约时间）' : self::text($value),
+                'raw' => $value,
                 'numeric' => $value !== null && in_array($column['type'], ['quantity', 'count'], true),
             ];
         }
@@ -95,7 +107,7 @@ final class ExportTable
     private function scalarUnit(array $row, string $metric): ?string
     {
         $unit = $row['cells']['baseUnit'] ?? $row['baseUnit'] ?? $row['quantityUnits'][$metric] ?? $row['quantityUnits'][0] ?? null;
-        ApiError::require(is_string($unit), 'INTERNAL');
+        ApiError::require(is_string($unit) || (($row['cells'][$metric] ?? null) === '0' && $unit === null), 'INTERNAL');
 
         return $unit;
     }
@@ -103,9 +115,7 @@ final class ExportTable
     /** @return list<string> */
     public function restrictions(): array
     {
-        $asOf = new \DateTimeImmutable($this->result['asOf']);
-        $site = $asOf->setTimezone(new \DateTimeZone('America/New_York'));
-        $lines = ['生效截止（纽约时间）：'.$site->format('Y-m-d H:i:s.u P')];
+        $lines = ['生效截止（纽约时间）：'.self::siteInstant($this->result['asOf'])];
         foreach ($this->result['restrictions'] as $restriction) {
             $lines[] = $restriction['label'].'：'.self::text($restriction['value']);
         }
@@ -130,8 +140,12 @@ final class ExportTable
         return array_map(static fn (string $key): string => $labels[$key] ?? match ($key) {
             'day', 'siteDay' => '日期',
             'kind' => '类型',
-            'item' => '物品',
-            'due', 'dueState' => '到期状态',
+            'itemCode' => '物品编号',
+            'place' => '库位',
+            'lot' => '批次',
+            'baseUnit' => '单位',
+            'type' => '类型',
+            'dueState' => '到期状态',
             'state' => '状态',
             'activity' => '活动',
             'expiry' => '效期状态',
@@ -143,7 +157,7 @@ final class ExportTable
     /** @return list<array{key: string, value: string, numeric: bool}> */
     public function summaryHeadings(): array
     {
-        return self::row(['范围', ...$this->groupLabels, '明细行数', '记录数', '业务行数', '物品数', '库位数', '单位', ...array_values($this->metricLabels)]);
+        return self::row(['范围', ...$this->groupLabels, ...array_values($this->countLabels()), '单位', ...array_values($this->metricLabels)]);
     }
 
     /** @return Generator<int, list<array{key: string, value: string, numeric: bool}>> */
@@ -158,10 +172,7 @@ final class ExportTable
     /** @return Generator<int, array<string, mixed>> */
     public function sections(): Generator
     {
-        $groups = [];
-        foreach ($this->result['groups'] as $group) {
-            $groups[Wire::canonical($group['key'])] = $group;
-        }
+        $groups = $this->outlineGroups();
         $previous = [];
         foreach ($this->result['rows'] as $row) {
             $key = $row['groupKey'] ?? [];
@@ -180,6 +191,40 @@ final class ExportTable
             $previous = $key;
         }
         yield from $this->closeGroups($groups, $previous, 0);
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private function outlineGroups(): array
+    {
+        $groups = $parents = [];
+        foreach ($this->result['groups'] as $group) {
+            $groups[Wire::canonical($group['key'])] = $group;
+            if (count($group['key']) !== 2) {
+                continue;
+            }
+            $prefix = Wire::canonical([$group['key'][0]]);
+            $parents[$prefix] ??= ['labels' => [$this->groupLabels($group)[0]], 'units' => []];
+            foreach ($group['totals']['byUnit'] as $unit) {
+                $name = $unit['baseUnit'];
+                $parents[$prefix]['units'][$name] ??= [];
+                foreach ($unit['quantities'] as $metric => $quantity) {
+                    $previous = $parents[$prefix]['units'][$name][$metric] ?? '0';
+                    $parents[$prefix]['units'][$name][$metric] = Wire::decimal(BigDecimal::of($previous)->plus($quantity));
+                }
+            }
+        }
+        foreach ($parents as $key => $parent) {
+            if (isset($groups[$key])) {
+                continue;
+            }
+            $byUnit = [];
+            foreach ($parent['units'] as $unit => $quantities) {
+                $byUnit[] = ['baseUnit' => (string) $unit, 'quantities' => $quantities];
+            }
+            $groups[$key] = ['labels' => $parent['labels'], 'totals' => ['byUnit' => $byUnit]];
+        }
+
+        return $groups;
     }
 
     /**
@@ -244,7 +289,7 @@ final class ExportTable
         usort($byUnit, static fn (array $a, array $b): int => strcmp($a['baseUnit'], $b['baseUnit']));
         foreach ($byUnit ?: [['baseUnit' => '', 'quantities' => []]] as $part) {
             $row = self::row([$label, ...$groups]);
-            foreach (['rowCount', 'recordCount', 'lineCount', 'itemCount', 'placeCount'] as $key) {
+            foreach (array_keys($this->countLabels()) as $key) {
                 $row[] = self::value($totals[$key] ?? null, true);
             }
             $row[] = self::value($part['baseUnit']);
@@ -254,6 +299,12 @@ final class ExportTable
             }
             yield $row;
         }
+    }
+
+    /** @return array<string, string> */
+    private function countLabels(): array
+    {
+        return $this->result['view'] === 'activities' ? self::COUNTS + self::ACTIVITY_COUNTS : self::COUNTS;
     }
 
     /** @return array<string, string> */
@@ -287,6 +338,11 @@ final class ExportTable
     private static function value(mixed $value, bool $numeric = false): array
     {
         return ['key' => '', 'value' => self::text($value), 'numeric' => $numeric && $value !== null];
+    }
+
+    private static function siteInstant(string $instant): string
+    {
+        return (new DateTimeImmutable($instant))->setTimezone(new DateTimeZone('America/New_York'))->format('Y-m-d H:i:s.u P');
     }
 
     public static function text(mixed $value): string

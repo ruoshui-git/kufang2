@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
 import { ApiError, api, handleAccessError, useCommand } from '../api'
 import { exportError, restrictionText, type ExportFormat, type ExportPreview } from '../exportJobs'
-import { siteTime } from '../locale'
+import { siteTime, unitName } from '../locale'
 import type { Session } from '../wire'
 import ExportTotals from './ExportTotals.vue'
 
@@ -57,6 +57,13 @@ async function showPreview() {
   }
 }
 
+function cellText(column: ExportPreview['columns'][number], value: unknown) {
+  if (value === null) return ''
+  if (typeof value === 'string' && column.type === 'instant') return `${siteTime(value)}（纽约时间）`
+  if (typeof value === 'string' && column.key === 'baseUnit') return unitName(value)
+  return restrictionText(value)
+}
+
 async function queue() {
   const result = await submit<{ id: string }>('/exports', {
     view: props.view,
@@ -84,13 +91,13 @@ async function queue() {
         </template>
       </dl>
       <ExportTotals :totals="preview.totals" />
-      <div v-if="preview.rows.length" class="table-scroll" tabindex="0" aria-label="导出明细预览">
+      <div v-if="preview.rows.length" class="table-scroll" role="region" tabindex="0" aria-label="导出明细预览">
         <table>
           <caption>导出明细首页</caption>
           <thead><tr><th v-for="column in preview.columns" :key="column.key" scope="col">{{ column.label }}</th></tr></thead>
           <tbody>
-            <tr v-for="row in preview.rows" :key="row.id">
-              <td v-for="column in preview.columns" :key="column.key">{{ row.cells[column.key] === null ? '' : restrictionText(row.cells[column.key]) }}</td>
+            <tr v-for="row in preview.rows" :key="JSON.stringify(row.id)">
+              <td v-for="column in preview.columns" :key="column.key">{{ cellText(column, row.cells[column.key]) }}</td>
             </tr>
           </tbody>
         </table>

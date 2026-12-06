@@ -47,7 +47,6 @@ final class ExportDependencies
      */
     private static function select(Store $store, Access $access, array $items, array $events, array $scope): array
     {
-        ApiError::require(method_exists(Media::class, 'archiveOriginal'), 'RETRYABLE');
         $media = new Media($store);
         $selected = $digests = [];
         $indexBytes = $originalBytes = 0;
@@ -161,7 +160,6 @@ final class ExportDependencies
         if ($attachments === []) {
             return;
         }
-        ApiError::require(method_exists(Media::class, 'archiveOriginal'), 'RETRYABLE');
         $media = new Media($store);
         foreach ($attachments as $attachment) {
             $active = $media->archiveOriginal($attachment['id'], $access);

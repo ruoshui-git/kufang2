@@ -84,15 +84,7 @@ final class ExportEndpoints
         }
         unset($input['query']['limit'], $input['query']['cursor']);
         if ($input['format'] === 'csv') {
-            foreach ($input['query']['groupBy'] ?? [] as $group) {
-                $keys = match ($group) {
-                    'item' => ['itemCode', 'itemName'],
-                    'day', 'siteDay' => ['siteDay'],
-                    'due', 'dueState' => ['dueState'],
-                    default => [$group],
-                };
-                ApiError::require(array_intersect($keys, $input['query']['columns'] ?? []) !== [], 'INVALID_FIELD', '/query/columns');
-            }
+            ApiError::require(array_diff($input['query']['groupBy'], $input['query']['columns']) === [], 'INVALID_FIELD', '/query/columns');
         }
 
         return $input;

@@ -39,14 +39,6 @@ return new class extends Migration
             GRANT UPDATE (progress, progress_attempt, snapshot, published_dependencies, manifest, totals,
               primary_size, summary_digest, summary_size) ON kufang.m4_export_job TO kufang_worker;
 
-            GRANT SELECT (token_digest, account_id, expires_at) ON kufang.auth_session TO kufang_worker;
-            GRANT UPDATE (token_digest) ON kufang.auth_session TO kufang_worker;
-            GRANT SELECT ON kufang.event_place, kufang.event_line, kufang.allocation, kufang.member,
-              kufang.loan, kufang.loan_allocation, kufang.loan_delta, kufang.custody_recovery,
-              kufang.serial_presence, kufang.opening_revision, kufang.count_session, kufang.count_scope,
-              kufang.count_row, kufang.activity, kufang.activity_type, kufang.activity_place,
-              kufang.event_attribution, kufang.person, kufang.person_place, kufang.donor
-              TO kufang_worker;
 
             CREATE FUNCTION kufang.keep_published_export() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
@@ -66,13 +58,6 @@ return new class extends Migration
         DB::unprepared(<<<'SQL'
             DROP TABLE kufang.m4_export_job;
             DROP FUNCTION kufang.keep_published_export();
-            REVOKE SELECT (token_digest, account_id, expires_at), UPDATE (token_digest) ON kufang.auth_session FROM kufang_worker;
-            REVOKE SELECT ON kufang.event_place, kufang.event_line, kufang.allocation, kufang.member,
-              kufang.loan, kufang.loan_allocation, kufang.loan_delta, kufang.custody_recovery,
-              kufang.serial_presence, kufang.opening_revision, kufang.count_session, kufang.count_scope,
-              kufang.count_row, kufang.activity, kufang.activity_type, kufang.activity_place,
-              kufang.event_attribution, kufang.person, kufang.person_place, kufang.donor
-              FROM kufang_worker;
             SQL);
     }
 };

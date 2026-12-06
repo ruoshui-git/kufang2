@@ -4,12 +4,10 @@ namespace App\Domain\Exports;
 
 use App\Domain\Shared\ApiError;
 use DateInterval;
-use PDO;
-use PDOException;
-use PDOStatement;
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
 use PhpOffice\PhpSpreadsheet\Cell\IgnoredErrors;
 use Psr\SimpleCache\CacheInterface;
+use RuntimeException;
 
 /**
  * A bounded backing store for the workbook's text and numeric cells. PhpSpreadsheet
@@ -17,55 +15,71 @@ use Psr\SimpleCache\CacheInterface;
  */
 final class ExportCellCache implements CacheInterface
 {
-    private readonly PDO $db;
+    /** @var resource */
+    private $file;
 
-    private readonly PDOStatement $read;
+    /** @var array<string, int> */
+    private array $offsets = [];
 
-    private readonly PDOStatement $write;
-
-    private readonly PDOStatement $remove;
+    private int $used = 0;
 
     public function __construct(string $path)
     {
-        $this->db = new PDO('sqlite:'.$path);
-        $this->db->exec('PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -2048;
-            PRAGMA page_size = 4096; PRAGMA max_page_count = 32768;
-            CREATE TABLE cells (key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID');
-        $this->read = $this->db->prepare('SELECT value FROM cells WHERE key = ?');
-        $this->write = $this->db->prepare('INSERT OR REPLACE INTO cells (key, value) VALUES (?, ?)');
-        $this->remove = $this->db->prepare('DELETE FROM cells WHERE key = ?');
+        $this->file = ExportFiles::open($path, 'x+b');
     }
 
     public function get(string $key, mixed $default = null): mixed
     {
-        $this->read->execute([$key]);
-        $value = $this->read->fetchColumn();
-        $this->read->closeCursor();
+        if (! isset($this->offsets[$key])) {
+            return $default;
+        }
+        $this->seek($this->offsets[$key]);
+        $length = $this->readLength();
+        $value = $length > 0 ? fread($this->file, $length) : false;
+        if ($value === false || strlen($value) !== $length) {
+            throw new RuntimeException('Cannot read private workbook cell');
+        }
 
-        return $value === false ? $default : unserialize($value, ['allowed_classes' => [Cell::class, IgnoredErrors::class]]);
+        return unserialize($value, ['allowed_classes' => [Cell::class, IgnoredErrors::class]]);
     }
 
     public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
     {
-        try {
-            return $this->write->execute([$key, serialize($value)]);
-        } catch (PDOException $failure) {
-            if ((int) ($failure->errorInfo[1] ?? 0) === 13) {
-                throw new ApiError('LIMIT');
+        $serialized = serialize($value);
+        $length = strlen($serialized);
+        $size = $length + 4;
+        $previous = $this->offsets[$key] ?? null;
+        $offset = $this->used;
+        if ($previous !== null) {
+            $this->seek($previous);
+            if ($length <= $this->readLength()) {
+                $offset = $previous;
             }
-
-            throw $failure;
         }
+        ApiError::require($offset + $size <= ExportFiles::ZIP_BYTES, 'LIMIT');
+        $this->seek($offset);
+        if (fwrite($this->file, pack('N', $length).$serialized) !== $size) {
+            throw new RuntimeException('Cannot cache private workbook cell');
+        }
+        $this->offsets[$key] = $offset;
+        $this->used = max($this->used, $offset + $size);
+
+        return true;
     }
 
     public function delete(string $key): bool
     {
-        return $this->remove->execute([$key]);
+        unset($this->offsets[$key]);
+
+        return true;
     }
 
     public function clear(): bool
     {
-        return $this->db->exec('DELETE FROM cells') !== false;
+        $this->offsets = [];
+        $this->used = 0;
+
+        return ftruncate($this->file, 0);
     }
 
     public function getMultiple(iterable $keys, mixed $default = null): iterable
@@ -75,6 +89,7 @@ final class ExportCellCache implements CacheInterface
         }
     }
 
+    /** @param iterable<string, mixed> $values */
     public function setMultiple(iterable $values, null|int|DateInterval $ttl = null): bool
     {
         foreach ($values as $key => $value) {
@@ -95,10 +110,23 @@ final class ExportCellCache implements CacheInterface
 
     public function has(string $key): bool
     {
-        $this->read->execute([$key]);
-        $exists = $this->read->fetchColumn() !== false;
-        $this->read->closeCursor();
+        return isset($this->offsets[$key]);
+    }
 
-        return $exists;
+    private function readLength(): int
+    {
+        $header = fread($this->file, 4);
+        if ($header === false || strlen($header) !== 4) {
+            throw new RuntimeException('Cannot read private workbook cache header');
+        }
+
+        return (int) unpack('Nsize', $header)['size'];
+    }
+
+    private function seek(int $offset): void
+    {
+        if (fseek($this->file, $offset) !== 0) {
+            throw new RuntimeException('Cannot seek private workbook cache');
+        }
     }
 }

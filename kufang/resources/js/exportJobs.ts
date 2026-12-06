@@ -8,6 +8,8 @@ export type ExportTotals = {
   lineCount?: string
   itemCount?: string
   placeCount?: string
+  movementCount?: string
+  loanCount?: string
   byUnit: Array<{ baseUnit: string; quantities: Record<string, string> }>
 }
 
@@ -32,9 +34,9 @@ export type ExportJob = {
 export type ExportListData = { rows: ExportJob[]; nextCursor: string | null }
 export type ExportPreview = {
   asOf: string
-  columns: { key: string; label: string }[]
+  columns: { key: string; label: string; type: string }[]
   restrictions: { key: string; label: string; value: unknown }[]
-  rows: { id: string; cells: Record<string, string | boolean | number | null> }[]
+  rows: { id: unknown; cells: Record<string, string | boolean | number | null> }[]
   totals: ExportTotals
 }
 export const exportStatuses: Record<ExportStatus, string> = {

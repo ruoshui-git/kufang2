@@ -159,6 +159,8 @@ final class ExportJobs
 
                 return ExportDependencies::collect($snapshot, $access, $report, $scope, $input['archive']['includeAttachments'] ?? false);
             });
+        } catch (ApiError $error) {
+            throw $error->field === null ? $error : new ApiError($error->error, '/query'.$error->field);
         } catch (PDOException $error) {
             if ((string) $error->getCode() === '57014') {
                 throw new ApiError('LIMIT');

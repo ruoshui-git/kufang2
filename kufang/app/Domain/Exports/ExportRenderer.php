@@ -113,7 +113,7 @@ final class ExportRenderer
     private static function xlsx(ExportFiles $files, ExportTable $table, string $name, bool $index): void
     {
         $defaultCache = Settings::getCache();
-        Settings::setCache(new ExportCellCache($files->path('cells.sqlite')));
+        Settings::setCache(new ExportCellCache($files->path('cells.cache')));
         $workbook = new Spreadsheet;
         $precision = ini_set('precision', '15');
         try {

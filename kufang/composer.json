@@ -8,7 +8,6 @@
         "brick/math": "^1.0",
         "ext-gd": "*",
         "ext-pdo_pgsql": "*",
-        "ext-pdo_sqlite": "*",
         "ext-zip": "*",
         "inertiajs/inertia-laravel": "^3.0",
         "laravel/framework": "^13.0",

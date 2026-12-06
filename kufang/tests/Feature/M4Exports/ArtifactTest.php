@@ -173,3 +173,25 @@ it('fails safely at the printable row and page ceilings', function () {
         $files->cleanup();
     }
 });
+
+it('writes site time with its actual offset for both sides of a fall-back overlap', function () {
+    $projection = [
+        'view' => 'movements', 'query' => [], 'groups' => [], 'asOf' => '2026-11-01T07:00:00.000000Z',
+        'restrictions' => [], 'columns' => [['key' => 'effectiveAt', 'label' => '生效时间', 'type' => 'instant']],
+        'rows' => [
+            ['id' => '1', 'cells' => ['effectiveAt' => '2026-11-01T05:30:00.123456Z']],
+            ['id' => '2', 'cells' => ['effectiveAt' => '2026-11-01T06:30:00.123456Z']],
+        ],
+        'totals' => ['rowCount' => '2', 'byUnit' => []],
+    ];
+    $files = new ExportFiles(uid(89_003));
+    try {
+        $result = ExportRenderer::render($files, new ExportTable($projection), [
+            'view' => 'movements', 'query' => [], 'format' => 'csv', 'archive' => null,
+        ], []);
+        expect(file_get_contents($result['primary']['path']))->toBe(
+            "\"生效时间\"\n\"2026-11-01 01:30:00.123456 -04:00（纽约时间）\"\n\"2026-11-01 01:30:00.123456 -05:00（纽约时间）\"\n");
+    } finally {
+        $files->cleanup();
+    }
+});
