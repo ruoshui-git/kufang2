@@ -252,7 +252,7 @@ KUFANG_STACK=kufang2-m3-exit-production P3A_HTTP_PORT=8348 P3A_DB_PORT=8349 scri
 
 ## Gate reproduction
 
-**Verified.** The three gates completed at `554286a` on WSL2 with Docker and disposable PostgreSQL 18.7. Run the profiles serially from the repository root. The launcher prints each report directory. The production gate uses the hooks-off runtime and HTTP smokes. [Gate script](../scripts/m-gate.sh), [frozen commands](../docs/project/contracts/M4.md#h--self-check-against-frozen-interfaces-and-independent-runner).
+**Verified.** The three M4R gates completed at `2f052f5` on WSL2 with Docker and disposable PostgreSQL 18.7. Run the profiles serially from the repository root. The launcher prints each report directory. The production gate uses the hooks-off runtime and HTTP smokes. [Gate script](../scripts/m-gate.sh), [frozen commands](../docs/project/contracts/M4.md#h--self-check-against-frozen-interfaces-and-independent-runner).
 
 ```sh
 KUFANG_STACK=kufang2-m4-gate-dev P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/m-gate.sh dev
@@ -268,8 +268,8 @@ KUFANG_STACK=kufang2-m4-gate-prod P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/
 | SQL probes | 87/87 | 87/87 | — |
 | Independent runner, passed / failed / deferred | 84 / 0 / 3 | 84 / 0 / 3 | — |
 | Allowed / denied / assertions / retries / reconciliation failures | 5,146 / 1,073 / 39,747 / 14 / 0 | 5,146 / 1,073 / 39,747 / 14 / 0 | — |
-| Cold Pest | 418 passed, 0 failed, 14,837 assertions | 418 passed, 0 failed, 14,837 assertions | — |
-| Warm Pest | 418 passed, 0 failed, 14,837 assertions | 418 passed, 0 failed, 14,837 assertions | — |
+| Cold Pest | 439 passed, 0 failed, 15,265 assertions | 439 passed, 0 failed, 15,265 assertions | — |
+| Warm Pest | 439 passed, 0 failed, 15,265 assertions | 439 passed, 0 failed, 15,265 assertions | — |
 | Hooks-off HTTP smoke, cold and warm each | — | — | 5 allowed, 14 denied, 126 assertions |
 | Startup with test hooks set | — | — | Refused |
 
@@ -277,49 +277,56 @@ KUFANG_STACK=kufang2-m4-gate-prod P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/
 
 | Verified launcher wall time (s) | Dev | Production-test | Production |
 | --- | ---: | ---: | ---: |
-| Cold build | 270.60 | 249.99 | 317.80 |
-| Warm build | 5.22 | 4.52 | 5.99 |
-| Stack startup | 12.00 | 15.41 | 11.58 |
-| Cold Pest | 957.73 | 652.75 | — |
-| Warm Pest | 1,015.15 | 605.78 | — |
-| Independent runner | 1,098.18 | 600.93 | — |
-| Playwright | 760.24 | — | — |
-| Cold / warm HTTP smoke | — | — | 1.62 / 5.37 |
+| Cold build | 285.68 | 262.97 | 224.93 |
+| Warm build | 5.05 | 4.97 | 4.78 |
+| Stack startup | 12.56 | 11.41 | 13.10 |
+| Cold Pest | 976.64 | 667.10 | — |
+| Warm Pest | 974.86 | 610.02 | — |
+| Independent runner | 1,084.71 | 589.41 | — |
+| Playwright | 753.26 | — | — |
+| Cold / warm HTTP smoke | — | — | 4.37 / 1.65 |
 
 ## Acceptance coverage
 
-**Verified.** Each Pest pass ran 71 M4 cases. All 20 independent S0 HTTP cases passed, along with 23 export, 10 media, 10 notification and eight report cases. The XLSX and CSV parity case checks the visible Chinese column order, filtered and grouped rows, and per-unit totals across page boundaries. Format cases cover seven CSV formula triggers, explicit XLSX text and numeric cells, and Excel's 15-digit bound. The local push service received encrypted test deliveries. A grant loss, disabled account or revoked preference before dispatch suppressed the applicable delivery. [Independent cases](tests/Feature/M4Blackbox), [export format tests](tests/Feature/M4Exports/ArtifactTest.php), [mock push tests](tests/Feature/M4Notifications/PushTest.php).
+**Verified.** Each Pest pass ran 92 M4 cases and 347 earlier cases. All 20 original independent S0 HTTP cases passed, along with eight M4R export authorization cases, 30 export cases, 13 media cases, 12 notification cases and nine report cases. The XLSX and CSV parity case checks the visible Chinese column order, filtered and grouped rows, and per-unit totals across page boundaries. Format cases cover seven CSV formula triggers, explicit XLSX text and numeric cells, and Excel's 15-digit bound. The local push service received encrypted test deliveries. A grant loss, disabled account or revoked preference before dispatch suppressed the applicable delivery. [Independent cases](tests/Feature/M4Blackbox), [export format tests](tests/Feature/M4Exports/ArtifactTest.php), [mock push tests](tests/Feature/M4Notifications/PushTest.php).
 
-**Verified.** Each cold or warm Pest run executes one forced schedule for each M4 concurrency case. Each schedule ran four times across the completed gate runs, twice in each test profile. These cover a report racing a stock commit, revoked report scope before publication, a superseded export lease, a stage published during cleanup, native and intake decoder exhaustion, release of the decoder before the deadline, and account disablement before push dispatch. [Report snapshot](tests/Feature/M4Reports/ReportsTest.php), [publication revocation](tests/Feature/M4Blackbox/ExportsTest.php), [export lease](tests/Feature/M4Exports/ExportHttpTest.php), [media races](tests/Feature/M4Media/MediaTest.php), [dispatch race](tests/Feature/M4Notifications/PushTest.php).
+**Verified.** Each cold or warm Pest run executes one forced schedule for each M4 concurrency case. Each schedule ran four times across the completed gate runs, twice in each test profile. These cover a report racing a stock commit, revoked report scope before publication, a superseded export lease, a stage published during cleanup, native and intake decoder exhaustion, release of the decoder before the deadline, and account disablement before push dispatch. M4R adds custody loss during guarded publication, both lock orders for cover supersession and ZIP publication, both lock orders for archive pinning and cleanup, and a race between two digest schedulers. [Report snapshot](tests/Feature/M4Reports/ReportsTest.php), [publication revocation](tests/Feature/M4Blackbox/ExportsTest.php), [export lease](tests/Feature/M4Exports/ExportHttpTest.php), [dispatch race](tests/Feature/M4Notifications/PushTest.php), [M4R export authorization](tests/Feature/M4Blackbox/ExportAuthorizationTest.php), [media races](tests/Feature/M4Media/MediaTest.php), [digest scheduling](tests/Feature/M4Notifications/InboxTest.php).
 
 | Verified Chromium viewport | Existing passed | M4 passed | Skipped | Failed | M4 axe captures |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Desktop 1440 × 900 | 55 | 7 | 0 | 0 | 16 |
-| Phone 390 × 844 | 55 | 5 | 2 | 0 | 14 |
+| Desktop 1440 × 900 | 55 | 9 | 0 | 0 | 16 |
+| Phone 390 × 844 | 55 | 7 | 2 | 0 | 14 |
 
 **Verified.** The dev suite produced 328 PNG artifacts. Thirty direct M4 screenshots followed axe checks with zero serious or critical violations. The phone export skips follow D-012. [Browser configuration](playwright.config.ts), [M4 browser suites](tests/browser), [D-012](../docs/project/DECISIONS.md#d-012-owner-answers--first-release-scope-2026-12-04).
 
-**Verified.** A separate synthetic CSV-capacity run queued and downloaded all 50,000 detail rows with matching companion totals. Admission took 1.42 s. The optimized worker took 10.89 s at 0.25 CPU with a cgroup peak of 154.5 MiB under the 160 MiB staging limit. [Export worker](app/Domain/Exports/ExportWork.php), [worker resources](deploy/compose.staging.yml).
+**Verified.** The D-071 capacity run used the integrated production worker image. Each fixture used one group per item and 32,767-character notes, with one note near the 16 MiB request ceiling. Both attempts returned `LIMIT` during retrieval. The download and summary routes returned 404, no export files remained, and neither run recorded an OOM kill. The 12 MiB retrieval budget charges projected data and bookkeeping before materialization. The 120-second deadline applies across retrieval, rendering and packaging. [Capacity fixture](tests/bench/m4-export-resources.sh), [retrieval budget](app/Domain/Reports/ReportExportBudget.php), [export deadline](app/Domain/Exports/ExportDeadline.php), [worker resources](deploy/compose.staging.yml).
+
+| Verified capacity fixture at 160 MiB | Worker wall time | Process peak RSS | Cgroup peak | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| CSV, 50,000 rows | 1.34 s | 75.57 MiB | 81.29 MiB | `LIMIT` |
+| XLSX, 5,000 rows | 1.25 s | 75.39 MiB | 80.85 MiB | `LIMIT` |
 
 ## Source size
 
-**Verified.** The following source deltas come from `git diff --numstat f124f88..554286a`. The backend includes bootstrap, configuration, routes and migrations. Frontend includes the service worker. The totals include dependency files and deployment tooling.
+**Verified.** The following source deltas come from `git diff --numstat f124f88..2f052f5`. The backend includes bootstrap, configuration, routes and migrations. Frontend includes the service worker. The totals include dependency files and deployment tooling.
 
 | Area | Changed files | Added lines | Removed lines |
 | --- | ---: | ---: | ---: |
-| Backend and schema | 62 | 6,844 | 95 |
-| Frontend and service worker | 31 | 2,232 | 5 |
-| Pest fixtures and harnesses | 21 | 3,068 | 4 |
-| Browser specs and fixtures | 4 | 464 | 0 |
+| Backend and schema | 69 | 7,368 | 95 |
+| Frontend and service worker | 33 | 2,243 | 12 |
+| Pest fixtures, harnesses and benchmark | 26 | 3,848 | 4 |
+| Browser specs and fixtures | 4 | 527 | 0 |
 | Dependency manifests and lockfiles | 4 | 1,419 | 111 |
-| Runtime, deployment and documentation | 10 | 153 | 14 |
-| Total | 132 | 14,180 | 229 |
+| Runtime, deployment and documentation | 13 | 551 | 15 |
+| Total | 149 | 15,956 | 237 |
 
 ## Staging upgrade
 
 **Verified.** The standard deployment applies five migrations for exports, media, notifications, saved views and shared worker reads. The media migration assigns existing gallery order by attachment UUID within each item and place and retains superseded cover history. The scheduler queues existing image previews in batches of up to 100 unique digests and evaluates opted-in expiry digests after 08:00 America/New_York. The dedicated worker processes outbox jobs, including preview generation, exports and optional push. [Deployment flow](deploy/deploy.sh), [media migration](database/migrations/0001_01_01_000010_m4_media.php), [preview backfill](app/Domain/Media/MediaWork.php), [scheduler](routes/console.php).
 
-**Recommendation.** Use the [staging upgrade and Web Push instructions](deploy/README.md#m4-upgrade-and-web-push) to provision the persistent VAPID pair and provider allowlist when enabling push. Leave `KUFANG_MEDIA_RETENTION_SECONDS` unset until M6 defines the backup and media horizon. Keep existing stock and intake associations in place. [D-069](../docs/project/DECISIONS.md#L588).
+**Recommendation.** Provision the persistent VAPID pair and provider allowlist when enabling push. Leave `KUFANG_MEDIA_RETENTION_SECONDS` unset until M6 defines the backup and media horizon. Capture the matched pre-M4 image, database and media before upgrading. [Staging upgrade and Web Push](deploy/README.md#m4-upgrade-and-web-push), [matched backup](deploy/README.md#capture-the-matched-pre-m4-release), [D-069](../docs/project/DECISIONS.md#L588).
+
+**Verified.** The rollback guard passed six checks against disposable PostgreSQL. A local Compose restore recovered the matched M3 image, database and private media. [Rollback verification](deploy/verify-m4-rollback.sh), [matched restore](deploy/README.md#restore-the-matched-pre-m4-release).
 
 ## Outside this verification
 
