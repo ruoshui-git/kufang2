@@ -40,11 +40,11 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 - **Waiting on the owner:** nothing blocking. Django stops after P3a and an LGPL driver is acceptable (D-036).
   - Staging/sample server: root has full authority (D-055); the production server stays off-limits. Only root deploys.
 - **Accounts:** credits refill on a 5-hour window, so a usage-limit failure is temporary. Re-delegate on another workspace account. Keep the personal account for root reviews.
-- **Resources:** up to 4 heavy workers, one browser suite and one benchmark at a time. After the planned WSL restart onto the 10 GB / 12 CPU profile, re-measure and raise the limit to 5–6.
+- **Resources:** WSL runs on the 10 GB / 12 CPU profile (2026-12-06), with about 7.6 GiB available while the ERPNext stack is up. Up to 5 heavy workers, one browser suite and one benchmark at a time. Don't start a stack while less than 1 GiB is available.
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
-**Running:** nothing. Next: the WSL restart (owner-approved), then the M4 brief.
+**Running:** nothing. Next: the M4 brief.
 **Staging:** v2 at `kufang-v2:7e96463d2ea9` (M3). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
