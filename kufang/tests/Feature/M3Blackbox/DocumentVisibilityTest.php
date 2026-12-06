@@ -3,6 +3,8 @@
 namespace Tests\Feature\M3Blackbox;
 
 use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M5Blackbox\Barrier;
+use Tests\Feature\M5Blackbox\Http;
 use Tests\Feature\M5Blackbox\Intake;
 
 use function Tests\Feature\M2Blackbox\allocation;
@@ -11,6 +13,8 @@ use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M5Blackbox\accept;
+use function Tests\Feature\M5Blackbox\replayed;
 use function Tests\Feature\M5Blackbox\target;
 
 require_once __DIR__.'/Support.php';
@@ -162,3 +166,73 @@ test('M3R2-02 count preview gives hidden baseline precedence over other failures
     'draft missing grant' => [true, 'grant'],
     'draft stale version' => [true, 'version'],
 ])->group(WORKFLOWS);
+
+test('M3R3-01 a changed count retry ignores custody of units received after its cutoff', function (): void {
+    $f = new Intake;
+    $f->native->grant(Fixture::WEST, ['count', 'backdate'], Fixture::ROOM);
+    $input = countInput([Fixture::ROOM], [target(Fixture::ROOM, '0', Fixture::PLAIN)], BEFORE);
+    $headers = key(8352);
+    ok(request('POST', '/counts', ['id' => uid(512)] + $input, Fixture::WEST, $headers));
+
+    ok(request('POST', '/units/tracked', ['id' => uid(513), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R3-01']));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 513)])));
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 513), headers: clock(NEXT)));
+
+    $retry = ['id' => uid(514)] + $input;
+    deny($f, 'POST', '/counts', $retry, 409, 'KEY_CONFLICT', actor: Fixture::WEST, headers: $headers);
+
+    $retry['observedAt'] = Fixture::NOW;
+    deny($f, 'POST', '/counts', $retry, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+})->group(WORKFLOWS);
+
+test('M3R3-02 count replays hold the stored serial guard through the custody check', function (bool $useDraft): void {
+    $f = new Intake;
+    $hidden = 515;
+    $unit = 516;
+    $f->native->place($hidden, Fixture::EAST_TEMPLE, 'room');
+    $f->native->grant(Fixture::WEST, ['count', 'backdate'], Fixture::ROOM);
+    $f->native->grant(Fixture::WEST, ['read'], Fixture::OTHER_ROOM);
+    ok(request('POST', '/units/tracked', ['id' => uid($unit), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R3-02']));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: $unit)]) + ['effectiveAt' => BEFORE]));
+    $input = countInput([Fixture::ROOM], [target(Fixture::ROOM, '0', Fixture::PLAIN)], BEFORE);
+    if ($useDraft) {
+        $draft = ok(request('POST', '/drafts', ['id' => uid(517), 'kind' => 'count', 'input' => $input], Fixture::WEST));
+        $path = '/drafts/'.$draft['id'].'/review';
+        $body = ['expectedVersion' => 1];
+    } else {
+        $path = '/counts';
+        $body = ['id' => uid(517)] + $input;
+    }
+    $headers = key(8353);
+    $original = ok(request('POST', $path, $body, Fixture::WEST, $headers));
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, $unit)));
+
+    $replay = Http::native('POST', $path, $body, Fixture::WEST, $headers);
+    $before = $f->snapshot();
+    replayed(Http::send($replay), $original);
+    expect($f->snapshot())->toBe($before);
+
+    // Neither endpoint of this transfer is counted. It must wait on the serial guard.
+    $transfer = Http::native('POST', '/transfers', transfer(Fixture::OTHER_ROOM, $hidden, '1', Fixture::SERIAL, $unit), Fixture::ADMIN, clock(NEXT));
+    $gate = new Barrier(8354);
+    $replaySocket = $transferSocket = null;
+    try {
+        $gate->hold(function () use ($gate, $f, $before, $replay, $transfer, &$replaySocket, &$transferSocket): void {
+            $replaySocket = Http::dispatch($replay, ['X-P3A-Gate-After-Guards' => '8354']);
+            $pid = $gate->pid();
+            $transferSocket = Http::dispatch($transfer);
+            expect($gate->blockedBy($pid))->not->toBe($pid);
+            expect($f->snapshot())->toBe($before);
+        });
+        replayed(Http::read($replaySocket), $original);
+        accept(Http::read($transferSocket));
+    } finally {
+        foreach ([$replaySocket, $transferSocket] as $socket) {
+            if (is_resource($socket)) {
+                fclose($socket);
+            }
+        }
+    }
+
+    deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+})->with(['native count' => [false], 'first draft review' => [true]])->group(WORKFLOWS);

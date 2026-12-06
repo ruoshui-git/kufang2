@@ -51,15 +51,15 @@ final class Drafts
     }
 
     /** @param array<array-key, mixed> $body */
-    public static function discover(WriteScope $scope, string $kind, array $body): void
+    public static function discover(WriteScope $scope, string $kind, array $body, bool $checkUnits = true): void
     {
         if ($kind === 'correction') {
             $scope->discover(self::command($kind), $body['correction'], ['E' => $body['originalId']]);
-            $scope->wholeEvent($body['originalId']);
+            $scope->wholeEvent($body['originalId'], checkUnits: $checkUnits);
         } else {
             $scope->discover($kind === 'count' ? 'draft count' : self::command($kind), $body, []);
         }
-        $scope->requireCurrentUnits();
+        $scope->requireCurrentUnits(check: $checkUnits);
     }
 
     /** @return array<array-key, mixed> */
@@ -93,20 +93,22 @@ final class Drafts
     }
 
     /** @param array<array-key, mixed>|null $retainedScope */
-    public function visible(string $id, ?array $retainedScope = null, string $removedError = 'NOT_FOUND'): stdClass
+    public function visible(string $id, ?array $retainedScope = null, string $removedError = 'NOT_FOUND', ?WriteScope $guardedScope = null): stdClass
     {
         $draft = $this->store->table('draft')->where('id', $id)->where('owner_id', $this->access->actor)->first();
         ApiError::require($draft !== null, 'NOT_FOUND');
         if ($draft->removed) {
             ApiError::require($retainedScope !== null, $removedError);
-            WriteScope::visibleStored($this->store, $this->access, $retainedScope);
+            if ($guardedScope === null) {
+                WriteScope::visibleStored($this->store, $this->access, $retainedScope);
+            }
 
             return $draft;
         }
-        $scope = new WriteScope($this->store, $this->access);
-        self::discover($scope, $draft->kind, self::input($draft));
+        $scope = $guardedScope ?? new WriteScope($this->store, $this->access);
+        self::discover($scope, $draft->kind, self::input($draft), checkUnits: $guardedScope === null);
         if ($draft->event_id !== null) {
-            $scope->wholeEvent((string) $draft->event_id);
+            $scope->wholeEvent((string) $draft->event_id, checkUnits: $guardedScope === null);
         }
 
         return $draft;
