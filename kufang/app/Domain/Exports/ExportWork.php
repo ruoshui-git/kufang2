@@ -8,6 +8,7 @@ use App\Domain\Notifications\Notifications;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use Illuminate\Database\LostConnectionException;
 use PDOException;
 use stdClass;
 use Throwable;
@@ -18,21 +19,24 @@ final class ExportWork
     {
         $store = new Store;
         $files = null;
+        $deadline = new ExportDeadline;
         try {
-            if (! self::progress($worker, $store, $job, 10)) {
+            if (! self::progress($worker, $store, $job, 10, $deadline)) {
                 return false;
             }
-            $files = new ExportFiles($job->effect_key);
-            $rendered = $worker->prepare($job, static function () use ($worker, $store, $job, $files): ?array {
+            $files = new ExportFiles($job->effect_key, $deadline);
+            $rendered = $worker->prepare($job, static function () use ($worker, $store, $job, $files, $deadline): ?array {
                 [$input, $result, $dependencies, $snapshot] = $worker->transaction(
-                    static fn (): array => self::snapshot($store, $job, $worker->clock(), $files), read: true);
-                if (! self::progress($worker, $store, $job, 50)) {
+                    static fn (): array => ExportReadMemory::during($store,
+                        static fn (): array => self::snapshot($store, $job, $worker->clock(), $deadline)),
+                    read: true);
+                if (! self::progress($worker, $store, $job, 50, $deadline)) {
                     return null;
                 }
-                $rendered = ExportRenderer::render($files, new ExportTable($result), $input, $dependencies['attachments']);
+                $rendered = ExportRenderer::render($files, new ExportTable($result, $input['format']), $input, $dependencies['attachments']);
                 $totals = $result['totals'];
                 unset($result);
-                if (! self::progress($worker, $store, $job, 90)) {
+                if (! self::progress($worker, $store, $job, 90, $deadline)) {
                     return null;
                 }
 
@@ -43,7 +47,8 @@ final class ExportWork
                 return false;
             }
 
-            return $worker->transaction(static function () use ($worker, $store, $job, $files, $rendered): bool {
+            return $worker->transaction(static function () use ($worker, $store, $job, $files, $rendered, $deadline): bool {
+                $deadline->constrain($store);
                 $store->db->statement("SET LOCAL lock_timeout = '5s'");
                 [$row, , $expiresAt] = self::current($store, $job, $worker->clock(), guard: true, included: $rendered['dependencies']);
                 $files->remaining();
@@ -76,8 +81,13 @@ final class ExportWork
 
                 return true;
             });
-        } catch (ApiError|PDOException $failure) {
-            if ($failure instanceof PDOException && (string) $failure->getCode() === '57014') {
+        } catch (ApiError|PDOException|LostConnectionException $failure) {
+            if (! $failure instanceof ApiError && $deadline->wasExceeded($failure)) {
+                // A PostgreSQL transaction timeout closes the connection. The
+                // worker still needs a fresh one to record the fenced outcome.
+                if ((string) $failure->getCode() !== '57014') {
+                    $store->db->disconnect();
+                }
                 throw new ApiError('LIMIT');
             }
 
@@ -90,9 +100,10 @@ final class ExportWork
         }
     }
 
-    private static function progress(Worker $worker, Store $store, stdClass $job, int $progress): bool
+    private static function progress(Worker $worker, Store $store, stdClass $job, int $progress, ExportDeadline $deadline): bool
     {
-        return $worker->transaction(static function () use ($worker, $store, $job, $progress): bool {
+        return $worker->transaction(static function () use ($worker, $store, $job, $progress, $deadline): bool {
+            $deadline->constrain($store);
             if (! Worker::fence($store, $job, $worker->clock())) {
                 return false;
             }
@@ -105,15 +116,15 @@ final class ExportWork
     }
 
     /** @return array{array<string, mixed>, array<string, mixed>, array<string, mixed>, string} */
-    private static function snapshot(Store $store, stdClass $job, string $now, ExportFiles $files): array
+    private static function snapshot(Store $store, stdClass $job, string $now, ExportDeadline $deadline): array
     {
-        $milliseconds = max(1, (int) floor($files->remaining() * 1000));
-        $store->db->select("SELECT set_config('statement_timeout', ?, true)", [$milliseconds.'ms']);
+        $deadline->constrain($store);
         [$row, $access] = self::current($store, $job, $now);
         $input = ExportJobs::decode($row->request);
         $scope = ExportJobs::decode($row->scope);
         $result = ExportQuery::result($store, $access, $input, $scope, $now, all: true);
         $deps = ExportDependencies::collect($store, $access, $result, $scope, $input['archive']['includeAttachments'] ?? false);
+        $deadline->remaining();
         $snapshot = $store->db->scalar('SELECT pg_current_snapshot()::text');
 
         return [$input, $result, $deps, $snapshot];

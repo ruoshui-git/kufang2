@@ -1,0 +1,104 @@
+<?php
+
+use App\Domain\Exports\ExportDeadline;
+use App\Domain\Exports\ExportFiles;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\Store;
+use PHPUnit\Framework\Assert;
+use Symfony\Component\Process\Process;
+use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Exports\ResourceFixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
+
+uses(ProjectionTestCase::class);
+
+it('rejects projected long rows during retrieval and leaves no staged or published artifact', function () {
+    $fixture = ResourceFixture::seed(150);
+    [$id, $job] = ResourceFixture::queue($fixture, 'csv');
+    $published = dirname(ExportFiles::publishedPath($id, str_repeat('0', 64)));
+    $stages = glob(dirname($published).'/staging/*');
+    new Process(workerCommand($job), env: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::LATER]), timeout: 35)->mustRun();
+
+    $status = data(send('GET', '/exports/'.$id, actor: Fixture::WEST, headers: ['X-P3A-Clock' => Fixture::NOW]), 200);
+    expect($status)->toMatchArray(['status' => 'failed', 'errorCode' => 'LIMIT', 'progress' => 10,
+        'manifest' => null, 'downloadUrl' => null, 'summaryUrl' => null])
+        ->and($stages)->toBe(glob(dirname($published).'/staging/*'))
+        ->and(is_dir($published))->toBeFalse();
+    assertError(send('GET', '/exports/'.$id.'/download', actor: Fixture::WEST, headers: ['X-P3A-Clock' => Fixture::NOW]), 404, 'NOT_FOUND');
+});
+
+it('omits unselected large notes from retrieval and keeps exact bounded output', function () {
+    $fixture = ResourceFixture::seed(35, longestRequestNote: true);
+    [$id, $job] = ResourceFixture::queue($fixture, 'csv', notes: false);
+    new Process(workerCommand($job), env: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::LATER]), timeout: 35)->mustRun();
+
+    $status = data(send('GET', '/exports/'.$id, actor: Fixture::WEST, headers: ['X-P3A-Clock' => Fixture::NOW]), 200);
+    expect($status['status'])->toBe('ready')
+        ->and($status['manifest']['rowCount'])->toBe('35')
+        ->and($status['totals']['byUnit'][0]['quantities']['available'])->toBe('35');
+});
+
+it('counts successive PostgreSQL statements against the same deadline and reconnects', function () {
+    $store = new Store;
+    $deadline = new ExportDeadline(0.5);
+    try {
+        $store->db->transaction(function () use ($store, $deadline): void {
+            $deadline->constrain($store);
+            $store->db->select('SELECT pg_sleep(0.30)');
+            $store->db->select('SELECT pg_sleep(0.35)');
+        });
+        Assert::fail('Both statements completed beyond the transaction deadline');
+    } catch (PDOException $error) {
+        expect($deadline->wasExceeded($error))->toBeTrue();
+        $store->db->disconnect();
+    }
+    expect($store->db->scalar('SELECT 1'))->toBe(1);
+});
+
+it('terminates a blocked format subprocess with the remaining attempt time', function () {
+    $process = new Process([PHP_BINARY, '-r', 'sleep(30);']);
+    $files = new ExportFiles(uid(89_150), new ExportDeadline(0.5));
+    $stage = dirname($files->path('lock'));
+    try {
+        expect(fn () => $files->run($process))->toThrow(ApiError::class, 'LIMIT')
+            ->and($process->isRunning())->toBeFalse();
+    } finally {
+        $files->cleanup();
+    }
+    expect(is_dir($stage))->toBeFalse();
+});
+
+it('applies the format row ceiling before rendering even when admission can retain more sources', function () {
+    $fixture = ResourceFixture::seed(251);
+    [$id, $job] = ResourceFixture::queue($fixture, 'pdf', notes: false);
+    new Process(workerCommand($job), env: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::LATER]), timeout: 35)->mustRun();
+
+    $status = data(send('GET', '/exports/'.$id, actor: Fixture::WEST, headers: ['X-P3A-Clock' => Fixture::NOW]), 200);
+    expect($status)->toMatchArray(['status' => 'failed', 'errorCode' => 'LIMIT', 'progress' => 10, 'manifest' => null]);
+});
+
+it('bases long-text limits on authorized matching documents', function () {
+    $fixture = ResourceFixture::seed(1);
+    $hidden = $fixture->sql("INSERT INTO event (kind,effective_at,recorded_at,actor_id,note)
+        VALUES ('receipt',?,?,?,repeat('A',1048576)) RETURNING id", [Fixture::EARLIER, Fixture::EARLIER, uid(Fixture::EAST)])[0]['id'];
+    $fixture->sql("INSERT INTO event_place (event_id,place_id,path_at_post) VALUES (?,?,'[]')", [$hidden, uid(Fixture::OTHER_ROOM)]);
+    [$id, $job] = ResourceFixture::queue($fixture, 'csv', view: 'movements');
+    new Process(workerCommand($job), env: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::LATER]), timeout: 35)->mustRun();
+
+    $status = data(send('GET', '/exports/'.$id, actor: Fixture::WEST, headers: ['X-P3A-Clock' => Fixture::NOW]), 200);
+    expect($status['status'])->toBe('ready')->and($status['manifest']['rowCount'])->toBe('1');
+});
+
+it('cleans a child whose private spill reaches its operating system file limit', function () {
+    $files = new ExportFiles(uid(89_151));
+    $stage = dirname($files->path('lock'));
+    $process = new Process(['/usr/bin/prlimit', '--fsize=1024', '--', PHP_BINARY, '-r',
+        'file_put_contents($argv[1], str_repeat("A", 4096));', $files->path('spill')]);
+    $process->disableOutput();
+    try {
+        expect(fn () => $files->run($process))->toThrow(ApiError::class, 'LIMIT');
+    } finally {
+        $files->cleanup();
+    }
+    expect(is_dir($stage))->toBeFalse();
+});
