@@ -344,3 +344,17 @@ Verdict: don't merge. M5R2-02, 04, 05, 06 and 07 fixed; 01 and 03 partial. Root 
 | M5R3-05 | Low | The attachment matcher recurses past Python's limit on 1,001 descriptors (fails closed) | M6 backlog |
 | M5R3-06 | Low (pre-existing) | The packer ignores the 16 MiB JSON bound (fails at plan generation) | M6 backlog |
 - **RN-STG-04 · Medium (M6):** during the staging seed, intake evidence uploads returned an unlogged `503 RETRYABLE` once the thumbnail worker was busy. `Media.php` takes the single image-decoder permit with a non-blocking `flock`, and derivative jobs hold the same permit, so uploads collide with thumbnailing. The client retries only 429, so the apply stopped (no partial effects; an exact-request recovery succeeded). Workaround used: stop the worker during the seed and restart it after. M6: give uploads priority, or make the permit wait with a bound; have the client retry a `RETRYABLE` evidence upload with backoff; log permit refusals.
+
+## Review M3R (`main...192bca7`; reviewer codex personal, task `eb11313c`)
+Verdict: don't merge. Static review; no tests were run. Every finding is assigned to a fix worker.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M3R-01 | High | Approval page props expose the UUID and asset tag of a proposed serial that has since moved out of the reviewer's scope (D-051, M3 §A) | Fix F1: apply the current-custody check to every required approval row before building props; regression test |
+| M3R-02 | High | Count preview and the first draft review accept a hidden required baseline row (a serial now in a hidden room) and persist a count that the owner then reads as 404 (M3 §C) | Fix F1: authorize every required baseline reference at the cutoff under the guards before persisting or returning; native and draft preview tests check for opaque 404 and zero writes |
+| M3R-03 | Medium | Print page props still carry the raw `Posted` prop with an unreadable lineage `originalId` (M3 §E) | Fix F1: build print `data` from the scope-filtered representation; assert the full Inertia response omits the ID |
+| M3R-04 | Medium | The web role has table-wide INSERT on `record_pdf`, including `artifact_digest`, and any outbox row is accepted as the job reference (M3 §I) | Fix F2: column-level INSERT for intent fields only; validate outbox topic, actor and effect identity; role test denies artifact assignment by `kufang_app`. The migration isn't deployed anywhere yet, so editing `000009` in place is allowed |
+| M3R-05 | Medium | `/loans/{E}/settle` posts directly to `/settlements`, bypassing the saved-draft workflow (M3 §C) | Fix F3: seed the shared settlement editor from the authorized checkout allocation; test save, resume and confirm |
+| M3R-06 | Medium | A saved correction draft is read-only on `/drafts/{id}`, so it can't be revised on another device (M3 §B) | Fix F3: mount the correction editor with the saved input and version; test second-device edit and stale-version finalization |
+| M3R-07 | Medium | Loan and count editors cancel lookups silently, and drop a 401 when the binding is stale (D-062 rule 5) | Fix F3: route lookup replacement through the shared cancellation; handle 401 before the binding check; delayed-response tests |
+| M3R-08 | Medium | Printed split allocations repeat the line's entered quantity on every allocation row (M3 §F) | Fix F2: show entered quantity and conversion once per line, with per-allocation base quantities; assert content for a split-lot receipt in HTML and PDF |
