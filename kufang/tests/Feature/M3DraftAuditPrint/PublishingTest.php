@@ -4,6 +4,8 @@ namespace Tests\Feature\M3DraftAuditPrint;
 
 use App\Domain\Shared\Wire;
 use PDOException;
+use stdClass;
+use Symfony\Component\Process\Process;
 use Tests\Feature\M2Blackbox\Fixture;
 use Tests\Feature\M5Blackbox\Intake;
 
@@ -43,6 +45,16 @@ function runPdf(string $job, string $now = Fixture::NOW): void
     fclose($pipes[1]);
     fclose($pipes[2]);
     expect(proc_close($process))->toBe(0, $stdout.$stderr);
+}
+
+function printDocument(string $page): stdClass
+{
+    [$status, $body] = sendRaw('GET', $page, actor: Fixture::ADMIN, headers: ['X-Inertia' => 'true']);
+    expect($status)->toBe(200);
+    $payload = json_decode($body, flags: JSON_THROW_ON_ERROR);
+    expect($payload->component)->toBe('PrintableRecord');
+
+    return $payload->props->document;
 }
 
 test('record PDF inserts enforce the web role and require a matching ready outbox job', function (string $case, ?string $denial): void {
@@ -134,12 +146,10 @@ test('both print formats show one entered quantity and the base quantity for eac
     $isDraft = $kind === 'draft';
     $source = $isDraft ? createDraft(963, 'receipt', $input)['id'] : ok(request('POST', '/receipts', $input))['eventId'];
     $page = ($isDraft ? '/drafts/' : '/events/').$source.'/print';
-    [$status, $body] = sendRaw('GET', $page, actor: Fixture::ADMIN, headers: ['X-Inertia' => 'true']);
-    expect($status)->toBe(200);
-    $payload = json_decode($body, flags: JSON_THROW_ON_ERROR);
-    expect($payload->component)->toBe('PrintableRecord');
-    $document = $payload->props->document;
-    expect(array_column($document->rows, 3))->toBe(['1 m2pair × 2', ''])
+    $document = printDocument($page);
+    $name = 'M2 item '.Fixture::LOT;
+    expect(array_column($document->rows, 0))->toBe([$name, $name])
+        ->and(array_column($document->rows, 3))->toBe(['1 m2pair × 2', ''])
         ->and(array_column($document->rows, 4))->toBe(['1 m2ea', '1 m2ea'])
         ->and($document->rows[0][5])->toContain($isDraft ? uid(964) : 'M2-LOT-964')
         ->and($document->rows[1][5])->toContain($isDraft ? uid(965) : 'M2-LOT-965');
@@ -154,6 +164,31 @@ test('both print formats show one entered quantity and the base quantity for eac
     [$status, $pdf] = sendRaw('GET', '/api/v1/print-jobs/'.$job['id'].'/pdf', actor: Fixture::ADMIN);
     expect($status)->toBe(200)->and($pdf)->toStartWith('%PDF-');
 })->with(['event', 'draft']);
+
+test('the Letter PDF labels allocations when a split line continues onto another page', function (): void {
+    $f = new Intake;
+    $name = 'Split lot item';
+    $item = uid(Fixture::LOT);
+    $f->sql('UPDATE item SET name = ? WHERE id = ?', [$name, $item]);
+    $allocations = [];
+    foreach (range(501, 548) as $lot) {
+        $f->sql('INSERT INTO lot (id, item_id, code) VALUES (?, ?, ?)', [uid($lot), $item, 'LOT-'.$lot]);
+        $f->sql("INSERT INTO lot_revision (lot_id, revision, precision) VALUES (?, 1, 'unknown')", [uid($lot)]);
+        $allocations[] = allocation('1', $lot);
+    }
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::LOT, (string) count($allocations), $allocations)))['eventId'];
+    $document = printDocument('/events/'.$event.'/print');
+
+    $process = new Process(['/usr/bin/python3', __DIR__.'/trace_pdf_pages.py', __DIR__.'/../../../app/Domain/Print/render.py']);
+    $process->setInput(Wire::canonical($document));
+    $pages = json_decode($process->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+    expect(count($pages))->toBeGreaterThan(1)
+        ->and(array_sum(array_map(count(...), $pages)))->toBe(count($allocations));
+    foreach (array_slice($pages, 1) as $rows) {
+        expect(array_column($rows, 0))->each->toBe($name)
+            ->and(array_column($rows, 1))->each->toBe('');
+    }
+});
 
 test('publishes a private Letter PDF once and withdraws it after a reversal', function (): void {
     $f = new Intake;
