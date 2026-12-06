@@ -422,3 +422,8 @@ Verdict: don't merge until M4R3-01 is fixed. M4R2-01, 02 and 05 fixed, each with
 |---|---|---|---|
 | M4R3-01 | Medium | A malformed cursor with a future `asOf`/`asOfDay` returns `INVALID_TIME` at the cutoff field before `INVALID_FIELD` at `/cursor` (CONTRACTS §3 order); also present at 5618ac9 | Blocking (contract error order). **Fixed by root in `49e7c98`**: the cutoff is derived without the time check for the cursor digest and validated after the cursor; new test covers `asOf`, `asOfDay` and reconciliation, fails on 235aff4 (`INVALID_TIME` instead of `INVALID_FIELD`), passes on 49e7c98 |
 | M4R3-02 | Low | A modified same-origin caller holding the logout proof can submit another of the account's device UUIDs and stop that device's push | M6 backlog (D-071): bind logout device retirement to proof of this browser's enrollment; test that another same-account UUID stays enabled |
+
+## Root staging check after the M4 release (2026-12-06)
+| ID | Severity | Finding | Disposition |
+| --- | --- | --- | --- |
+| RN-STG-05 | High | The M4 scheduler runs as `kufang_worker_runtime`, which had no privilege on `public.cache`. `schedule:run` reads its interrupt signal there, so every run failed with 42501 and media maintenance and the expiry digest never ran. No gate ran the scheduler with the database cache: the schedule test used `CACHE_STORE=array`. | Fixed by root on `fix/m4-scheduler-cache` (migration 000012 and a scheduler test under the worker role) |

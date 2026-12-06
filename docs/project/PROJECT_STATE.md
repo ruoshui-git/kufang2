@@ -55,6 +55,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Next:** the M4 staging release (root, D-055), then M6. codex_ws3 and codex_ws5 are out of credits.
+**Running:** staging is on M4 (`kufang-v2:c9cd7507a3e2`, data unchanged). The scheduler fix RN-STG-05 (`fix/m4-scheduler-cache` 3e35d33) is in gate (9.14) and review (9.15); then merge and redeploy. **Next:** M6. codex_ws3 and codex_ws5 are out of credits.
 **Staging:** v2 at `kufang-v2:7e96463d2ea9` (M3). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
