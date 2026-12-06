@@ -188,8 +188,12 @@ test('place move confirmation, people, activities and account grants', async ({ 
   expect(await wire<PlaceSummary>(page.request, `/places/${seed.destination}`)).toMatchObject({ parentId: seed.temple })
   await capture(page, 'place-move-confirmation')
   await page.getByRole('button', { name: '确认移动' }).click()
-  await expect(page.getByRole('button', { name: new RegExp(`OTHER-${seed.tag}/DESTINATION`) })).toBeVisible()
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === destinationLabel)
   expect(await wire<PlaceSummary>(page.request, `/places/${seed.destination}`)).toMatchObject({ parentId: otherTemple })
+  const movedPath = `OTHER-${seed.tag}/DESTINATION`
+  await page.getByLabel('库位名称或路径').fill(movedPath)
+  await page.getByRole('button', { name: '搜索库位' }).click()
+  await expect(page.getByRole('button', { name: new RegExp(movedPath) })).toBeVisible()
 
   await page.goto('/admin/people?view=attributions')
   await page.getByRole('button', { name: '新建署名人员' }).click()
@@ -305,7 +309,8 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   await page.getByRole('button', { name: '撤销暂存' }).click()
   await expect(page.getByLabel('数量', { exact: true })).toHaveCount(1)
   await expect(page.getByRole('button', { name: '撤销暂存' })).toHaveCount(0)
-  expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({ version: draft.version })
+  await expect.poll(async () => (await wire<Draft>(page.request, `/drafts/${draft.id}`)).input)
+    .toMatchObject(draft.input)
 
   let cameraRequests = 0
   page.on('request', request => {
@@ -424,11 +429,12 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await expect(receiptRow(page, 2)).toHaveCount(0)
   await expect(undo).toHaveCount(0)
 
+  await quantity(1).fill('')
   await scanReceipt(page, lamp)
   await expect(quantity(2)).toHaveValue('1')
   await scanReceipt(page, lamp)
   await expect(quantity(3)).toHaveValue('1')
-  await expect(quantity(1)).toHaveValue('2')
+  await expect(quantity(1)).toHaveValue('')
   await expect(quantity(2)).toHaveValue('1')
   expect(await wire<Draft>(page.request, draftPath)).toEqual(untouched)
 
@@ -454,16 +460,59 @@ test('M2R-05 repeat item scans stage separate rows and undo only the latest uned
   await expect(receiptRow(page, 4)).toHaveCount(0)
   await receiptRow(page, 3).getByRole('button', { name: '移除此项' }).click()
 
+  const lines = [receiptLine(seed.lamp, seed.origin, '5'), receiptLine(seed.lamp, seed.origin)]
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines } })
   expect((await wire<HoldingsData>(page.request, stockPath)).rows).toEqual(originalStock)
   await capture(page, 'receipt-staged-item')
-  const saved = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await saved).status()).toBe(200)
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page).toHaveURL(/\/events\/\d+\/print$/)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines: [
-    receiptLine(seed.lamp, seed.origin, '5'), receiptLine(seed.lamp, seed.origin),
-  ] } })
+  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ status: 'posted', input: { lines } })
+})
+
+test('M3 receipt autosaves and reopens a saved item outside the first catalog page', async ({ page, baseURL }) => {
+  const { seed, draft } = await adminFixture(page, baseURL)
+  const ids = Array.from({ length: 50 }, () => randomUUID())
+  const db = await connectFixtureDb()
+  try {
+    await db.query('BEGIN')
+    await db.query(`INSERT INTO kufang.item (id,name,base_unit,tracking)
+      SELECT unnest($1::uuid[]), '合成分页物品', 'ea', 'none'`, [ids])
+    await db.query(`INSERT INTO kufang.item_code (code,item_id,canonical)
+      SELECT $2 || position, id, true FROM unnest($1::uuid[]) WITH ORDINALITY AS items(id, position)`,
+    [ids, `000-PAGE-${seed.tag.toUpperCase()}-`])
+    await db.query('COMMIT')
+
+    const draftPath = `/drafts/${draft.id}`
+    const catalogResponse = page.waitForResponse(response => new URL(response.url()).pathname === draftPath
+      && response.request().headers()['x-inertia-partial-data']?.split(',').includes('itemOptions'))
+    await page.goto(draftPath)
+    const response = await catalogResponse
+    expect(response.ok()).toBe(true)
+    const { props } = await response.json() as { props: { itemOptions: { id: string }[] } }
+    expect(props.itemOptions).toHaveLength(50)
+    expect(props.itemOptions.map(item => item.id)).not.toContain(seed.lamp)
+
+    const quantity = receiptRow(page, 1).getByLabel('数量', { exact: true })
+    await expect(quantity).toHaveValue('2')
+    await quantity.fill('5')
+    await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({
+      version: draft.version + 1,
+      status: 'draft',
+      input: { lines: [receiptLine(seed.lamp, seed.origin, '5')] },
+    })
+
+    await page.reload()
+    await expect(receiptRow(page, 1).getByRole('button', { name: lampName, exact: true })).toBeVisible()
+    await expect(quantity).toHaveValue('5')
+    await capture(page, 'receipt-saved-item-outside-catalog-page')
+  } finally {
+    try {
+      await db.query('ROLLBACK')
+      await db.query('UPDATE kufang.item SET retired = true WHERE id = ANY($1::uuid[])', [ids])
+    } finally {
+      await db.end()
+    }
+  }
 })
 
 test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same place', async ({ page, baseURL }) => {
@@ -486,13 +535,15 @@ test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same pla
   await expect(receiptRow(page, 3).getByRole('button', { name: '此项使用默认库位' })).toHaveCount(0)
   await expect(receiptRow(page, 4).getByRole('button', { name: '此项使用默认库位' })).toBeVisible()
 
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT'
+    && response.request().postDataJSON()?.input.lines[2]?.to === seed.destination)
   await page.getByLabel('默认目标库位').selectOption(seed.destination)
   await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
   await expect(receiptRow(page, 4).getByRole('button', { name: destinationLabel, exact: true })).toHaveCount(0)
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'scan-destination-modes')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     { ...original, to: seed.destination }, explicit,
     receiptLine(seed.lamp, seed.destination), receiptLine(seed.lamp, seed.origin),
@@ -523,13 +574,10 @@ test('M2R2-02 scans leave whole and fractional box rows intact and add one base 
   await expect(receiptRow(page, 4).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [1, 2]) await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [3, 4]) await expect(receiptRow(page, n).getByLabel('录入单位')).toHaveValue('ea')
-  await capture(page, 'scan-base-unit')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     box, fractional, receiptLine(seed.bowl, seed.origin), receiptLine(seed.bowl, seed.countPlace),
   ] } })
+  await capture(page, 'scan-base-unit')
 })
 
 test('M2R3-02 repeated lot-item scans post one unit for each selected lot', async ({ page, baseURL }) => {
@@ -551,17 +599,18 @@ test('M2R3-02 repeated lot-item scans post one unit for each selected lot', asyn
   await expect(receiptRow(page, 3).getByText(lots[1]!.code, { exact: true })).toBeVisible()
   await expect(receiptRow(page, 2).getByText('尚未选择', { exact: true })).toBeVisible()
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT')
   await scanReceipt(page, lots[0]!.code)
   await expect(receiptRow(page, 2).getByText(lots[0]!.code, { exact: true })).toBeVisible()
   for (const n of [2, 3]) {
     await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
     await expect(receiptRow(page, n).getByLabel('分配数量（基本单位）')).toHaveValue('1')
   }
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'scan-lot-split')
 
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   const lines = [receiptLine(seed.lamp, seed.origin, '2'), ...lots.map(lot => ({
     ...receiptLine(itemId, seed.origin), allocations: [{ lotId: lot.id, unitId: null, qty: '1' }],
   }))]
@@ -623,14 +672,16 @@ test('M2R2-03 / M2R3-05 choosing the same lot merges allocations with trailing f
   await allocations.nth(1).fill('1.0000000')
   await lookup.fill(lotCode)
   await lookup.press('Enter')
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT'
+    && response.request().postDataJSON()?.input.lines[0]?.allocations.length === 1)
   await row.getByRole('button', { name: new RegExp(lotCode) }).click()
   await expect(allocations).toHaveCount(1)
   await expect(allocations).toHaveValue('2')
+  expect((await saved).status()).toBe(200)
+  await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'manual-merged-lot')
 
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
   const confirm = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}/confirm`)
   await page.getByRole('button', { name: '确认入账' }).click()
   expect((await confirm).status()).toBe(201)
@@ -762,11 +813,11 @@ test('M2R4-03 scanning after undo inherits the source row destination', async ({
     await expect(receiptRow(page, 3)).toHaveCount(0)
   })
   await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
+  await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({
+    input: { lines: [...lines, receiptLine(seed.lamp, seed.destination)] },
+  })
   await capture(page, 'scan-destination-after-undo')
-  const reload = waitForDraftReload(page, draft.id)
-  await page.getByRole('button', { name: '保存草稿' }).click()
-  expect((await reload).status()).toBe(200)
-  expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [...lines, receiptLine(seed.lamp, seed.destination)] } })
+  expect((await page.reload())?.status()).toBe(200)
 
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, code)
@@ -793,6 +844,8 @@ test('M2R4-04 a pending scan blocks save and confirm until the result can be inc
   await expect(confirm).toBeEnabled()
   const scan = () => scanReceipt(page, `SYN-LAMP-${seed.tag.toUpperCase()}`)
   const itemPath = new RegExp(`/api/v1/items/${seed.lamp}$`)
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
+    && response.request().method() === 'PUT')
   await delayLookup(page, itemPath, () => delayLookup(page, candidatesPath, scan, async () => {
     await expect(confirm).toBeDisabled({ timeout: 1500 })
     await receiptRow(page, 2).getByLabel('数量', { exact: true }).fill('2')
@@ -803,10 +856,7 @@ test('M2R4-04 a pending scan blocks save and confirm until the result can be inc
     await expect(confirm).toBeDisabled()
   })
   await expect(receiptRow(page, 3)).toBeVisible()
-  await expect(save).toBeEnabled()
-  const reload = waitForDraftReload(page, draft.id)
-  await save.click()
-  expect((await reload).status()).toBe(200)
+  expect((await saved).status()).toBe(200)
   await expect(confirm).toBeEnabled()
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     lines[0], receiptLine(seed.bowl, seed.destination, '2'), receiptLine(seed.lamp, seed.origin),
@@ -826,14 +876,14 @@ for (const result of ['rejected', 'successful'] as const) {
     const draftPath = `/drafts/${draft.id}`
     const savePath = `/api/v1${draftPath}`
     await page.goto(draftPath)
+    if (result === 'rejected') {
+      await write(draftPath, { expectedVersion: draft.version, input: { ...draft.input, note: '合成并发更新' } }, 'PUT')
+    }
     await scanReceipt(page, `SYN-LAMP-${seed.tag.toUpperCase()}`)
     const quantity = receiptRow(page, 2).getByLabel('数量', { exact: true })
     const undo = page.getByRole('button', { name: '撤销暂存' })
     await expect(quantity).toHaveValue('1')
     await expect(undo).toBeEnabled()
-    if (result === 'rejected') {
-      await write(draftPath, { expectedVersion: draft.version, input: { ...draft.input, note: '合成并发更新' } }, 'PUT')
-    }
 
     let release!: () => void
     const wait = new Promise<void>(resolve => { release = resolve })
@@ -1110,7 +1160,6 @@ test('M2R5-06 the receipt editor stays locked between successful save and docume
   await page.getByText('扫描入库明细', { exact: true }).click()
   await page.getByRole('button', { name: '打开相机' }).click()
   const qty = receiptRow(page, 1).getByLabel('数量', { exact: true })
-  await qty.fill('3')
   const code = page.getByLabel('扫描或输入编码')
   const confirm = page.getByRole('button', { name: '确认入账' })
   await Promise.all([qty, code, confirm].map(control => control.evaluate(element => {
@@ -1132,7 +1181,10 @@ test('M2R5-06 the receipt editor stays locked between successful save and docume
 
   let reloaded: ReturnType<typeof waitForDraftReload> | undefined
   const documentPath = new RegExp(`^https?://[^/]+${path}$`)
-  await delayLookup(page, documentPath, () => page.getByRole('button', { name: '保存草稿' }).click(), async () => {
+  await delayLookup(page, documentPath, async () => {
+    await qty.fill('3')
+    await page.getByRole('button', { name: '保存草稿' }).click()
+  }, async () => {
     await page.waitForTimeout(500)
     reloaded = waitForDraftReload(page, draft.id)
   })

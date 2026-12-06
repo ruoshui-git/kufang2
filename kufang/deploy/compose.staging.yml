@@ -77,6 +77,7 @@ services:
       DB_USERNAME: kufang_runtime
       DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:?Run deploy.sh init}
       KUFANG_TRUSTED_PROXIES: ${KUFANG_EDGE_PEER:?Set KUFANG_EDGE_PEER}
+      KUFANG_OPERATOR_COMMAND_PREFIX: ${KUFANG_OPERATOR_COMMAND_PREFIX:-kufang/deploy/deploy.sh operator}
     networks: [default, edge]
     volumes:
       - media:/var/lib/kufang/private

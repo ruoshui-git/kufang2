@@ -154,7 +154,7 @@ final class IntakeLineage
             return true;
         }
         if ($this->unchanged($old, $snapshot)
-            || ! $this->store->table('intake_opening_observation')->where('observation_id', $row['id'])->exists()) {
+            || ! $this->hasStockLink($row['id'])) {
             return false;
         }
         $prior = json_decode($old->snapshot, true, 512, JSON_THROW_ON_ERROR);
@@ -168,9 +168,18 @@ final class IntakeLineage
         return false;
     }
 
+    private function hasStockLink(string $id): bool
+    {
+        return $this->store->table('intake_opening_observation')->where('observation_id', $id)->exists()
+            || $this->store->table('intake_operation_observation')->where('observation_id', $id)->exists();
+    }
+
     /** @param array<array-key, mixed> $row */
     public function checkMetadata(array $row, Access $projected, IntakeRooms $rooms): void
     {
+        if ($this->input->transaction()) {
+            return;
+        }
         $old = $this->observation($row['id']);
         if ($row['resolveReview']) {
             $this->checkResolution($row, $old, $rooms);
@@ -269,6 +278,7 @@ final class IntakeLineage
                 'digest' => $row['digest'], 'filename' => $row['filename'], 'room_id' => $row['roomId'],
                 'collection_id' => $row['collectionId'], 'collection_revision' => $collections[$row['collectionId']] ?? null,
                 'observation_id' => $row['observationId'], 'observation_revision' => $observations[$row['observationId']]['revision'] ?? null,
+                'operation_id' => $row['operationId'] ?? null,
             ]);
         }
     }

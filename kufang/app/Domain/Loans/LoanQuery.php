@@ -7,6 +7,7 @@ use App\Domain\People\Attribution;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Domain\Stock\WriteScope;
 
 final class LoanQuery
 {
@@ -15,7 +16,7 @@ final class LoanQuery
     /** @return array<array-key, mixed> */
     public function loan(string $id): array
     {
-        $this->access->visibleEvent($id);
+        (new WriteScope($this->store, $this->access))->wholeEvent($id);
         $loan = $this->store->table('loan as l')->join('event as e', 'e.id', '=', 'l.checkout_id')
             ->where('l.checkout_id', $id)->where('e.effective_at', '<=', $this->now)->first(['l.*']);
         ApiError::require($loan !== null, 'NOT_FOUND');

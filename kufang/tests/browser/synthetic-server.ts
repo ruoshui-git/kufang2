@@ -7,6 +7,7 @@ import { setTimeout } from 'node:timers/promises'
 import type {
   Count, Draft, HoldingRow, ItemOption, Loan, LoginResult, PlaceOption, Posted, ReportData, Session,
 } from '../../resources/js/wire.ts'
+import type { LoanAllocationOption } from '../../resources/js/loanCount.ts'
 import { bowlName, boxUnit, destinationLabel, lampName, roomLabel, type makeIdentities } from './fixtures.ts'
 
 if (process.env.BROWSER_SYNTHETIC !== '1') throw new Error('Enable BROWSER_SYNTHETIC to serve test fixtures.')
@@ -128,10 +129,33 @@ function browse(data: Scenario, query: URLSearchParams) {
   return { rows: rows.slice(start, end), nextCursor: rows.length > end ? String(end) : null }
 }
 
+function placeSummary(place: PlaceOption) {
+  return { ...place, codePath: place.parentId ? `SYN/${place.code}` : place.code, storable: place.selectable, retired: false }
+}
+
+function eligibleLoans(data: Scenario, query: URLSearchParams) {
+  const allocationId = query.get('allocationId')
+  const placeId = query.get('placeId')
+  const rows: LoanAllocationOption[] = []
+  for (const loan of data.loans.values()) {
+    for (const line of loan.allocations) {
+      if (allocationId && allocationId !== line.id || placeId && placeId !== line.origin
+        || data.denyOrigin && line.origin === data.seed.origin || !allocationId && line.remaining === '0') continue
+      const item = data.items.find(item => item.id === line.itemId)!
+      rows.push({ id: line.id, checkoutId: loan.checkoutId, memberId: loan.memberId, memberName: '合成借用人',
+        activity: null, itemId: item.id, itemName: item.name, itemCode: item.code, baseUnit: item.baseUnit,
+        origin: placeSummary(data.places.find(place => place.id === line.origin)!),
+        lotId: line.lotId, lotCode: null, unitId: line.unitId, assetTag: null, remaining: line.remaining,
+        eligible: line.remaining !== '0' })
+    }
+  }
+  return { rows, nextCursor: null }
+}
+
 function privateData(data: Scenario, resource: string, id: string) {
   if (resource === 'drafts') {
     const draft = data.drafts.get(id)
-    if (data.denyOrigin && draft?.input.lines.some(line =>
+    if (data.denyOrigin && draft && 'lines' in draft.input && draft.input.lines.some(line =>
       ('to' in line && line.to === data.seed.origin) || ('from' in line && line.from === data.seed.origin))) return
     return draft
   }
@@ -167,6 +191,11 @@ async function apiRoute(req: IncomingMessage, res: ServerResponse, url: URL, coo
   }
   if (login.accountId !== data.seed.principal.accountId) return error(res, 404, 'NOT_FOUND')
 
+  if (plain && resource === 'loans' && id === 'eligible') {
+    const result = eligibleLoans(data, url.searchParams)
+    return url.searchParams.has('allocationId') && !result.rows.length
+      ? error(res, 404, 'NOT_FOUND') : json(res, 200, { data: result })
+  }
   if (plain && id) {
     if (resource === 'items') {
       const item = data.items.find(item => item.id === id)
@@ -220,7 +249,8 @@ async function apiRoute(req: IncomingMessage, res: ServerResponse, url: URL, coo
       return json(res, 200, { data: draft })
     }
     if (action === 'confirm') {
-      const event = postEvent(data, draft.kind, [data.seed.origin], draft.input.lines.length)
+      const kind = draft.kind === 'settlement' ? 'settle' : draft.kind
+      const event = postEvent(data, kind, [data.seed.origin], 'lines' in draft.input ? draft.input.lines.length : 0)
       draft.eventId = event.eventId
       draft.status = 'posted'
       data.receipts.set(key, event)
@@ -287,9 +317,7 @@ function inertiaPage(req: IncomingMessage, res: ServerResponse, url: URL, cookie
       : owner ? privateData(data, resource, id) : undefined
     if (!props.data) return send(res, 404)
     const visible = owner ? data.places.filter(place => !data.denyOrigin || place.id !== data.seed.origin) : []
-    const placeOptions = visible.map(place => ({
-      ...place, codePath: place.parentId ? `SYN/${place.code}` : place.code, storable: place.selectable, retired: false,
-    }))
+    const placeOptions = visible.map(placeSummary)
     const display = {
       places: Object.fromEntries(placeOptions.map(place => [place.id, place])),
       items: Object.fromEntries((owner ? data.items : []).map(item => [item.id, item])),
@@ -297,8 +325,14 @@ function inertiaPage(req: IncomingMessage, res: ServerResponse, url: URL, cookie
     }
     if (resource === 'holdings') props.data = { ...(props.data as object), display }
     else props.display = display
+    if (resource === 'events') {
+      const event = props.data as Posted
+      props.document = { id: event.eventId, kind: 'event', type: event.kind, state: 'posted', stateLabel: '已入账',
+        title: '业务凭证', version: null, reviewDigest: null, effectiveAt: event.effectiveAt, details: {}, rows: [], headings: [] }
+    }
     const draft = resource === 'drafts' ? props.data as Draft : undefined
     if (draft?.kind === 'transfer' || resource === 'loans') props.placeOptions = placeOptions.filter(place => place.selectable)
+    if (draft?.kind === 'settlement') props.loanCountOptions = { places: placeOptions.filter(place => place.selectable) }
     if (inertia && draft?.kind === 'receipt' && draft.status === 'draft') {
       const q = url.searchParams.get('itemQ')?.toLowerCase() ?? ''
       props.itemOptions = data.items.filter(item => item.name.toLowerCase().includes(q) || item.code.toLowerCase().includes(q))

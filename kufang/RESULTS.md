@@ -189,3 +189,59 @@ KUFANG_STACK=kufang2-m1-gate-prod P3A_HTTP_PORT=8346 P3A_DB_PORT=8347 scripts/m-
 ## Scope of verification
 
 **Verified.** The rehearsal used a disposable production-profile stack with the locked `production-test` image and hooks off. Verification covers local disposable profiles and the reviewed current-state seed. Staging approvals and deployment belong to root. The live transaction-mode intake cases are scheduled for M3. [M5 brief](../docs/project/briefs/M5-orchestrator.md), [D-064 and D-065](../docs/project/DECISIONS.md).
+
+# M3 · Operator workflows and audit
+
+**Verified scope.** M3 adds Chinese receipt, issue, transfer, damage, repair, review, loan, settlement, count and room go-live workflows. It adds cross-device draft autosave, correction lineage, signed receipt copies, Letter printing and transaction-mode intake. D-067 applies the native count clock rule and keeps a recount requiring a second approver in the distinct-principal native workflow. [Frozen addendum](../docs/project/contracts/M3.md), [D-067](../docs/project/DECISIONS.md#L565).
+
+## Gate reproduction
+
+**Verified.** Run from the repository root on an isolated WSL2/Docker checkout. The gate uses disposable PostgreSQL 18.7 and emits a report directory for each invocation. The dev profile owns the browser suite. [Gate script](../scripts/m-gate.sh), [launcher](run), [disposable profile](compose.disposable.yml).
+
+```sh
+KUFANG_STACK=kufang2-m3-exit-dev P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 scripts/m-gate.sh dev
+KUFANG_STACK=kufang2-m3-exit-optimized P3A_HTTP_PORT=8344 P3A_DB_PORT=8345 scripts/m-gate.sh production-test
+KUFANG_STACK=kufang2-m3-exit-production P3A_HTTP_PORT=8348 P3A_DB_PORT=8349 scripts/m-gate.sh production
+```
+
+## Integration measurements
+
+**Verified.** At `efa3841`, both test profiles passed cold and warm Pest with 317 cases and 12,235 assertions per pass. Each profile passed 45 offline shared tests, 45 shared database tests and 87 SQL probes. Both independent runners matched the frozen 84 passed, zero failed and three deferred. Each recorded 5,146 allowed outcomes, 1,073 denied outcomes, 39,747 assertions, 14 retries and zero reconciliation failures. The production profile passed test-hook refusal and both HTTP smoke runs, with five allowed outcomes, 14 expected denials and 126 assertions per smoke. [Gate parity check](../scripts/m-gate.sh), [SQL probes](../docs/project/contract/probes.sql), [production smoke](../prototypes/shared/src/p3a/p3b_production.py).
+
+| Measured step at `efa3841` | Dev (s) | Production-test (s) | Production (s) |
+| --- | ---: | ---: | ---: |
+| Cold build | 334.14 | 240.10 | 217.37 |
+| Warm build | 189.78 | 16.44 | 5.56 |
+| Cold Pest | 747.75 | 487.16 | |
+| Warm Pest | 747.81 | 439.05 | |
+| Independent runner | 1,007.49 | 592.41 | |
+| Cold HTTP smoke | | | 1.51 |
+| Warm HTTP smoke | | | 1.46 |
+
+**Verified.** The 46 independent M3 Pest cases cover allowed and denied stock effects, retained scope, version binding and v1/v2 intake. Each full Pest pass runs 65 forced native schedules, 30 linked draft and reference-retention schedules and ten v2 intake schedules. Each ordering runs five times, for 420 successful trials across the four passes. The locked Python 3.13 client suite passed all 81 tests. [Independent cases](tests/Feature/M3Blackbox), [v2 schedules](tests/Feature/M3Intake/TransactionTest.php), [client tests](../tools/uploads-v2/tests).
+
+**Verified.** The browser run at `efa3841` passed 99 of 100 cases in 541.57 s, including all 50 desktop cases. The mobile receipt case exposed a saved quantity that failed autosave when its item was absent from the first catalog page. The dedicated regression supplies 50 real catalog results ahead of the saved item, verifies the omission in the server response, and checks the persisted quantity, allocation and reopened display. It reproduced the autosave failure in both viewports on the earlier image, then passed both with `6923591` in 13.17 s including the launcher. Its screenshots at 1440 × 900 and 390 × 844 had zero serious or critical axe violations. [Receipt regression](tests/browser/admin.spec.ts), [receipt editor](resources/js/components/ReceiptEditor.vue).
+
+**Verified.** The browser correction and PDF smoke passed at both viewports in 26.70 s including the launcher. It denies a correction action with incomplete scope, then reverses the saved receipt, follows both audit links and downloads a queued PDF with a 612 × 792 point Letter media box. The captured views had zero serious or critical axe violations. The worker cases also cover embedded Chinese fonts, private delivery and publication fencing. [Browser correction and print cases](tests/browser/m3-s3.spec.ts), [PDF publishing cases](tests/Feature/M3DraftAuditPrint/PublishingTest.php).
+
+## Source size
+
+**Verified.** Physical lines in tracked sources on the M3 branch, including fixtures and test harnesses. Backend includes bootstrap, config, migrations and routes. Frontend includes Vue, styles, views and tracked public PHP and JavaScript. [Backend](app), [migrations](database/migrations), [frontend](resources), [tests](tests), [intake client](../tools/uploads-v2).
+
+| Area | Files | Lines |
+| --- | ---: | ---: |
+| Backend and schema | 119 | 18,240 |
+| Frontend, views and public scripts | 75 | 7,472 |
+| Pest and harnesses | 41 | 9,754 |
+| Browser tests and fixtures | 8 | 3,142 |
+| Python intake client and tests | 21 | 9,676 |
+
+## Staging upgrade
+
+**Verified.** The existing `kufang/deploy/deploy.sh up IMAGE_TAG` flow stops web, worker and scheduler, applies the two forward M3 migrations and restarts the services on the selected image. The draft migration backfills `last_saved_at` under the table lock and adds version-bound reviews, signed evidence, display preferences and queued print records. The intake migration preserves v1 plans while adding v2 operation lineage and evidence parents. The image includes Cairo, Pango and Noto Sans CJK for PDF delivery. [Deploy activation](deploy/deploy.sh), [draft migration](database/migrations/sql/000009_m3_draft_audit_print.sql), [intake migration](database/migrations/sql/000009_m3_intake_operations.sql), [runtime image](docker/Dockerfile).
+
+**Verified.** The only new optional setting is `KUFANG_OPERATOR_COMMAND_PREFIX`. Staging Compose defaults it to `kufang/deploy/deploy.sh operator`. The migrations preserve each room's phase. To activate a commissioning room, review its opening and have a scoped operator with direct `commission` confirm the permanent transition. For a new live-room intake plan, use the v2 transaction commands and capture a fresh basis. A recount requiring a second approver goes through native review. [Staging settings](deploy/compose.staging.yml), [room and intake rules](../docs/project/contracts/M3.md#g--going-live), [client commands](../tools/uploads-v2/README.md).
+
+## Outside this verification
+
+**Verified scope.** LOAN-04 (separate legacy lending switches) and CNT-04 (retired count scope and baseline controls) are Rejected and were skipped. Browser verification uses Chromium viewport emulation. Physical iPhone image picking, a remote staging upgrade and production data were outside this run. [Requirements](../docs/project/REQUIREMENTS.md), [Playwright configuration](playwright.config.ts), [M3 brief](../docs/project/briefs/M3-orchestrator.md#exit-gate).

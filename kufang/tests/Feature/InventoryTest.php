@@ -1736,7 +1736,7 @@ test('R1-10 renews during preparation and never renews or publishes under a repl
     $db->exec("SELECT pg_advisory_lock(1345536257, $gate)");
     $process = proc_open(workerCommand($job), [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, env_vars: workerEnvironment([
         'P3B_WORKER_CLOCK' => 'real',
-        'P3B_WORKER_LEASE_SECONDS' => '3',
+        'P3B_WORKER_LEASE_SECONDS' => $replace ? '3' : '9',
         'P3B_WORKER_GATE_DURING_PREPARE' => (string) $gate,
     ]));
     $sql = 'SELECT state, tries, lease_token, lease_until FROM kufang.outbox WHERE id='.(int) $job;
@@ -1752,7 +1752,8 @@ test('R1-10 renews during preparation and never renews or publishes under a repl
             $db->query('SELECT pg_sleep(1.5)');
             expect($db->query($sql)->fetch(PDO::FETCH_ASSOC))->toBe($lease);
         } else {
-            $db->query('SELECT pg_sleep(3.25)');
+            $wait = $db->prepare('SELECT pg_sleep_until(?::timestamptz)');
+            $wait->execute([$initial['lease_until']]);
             $renewed = $db->query($sql)->fetch(PDO::FETCH_ASSOC);
             expect($renewed['lease_until'])->toBeGreaterThan($initial['lease_until'])
                 ->and($renewed['lease_token'])->toBe($initial['lease_token']);

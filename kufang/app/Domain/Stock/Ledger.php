@@ -43,22 +43,7 @@ final class Ledger
      */
     public function publish(array $event, array $places, array $lines, array $locks, array $audit = [], ?array $checkout = null, ?array $recovery = null, ?array $opening = null): string
     {
-        $legs = [];
-        $serials = [];
-        $loans = [];
-        foreach ($lines as $lineIndex => $line) {
-            foreach ($line['allocations'] as $allocationIndex => $allocation) {
-                foreach ($allocation['legs'] as $leg) {
-                    $legs[] = $leg + ['line' => $lineIndex + 1, 'allocation' => $allocationIndex + 1, 'pointer' => $line['pointer']];
-                }
-                if ($allocation['unitId'] !== null) {
-                    $serials[$allocation['unitId']] = true;
-                }
-                if ($allocation['loan'] !== null) {
-                    $loans[$allocation['loan']['id']] = true;
-                }
-            }
-        }
+        [$legs, $serials, $loans] = self::effects($lines);
         $this->validateDamageSources($legs, $event['effective_at']);
         $holdings = $this->holdings($legs, $event['kind'], $event['effective_at'], $event['recorded_at']);
         $id = (string) $this->store->table('event')->insertGetId($event + ['actor_id' => $this->access->actor]);
@@ -146,6 +131,32 @@ final class Ledger
     }
 
     /**
+     * @param  array<array-key, mixed>  $lines
+     * @return array<array-key, mixed>
+     */
+    public static function effects(array $lines): array
+    {
+        $legs = [];
+        $serials = [];
+        $loans = [];
+        foreach ($lines as $lineIndex => $line) {
+            foreach ($line['allocations'] as $allocationIndex => $allocation) {
+                foreach ($allocation['legs'] as $leg) {
+                    $legs[] = $leg + ['line' => $lineIndex + 1, 'allocation' => $allocationIndex + 1, 'pointer' => $line['pointer']];
+                }
+                if ($allocation['unitId'] !== null) {
+                    $serials[$allocation['unitId']] = true;
+                }
+                if ($allocation['loan'] !== null) {
+                    $loans[$allocation['loan']['id']] = true;
+                }
+            }
+        }
+
+        return [$legs, $serials, $loans];
+    }
+
+    /**
      * @param  array<array-key, mixed>  $legs
      * @return array<array-key, mixed>
      */
@@ -172,6 +183,29 @@ final class Ledger
             ];
         }
 
+        $holdings = self::withdrawals($legs, $holdings, $kind);
+
+        // Same-event credits cannot fund a historical gross debit even when its net is zero.
+        if ($effective < $recorded) {
+            foreach ($holdings as $holding) {
+                if ($holding['withdrawn']->isPositive()) {
+                    $book = $this->stockAt($holding['id'], $effective);
+                    ApiError::require($holding['withdrawn']->isLessThanOrEqualTo($book),
+                        $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
+                }
+            }
+        }
+
+        return $holdings;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $legs
+     * @param  array<array-key, mixed>  $holdings
+     * @return array<array-key, mixed>
+     */
+    public static function withdrawals(array $legs, array $holdings, string $kind): array
+    {
         foreach ($legs as $leg) {
             $qty = BigDecimal::of($leg['qty']);
             if ($qty->isNegative()) {
@@ -183,18 +217,6 @@ final class Ledger
             }
         }
 
-        // Same-event credits cannot fund a historical gross debit even when its net is zero.
-        if ($effective < $recorded) {
-            foreach ($holdings as $holding) {
-                if ($holding['withdrawn']->isPositive()) {
-                    $book = $this->store->table('stock_delta')->where('holding_id', $holding['id'])
-                        ->where('effective_at', '<=', $effective)->sum('qty');
-                    ApiError::require($holding['withdrawn']->isLessThanOrEqualTo($book),
-                        $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
-                }
-            }
-        }
-
         return $holdings;
     }
 
@@ -203,16 +225,7 @@ final class Ledger
     {
         $totals = [];
         foreach ($holdings as $holding) {
-            $prefix = $this->store->db->selectOne(
-                'SELECT min(running) AS floor, sum(delta) AS total FROM (
-                    SELECT sum(sum(qty)) OVER (ORDER BY effective_at, event_id) AS running, sum(qty) AS delta
-                    FROM stock_delta WHERE holding_id = ? GROUP BY effective_at, event_id
-                ) AS prefix', [$holding['id']],
-            );
-            ApiError::require(BigDecimal::of($prefix->floor)->isGreaterThanOrEqualTo(0), $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
-            $total = BigDecimal::of($prefix->total);
-            ApiError::require($total->isLessThan('1000000000000000'), 'UNREPRESENTABLE_QTY');
-            $totals[$holding['id']] = $total;
+            $totals[$holding['id']] = $this->stockPrefix($holding['id'], $kind);
         }
         // Clear outgoing physical serial keys before publishing their destination.
         foreach ([false, true] as $positive) {
@@ -222,6 +235,45 @@ final class Ledger
                 }
             }
         }
+    }
+
+    public function stockAt(int|string|null $holding, string $effective): BigDecimal
+    {
+        return BigDecimal::of($this->store->table('stock_delta')->where('holding_id', $holding)
+            ->where('effective_at', '<=', $effective)->sum('qty'));
+    }
+
+    /** @param list<array{time:string,qty:BigDecimal}> $planned */
+    public function stockPrefix(int|string|null $holding, string $kind, array $planned = []): BigDecimal
+    {
+        $prefix = $this->store->db->selectOne(
+            'SELECT min(running) AS floor, sum(qty) AS total FROM (
+                SELECT qty, sum(qty) OVER (ORDER BY effective_at, hypothetical, ordinal) AS running FROM (
+                    SELECT effective_at, event_id AS ordinal, 0 AS hypothetical, sum(qty) AS qty
+                    FROM stock_delta WHERE holding_id = ? GROUP BY effective_at, event_id
+                    UNION ALL
+                    SELECT effective_at, ordinal, 1, qty
+                    FROM jsonb_to_recordset(?::jsonb) AS planned(effective_at timestamptz, ordinal bigint, qty numeric)
+                ) effects
+            ) prefix', [$holding, self::plannedRows($planned)],
+        );
+        ApiError::require(BigDecimal::of($prefix->floor)->isGreaterThanOrEqualTo(0),
+            $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
+        $total = BigDecimal::of($prefix->total);
+        ApiError::require($total->isLessThan('1000000000000000'), 'UNREPRESENTABLE_QTY');
+
+        return $total;
+    }
+
+    /** @param list<array{time:string,qty:BigDecimal}> $planned */
+    private static function plannedRows(array $planned): string
+    {
+        $rows = [];
+        foreach ($planned as $index => $delta) {
+            $rows[] = ['effective_at' => $delta['time'], 'ordinal' => $index, 'qty' => Wire::decimal($delta['qty'])];
+        }
+
+        return Wire::canonical($rows);
     }
 
     /** @param list<int|string> $loans */
@@ -266,8 +318,11 @@ final class Ledger
         }
     }
 
-    /** @param array<array-key, mixed> $legs */
-    private function validateDamageSources(array $legs, string $effective): void
+    /**
+     * @param  array<array-key, mixed>  $legs
+     * @param  array<array-key, BigDecimal>  $priorConsumption
+     */
+    public function validateDamageSources(array $legs, string $effective, array $priorConsumption = []): void
     {
         $consumed = [];
         foreach ($legs as $leg) {
@@ -284,6 +339,9 @@ final class Ledger
                 ApiError::require(! $this->store->table('damage_use')->where('effect_id', $id)->where('qty', '<', 0)->exists(), 'DEPENDENCY', $pointer);
 
                 $used = $consumed[$id] ?? BigDecimal::of($this->store->table('damage_use')->where('arrival_id', $id)->sum('qty'));
+                if (! isset($consumed[$id])) {
+                    $used = $used->plus($priorConsumption[$id] ?? '0');
+                }
                 $consumed[$id] = $used->plus($use['qty']);
                 ApiError::require(! $consumed[$id]->isNegative() && $consumed[$id]->isLessThanOrEqualTo($arrival->qty),
                     'DEPENDENCY', $pointer);
@@ -295,16 +353,27 @@ final class Ledger
     private function checkDamagePrefixes(array $arrivals): void
     {
         foreach ($arrivals as $arrival) {
-            $violates = $this->store->db->selectOne(
-                'SELECT 1 FROM (
-                    SELECT sum(sum(u.qty)) OVER (ORDER BY d.effective_at, d.event_id) AS consumed
+            $this->damagePrefix($arrival);
+        }
+    }
+
+    /** @param list<array{time:string,qty:BigDecimal}> $planned */
+    public function damagePrefix(int|string $arrival, array $planned = []): void
+    {
+        $violates = $this->store->db->selectOne(
+            'SELECT 1 FROM (
+                SELECT sum(qty) OVER (ORDER BY effective_at, hypothetical, ordinal) AS consumed FROM (
+                    SELECT d.effective_at, d.event_id AS ordinal, 0 AS hypothetical, sum(u.qty) AS qty
                     FROM damage_use u JOIN stock_delta d ON d.id = u.effect_id
                     WHERE u.arrival_id = ? GROUP BY d.effective_at, d.event_id
-                ) AS p WHERE consumed < 0 OR consumed > (SELECT qty FROM stock_delta WHERE id = ?) LIMIT 1',
-                [$arrival, $arrival],
-            );
-            ApiError::require($violates === null, 'DEPENDENCY');
-        }
+                    UNION ALL
+                    SELECT effective_at, ordinal, 1, qty
+                    FROM jsonb_to_recordset(?::jsonb) AS planned(effective_at timestamptz, ordinal bigint, qty numeric)
+                ) effects
+            ) AS p WHERE consumed < 0 OR consumed > (SELECT qty FROM stock_delta WHERE id = ?) LIMIT 1',
+            [$arrival, self::plannedRows($planned), $arrival],
+        );
+        ApiError::require($violates === null, 'DEPENDENCY');
     }
 
     private function rebuildSerial(string $unit): void

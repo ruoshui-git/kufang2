@@ -1,4 +1,4 @@
-import { readonly, ref } from 'vue'
+import { onScopeDispose, readonly, ref, shallowRef } from 'vue'
 import type { ScanMatch } from './wire'
 
 export type ScanSession = {
@@ -14,16 +14,26 @@ export type EditorNavigate = (url: string, replace?: boolean) => void
 export function useEditorAsync() {
   const locked = ref(false)
   const pending = ref(0)
+  const blocking = ref(0)
   const notice = ref('')
+  const navigation = shallowRef<{ url: string; replace: boolean }>()
+  const navigationRetry = ref(false)
+  const optional = new Set<() => void>()
+  let navigationTimer: number | undefined
 
-  function bind(check: () => string | undefined = () => undefined) {
+  function bind(check: () => string | undefined = () => undefined, options: {
+    abort?: () => void; cancelOnWrite?: string
+  } = {}) {
     if (locked.value) return
     pending.value++
+    if (!options.cancelOnWrite) blocking.value++
     let finished = false
     function finish() {
       if (finished) return
       finished = true
+      optional.delete(cancelOptional)
       pending.value--
+      if (!options.cancelOnWrite) blocking.value--
     }
     function valid() {
       if (finished || locked.value) return false
@@ -31,29 +41,46 @@ export function useEditorAsync() {
       if (message) notice.value = message
       return !message
     }
-    return { valid, finish, cancel(message: string) {
-      if (valid()) notice.value = message
+    function cancel(message?: string) {
+      if (finished) return
+      if (message) notice.value = message
+      options.abort?.()
       finish()
-    } }
+    }
+    function cancelOptional() {
+      cancel(options.cancelOnWrite)
+    }
+    if (options.cancelOnWrite) optional.add(cancelOptional)
+    return { valid, finish, cancel }
+  }
+
+  function navigate() {
+    const target = navigation.value
+    if (!target) return
+    navigationRetry.value = false
+    window.clearTimeout(navigationTimer)
+    navigationTimer = window.setTimeout(() => { navigationRetry.value = true }, 1200)
+    if (target.replace) window.location.replace(target.url)
+    else window.location.assign(target.url)
   }
 
   async function run(action: (navigate: EditorNavigate) => Promise<void>) {
-    if (locked.value || pending.value) return
+    if (locked.value || blocking.value) return
+    for (const cancel of optional) cancel()
     locked.value = true
-    let leaving = false
     try {
       await action((url, replace = false) => {
-        if (replace) window.location.replace(url)
-        else window.location.assign(url)
-        leaving = true
+        navigation.value = { url, replace }
+        navigate()
       })
     } finally {
-      // A full navigation keeps this document interactive until its replacement is ready.
-      if (!leaving) locked.value = false
+      if (!navigation.value) locked.value = false
     }
   }
 
-  return { locked: readonly(locked), pending: readonly(pending), notice, bind, run }
+  onScopeDispose(() => window.clearTimeout(navigationTimer))
+  return { locked: readonly(locked), pending: readonly(pending), blocking: readonly(blocking), notice,
+    navigationRetry: readonly(navigationRetry), retryNavigation: navigate, bind, run }
 }
 
 export type EditorAsync = ReturnType<typeof useEditorAsync>

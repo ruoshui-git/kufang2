@@ -6,15 +6,27 @@ import ScanLookup from '../components/ScanLookup.vue'
 import { useEditorAsync, type ScanSession } from '../editorAsync'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
-import { conditions, siteTime } from '../locale'
+import { conditions, siteTime, unitName } from '../locale'
+import NavigationRetry from '../components/NavigationRetry.vue'
+import type { CountContext } from '../loanCount'
 import type { Count, Display, Posted, ScanMatch, Session } from '../wire'
 
-const { data, session, display } = defineProps<{ data: Count; session: Session; display?: Display }>()
+const { data, session, display, countContext } = defineProps<{
+  data: Count; session: Session; display?: Display; countContext?: CountContext
+}>()
 const { error, submit } = useCommand(() => session)
 const editor = useEditorAsync()
 const { locked: busy, pending, notice: scanMessage } = editor
 const hasDifference = computed(() => data.rows.some(row => row.observed !== null && row.observed !== row.baseline))
-const approvalId = ref('')
+const approvalId = ref(countContext?.approvalId ?? '')
+const stale = computed(() => countContext?.binding?.current === false
+  || error.value?.code === 'STALE_VERSION' || error.value?.code === 'REVIEW_REQUIRED')
+const renewedVersion = computed(() => countContext?.binding?.current ? countContext.binding.version : undefined)
+function difference(index: number) {
+  const delta = countContext?.differences[index]
+  return delta && delta !== '0' && !delta.startsWith('-') ? '+' + delta : delta ?? '—'
+}
+let renewalId: string | undefined
 let proposalId: string | undefined
 
 const scanRows = ref<number[]>([])
@@ -52,6 +64,21 @@ function confirm() {
   })
 }
 
+function renewStandalone() {
+  if (!countContext) return
+  return editor.run(async navigate => {
+    renewalId ??= crypto.randomUUID()
+    const result = await submit<Count>('/counts', {
+      id: renewalId,
+      placeIds: countContext.places.map(place => place.id),
+      observedAt: countContext.explicitBackdate ? data.observedAt : null,
+      observations: data.rows.flatMap(row => row.observed === null ? []
+        : [{ key: row.key, qty: row.observed, reason: row.reason, damageFrom: row.damageFrom }]),
+    })
+    if (result) navigate(`/counts/${result.id}`)
+  })
+}
+
 function requestApproval() {
   return editor.run(async () => {
     proposalId ??= crypto.randomUUID()
@@ -72,7 +99,22 @@ function requestApproval() {
     <dl class="details panel">
       <dt>盘点编号</dt><dd>{{ data.id }}</dd>
       <dt>盘点时间</dt><dd><time :datetime="data.observedAt">{{ siteTime(data.observedAt) }}</time></dd>
+      <template v-if="countContext">
+        <dt>审核摘要</dt><dd class="break-anywhere">{{ data.reviewDigest }}</dd>
+        <template v-if="countContext.binding"><dt>草稿版本</dt><dd>{{ countContext.binding.version }}</dd></template>
+        <dt>盘点库位</dt>
+        <dd><ul><li v-for="place in countContext.places" :key="place.id">{{ placeName(place) }}</li></ul></dd>
+      </template>
     </dl>
+    <section v-if="countContext" class="panel stack" aria-label="盘点差异汇总">
+      <h2>盘点差异</h2>
+      <p>数量一致 {{ countContext.unchanged }} 项 · 未盘点 {{ countContext.blank }} 项</p>
+      <ul v-if="countContext.summaries.length" class="stack">
+        <li v-for="total in countContext.summaries" :key="total.baseUnit">
+          {{ unitName(total.baseUnit) }} · 增加 {{ total.increases }} · 减少 {{ total.decreases }} · 净差 {{ total.net }} · 变动合计 {{ total.touched }}
+        </li>
+      </ul>
+    </section>
     <details v-if="data.rows.length" class="panel stack">
       <summary class="touch cursor-pointer py-3 font-semibold">扫描定位盘点明细</summary>
       <ScanLookup :disabled="busy" :begin="beginScan" />
@@ -93,6 +135,7 @@ function requestApproval() {
             <th scope="col">物品</th>
             <th scope="col">账面数量</th>
             <th scope="col">实盘数量</th>
+            <th v-if="countContext" scope="col">差异</th>
             <th scope="col">库位</th>
             <th scope="col">状态</th>
             <th scope="col">批次或单件编号</th>
@@ -105,6 +148,10 @@ function requestApproval() {
             <th scope="row" class="identifier">{{ display?.items[row.key.itemId]?.name ?? '—' }}</th>
             <td class="numeric">{{ row.baseline }}</td>
             <td class="numeric">{{ row.observed ?? '未盘点' }}</td>
+            <td v-if="countContext" class="numeric">
+              {{ difference(index) }}
+              <span v-if="countContext.serialChanges[index]">{{ countContext.serialChanges[index] === 'found' ? '发现单件' : '缺少单件' }}</span>
+            </td>
             <td class="identifier">{{ placeName(display?.places[row.key.placeId]) }}</td>
             <td>{{ conditions[row.key.condition] }}</td>
             <td>{{ (row.key.lotId ? display?.lots[row.key.lotId] : row.key.unitId ? display?.units[row.key.unitId] : null) ?? '—' }}</td>
@@ -123,9 +170,22 @@ function requestApproval() {
     </div>
     <p v-else>此盘点没有库存明细。</p>
     <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error) }}</p>
-    <a v-if="error?.code === 'STALE_VERSION' || error?.code === 'REVIEW_REQUIRED'" class="text-link touch"
-      :href="`/counts/${data.id}`">重新加载审核</a>
-    <p v-if="approvalId" role="status">已提交审批，编号 {{ approvalId }}。</p>
+    <NavigationRetry :editor="editor" />
+    <div v-if="countContext?.eventId" class="actions">
+      <a class="touch text-link" :href="`/events/${countContext.eventId}`">查看盘点凭证</a>
+    </div>
+    <div v-else-if="stale" class="actions">
+      <a v-if="countContext?.binding" class="text-link touch"
+        :href="`/drafts/${countContext.binding.id}${renewedVersion ? `?renewVersion=${renewedVersion}` : ''}`">返回草稿，重新审核</a>
+      <UButton v-else-if="countContext" class="touch" type="button" :disabled="busy || pending > 0" @click="renewStandalone">
+        重新生成盘点审核
+      </UButton>
+      <a v-else class="text-link touch" :href="`/counts/${data.id}`">重新加载审核</a>
+    </div>
+    <div v-else-if="approvalId" class="stack">
+      <p role="status">已提交审批，编号 {{ approvalId }}。</p>
+      <a class="text-link touch" :href="`/approvals/${approvalId}`">查看盘点审批</a>
+    </div>
     <div v-else class="actions">
       <UButton class="touch" type="button" :disabled="busy || pending > 0" @click="confirm">确认盘点</UButton>
       <UButton v-if="hasDifference" class="touch" type="button" color="neutral" variant="outline"

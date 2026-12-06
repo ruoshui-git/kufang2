@@ -8,7 +8,7 @@ import { kinds, placeName, queryPath } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import type { AdminPlace, PageRows, PlaceKind, PlaceScope, Session } from '../wire'
 
-const props = defineProps<{ session: Session; data: PageRows<AdminPlace>; placeOptions: PlaceScope[]; createTemple: boolean }>()
+const props = defineProps<{ session: Session; data: PageRows<AdminPlace>; placeOptions: PlaceScope[]; createTemple: boolean; goLiveRoomIds?: string[] }>()
 const { busy, error, submit } = useCommand(() => props.session)
 const path = '/admin/places'
 const query = new URLSearchParams(location.search)
@@ -22,7 +22,7 @@ const tree = computed(() => {
   for (const id of rows.value.keys()) {
     let place = options.value.get(id)
     while (place && !nodes.has(place.id)) {
-      nodes.set(place.id, { ...place, listed: rows.value.has(place.id), children: [] })
+      nodes.set(place.id, { ...place, listed: rows.value.has(place.id), goLive: !!props.goLiveRoomIds?.includes(place.id), children: [] })
       place = place.parentId ? options.value.get(place.parentId) : undefined
     }
   }

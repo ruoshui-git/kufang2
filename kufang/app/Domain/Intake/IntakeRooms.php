@@ -247,7 +247,7 @@ final class IntakeRooms
     public function guardDigests(array $evidence): void
     {
         $digests = array_column($evidence, 'digest');
-        foreach ($this->input->plan['rooms'] as $row) {
+        foreach ($this->input->plan['rooms'] ?? [] as $row) {
             $previous = $this->current($row)['previousOpeningEventId'];
             if ($previous !== null && $row['action'] === 'replace') {
                 $digests = [...$digests, ...$this->scope->eventDigests($previous)];

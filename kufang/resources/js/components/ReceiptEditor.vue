@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { router, usePage } from '@inertiajs/vue3'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FieldInput from './FieldInput.vue'
 import PlacePicker from './PlacePicker.vue'
 import DestinationDefault from './DestinationDefault.vue'
@@ -11,7 +11,8 @@ import ScanLookup from './ScanLookup.vue'
 import type { EditorAsync, EditorNavigate, ScanSession } from '../editorAsync'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
-import { unitName } from '../locale'
+import { siteCivil, siteInstant, unitName } from '../locale'
+import { stagedImage } from '../recordEvidence'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
 import type {
   CatalogItem, CatalogOptions, Display, GeneratedLotGroup, ItemOption, LotEvidence, NewDraftLot,
@@ -31,10 +32,14 @@ const props = defineProps<{
   placeOptions?: PlaceOption[]
   editor: EditorAsync
   error?: ApiError
+  savedVersion?: number
+  conflicted?: boolean
+  recovered?: { destination: string; clock: string; newLots: NewDraftLot[] }
   saveDraft: (navigate: EditorNavigate, input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   validation: [error: ApiError]
+  buffer: [input: ReceiptInput, valid: boolean, local: {destination: string; clock: string; newLots: NewDraftLot[]}]
 }>()
 
 type Allocation = ReceiptLine['allocations'][number] & {
@@ -61,7 +66,7 @@ function newAllocation(qty = '1'): Allocation {
   return { ...emptyAllocation(qty), key: nextAllocationKey++ }
 }
 const initialDestination = props.remembered?.id ?? ''
-const destination = ref(initialDestination)
+const destination = ref(props.recovered?.destination ?? initialDestination)
 let defaultRevision = 0
 const rows = ref<Row[]>(props.input.lines.map((line, lineIndex) => ({
   key: nextKey++,
@@ -71,12 +76,36 @@ const rows = ref<Row[]>(props.input.lines.map((line, lineIndex) => ({
       ...allocation,
       key: nextAllocationKey++,
       generated: props.generatedLotGroups?.find(group => group.lineIndex === lineIndex && group.allocationIndex === allocationIndex),
+      dates: recoveredDates(lineIndex, allocationIndex),
     })),
   },
   original: line,
 })))
 const attribution = ref(operationAttribution(props.input))
-const originalAttribution = JSON.stringify(attribution.value)
+let originalAttribution = JSON.stringify(attribution.value)
+const source = ref(props.input.source ?? '')
+const receiptPurpose = ref(props.input.receiptPurpose ?? '')
+const note = ref(props.input.note ?? '')
+const donorId = ref(props.input.donorId ?? '')
+const savedClock = props.input.effectiveAt ? siteCivil(props.input.effectiveAt) : ''
+const clock = ref(props.recovered?.clock ?? savedClock)
+let originalClock = clock.value
+const amount = ref(props.input.declared?.amount ?? '')
+const currency = ref(props.input.declared?.currency ?? '')
+const evidence = ref([...(props.input.evidence ?? [])])
+const upload = ref<File>()
+const evidencePicker = ref<HTMLInputElement>()
+const uploading = ref(false)
+let evidenceBinding: ReturnType<EditorAsync['bind']>
+let uploadKey = crypto.randomUUID()
+const metadata = () => ({ source: source.value || null, receiptPurpose: receiptPurpose.value || null,
+  note: note.value || null, donorId: donorId.value || null, evidence: evidence.value,
+  effectiveAt: clock.value === savedClock ? props.input.effectiveAt : clock.value ? siteInstant(clock.value) : null,
+  declared: amount.value || currency.value ? { amount: amount.value, currency: currency.value } : null })
+const validMetadata = () => (!clock.value || siteInstant(clock.value) !== null)
+  && (!donorId.value || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(donorId.value))
+  && (!(amount.value || currency.value) || /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(amount.value) && /^[A-Z]{3}$/.test(currency.value))
+let originalMetadata = JSON.stringify(metadata())
 const attributionPlaces = computed(() => {
   const places = rows.value.map(destinationFor)
   return places.every(Boolean) ? [...new Set(places)].sort() : []
@@ -84,7 +113,7 @@ const attributionPlaces = computed(() => {
 function editableLines() {
   return JSON.stringify(rows.value.map(row => row.line), (name, value: unknown) => name === 'key' ? undefined : value)
 }
-const initialLines = editableLines()
+let initialLines = editableLines()
 const dirty = defineModel<boolean>('dirty', { required: true })
 const selectedRow = ref<number>()
 const page = usePage()
@@ -92,7 +121,7 @@ const itemQ = ref(new URL(page.url, window.location.origin).searchParams.get('it
 const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
-const { locked: busy, pending, notice: scanStatus } = props.editor
+const { locked: busy, blocking, notice: scanStatus } = props.editor
 const disabled = computed(() => busy.value || searching.value || preparing.value)
 const makingItemFor = ref<number>()
 const creatingItem = ref(false)
@@ -109,11 +138,60 @@ const places = computed(() => props.placeOptions ?? [])
 onMounted(() => {
   if (props.itemOptions === undefined || props.placeOptions === undefined) search()
 })
+onBeforeUnmount(() => evidenceBinding?.finish())
+
+function recoveredDates(lineIndex: number, allocationIndex: number) {
+  const date = props.recovered?.newLots.find(lot => lot.lineIndex === lineIndex && lot.allocationIndex === allocationIndex)
+  return date ? lotEvidence(date) : undefined
+}
 
 function updateDirty() {
   dirty.value = destination.value !== initialDestination || editableLines() !== initialLines
-    || JSON.stringify(attribution.value) !== originalAttribution
+    || JSON.stringify(attribution.value) !== originalAttribution || JSON.stringify(metadata()) !== originalMetadata
+    || clock.value !== originalClock
+  if (busy.value) return
+  let valid = rows.value.length > 0 && validMetadata()
+  const newLots: NewDraftLot[] = []
+  const lines = rows.value.map((row, lineIndex) => {
+    const { itemId, qty, entryUnit } = row.line
+    const to = destinationFor(row)
+    let allocations: ReceiptLine['allocations'] = row.line.allocations.map((allocation, allocationIndex) => {
+      const { lotId, unitId, qty, damageFrom, dates, generated } = allocation
+      if (generated && (generated.lineIndex !== lineIndex || generated.allocationIndex !== allocationIndex)) valid = false
+      if (dates) {
+        newLots.push({ lineIndex, allocationIndex, ...dates })
+        valid &&= dates.precision === 'unknown' || !!dates.first && !!dates.last
+      }
+      if (!dates && tracking(row) !== 'none' && !lotId && !unitId) valid = false
+      if (!positiveQuantity(qty)) valid = false
+      return { lotId: dates ? null : lotId, unitId, qty, ...(damageFrom === undefined ? {} : { damageFrom }) }
+    })
+    valid &&= !!(itemId && to && entryUnit && positiveQuantity(qty))
+    if (tracking(row) === 'none' && (row.original?.qty !== qty || row.original?.entryUnit !== entryUnit || row.original?.itemId !== itemId)) {
+      const factor = entryUnit === baseUnit(row) ? '1' : row.item?.conversions.find(unit => unit.entryUnit === entryUnit)?.factor
+      const quantity = factor === undefined ? null : baseQuantity(qty, factor)
+      valid &&= quantity !== null && positiveQuantity(quantity)
+      if (quantity !== null) allocations = [emptyAllocation(quantity)]
+    }
+    return { itemId, qty, entryUnit, to, allocations }
+  })
+  emit('buffer', { ...props.input, ...metadata(), ...attribution.value, lines }, valid,
+    { destination: destination.value, clock: clock.value, newLots })
 }
+
+function positiveQuantity(qty: string) {
+  return /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(qty) && /[1-9]/.test(qty)
+}
+
+watch([source, receiptPurpose, note, donorId, clock, amount, currency, evidence], updateDirty, { deep: true })
+watch(() => props.savedVersion, () => {
+  initialLines = editableLines()
+  originalAttribution = JSON.stringify(attribution.value)
+  originalMetadata = JSON.stringify(metadata())
+  originalClock = clock.value
+  rows.value.forEach((row, index) => { row.original = props.input.lines[index] })
+  dirty.value = false
+})
 
 function destinationFor(row: Row) {
   return row.line.to || destination.value
@@ -133,6 +211,10 @@ function findOption(row: Row) {
   return items.value.find(item => item.id === row.line.itemId) ?? row.option
 }
 
+function baseUnit(row: Row) {
+  return row.item?.baseUnit ?? findOption(row)?.baseUnit ?? props.display?.items[row.line.itemId]?.baseUnit
+}
+
 function tracking(row: Row) {
   if (row.item) return row.item.tracking
   if (row.line.allocations.some(allocation => allocation.lotId)) return 'lot'
@@ -148,7 +230,8 @@ function search(row?: Row) {
   lookupError.value = ''
   const params = new URLSearchParams()
   if (itemQ.value !== '') params.set('itemQ', itemQ.value)
-  router.get(`/drafts/${props.id}${params.size ? `?${params}` : ''}`, {}, {
+  const url = props.savedVersion === undefined ? '/movements/new/receipt' : `/drafts/${props.id}`
+  router.get(`${url}${params.size ? `?${params}` : ''}`, {}, {
     only: ['session', 'itemOptions', 'placeOptions'],
     replace: true,
     preserveState: true,
@@ -166,6 +249,41 @@ function search(row?: Row) {
       return false
     },
   })
+}
+
+function pickEvidence(event: Event) {
+  evidenceBinding?.finish()
+  upload.value = (event.target as HTMLInputElement).files?.[0]
+  evidenceBinding = upload.value ? props.editor.bind() : undefined
+  uploadKey = crypto.randomUUID()
+}
+
+function cancelEvidence() {
+  upload.value = undefined
+  evidenceBinding?.finish()
+  evidenceBinding = undefined
+  if (evidencePicker.value) evidencePicker.value.value = ''
+}
+
+async function uploadEvidence() {
+  if (!upload.value || uploading.value) return
+  const binding = evidenceBinding ?? props.editor.bind()
+  if (!binding) return
+  uploading.value = true
+  try {
+    const staged = await stagedImage(upload.value, props.session, uploadKey)
+    if (binding.valid() && !evidence.value.some(item => item.uploadId === staged.uploadId)) {
+      evidence.value = [...evidence.value, { ...staged, required: true }]
+      cancelEvidence()
+    }
+  } catch (failure) {
+    const error = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
+    if (!handleAccessError(error)) emit('validation', error)
+  } finally {
+    binding.finish()
+    evidenceBinding = upload.value ? props.editor.bind() : undefined
+    uploading.value = false
+  }
 }
 
 async function getItem(id: string, signal?: AbortSignal) {
@@ -234,8 +352,8 @@ function toggleItemForm() {
 function beginCreate() {
   if (disabled.value || creatingItem.value) return
   const row = rows.value.find(candidate => candidate.key === makingItemFor.value)
-  if (!row) return
-  const binding = bindTarget(row, undefined, '物品已创建，但原明细已变更或移除，请手动选择新物品。')
+  const message = '物品已创建，但原明细已变更或移除，请手动选择新物品。'
+  const binding = row ? bindTarget(row, undefined, message) : props.editor.bind(() => message)
   if (!binding) return
   creatingItem.value = true
   return {
@@ -243,7 +361,7 @@ function beginCreate() {
       const option = itemOption(item)
       createdItems.value = [option, ...createdItems.value]
       makingItemFor.value = undefined
-      if (binding.valid()) selectItem(row, item, option)
+      if (binding.valid() && row) selectItem(row, item, option)
     },
     finish() {
       creatingItem.value = false
@@ -489,8 +607,12 @@ function invalid(index: number, field: string) {
 }
 
 function save() {
-  if (!dirty.value || disabled.value) return
+  if (!dirty.value || disabled.value || props.conflicted) return
   return props.editor.run(async navigate => {
+    if (!validMetadata()) {
+      emit('validation', new ApiError(422, 'INVALID_FIELD', '/input'))
+      return
+    }
     const lines: ReceiptLine[] = []
     const newLots: NewDraftLot[] = []
     for (const [index, row] of rows.value.entries()) {
@@ -541,7 +663,7 @@ function save() {
       }
 
       let factor = '1'
-      if (line.entryUnit !== findOption(row)?.baseUnit) {
+      if (line.entryUnit !== baseUnit(row)) {
         row.item ??= await getItem(line.itemId)
         if (!row.item) return
         if (line.entryUnit !== row.item.baseUnit) {
@@ -561,7 +683,7 @@ function save() {
       lines.push({ ...line, allocations: [emptyAllocation(qty)] })
     }
     const preference = destination.value === initialDestination ? undefined : destination.value || null
-    if (await props.saveDraft(navigate, { ...props.input, ...attribution.value, lines }, newLots, preference)) staged.value = undefined
+    if (await props.saveDraft(navigate, { ...props.input, ...metadata(), ...attribution.value, lines }, newLots, preference)) staged.value = undefined
   })
 }
 </script>
@@ -571,7 +693,7 @@ function save() {
   <h2>入库明细</h2>
   <details class="panel stack">
     <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
-    <ScanLookup :disabled="disabled" :begin="beginScan" />
+    <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
     <UButton v-if="staged !== undefined" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
   </details>
   <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
@@ -581,6 +703,30 @@ function save() {
     <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
   </div>
   <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
+    <fieldset class="fields panel" :disabled="disabled">
+      <legend>入库信息</legend>
+      <FieldInput id="receipt-source" v-model="source" label="来源" />
+      <FieldInput id="receipt-purpose" v-model="receiptPurpose" label="用途" />
+      <FieldInput id="receipt-donor" v-model="donorId" label="捐赠人编号" />
+      <FieldInput id="receipt-note" v-model="note" label="备注" />
+      <FieldInput id="receipt-clock" v-model="clock" type="datetime-local" label="生效时间（库房当地时间）" />
+      <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" />
+      <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" />
+    </fieldset>
+    <fieldset class="panel stack" :disabled="disabled || uploading">
+      <legend>入库凭证</legend>
+      <label for="receipt-evidence">选择图片（JPEG 或 PNG）</label>
+      <input id="receipt-evidence" ref="evidencePicker" class="touch" type="file" accept="image/jpeg,image/png" @change="pickEvidence" />
+      <div class="actions">
+        <UButton class="touch w-fit" type="button" :disabled="!upload" @click="uploadEvidence">暂存凭证</UButton>
+        <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" @click="cancelEvidence">取消所选图片</UButton>
+      </div>
+      <div v-for="(item, index) in evidence" :key="item.uploadId" class="actions">
+        <span>{{ item.filename }}</span>
+        <label class="touch actions"><input v-model="item.required" type="checkbox" />必需</label>
+        <UButton class="touch" type="button" color="neutral" variant="outline" @click="evidence.splice(index, 1)">移除凭证</UButton>
+      </div>
+    </fieldset>
     <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
     <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" @focusin="activeRow = row.key">
       <legend>第 {{ index + 1 }} 项</legend>
@@ -671,7 +817,7 @@ function save() {
     <div class="actions">
       <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
         @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty || pending > 0">
+      <UButton class="touch" type="submit" :disabled="disabled || !dirty || blocking > 0 || conflicted">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
     </div>

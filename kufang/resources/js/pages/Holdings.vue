@@ -163,9 +163,9 @@ function changePage(cursor?: string) {
               </button>
             </th>
             <th scope="col">库位</th>
-            <th scope="col">状态</th>
+            <th scope="col" class="holding-short">状态</th>
             <th scope="col">批次或单件编号</th>
-            <th scope="col">有效期</th>
+            <th scope="col" class="holding-short">有效期</th>
           </tr>
         </thead>
         <tbody>
@@ -174,9 +174,9 @@ function changePage(cursor?: string) {
             <td>{{ row.itemCode }}</td>
             <td class="numeric">{{ row.qty }} {{ unitName(row.baseUnit) }}</td>
             <td class="identifier">{{ placeName(data.display?.places[row.placeId]) }}</td>
-            <td>{{ conditions[row.condition] }}</td>
+            <td class="holding-short">{{ conditions[row.condition] }}</td>
             <td>{{ (row.lotId ? data.display?.lots[row.lotId] : row.unitId ? data.display?.units[row.unitId] : null) ?? '—' }}</td>
-            <td>{{ expiries[row.expiry] }}</td>
+            <td class="holding-short">{{ expiries[row.expiry] }}</td>
           </tr>
         </tbody>
       </table>

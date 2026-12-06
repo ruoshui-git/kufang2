@@ -8,6 +8,7 @@ import type { PageRows, ScanMatch, ScanType } from '../wire'
 
 const props = defineProps<{
   disabled?: boolean; browse?: boolean; itemId?: string; types?: ScanType[]; begin?: () => ScanSession | undefined
+  context?: string | number
 }>()
 const emit = defineEmits<{ pick: [match: ScanMatch] }>()
 const names = { item: '物品', place: '库位', lot: '批次', unit: '单件' }
@@ -25,7 +26,7 @@ const video = ref<HTMLVideoElement>()
 const camera = ref(false)
 const cameraPending = ref(false)
 type CameraCode = { code: string; accept: () => void }
-type Lookup = { controller: AbortController; session?: ScanSession; cameraCode?: CameraCode }
+type Lookup = { controller: AbortController; session?: ScanSession; cameraCode?: CameraCode; sameQuery: () => boolean }
 const request = shallowRef<Lookup>()
 const codeToRescan = ref('')
 let stream: MediaStream | undefined
@@ -53,8 +54,9 @@ function cancel(reason = '已取消查找。') {
   const lookup = request.value
   if (lookup) {
     lookup.controller.abort()
-    if (lookup.session) lookup.session.cancel(reason)
-    else message.value = reason
+    if (lookup.session) {
+      if (lookup.session.valid()) lookup.session.cancel(reason)
+    } else message.value = reason
     finish(lookup)
   }
   matches.value = []
@@ -71,6 +73,10 @@ function current(lookup: Lookup) {
 async function choose(match: ScanMatch) {
   const lookup = request.value
   if (!lookup || busy.value || !current(lookup)) return
+  if (!lookup.sameQuery()) {
+    cancel('查找条件已变更，请重新查找。')
+    return
+  }
   const { session, controller, cameraCode } = lookup
   if (!session && props.disabled) return
   matches.value = []
@@ -96,23 +102,31 @@ async function choose(match: ScanMatch) {
   }
 }
 
-async function load(task: (signal: AbortSignal) => Promise<ScanMatch[]>, exact: boolean, cameraCode?: CameraCode) {
+async function load(task: (signal: AbortSignal) => Promise<{ rows: ScanMatch[]; next?: string | null }>, exact: boolean, cameraCode?: CameraCode) {
   if (props.disabled || busy.value || !visible()) return
   message.value = ''
   const session = props.begin?.()
   if (props.begin && !session) return
   cancel()
-  const lookup = { controller: new AbortController(), session, cameraCode }
+  const origin = { input: input.value, kind: kind.value, item: props.itemId }
+  const lookup = { controller: new AbortController(), session, cameraCode,
+    sameQuery: () => (!!cameraCode || origin.input === input.value) && origin.kind === kind.value
+      && origin.item === props.itemId }
   request.value = lookup
   busy.value = true
   try {
-    const result = await task(lookup.controller.signal)
+    const { rows: result, next } = await task(lookup.controller.signal)
     if (!current(lookup)) return
+    if (!lookup.sameQuery()) {
+      cancel('查找条件已变更，请重新查找。')
+      return
+    }
     if (session && !session.valid()) {
       cursor.value = null
       finish(lookup)
       return
     }
+    cursor.value = next ?? null
     matches.value = result
     busy.value = false
     if (exact && result.length === 1 && !session?.needsSelection?.(result[0]!)) {
@@ -124,6 +138,10 @@ async function load(task: (signal: AbortSignal) => Promise<ScanMatch[]>, exact: 
       finish(lookup)
     } else message.value = result.length > 1 && exact ? '此编码有多个匹配，请选择一项。' : '请选择一项。'
   } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) {
+      finish(lookup)
+      return
+    }
     if (current(lookup)) {
       finish(lookup)
       lookupFailed(failure)
@@ -139,7 +157,7 @@ function lookupFailed(failure: unknown) {
 function resolve(code = input.value, cameraCode?: CameraCode) {
   if (!code) return
   if (!cameraCode) codeToRescan.value = ''
-  void load(async signal => (await api<{ matches: ScanMatch[] }>(queryPath('/scan/candidates', { code }), { signal })).matches,
+  void load(async signal => ({ rows: (await api<{ matches: ScanMatch[] }>(queryPath('/scan/candidates', { code }), { signal })).matches }),
     true, cameraCode)
 }
 
@@ -153,11 +171,10 @@ function search(next?: string) {
   const params = { [type === 'lot' ? 'code' : 'q']: q, itemId: type === 'lot' || type === 'unit' ? props.itemId : undefined, cursor: next }
   void load(async signal => {
     const result = await api<PageRows<LookupRow>>(queryPath(paths[type], params), { signal })
-    if (!signal.aborted) cursor.value = result.nextCursor
-    return result.rows.map(row => ({
+    return { next: result.nextCursor, rows: result.rows.map(row => ({
       type, id: row.id, itemId: type === 'item' ? row.id : row.itemId ?? null,
       code: row.code ?? row.assetTag ?? '', label: row.name ?? row.label ?? row.code ?? row.assetTag ?? '', codePath: row.codePath ?? null,
-    }))
+    })) }
   }, false)
 }
 
@@ -190,7 +207,7 @@ async function startCamera() {
 
     // A code stays eligible while busy. A rejected lookup waits for the code to leave
     // before retrying, so a stationary invalid code cannot repeatedly call the API.
-    let codes = new Map<string, { lookedUp: boolean; accepted: boolean }>()
+    const codes = new Map<string, { lookedUp: boolean; context?: string | number; accepted: boolean }>()
     const frame = async () => {
       if (run !== cameraRun) return
       if (!visible()) {
@@ -209,7 +226,7 @@ async function startCamera() {
           for (const [code, state] of codes) {
             if (seen.has(code)) continue
             if (!state.accepted) {
-              if (request.value?.cameraCode?.code === code) cancel(rescanMessage)
+              if (request.value?.cameraCode?.code === code && matches.value.length === 0) cancel(rescanMessage)
               else codeToRescan.value = code
             }
             codes.delete(code)
@@ -218,10 +235,12 @@ async function startCamera() {
             if (!codes.has(code)) codes.set(code, { lookedUp: false, accepted: false })
           }
           if (!busy.value && !matches.value.length && !props.disabled) {
-            const next = [...codes].find(([, state]) => !state.lookedUp)
+            const next = [...codes].find(([, state]) => !state.accepted
+              && (!state.lookedUp || (state.context === undefined && props.context !== undefined)))
             if (next) {
               const [code, state] = next
               state.lookedUp = true
+              state.context = props.context
               resolve(code, {
                 code,
                 accept() {
@@ -254,7 +273,7 @@ function stopCamera() {
   stream = undefined
   camera.value = false
   cameraPending.value = false
-  if (request.value?.cameraCode) cancel()
+  if (request.value?.cameraCode && matches.value.length === 0) cancel()
 }
 
 function panelHidden() {

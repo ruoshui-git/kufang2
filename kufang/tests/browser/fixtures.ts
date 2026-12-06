@@ -139,12 +139,15 @@ async function seedIdentities() {
   return seed
 }
 
-async function generateReport(reportId: string) {
+export async function runFixtureWorker(jobId: string) {
   const wrapper = process.env.ENGINE_RUN
   if (!wrapper || !isAbsolute(wrapper)) {
     throw new Error('Set ENGINE_RUN to the absolute disposable engine wrapper supporting worker-once JOB_ID.')
   }
+  await execFileAsync(wrapper, ['worker-once', jobId], { timeout: 25_000 })
+}
 
+async function generateReport(reportId: string) {
   const owner = await connectFixtureDb()
   let jobId: string
   try {
@@ -157,7 +160,7 @@ async function generateReport(reportId: string) {
   } finally {
     await owner.end()
   }
-  await execFileAsync(wrapper, ['worker-once', jobId], { timeout: 25_000 })
+  await runFixtureWorker(jobId)
 }
 
 export async function seedReport(context: APIRequestContext, placeId: string, login: LoginResult, origin: string) {

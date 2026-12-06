@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/vue3'
+import { clearDraftRecovery, recoveryAccountKey, setDraftRecoveryAccount } from './draftRecovery'
 import type { LoginResult, Session } from './wire'
 
 const csrfKey = 'kufang.csrf'
@@ -13,6 +14,7 @@ export function rememberLogin(login: LoginResult) {
 export function forgetLogin() {
   sessionStorage.removeItem(csrfKey)
   sessionStorage.removeItem(deniedKey)
+  clearDraftRecovery()
 }
 
 export function takeAccessDenial() {
@@ -52,6 +54,7 @@ function conceal() {
 
 export function takeInitialPage(page: { props: object; encryptHistory?: boolean }) {
   currentSession = 'session' in page.props ? page.props.session as Session | null : null
+  setDraftRecoveryAccount(currentSession?.accountId ?? null)
   page.encryptHistory = true
   removeInitialProps()
 }
@@ -73,6 +76,11 @@ export function requireLogin() {
 }
 
 export function installNavigationGuards() {
+  window.addEventListener('storage', event => {
+    if (event.key === recoveryAccountKey && currentSession && event.newValue !== currentSession.accountId) {
+      refreshScope()
+    }
+  })
   // A new document from a traversal already has reauthorized props.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   if (navigation?.type === 'back_forward') window.history.replaceState(null, '')

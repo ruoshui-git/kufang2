@@ -44,6 +44,9 @@ final class WriteScope
     /** @var array<string, array{kind:string,id:string,places?:list<string>}> */
     private array $resourceRefs = [];
 
+    /** @var array<string, true> */
+    private array $wholeEvents = [];
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     /**
@@ -126,6 +129,14 @@ final class WriteScope
             }
         }
         switch ($command) {
+            case 'POST /events/{E}/signed-evidence':
+                $this->wholeEvent($target['E'], true);
+                $upload = $this->store->table('staged_upload')->where('id', $input['uploadId'])->first();
+                ApiError::require($upload === null || $upload->actor_id === $this->access->actor, 'NOT_FOUND');
+                if ($upload !== null) {
+                    $this->uploads[$upload->id] = true;
+                }
+                break;
             case 'POST /items':
             case 'PUT /items/{id}':
                 $this->master('category_tree', 'tree');
@@ -253,18 +264,7 @@ final class WriteScope
                 $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $this->access->actor];
                 break;
             case 'POST /counts/{id}/confirm':
-                $count = $this->store->table('count_session')->where('id', $id)->first();
-                ApiError::require($count !== null && $count->actor_id === ($workflowOwner ?? $this->access->actor), 'NOT_FOUND');
-                if ($workflowOwner === null) {
-                    $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
-                }
-                foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
-                    $this->place($place);
-                }
-                foreach ($this->store->table('count_row')->where('count_id', $id)->get() as $row) {
-                    $this->holdKey(Store::key($row));
-                    $this->trace(['damageFrom' => json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR)]);
-                }
+                $this->discoverCount($id, $workflowOwner);
                 break;
             case 'PUT /admin/grants':
                 ApiError::require($this->store->table('account')->where('id', $input['accountId'])->exists(), 'NOT_FOUND');
@@ -292,6 +292,89 @@ final class WriteScope
         $this->place($key['placeId'], $affected);
         $this->ref('item', $key['itemId']);
         $this->trace($key);
+    }
+
+    public function wholeEvent(string $id, bool $affected = false, bool $checkUnits = true): void
+    {
+        $this->event($id, $affected);
+        $this->wholeEvents[$id] = true;
+        foreach ($this->store->table('allocation')->where('event_id', $id)->get() as $allocation) {
+            $this->ref('item', $allocation->item_id);
+            $this->ref('lot', $allocation->lot_id);
+            if ($allocation->tracked_unit_id !== null) {
+                $this->resource('unit_custody', $allocation->tracked_unit_id, check: $checkUnits);
+                if (! $checkUnits) {
+                    $this->master('tracked_unit', $allocation->tracked_unit_id, true);
+                }
+            }
+        }
+        foreach ($this->store->table('count_session as c')->join('count_row as r', 'r.count_id', '=', 'c.id')
+            ->where('c.event_id', $id)->get(['r.*']) as $row) {
+            $this->holdKey(Store::key($row), false);
+            if ($row->tracked_unit_id !== null) {
+                $this->resource('unit_custody', $row->tracked_unit_id, check: $checkUnits);
+            }
+        }
+        $opening = $this->store->table('opening_revision')->where('event_id', $id)->first();
+        if ($opening !== null) {
+            foreach ([$opening->before_rows, $opening->target_rows] as $rows) {
+                foreach (json_decode($rows, true, 512, JSON_THROW_ON_ERROR) as $row) {
+                    $this->holdKey($row['key'], false);
+                    if ($row['key']['unitId'] !== null) {
+                        $this->resource('unit_custody', $row['key']['unitId'], check: $checkUnits);
+                    }
+                }
+            }
+        }
+        foreach ($this->store->table('loan_delta as d')->join('loan_allocation as a', 'a.id', '=', 'd.loan_allocation_id')
+            ->where('d.event_id', $id)->pluck('a.source_place_id')->unique() as $source) {
+            $this->place($source, false);
+        }
+    }
+
+    public function wholeCount(string $id, bool $checkUnits = true): void
+    {
+        $this->discoverCount($id, checkUnits: $checkUnits);
+    }
+
+    private function discoverCount(string $id, ?string $workflowOwner = null, ?bool $checkUnits = null): void
+    {
+        $count = $this->store->table('count_session')->where('id', $id)->first();
+        ApiError::require($count !== null && $count->actor_id === ($workflowOwner ?? $this->access->actor), 'NOT_FOUND');
+        if ($workflowOwner === null) {
+            $this->resources[] = ['type' => 'count', 'id' => $id, 'ownerId' => $count->actor_id];
+        }
+        foreach ($this->store->table('count_scope')->where('count_id', $id)->pluck('place_id') as $place) {
+            $this->place($place);
+        }
+        foreach ($this->store->table('count_row')->where('count_id', $id)->get() as $row) {
+            $this->holdKey(Store::key($row));
+            $this->trace(['damageFrom' => json_decode($row->damage_from, true, 512, JSON_THROW_ON_ERROR)]);
+            if ($checkUnits !== null && $row->tracked_unit_id !== null) {
+                $this->resource('unit_custody', $row->tracked_unit_id, check: $checkUnits);
+            }
+        }
+    }
+
+    /** @param array<array-key, mixed> $basis */
+    public function approvalBasis(array $basis): void
+    {
+        foreach ($basis['scope'] as $place) {
+            $this->place($place['placeId']);
+        }
+        foreach ($basis['rows'] as $row) {
+            $this->holdKey($row['key'] + ['damageFrom' => $row['damageFrom']], false);
+        }
+        foreach ($basis['loanBasis'] as $loan) {
+            $this->loan($loan['loanAllocationId'], false);
+        }
+    }
+
+    public function requireCurrentUnits(bool $check = true): void
+    {
+        foreach (array_keys($this->masters['tracked_unit'] ?? []) as $unit) {
+            $this->resource('unit_custody', $unit, check: $check);
+        }
     }
 
     /** @param array<array-key, mixed> $allocation */
@@ -356,12 +439,12 @@ final class WriteScope
         }
     }
 
-    private function loan(?string $id): void
+    private function loan(?string $id, bool $affected = true): void
     {
         if ($id !== null) {
             $loan = $this->store->loan()->where('la.id', $id)->first();
             ApiError::require($loan !== null, 'NOT_FOUND');
-            $this->place($loan->source_place_id);
+            $this->place($loan->source_place_id, $affected);
             $this->ref('item', $loan->item_id);
             $this->trace(['lotId' => $loan->lot_id, 'unitId' => $loan->tracked_unit_id]);
             $this->master('member', $loan->member_id);
@@ -370,10 +453,16 @@ final class WriteScope
     }
 
     /** @param list<string> $places */
-    public function includeExistingInventory(array $places): void
+    public function includeExistingInventory(array $places, bool $locksOnly = false): void
     {
         foreach ($this->store->table('holding')->whereIn('place_id', $places)->get() as $holding) {
-            $this->holdKey(Store::key($holding));
+            if ($locksOnly) {
+                $this->master('item', $holding->item_id);
+                $this->master('lot', $holding->lot_id);
+                $this->master('tracked_unit', $holding->tracked_unit_id, true);
+            } else {
+                $this->holdKey(Store::key($holding));
+            }
         }
     }
 
@@ -425,10 +514,12 @@ final class WriteScope
     }
 
     /** @param list<string>|null $places */
-    private function resource(string $kind, string $id, ?array $places = null): void
+    private function resource(string $kind, string $id, ?array $places = null, bool $check = true): void
     {
         $ref = ['kind' => $kind, 'id' => $id] + ($places === null ? [] : ['places' => $places]);
-        self::visibleResource($this->store, $this->access, $ref);
+        if ($check) {
+            self::visibleResource($this->store, $this->access, $ref);
+        }
         $this->resourceRefs[Wire::canonical($ref)] = $ref;
         $this->master($kind, $id);
     }
@@ -509,6 +600,9 @@ final class WriteScope
         foreach ($targets['resources'] as $resource) {
             ApiError::require($resource['ownerId'] === $access->actor, 'NOT_FOUND');
         }
+        foreach ($targets['wholeEvents'] ?? [] as $event) {
+            (new self($store, $access))->wholeEvent($event);
+        }
     }
 
     /** @return array<array-key, mixed> */
@@ -522,6 +616,7 @@ final class WriteScope
         sort($uploads, SORT_STRING);
 
         return ['placeIds' => $places, 'itemIds' => $items, 'uploadIds' => $uploads, 'attachmentIds' => [], 'resources' => $this->resources]
-            + ($this->resourceRefs === [] ? [] : ['resourceRefs' => array_values($this->resourceRefs)]);
+            + ($this->resourceRefs === [] ? [] : ['resourceRefs' => array_values($this->resourceRefs)])
+            + ($this->wholeEvents === [] ? [] : ['wholeEvents' => array_map('strval', array_keys($this->wholeEvents))]);
     }
 }

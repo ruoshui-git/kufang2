@@ -1,0 +1,188 @@
+<script setup lang="ts">
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import FieldInput from './FieldInput.vue'
+import LoanCountTime from './LoanCountTime.vue'
+import { placeName, queryPath } from '../admin'
+import { api, ApiError, handleAccessError } from '../api'
+import { unitName } from '../locale'
+import { editorTime, effectiveTime, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
+import type { LoanAllocationOption, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
+import type { PageRows, SettlementInput } from '../wire'
+
+const { workflow, options } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions }>()
+type Line = SettlementInput['lines'][number]
+type Row = { key: string; id: string; line?: Line; option?: LoanAllocationOption; message?: string; loading?: boolean }
+type Recovery = { civil: string; offset: string; selected: { id: string; line?: Line }[] }
+const original = workflow.input.value as SettlementInput
+const local = workflow.local.value as Recovery | undefined
+const initial = editorTime(original.effectiveAt)
+const civil = ref(local?.civil ?? initial.civil)
+const offset = ref(local?.offset ?? initial.offset)
+const selections = local?.selected ?? original.lines.map(line => ({ id: line.loanAllocationId, line }))
+const rows = ref<Row[]>(selections.map(row => ({ ...row, key: crypto.randomUUID() })))
+const seeded = !workflow.saved.value && !local && selections.length > 0
+const after = computed(() => effectiveTime(civil.value, offset.value, original.effectiveAt))
+const { locked, blocking } = workflow.editor
+const q = ref('')
+const placeId = ref('')
+const lookups = new Map<string, (message?: string) => void>()
+const { page, busy, message, load } = useEditorPage<LoanAllocationOption>('/loans/eligible', () => ({ q: q.value, placeId: placeId.value }), workflow.editor)
+const lines = computed(() => rows.value.flatMap(row => row.line ? [row.line] : []))
+const valid = computed(() => after.value !== undefined && lines.value.length > 0 && lines.value.length === rows.value.length
+    && rows.value.every(row => row.option?.eligible && row.line?.memberId === row.option.memberId
+      && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId)
+    && lines.value.every(line => validQuantity(line.qty) && (!line.unitId || Number(line.qty) === 1)
+      && (line.outcome === 'lost' || !!line.to)))
+
+function buffer() {
+  workflow.update({ ...original, effectiveAt: after.value ?? null, lines: lines.value }, {
+    valid: valid.value, local: { civil: civil.value, offset: offset.value, selected: rows.value.map(({ id, line }) => ({ id, line })) },
+  })
+}
+watch([civil, offset], buffer)
+
+function save() {
+  buffer()
+  return workflow.save()
+}
+
+async function resolve(row: Row, bufferWhenLoaded = true) {
+  const controller = new AbortController()
+  const binding = workflow.editor.bind(() => rows.value.some(existing => existing.key === row.key)
+    ? undefined : '此借用明细已移除。', { abort: () => controller.abort() })
+  if (!binding) return
+  lookups.set(row.key, binding.cancel)
+  row.loading = true
+  row.message = undefined
+  try {
+    const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: row.id }), { signal: controller.signal })
+    if (!binding.valid()) return
+    const option = response.rows[0]
+    row.option = option
+    if (option?.eligible && !row.line) {
+      row.line = { loanAllocationId: row.id, memberId: option.memberId, lotId: option.lotId, unitId: option.unitId,
+        outcome: 'returned', qty: option.remaining, to: options.places.some(place => place.id === option.origin.id) ? option.origin.id : null }
+    } else if (!option?.eligible) {
+      row.message = '此明细已不能结算，请移除后选择当前借用明细。'
+    }
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
+    if (!binding.valid()) return
+    row.option = undefined
+    row.message = failure instanceof ApiError && failure.status === 404
+      ? '此明细已不可查看，请移除后重新选择。' : '未能载入明细，可以重试。'
+  } finally {
+    row.loading = false
+    lookups.delete(row.key)
+    binding.finish()
+    if ((bufferWhenLoaded || workflow.dirty.value) && rows.value.some(existing => existing.key === row.key)) buffer()
+  }
+}
+
+function choose(id: string) {
+  if (locked.value || rows.value.length >= 1000) return
+  rows.value.push({ id, key: crypto.randomUUID() })
+  const row = rows.value.at(-1)!
+  buffer()
+  void resolve(row)
+}
+function remove(row: Row) {
+  rows.value = rows.value.filter(candidate => candidate.key !== row.key)
+  lookups.get(row.key)?.('已取消已移除明细的查找。')
+  buffer()
+}
+function updateOutcome(row: Row) {
+  if (!row.line) return
+  if (row.line.outcome === 'lost') row.line.to = null
+  else if (!row.line.to) {
+    const origin = row.option?.origin.id
+    if (options.places.some(place => place.id === origin)) row.line.to = origin ?? null
+  }
+  buffer()
+}
+onMounted(() => {
+  for (const row of rows.value) void resolve(row, !seeded)
+  const selected = new URLSearchParams(window.location.search).get('allocation')
+  if (!rows.value.length && selected && /^[0-9a-f-]{36}$/.test(selected)) choose(selected)
+  void load()
+})
+onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
+</script>
+
+<template>
+  <fieldset class="stack" :disabled="locked">
+    <section class="panel stack">
+      <h2>查找待结算明细</h2>
+      <div class="fields">
+        <FieldInput id="settlement-search" v-model="q" label="借用人、活动或物品" type="search" @keydown.enter.prevent="load()" />
+        <div class="field">
+          <label for="settlement-origin">原库位</label>
+          <select id="settlement-origin" v-model="placeId" class="touch" @change="load()">
+            <option value="">所有库位</option>
+            <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
+          </select>
+        </div>
+      </div>
+      <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="busy" @click="load()">查找借用明细</UButton>
+      <p v-if="message" role="status">{{ message }}</p>
+      <ul class="stack" aria-label="可结算明细">
+        <li v-for="row in page.rows" :key="row.id" class="actions">
+          <UButton class="touch break-anywhere" type="button" color="neutral" variant="outline"
+            :disabled="rows.some(selected => selected.id === row.id)" @click="choose(row.id)">
+            选择 {{ row.memberName }} · {{ row.itemName }} · {{ row.assetTag ?? row.lotCode ?? placeName(row.origin) }}
+          </UButton>
+        </li>
+      </ul>
+      <UButton v-if="page.nextCursor" class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="busy"
+        @click="load(page.nextCursor)">下一页借用明细</UButton>
+    </section>
+    <section class="stack">
+      <h2>选定结算明细</h2>
+      <ol class="stack" aria-label="已选结算明细">
+        <li v-for="(row, index) in rows" :key="row.key" class="panel stack">
+          <h3>第 {{ index + 1 }} 项<span v-if="row.option"> · {{ row.option.memberName }} · {{ row.option.itemName }}</span></h3>
+          <p v-if="row.loading" role="status">正在载入借用明细…</p>
+          <p v-if="row.message" role="status">{{ row.message }}</p>
+          <template v-if="row.option">
+            <dl class="details">
+              <dt>原活动</dt><dd>{{ row.option.activity?.label ?? '—' }}</dd>
+              <dt>原库位</dt><dd>{{ placeName(row.option.origin) }}</dd>
+              <template v-if="row.option.assetTag"><dt>单件编号</dt><dd>{{ row.option.assetTag }}</dd></template>
+              <template v-if="row.option.lotCode"><dt>批次</dt><dd>{{ row.option.lotCode }}</dd></template>
+              <dt>待结算</dt><dd>{{ row.option.remaining }} {{ unitName(row.option.baseUnit) }}</dd>
+            </dl>
+            <a v-if="row.option.checkoutId" class="touch text-link" :href="`/loans/${row.option.checkoutId}`">查看原借出记录</a>
+          </template>
+          <div v-if="row.line && row.option?.eligible" class="fields">
+            <FieldInput :id="`settlement-quantity-${row.key}`" v-model="row.line.qty" :label="`第 ${index + 1} 项结算数量`"
+              inputmode="decimal" :disabled="!!row.line.unitId" @update:model-value="buffer" />
+            <div class="field">
+              <label :for="`settlement-outcome-${row.key}`">结算结果</label>
+              <select :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome" class="touch" @change="updateOutcome(row)">
+                <option v-for="(label, value) in settlementOutcomes" :key="value" :value="value">{{ label }}</option>
+              </select>
+            </div>
+            <div v-if="row.line.outcome !== 'lost'" class="field">
+              <label :for="`settlement-to-${row.key}`">归还库位</label>
+              <select :id="`settlement-to-${row.key}`" v-model="row.line.to" class="touch" @change="buffer">
+                <option :value="null">选择库位</option>
+                <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="actions">
+            <UButton v-if="row.message && !row.option" class="touch" type="button" color="neutral" variant="outline" @click="resolve(row)">重试明细</UButton>
+            <UButton v-if="row.option?.eligible && !row.option.unitId" class="touch" type="button" color="neutral" variant="outline"
+              @click="choose(row.id)">拆分结算</UButton>
+            <UButton class="touch" type="button" color="neutral" variant="outline" @click="remove(row)">移除第 {{ index + 1 }} 项</UButton>
+          </div>
+        </li>
+      </ol>
+    </section>
+    <section class="panel stack">
+      <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" hint="留空时使用入账时间。" />
+      <UButton class="touch w-fit" type="button" :disabled="!!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value"
+        @click="save">保存结算草稿</UButton>
+    </section>
+  </fieldset>
+</template>

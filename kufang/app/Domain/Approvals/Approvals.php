@@ -21,7 +21,7 @@ final class Approvals
      * @param  array<array-key, mixed>  $input
      * @return array<array-key, mixed>
      */
-    public static function operation(string $command, array $input): array
+    private static function operation(string $command, array $input): array
     {
         return match ($command) {
             'dispose', 'stock_loss' => ['POST /issues', $input, []],
@@ -43,25 +43,52 @@ final class Approvals
         return json_decode($approval->basis, true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function visible(string $id, WriteScope $scope): stdClass
+    /** @param array<array-key, mixed> $input */
+    public static function discover(WriteScope $scope, string $command, array $input, ?string $proposer = null): void
     {
-        $row = $this->store->table('approval')->where('id', $id)->first();
-        ApiError::require($row !== null, 'NOT_FOUND');
-        [$command, $input, $target] = self::operation($row->command, self::input($row));
-        $scope->discover($command, $input, $target, $row->proposer_id);
-        if ($row->proposer_id !== $this->access->actor) {
-            foreach (array_keys($scope->places) as $place) {
+        [$command, $body, $target] = self::operation($command, $input);
+        $scope->discover($command, $body, $target, $proposer);
+    }
+
+    /** @return array{approval: stdClass, basis: array<array-key, mixed>} */
+    public function discoverReview(string $id, WriteScope $scope): array
+    {
+        $approval = $this->store->table('approval')->where('id', $id)->first();
+        ApiError::require($approval !== null, 'NOT_FOUND');
+        $reviewScope = $approval->proposer_id !== $this->access->actor && $scope->places !== []
+            ? new WriteScope($this->store, $this->access) : $scope;
+        $body = self::input($approval);
+        $basis = self::basis($approval);
+        self::discover($reviewScope, $approval->command, $body, $approval->proposer_id);
+        $reviewScope->approvalBasis($basis);
+        if ($approval->proposer_id !== $this->access->actor) {
+            foreach (array_keys($reviewScope->places) as $place) {
                 ApiError::require($this->access->mode('approve', $place) === 'direct', 'NOT_FOUND');
             }
         }
 
-        return $row;
+        if ($reviewScope !== $scope) {
+            self::discover($scope, $approval->command, $body, $approval->proposer_id);
+            $scope->approvalBasis($basis);
+        }
+
+        return ['approval' => $approval, 'basis' => $basis];
+    }
+
+    /** @return array{approval: stdClass, basis: array<array-key, mixed>} */
+    public function visibleReview(string $id): array
+    {
+        $scope = new WriteScope($this->store, $this->access);
+        $review = $this->discoverReview($id, $scope);
+        $scope->requireCurrentUnits();
+
+        return $review;
     }
 
     /** @return array<array-key, mixed> */
     public function read(string $id): array
     {
-        $row = $this->visible($id, new WriteScope($this->store, $this->access));
+        ['approval' => $row] = $this->visibleReview($id);
 
         return [
             'id' => $id, 'command' => $row->command, 'input' => self::input($row), 'basisDigest' => $row->basis_digest,
@@ -74,9 +101,10 @@ final class Approvals
      * @param  array<array-key, mixed>  $input
      * @param  array<string, stdClass>  $locks
      * @param  list<string>  $places
+     * @param  array<string, int>  $submittedIndices
      * @return array<array-key, mixed>
      */
-    public function propose(array $input, array $places, array $locks, string $now): array
+    public function propose(array $input, array $places, array $locks, string $now, array $submittedIndices = []): array
     {
         $id = $input['id'];
         ApiError::require(! $this->store->table('approval')->where('id', $id)->exists(), 'IDENTITY_CONFLICT');
@@ -88,8 +116,8 @@ final class Approvals
             $pin = ['effectiveAt' => Wire::instant($count->observed_at), 'explicitBackdate' => $count->explicit_backdate];
         }
         $inputDigest = Wire::digest(['command' => $command, 'input' => $body]);
-        $basis = $this->store->preview(function () use ($command, $body, $places, $locks, $now, $pin, $inputDigest): array {
-            $event = $this->post($this->access, $command, $body, $places, $locks, $now, $pin, null);
+        $basis = $this->store->preview(function () use ($command, $body, $places, $locks, $now, $pin, $inputDigest, $submittedIndices): array {
+            $event = $this->post($this->access, $command, $body, $places, $locks, $now, $pin, null, $submittedIndices);
             $effective = Wire::instant($this->store->table('event')->where('id', $event)->value('effective_at'));
 
             return $this->capture($event, $inputDigest, $places, $locks, $effective);
@@ -153,9 +181,8 @@ final class Approvals
 
         ApiError::require($row->proposer_id !== $this->access->actor
             && $this->store->table('account')->where('id', $row->proposer_id)->where('enabled', true)->exists(), 'FORBIDDEN');
-        [$command, $input, $target] = self::operation($row->command, $body);
         try {
-            (new WriteScope($this->store, $proposer))->discover($command, $input, $target);
+            self::discover(new WriteScope($this->store, $proposer), $row->command, $body);
         } catch (ApiError $error) {
             ApiError::require($error->error !== 'NOT_FOUND', 'FORBIDDEN');
             throw $error;
@@ -173,8 +200,9 @@ final class Approvals
      * @param  array<string, stdClass>  $locks
      * @param  array<array-key, mixed>|null  $pin
      * @param  list<string>  $places
+     * @param  array<string, int>  $indices
      */
-    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer): string
+    private function post(Access $proposer, string $command, array $body, array $places, array $locks, string $now, ?array $pin, ?string $reviewer, array $indices = []): string
     {
         $posting = new Posting($this->store, $proposer, $locks, $now, reviewer: $reviewer, pin: $pin, proposal: true);
         if ($command === 'count_confirm') {
@@ -182,9 +210,8 @@ final class Approvals
         }
         if ($command === 'correction') {
             $input = $body['correction'];
-            $indices = [];
             foreach ($input['adjustments'] as $index => $adjustment) {
-                $indices[Wire::canonical($adjustment['key'])] = $index;
+                $indices[Wire::canonical($adjustment['key'])] ??= $index;
             }
 
             return $posting->correction($body['originalId'], $input, $indices);

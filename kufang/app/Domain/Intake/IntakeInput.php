@@ -21,6 +21,11 @@ final class IntakeInput
         'media' => ['itemId', 'placeId', 'role', 'digest'],
     ];
 
+    private const TRANSACTION_ORDER = [
+        'roomBasis' => ['roomId'], 'placeBasis' => ['placeId'],
+        'evidenceLinks' => ['collectionId', 'observationId', 'roomId', 'operationId', 'digest', 'filename'],
+    ];
+
     private const ROWS = [
         'catalog' => ['changeId' => 'uuid', 'entity' => self::ENTITY, 'operation' => 'create|update|verify|skip',
             'id' => 'uuid', 'expected' => '?integer', 'values' => 'body'],
@@ -49,6 +54,7 @@ final class IntakeInput
      * @param  array<array-key, mixed>  $plan
      * @param  array<string,array<string,int>>  $targetIndices
      * @param  array<string,array<string,int>>  $conversionIndices
+     * @param  array<string,array<array-key,mixed>>  $operationDetails
      */
     public function __construct(
         public readonly array $plan,
@@ -57,6 +63,7 @@ final class IntakeInput
         private readonly array $indices,
         public readonly array $targetIndices,
         public readonly array $conversionIndices = [],
+        public readonly array $operationDetails = [],
     ) {}
 
     public static function command(string $entity, bool $create): string
@@ -86,22 +93,30 @@ final class IntakeInput
             $body = $outer['plan'];
             $approval = $outer['approval'];
         }
+        $transaction = ($body->schemaVersion ?? null) === 2;
         $rules = [
-            'schemaVersion' => 'integer', 'planId' => 'uuid', 'version' => 'version', 'mode' => 'literal:commissioning',
+            'schemaVersion' => 'integer', 'planId' => 'uuid', 'version' => 'version', 'mode' => $transaction ? 'literal:transaction' : 'literal:commissioning',
             'source' => ['system' => 'literal:kufang-uploads', 'batchRef' => 'nonempty', 'partRef' => '?nonempty',
                 'packageDigest' => 'digest', 'batchDigest' => 'digest', 'approvedBatchAt' => '?instant'],
         ];
         foreach (self::ROWS as $name => $schema) {
             $rules[$name] = ['list', $schema, PHP_INT_MAX];
         }
+        $order = self::ORDER;
+        if ($transaction) {
+            unset($rules['rooms'], $order['rooms']);
+            $rules += TransactionInput::BASIS;
+            $rules['evidenceLinks'][1]['operationId'] = '?uuid';
+            $order = self::TRANSACTION_ORDER + $order;
+        }
         self::limits($body, $base);
         $plan = Wire::normalize($body, $rules, $base);
-        ApiError::require($plan['schemaVersion'] === 1, 'INVALID_FIELD', $base.'/schemaVersion');
+        ApiError::require(in_array($plan['schemaVersion'], [1, 2], true), 'INVALID_FIELD', $base.'/schemaVersion');
         if ($approval !== null) {
             ApiError::require(preg_match('/(*UCP)\S/u', $approval['reference']) === 1, 'INVALID_FIELD', '/approval/reference');
         }
         $indices = $targetIndices = $conversionIndices = $catalog = $positiveUnits = $targets = $covers = [];
-        foreach (self::ORDER as $name => $fields) {
+        foreach ($order as $name => $fields) {
             $seen = [];
             foreach ($plan[$name] as $index => &$row) {
                 $path = $base.'/'.$name.'/'.$index;
@@ -110,6 +125,10 @@ final class IntakeInput
                 ApiError::require(! isset($seen[$key]), 'INVALID_FIELD', $path);
                 $seen[$key] = $index;
                 if ($name === 'catalog') {
+                    if ($transaction) {
+                        ApiError::require($row['operation'] === 'skip' || ($row['operation'] === 'verify'
+                            && in_array($row['entity'], ['item', 'lot'], true)), 'INVALID_FIELD', $path.'/operation');
+                    }
                     ApiError::require(! isset($catalog[$row['entity']][$row['id']]), 'INVALID_FIELD', $path);
                     $catalog[$row['entity']][$row['id']] = $row['operation'];
                     $row['values'] = self::values($row, $path);
@@ -135,6 +154,7 @@ final class IntakeInput
                     }
                     usort($row['targets'], static fn ($a, $b) => Wire::compareTuple(Wire::keyTuple($a['key']), Wire::keyTuple($b['key'])));
                 } elseif ($name === 'observations') {
+                    ApiError::require(! $transaction || ! $row['resolveReview'], 'INVALID_FIELD', $path.'/resolveReview');
                     $row['reviewedTargets'] = self::keySet($row['reviewedTargets'], $path.'/reviewedTargets');
                 } elseif ($name === 'media') {
                     $cover = $row['role'] === 'cover';
@@ -153,7 +173,15 @@ final class IntakeInput
             usort($plan[$name], static fn ($a, $b) => Wire::compareTuple(self::tuple($a, $fields), self::tuple($b, $fields)));
         }
 
-        $input = new self($plan, $approval, $base, $indices, $targetIndices, $conversionIndices);
+        $operationDetails = $transaction ? TransactionInput::normalize($plan, $body, $base) : [];
+        if ($transaction) {
+            foreach ($plan['operations'] as $operation) {
+                foreach (TransactionInput::keys($operation) as $key) {
+                    $targets[Wire::canonical($key)] = true;
+                }
+            }
+        }
+        $input = new self($plan, $approval, $base, $indices, $targetIndices, $conversionIndices, $operationDetails);
         $input->validateMappings($catalog, $targets);
 
         return $input;
@@ -163,9 +191,9 @@ final class IntakeInput
     {
         $relative = str_starts_with($path, '/plan/') ? substr($path, 5) : $path;
         $limit = match (true) {
-            in_array($relative, ['/rooms', '/roomIds'], true) => 32,
+            in_array($relative, ['/rooms', '/roomIds', '/roomBasis'], true) => 32,
             $relative === '/evidence' => 256,
-            in_array(ltrim($relative, '/'), [...array_keys(self::ROWS), 'observationIds', 'collectionIds', 'covers'], true),
+            in_array(ltrim($relative, '/'), [...array_keys(self::ROWS), 'observationIds', 'collectionIds', 'covers', 'operations', 'placeIds', 'placeBasis'], true),
             preg_match('~\A/(?:rooms/\d+/targets|observations/\d+/reviewedTargets|catalog/\d+/values/barcodes)\z~D', $relative) === 1 => 1000,
             default => null,
         };
@@ -289,6 +317,9 @@ final class IntakeInput
             ApiError::require(! $imported || $row['resolveReview'] || $row['itemId'] !== null, 'INVALID_FIELD', $path.'/itemId');
             ApiError::require(! $imported || $row['resolveReview'] || $row['placeId'] !== null, 'INVALID_FIELD', $path.'/placeId');
             foreach ($row['reviewedTargets'] as $key) {
+                if ($this->transaction()) {
+                    ApiError::require($key['placeId'] === $row['placeId'], 'INVALID_FIELD', $path.'/reviewedTargets');
+                }
                 ApiError::require($row['resolveReview'] || ($key['itemId'] === $row['itemId'] && isset($targets[Wire::canonical($key)])),
                     'INVALID_FIELD', $path.'/reviewedTargets');
             }
@@ -298,8 +329,11 @@ final class IntakeInput
         $ids = [
             'collectionId' => array_fill_keys(array_column($this->plan['collections'], 'id'), true),
             'observationId' => array_fill_keys(array_column($this->plan['observations'], 'id'), true),
-            'roomId' => array_fill_keys(array_column($this->plan['rooms'], 'roomId'), true),
+            'roomId' => array_fill_keys(array_column($this->plan['rooms'] ?? [], 'roomId'), true),
         ];
+        if ($this->transaction()) {
+            $ids['operationId'] = array_fill_keys(array_column($this->plan['operations'], 'id'), true);
+        }
         foreach ($this->submitted('evidenceLinks') as $row) {
             $parent = array_filter(array_intersect_key($row, $ids));
             $path = $this->path('evidenceLinks', $row);
@@ -351,7 +385,7 @@ final class IntakeInput
     /** @param array<array-key, mixed> $row */
     public function index(string $name, array $row): int
     {
-        return $this->indices[$name][Wire::canonical(self::tuple($row, self::ORDER[$name]))];
+        return $this->indices[$name][Wire::canonical(self::tuple($row, ($this->transaction() ? self::TRANSACTION_ORDER + self::ORDER : self::ORDER)[$name]))];
     }
 
     /** @param array<array-key, mixed> $row */
@@ -363,7 +397,7 @@ final class IntakeInput
     /** @return array<array-key, mixed> */
     public function submitted(string $name): array
     {
-        $rows = $this->plan[$name];
+        $rows = $this->plan[$name] ?? [];
         usort($rows, fn ($a, $b) => $this->index($name, $a) <=> $this->index($name, $b));
 
         return $rows;
@@ -393,7 +427,12 @@ final class IntakeInput
 
     public function reviewDigest(): string
     {
-        return Wire::digest(['schemaVersion' => 1, 'plan' => $this->plan]);
+        return Wire::digest(['schemaVersion' => $this->plan['schemaVersion'], 'plan' => $this->plan]);
+    }
+
+    public function transaction(): bool
+    {
+        return ($this->plan['schemaVersion'] ?? 1) === 2;
     }
 
     /** @return array<array-key, mixed> */
@@ -404,7 +443,11 @@ final class IntakeInput
             'observationIds' => ['uuid', 1000], 'collectionIds' => ['uuid', 1000],
             'covers' => [['itemId' => 'uuid', 'placeId' => '?uuid'], 1000],
         ];
-        $rules = [];
+        $transaction = ($body->schemaVersion ?? null) === 2;
+        $rules = $transaction ? ['schemaVersion' => 'integer'] : [];
+        if ($transaction) {
+            $lists['placeIds'] = ['uuid', 1000];
+        }
         foreach ($lists as $name => [$child, $limit]) {
             $rows = $body->{$name} ?? null;
             ApiError::require(! is_array($rows) || count($rows) <= $limit, 'LIMIT', '/'.$name);
@@ -417,7 +460,7 @@ final class IntakeInput
                 ? ['entity' => 'literal:item', 'code' => 'code'] : ['entity' => self::ENTITY, 'id' => 'uuid'], '/catalog/'.$index);
         }
         unset($selector);
-        foreach ($input as $name => $rows) {
+        foreach (array_intersect_key($input, $lists) as $name => $rows) {
             $seen = [];
             foreach ($rows as $index => $row) {
                 $key = Wire::canonical($row);

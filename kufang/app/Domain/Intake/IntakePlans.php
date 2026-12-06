@@ -34,7 +34,8 @@ final class IntakePlans
         $lineage = new IntakeLineage($this->store, new IntakeInput(['observations' => [], 'collections' => [], 'evidenceLinks' => []],
             null, '', [], []));
         $targetCount = 0;
-        foreach ($input['roomIds'] as $index => $id) {
+        $transaction = isset($input['schemaVersion']);
+        foreach ($transaction ? [] : $input['roomIds'] as $index => $id) {
             $this->access->visiblePlace($id);
             $room = $this->access->places[$id];
             ApiError::require($room->kind === 'room', 'NOT_FOUND');
@@ -93,7 +94,41 @@ final class IntakePlans
             $covers[] = $cover + ['digest' => $this->evidence->cover($cover['itemId'], $cover['placeId'])];
         }
 
-        return compact('rooms', 'catalog', 'observations', 'collections', 'covers');
+        $common = compact('catalog', 'observations', 'collections', 'covers');
+        if ($transaction) {
+            return $this->transactionBasis($input) + $common;
+        }
+
+        return ['rooms' => $rooms] + $common;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $input
+     * @return array<array-key, mixed>
+     */
+    private function transactionBasis(array $input): array
+    {
+        $roomBasis = $placeBasis = $owners = [];
+        foreach ($input['roomIds'] as $id) {
+            $this->access->visiblePlace($id);
+            $room = $this->access->places[$id];
+            ApiError::require($room->kind === 'room', 'NOT_FOUND');
+            $roomBasis[$id] = ['roomId' => $id, 'expectedRevision' => $room->revision, 'phase' => $room->phase];
+        }
+        foreach ($input['placeIds'] as $id) {
+            $this->access->visiblePlace($id);
+            $place = $this->access->places[$id];
+            $room = $place->room_id;
+            ApiError::require($room !== null, 'PLACE_INELIGIBLE');
+            $this->access->visiblePlace($room);
+            $owners[$room] = true;
+            $placeBasis[$id] = ['placeId' => $id, 'roomId' => $room, 'expectedRevision' => $place->revision];
+        }
+        ApiError::require(array_fill_keys(array_keys($roomBasis), true) == $owners, 'INVALID_FIELD', '/roomIds');
+        ksort($roomBasis, SORT_STRING);
+        ksort($placeBasis, SORT_STRING);
+
+        return ['roomBasis' => array_values($roomBasis), 'placeBasis' => array_values($placeBasis)];
     }
 
     /** @param array<array-key, mixed> $key */
@@ -123,6 +158,16 @@ final class IntakePlans
         [$catalog, $lineage, $scope, $rooms] = $this->discover($input);
         $this->baselines($input, $catalog, $lineage, $rooms, true);
         $this->checks($input, $catalog, $lineage, $scope, $rooms, $now, true);
+        if ($input->transaction()) {
+            $transaction = new TransactionPlan($this->store, $this->access, $input, $this->access->places, $now);
+            $transaction->evaluate();
+            foreach ([...$transaction->basisErrors(), ...array_column($transaction->errors(), 'error')] as $error) {
+                $this->findings[] = self::finding($error);
+            }
+
+            return ['reviewDigest' => $transaction->matchingBasis() ? $input->reviewDigest() : null,
+                'findings' => array_values($this->findings), 'skips' => $input->plan['skips'], 'operations' => $transaction->previews()];
+        }
 
         return ['reviewDigest' => $input->reviewDigest(), 'findings' => array_values($this->findings),
             'skips' => $input->plan['skips'], 'rooms' => array_map($rooms->preview(...), $input->plan['rooms'])];
@@ -166,13 +211,16 @@ final class IntakePlans
             return new CommandResult(json_decode($accepted->result, false, 512, JSON_THROW_ON_ERROR), $accepted->http_status, true);
         }
 
-        $latest = (clone $versions)->orderByDesc('version')->first(['version', 'scope']);
+        $latest = (clone $versions)->orderByDesc('version')->first(['version', 'scope', 'schema_version']);
         $stale = $accepted !== null || ($latest !== null && $version < $latest->version);
         // Exact matches have the same submitted references as the retained scope.
         // Changed requests must authorize their own references before a conflict.
         $fresh = $receipt === null && ! $stale;
         $lineage = new IntakeLineage($this->store, $input);
         $lineage->guard();
+        if ($input->transaction()) {
+            TransactionPlan::guardCounts($this->store, $input);
+        }
         $this->access->lockTopology($fresh && array_any($plan['catalog'], static fn ($row) => $row['entity'] === 'place'
             && in_array($row['operation'], ['create', 'update'], true)));
         [, , $prospective] = $this->discover($input, $lineage, $fresh);
@@ -212,6 +260,7 @@ final class IntakePlans
         ApiError::require(! $stale, 'STALE_VERSION');
         ApiError::require(($sourceOwner === null || $sourceOwner->id === $id)
             && ($owner === null || $sourceOwner?->id === $id), 'IDENTITY_CONFLICT');
+        ApiError::require($latest === null || $latest->schema_version === $plan['schemaVersion'], 'IDENTITY_CONFLICT');
         $this->baselines($input, $catalog, $lineage, $rooms, false);
         $rooms->guardDigests($plan['evidence']);
         $hooks->gate('After-Guards');
@@ -219,16 +268,36 @@ final class IntakePlans
         $checkToken($now);
         $review = $input->reviewDigest();
         $approval = $input->approval;
+        $transaction = null;
+        if ($input->transaction()) {
+            $transaction = new TransactionPlan($this->store, $this->access, $input, $locked, $now);
+            $transaction->evaluate();
+            foreach ($transaction->errors() as $failure) {
+                if ($failure['rank'] === 5) {
+                    throw $failure['error'];
+                }
+            }
+            if ($transaction->computable() && ($basisErrors = $transaction->basisErrors()) !== []) {
+                throw $basisErrors[0];
+            }
+        }
         ApiError::require($approval !== null, 'APPROVAL_REQUIRED');
-        ApiError::require(hash_equals($review, $approval['reviewDigest']), 'REVIEW_REQUIRED', '/approval/reviewDigest');
-        $catalogOrder = $this->checks($input, $catalog, $lineage, $scope, $rooms, $now, false);
+        if ($transaction === null || $transaction->computable()) {
+            ApiError::require(hash_equals($review, $approval['reviewDigest']), 'REVIEW_REQUIRED', '/approval/reviewDigest');
+        }
+        $catalogOrder = $this->checks($input, $catalog, $lineage, $scope, $rooms, $now, $transaction !== null);
+        if ($transaction !== null) {
+            $this->requireTransactionChecks($transaction);
+        }
 
         if ($owner === null) {
             $this->store->table('intake_plan')->insert(['id' => $id, 'account_id' => $this->access->actor] + $identity);
         }
         [$results, $retirements] = $this->writeCatalog($catalog, $catalogOrder, $now);
         [$collections, $observations] = $lineage->write();
-        $roomResults = array_map(fn ($row) => $rooms->write($row, $observations, $now, $hooks), $plan['rooms']);
+        $effects = $transaction === null
+            ? ['rooms' => array_map(fn ($row) => $rooms->write($row, $observations, $now, $hooks), $plan['rooms'])]
+            : ['operations' => $transaction->publish($observations)];
         foreach ($retirements as $row) {
             $results[$row['changeId']] = $catalog->write($row, $now);
         }
@@ -237,8 +306,7 @@ final class IntakePlans
         $result = [
             'planId' => $id, 'version' => $version, 'reviewDigest' => $review, 'acceptedAt' => $now, 'approval' => $approval,
             'catalog' => array_map(static fn ($row) => $results[$row['changeId']], $plan['catalog']),
-            'rooms' => $roomResults, 'observations' => array_values($observations), 'skips' => $plan['skips'], 'media' => $media,
-        ];
+        ] + $effects + ['observations' => array_values($observations), 'skips' => $plan['skips'], 'media' => $media];
         $scopes = $scope->frozen();
         $this->store->table('intake_plan_version')->insert([
             'plan_id' => $id, 'version' => $version, 'schema_version' => $plan['schemaVersion'], 'plan' => Wire::canonical($plan),
@@ -283,6 +351,19 @@ final class IntakePlans
 
     private function baselines(IntakeInput $input, IntakeCatalog $catalog, IntakeLineage $lineage, IntakeRooms $rooms, bool $preview): void
     {
+        if ($input->transaction()) {
+            foreach (['roomBasis', 'placeBasis'] as $list) {
+                foreach ($input->submitted($list) as $row) {
+                    $this->check(fn () => TransactionPlan::requireBasis($this->access, $row), $preview);
+                }
+            }
+            foreach ($input->plan['operations'] as $row) {
+                if ($row['kind'] === 'recount') {
+                    $this->check(fn () => ApiError::require(! $this->store->table('count_session')->where('id', $row['id'])->exists(),
+                        'IDENTITY_CONFLICT'), $preview);
+                }
+            }
+        }
         foreach ($input->submitted('rooms') as $row) {
             $this->check(fn () => $rooms->baseline($row), $preview);
         }
@@ -363,6 +444,11 @@ final class IntakePlans
     /** @param array<array-key, mixed> $link */
     private function linkAuthority(IntakeInput $input, Access $projected, IntakeLineage $lineage, array $link): void
     {
+        if (($link['operationId'] ?? null) !== null) {
+            $projected->action('attach', $input->operationDetails[$link['operationId']]['places']);
+
+            return;
+        }
         if ($link['roomId'] !== null) {
             $projected->action('attach', array_values(array_unique([
                 $link['roomId'], ...$projected->descendants($link['roomId'], true, true),
@@ -396,10 +482,32 @@ final class IntakePlans
             if (! $preview || in_array($error->error, ['NOT_FOUND', 'LIMIT'], true)) {
                 throw $error;
             }
-            $finding = ['severity' => 'blocker', 'code' => $error->error, 'field' => $error->field];
-            $this->findings[] = $finding;
+            $this->findings[] = self::finding($error);
 
             return null;
+        }
+    }
+
+    /** @return array{severity:string,code:string,field:?string} */
+    private static function finding(ApiError $error): array
+    {
+        return ['severity' => 'blocker', 'code' => $error->error, 'field' => $error->field];
+    }
+
+    private function requireTransactionChecks(TransactionPlan $transaction): void
+    {
+        $errors = $transaction->errors();
+        foreach ($this->findings as $finding) {
+            $errors[] = ['rank' => match ($finding['code']) {
+                'FORBIDDEN', 'APPROVAL_REQUIRED' => 6,
+                'INVALID_TIME' => 8,
+                'FILE_REQUIRED', 'FILE_PENDING' => 16,
+                default => 10,
+            }, 'error' => new ApiError($finding['code'], $finding['field'])];
+        }
+        if ($errors !== []) {
+            usort($errors, static fn ($a, $b) => $a['rank'] <=> $b['rank']);
+            throw $errors[0]['error'];
         }
     }
 

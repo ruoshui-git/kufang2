@@ -20,6 +20,12 @@ const errors = ref<Partial<Record<Key, string>>>({})
 const queries = ref({ activityId: '', recorderId: '', handlerId: '', witnessId: '' })
 const cursors = ref<Partial<Record<Key, string | null>>>({})
 const lastQuery = ref<Partial<Record<Key, string>>>({})
+for (const field of Object.keys(fields) as Key[]) {
+  watch(() => queries.value[field], () => {
+    choices.value[field] = undefined
+    cursors.value[field] = null
+  }, { flush: 'sync' })
+}
 let scopeRevision = 0
 watch(() => props.placeIds.join(','), () => {
   scopeRevision++
@@ -31,9 +37,12 @@ watch(() => props.placeIds.join(','), () => {
 async function search(field: Key, cursor?: string | null) {
   if (!props.placeIds.length || searching.value || props.disabled) return
   const revision = scopeRevision
+  const query = queries.value[field]
+  const controller = new AbortController()
   const binding = props.editor.bind(() => {
     if (revision !== scopeRevision) return '明细库位已变更，请重新查找。'
-  })
+    if (query !== queries.value[field]) return '搜索内容已变更，请重新查找。'
+  }, { abort: () => controller.abort(), cancelOnWrite: '已取消活动或业务署名查找。' })
   if (!binding) return
   const placeIds = props.placeIds.join(',')
   const q = cursor ? lastQuery.value[field] : queries.value[field]
@@ -43,15 +52,15 @@ async function search(field: Key, cursor?: string | null) {
   errors.value[field] = undefined
   try {
     const result = field === 'activityId'
-      ? await api<PageRows<Activity>>(queryPath('/activities', filter))
-      : await api<PageRows<Attribution>>(queryPath('/people/attributions', { ...filter, role: roles[field] }))
+      ? await api<PageRows<Activity>>(queryPath('/activities', filter), { signal: controller.signal })
+      : await api<PageRows<Attribution>>(queryPath('/people/attributions', { ...filter, role: roles[field] }), { signal: controller.signal })
     if (!binding.valid()) return
     choices.value[field] = result.rows.map(row => ({ id: row.id, label: 'label' in row ? row.label : row.displayName }))
     cursors.value[field] = result.nextCursor
     if (!result.rows.length) errors.value[field] = '没有符合条件的记录。'
   } catch (failure) {
-    if (!binding.valid()) return
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
+    if (!binding.valid()) return
     errors.value[field] = '无法查找此记录，请检查库位后重试。'
   } finally {
     searching.value = undefined
