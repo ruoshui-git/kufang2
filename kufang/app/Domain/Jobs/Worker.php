@@ -94,7 +94,7 @@ final class Worker
             ->whereIn('topic', [...$topics, ...array_keys(self::m4Handlers())]);
     }
 
-    /** @return array<string, class-string> */
+    /** @return array<string, class-string<ExportWork|MediaWork|NotificationWork>> */
     private static function m4Handlers(): array
     {
         $handlers = class_exists(ExportWork::class) ? ['m4_export' => ExportWork::class] : [];
@@ -466,6 +466,7 @@ final class Worker
                 throw new ApiError('RETRYABLE');
             }
             $bytes = Media::thumbnail($source, $blob->media_type);
+
             return [$blob, $bytes, hash('sha256', $bytes)];
         });
         if (! $this->renew((string) $job->id, $job->lease_token) || ! $this->beforePublish($this->store)) {

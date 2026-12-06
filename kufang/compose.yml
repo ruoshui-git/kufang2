@@ -124,7 +124,9 @@ services:
     <<: *php
     profiles: [jobs]
     restart: unless-stopped
-    environment: *worker-env
+    environment:
+      <<: *worker-env
+      KUFANG_MEDIA_RETENTION_SECONDS: ${KUFANG_MEDIA_RETENTION_SECONDS:-}
     command: [php, artisan, schedule:work, --no-interaction]
 
   operator:

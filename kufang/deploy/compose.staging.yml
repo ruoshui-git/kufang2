@@ -127,7 +127,9 @@ services:
     cpus: 0.20
     mem_limit: 112m
     memswap_limit: 112m
-    environment: *worker-env
+    environment:
+      <<: *worker-env
+      KUFANG_MEDIA_RETENTION_SECONDS: ${KUFANG_MEDIA_RETENTION_SECONDS:-}
     tmpfs:
       - /tmp:mode=1777,size=8m
     command: [php, artisan, schedule:work, --no-interaction]

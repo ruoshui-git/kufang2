@@ -101,6 +101,12 @@ if [[ -s $release_file ]]; then
     read -r KUFANG_IMAGE_TAG < "$release_file"
 fi
 compose=(docker compose --env-file "$env_file" --project-name "$KUFANG_PROJECT" -f "$deploy_dir/compose.staging.yml")
+if [[ -n ${KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE:-} ]]; then
+    push_key=$KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE
+    [[ $push_key == /* && -f $push_key && ! -L $push_key && $(stat -c %a -- "$push_key") =~ ^6[04]0$ ]] ||
+        fail 'Set an absolute path to a regular mode-600 or mode-640 VAPID private key file'
+    compose+=(-f "$deploy_dir/compose.push.yml")
+fi
 
 select_image() {
     [[ $1 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ && $1 != unselected ]] || fail 'Supply a valid local image tag'
@@ -201,6 +207,18 @@ case "$action" in
         if [[ $1 == password-reset ]]; then
             [[ -t 0 && -t 1 ]] || fail 'password-reset requires a terminal'
             flags=()
+        fi
+        if [[ $1 == push-keys-generate ]]; then
+            [[ $# == 3 && $2 == --output && $(id -u) != 0 ]] ||
+                fail 'Run operator push-keys-generate --output PATH as the deployment user'
+            push_dir=$(realpath -e -- "$(dirname -- "$3")")
+            push_name=$(basename -- "$3")
+            [[ -d $push_dir && -O $push_dir && -w $push_dir && $push_dir != *:* && $push_name =~ ^[a-zA-Z0-9._-]+$ ]] ||
+                fail 'Use an operator-owned output directory and a simple file name'
+            [[ ! -e $push_dir/$push_name && ! -L $push_dir/$push_name ]] ||
+                fail 'The key output file already exists'
+            flags+=(--user "$(id -u):$(id -g)" --volume "$push_dir:/run/kufang-operator")
+            set -- "$1" --output "/run/kufang-operator/$push_name"
         fi
         "${compose[@]}" run --rm --no-deps "${flags[@]}" operator "$@"
         ;;

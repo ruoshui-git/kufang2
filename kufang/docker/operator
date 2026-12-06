@@ -1,13 +1,13 @@
 #!/bin/sh
 set -eu
 case ${1:-} in
-    password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke)
+    password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|push-keys-generate)
         command=$1
         shift
         exec php artisan "kufang:$command" "$@"
         ;;
     *)
-        echo 'Expected password-reset, account-create, account-disable, account-enable, intake-token-create or intake-token-revoke' >&2
+        echo 'Expected password-reset, account-create, account-disable, account-enable, intake-token-create, intake-token-revoke or push-keys-generate' >&2
         exit 2
         ;;
 esac

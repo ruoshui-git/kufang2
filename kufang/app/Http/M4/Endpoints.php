@@ -11,13 +11,13 @@ final class Endpoints
         NotificationEndpoints::class,
     ];
 
-    /** @return list<class-string> */
+    /** @return list<class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>> */
     public static function available(): array
     {
         return array_values(array_filter(self::CLASSES, class_exists(...)));
     }
 
-    /** @return ?class-string */
+    /** @return class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>|null */
     public static function forCommand(string $command): ?string
     {
         foreach (self::available() as $endpoint) {

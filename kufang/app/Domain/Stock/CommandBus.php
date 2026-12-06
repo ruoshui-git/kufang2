@@ -25,6 +25,9 @@ use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Http\M4\ExportEndpoints;
+use App\Http\M4\MediaEndpoints;
+use App\Http\M4\NotificationEndpoints;
+use App\Http\M4\ReportEndpoints;
 use stdClass;
 
 final class CommandBus
@@ -377,7 +380,7 @@ final class CommandBus
     }
 
     /**
-     * @param  class-string  $endpoint
+     * @param  class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>  $endpoint
      * @param  array<string, string>  $target
      * @param  array<array-key, mixed>  $input
      */

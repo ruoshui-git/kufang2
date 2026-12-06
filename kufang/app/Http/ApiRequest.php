@@ -13,6 +13,7 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\CommandBus;
 use App\Http\M4\Endpoints;
+use App\Http\M4\MediaEndpoints;
 use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Http\Request;
@@ -31,7 +32,7 @@ final class ApiRequest
             $endpoint = Endpoints::forCommand($command);
             $upload = match ($command) {
                 'POST /uploads' => Media::upload($request),
-                'POST /media/uploads' => $endpoint::upload($request),
+                'POST /media/uploads' => MediaEndpoints::upload($request),
                 default => null,
             };
             $body = $write && $upload === null && $command !== 'DELETE /session' ? CommandInput::transport($request) : null;
