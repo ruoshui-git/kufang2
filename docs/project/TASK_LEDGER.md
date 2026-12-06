@@ -101,3 +101,6 @@ Root adds a row when it delegates and updates it on completion. A retry gets a s
 | 8.1 | M3 orchestrator continuation: receipt regression test, final gate in all profiles, RESULTS M3, push, report | M3 worktree, `integration/m3` | codex_ws4 / gpt-6.2-sol high | `76f3966e` | integration/m3 @ 192bca7 | Done: receipt regression reproduced the bug before the fix; all 3 profiles exit 0; Pest 317 (12,235); Playwright 104 (52+52); runner exact; probes 87/87; 420 race trials |
 | 8.2 | M3 root gate at 192bca7 (3 profiles) | kufang2-m3verify | root | — | — | Superseded by M3R fixes: dev stopped to free the browser slot; production-test and production left running as a baseline |
 | 8.3 | M3R independent review (brief `briefs/M3-review.md`) | own detached worktree (read-only) | codex / gpt-6.2-sol high | `eb11313c` | — | Done: don't merge; 2 High, 6 Medium (M3R-01..08) |
+| 8.4 | M3R fix F1: visibility (M3R-01/02/03) | worktree, `t3/m3r-fix-visibility` from 192bca7 | codex_ws1 / gpt-6.2-sol high | `7ca85abf` | — | Running |
+| 8.5 | M3R fix F2: print role and content (M3R-04/08) | worktree, `t3/m3r-fix-print` from 192bca7 | codex_ws2 / gpt-6.2-sol high | `c59dd5bb` | — | Running |
+| 8.6 | M3R fix F3: editors (M3R-05/06/07) | worktree, `t3/m3r-fix-editors` from 192bca7; holds the browser slot | codex_ws3 / gpt-6.2-sol high | `3e053ac0` | — | Running |
