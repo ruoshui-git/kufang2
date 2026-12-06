@@ -196,6 +196,11 @@ activate() {
         bootstrap_roles
         "${compose[@]}" run --rm --no-deps -T migrate
     fi
+    if ((! pre_m4)); then
+        # A recorded M4 migration cannot backfill writes made by an intervening M3 image.
+        db_admin psql -Xq -v ON_ERROR_STOP=1 < "$deploy_dir/m4-media-reconcile.sql" ||
+            fail 'Cannot reconcile M4 media metadata. The application services remain stopped.'
+    fi
     start_application
     temp=$(mktemp -- "$state/image-tag.XXXXXXXX")
     printf '%s\n' "$KUFANG_IMAGE_TAG" > "$temp"

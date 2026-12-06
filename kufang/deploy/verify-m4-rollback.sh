@@ -39,11 +39,14 @@ for _ in {1..30}; do
     if docker exec "$FIXTURE_CONTAINER" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then break; fi
     sleep 1
 done
-sql -c 'CREATE EXTENSION btree_gist; CREATE EXTENSION pg_trgm;'
+sql -c 'CREATE EXTENSION btree_gist; CREATE EXTENSION pg_trgm; CREATE ROLE kufang_migration;'
 docker exec "$source_db" sh -ec '
     export PGPASSWORD=$POSTGRES_PASSWORD
     exec pg_dump --no-password -U "$POSTGRES_USER" -d kufang --schema-only --schema=kufang --no-owner --no-acl
 ' | sql
+sql -c 'GRANT USAGE ON SCHEMA kufang TO kufang_migration;
+        GRANT SELECT ON kufang.attachment TO kufang_migration;
+        GRANT SELECT, INSERT ON kufang.m4_media_item_attachment, kufang.m4_media_scope TO kufang_migration;'
 
 # Stub container/image operations. Guard queries reach the real fixture schema.
 mkdir "$scratch/bin"
