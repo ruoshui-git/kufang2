@@ -2,10 +2,15 @@
 
 namespace Tests\Feature\M3DraftAuditPrint;
 
+use App\Domain\Shared\Wire;
+use PDOException;
 use Tests\Feature\M2Blackbox\Fixture;
 use Tests\Feature\M5Blackbox\Intake;
 
+use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\key;
+use function Tests\Feature\M2Blackbox\line;
+use function Tests\Feature\M2Blackbox\lot;
 use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
@@ -39,6 +44,116 @@ function runPdf(string $job, string $now = Fixture::NOW): void
     fclose($pipes[2]);
     expect(proc_close($process))->toBe(0, $stdout.$stderr);
 }
+
+test('record PDF inserts enforce the web role and require a matching ready outbox job', function (string $case, ?string $denial): void {
+    $f = new Intake;
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM)))['eventId'];
+    $id = uid(966);
+    $owner = uid(Fixture::ADMIN);
+    $digest = hash('sha256', 'synthetic PDF');
+    $f->sql('INSERT INTO blob VALUES (?, 13, ?, ?)', [$digest, 'application/pdf', Fixture::NOW]);
+    $outbox = $f->sql("INSERT INTO outbox (topic, schema_version, effect_key, actor_id, payload, state, run_after)
+        VALUES (?, 1, ?, ?, ?, 'ready', ?) RETURNING id", [
+        $case === 'topic' ? 'holdings_csv' : 'record_pdf',
+        $case === 'effect key' ? uid(967) : $id,
+        $case === 'actor' ? uid(Fixture::OTHER_ADMIN) : $owner,
+        Wire::canonical(['printJobId' => $case === 'payload' ? uid(967) : $id]),
+        Fixture::NOW,
+    ])[0]['id'];
+    if ($case === 'done') {
+        $f->sql("UPDATE outbox SET state = 'leased', lease_token = ?, lease_until = ? WHERE id = ?", [uid(968), Fixture::LATER, $outbox]);
+        $f->sql('INSERT INTO outbox_effect VALUES (?, ?, ?)', [$outbox, Fixture::NOW, Wire::canonical(['printJobId' => $id])]);
+        $f->sql("UPDATE outbox SET state = 'done', lease_token = NULL, lease_until = NULL WHERE id = ?", [$outbox]);
+    }
+
+    $f->db->beginTransaction();
+    try {
+        $f->db->exec('SET LOCAL ROLE kufang_app');
+        $insert = fn () => $case === 'artifact'
+            ? $f->sql("INSERT INTO record_pdf (id, owner_id, event_id, source_revision, source_basis, scope, outbox_id, artifact_digest)
+                VALUES (?, ?, ?, ?, '{}', '{}', ?, ?)", [$id, $owner, $event, $digest, $outbox, $digest])
+            : $f->sql("INSERT INTO record_pdf (id, owner_id, event_id, source_revision, source_basis, scope, outbox_id)
+                VALUES (?, ?, ?, ?, '{}', '{}', ?)", [$id, $owner, $event, $digest, $outbox]);
+        if ($denial === null) {
+            $insert();
+            expect($f->sql('SELECT artifact_digest FROM record_pdf WHERE id = ?', [$id]))->toBe([['artifact_digest' => null]]);
+        } else {
+            expect($insert)->toThrow(PDOException::class, $denial);
+        }
+    } finally {
+        $f->db->rollBack();
+    }
+})->with([
+    'valid intent' => ['valid', null],
+    'artifact assignment' => ['artifact', 'SQLSTATE[42501]'],
+    'foreign topic' => ['topic', 'SQLSTATE[23514]'],
+    'foreign actor' => ['actor', 'SQLSTATE[23514]'],
+    'foreign effect key' => ['effect key', 'SQLSTATE[23514]'],
+    'foreign payload' => ['payload', 'SQLSTATE[23514]'],
+    'completed job' => ['done', 'SQLSTATE[23514]'],
+]);
+
+test('record PDF artifact privileges preserve worker, backup and fixture access', function (): void {
+    $f = new Intake;
+    foreach ([
+        ['kufang_app', 'SELECT', true], ['kufang_app', 'INSERT', false], ['kufang_app', 'UPDATE', false],
+        ['kufang_worker', 'SELECT', true], ['kufang_worker', 'INSERT', false], ['kufang_worker', 'UPDATE', true],
+        ['kufang_backup', 'SELECT', true], ['kufang_backup', 'INSERT', false], ['kufang_backup', 'UPDATE', false],
+        ['oracle_reader', 'SELECT', true], ['oracle_reader', 'INSERT', false], ['oracle_reader', 'UPDATE', false],
+        ['fixture_owner', 'SELECT', true], ['fixture_owner', 'INSERT', true], ['fixture_owner', 'UPDATE', true],
+    ] as [$role, $privilege, $allowed]) {
+        expect($f->sql("SELECT has_column_privilege(?, 'kufang.record_pdf', 'artifact_digest', ?) AS allowed",
+            [$role, $privilege])[0]['allowed'])->toBe($allowed);
+    }
+});
+
+test('PDF status and download reject an outbox identity that no longer matches the intent', function (string $column, string $value): void {
+    $f = new Intake;
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM)))['eventId'];
+    $print = eventPrint($f, $event);
+    $f->sql("UPDATE outbox SET $column = ?, state = 'leased', lease_token = ?, lease_until = ? WHERE id = ?",
+        [$value, uid(970), Fixture::LATER, $print['job']]);
+
+    deny($f, 'GET', $print['path'], null, 404, 'NOT_FOUND');
+    deny($f, 'GET', $print['path'].'/pdf', null, 404, 'NOT_FOUND');
+})->with([
+    'topic' => ['topic', 'holdings_csv'],
+    'actor' => ['actor_id', uid(Fixture::OTHER_ADMIN)],
+    'effect key' => ['effect_key', uid(969)],
+    'payload' => ['payload', Wire::canonical(['printJobId' => uid(969)])],
+]);
+
+test('both print formats show one entered quantity and the base quantity for each lot of a split receipt', function (string $kind): void {
+    $f = new Intake;
+    $f->sql("INSERT INTO unit (code, label, quantity_scale) VALUES ('m2pair', 'M2 Pair', 0)");
+    $f->sql("INSERT INTO conversion (item_id, entry_unit, factor) VALUES (?, 'm2pair', 2)", [uid(Fixture::LOT)]);
+    foreach ([964, 965] as $lot) {
+        ok(request('POST', '/lots', lot($lot, null, null, 'unknown')));
+    }
+    $input = ['lines' => [line(Fixture::LOT, '1', [allocation('1', 964), allocation('1', 965)], 'm2pair') + ['to' => uid(Fixture::ROOM)]]];
+    $isDraft = $kind === 'draft';
+    $source = $isDraft ? createDraft(963, 'receipt', $input)['id'] : ok(request('POST', '/receipts', $input))['eventId'];
+    $page = ($isDraft ? '/drafts/' : '/events/').$source.'/print';
+    [$status, $body] = sendRaw('GET', $page, actor: Fixture::ADMIN, headers: ['X-Inertia' => 'true']);
+    expect($status)->toBe(200);
+    $payload = json_decode($body, flags: JSON_THROW_ON_ERROR);
+    expect($payload->component)->toBe('PrintableRecord');
+    $document = $payload->props->document;
+    expect(array_column($document->rows, 3))->toBe(['1 m2pair × 2', ''])
+        ->and(array_column($document->rows, 4))->toBe(['1 m2ea', '1 m2ea'])
+        ->and($document->rows[0][5])->toContain($isDraft ? uid(964) : 'M2-LOT-964')
+        ->and($document->rows[1][5])->toContain($isDraft ? uid(965) : 'M2-LOT-965');
+
+    $job = ok(request('POST', '/print-jobs', [
+        'kind' => $kind, 'id' => $source, 'expectedVersion' => $isDraft ? 1 : null, 'reviewDigest' => null,
+    ]), 202);
+    $row = $f->sql('SELECT outbox_id, source_revision FROM record_pdf WHERE id = ?', [$job['id']])[0];
+    // The worker checks this digest against the full document it passes to the renderer.
+    expect($row['source_revision'])->toBe(Wire::digest($document));
+    runPdf((string) $row['outbox_id']);
+    [$status, $pdf] = sendRaw('GET', '/api/v1/print-jobs/'.$job['id'].'/pdf', actor: Fixture::ADMIN);
+    expect($status)->toBe(200)->and($pdf)->toStartWith('%PDF-');
+})->with(['event', 'draft']);
 
 test('publishes a private Letter PDF once and withdraws it after a reversal', function (): void {
     $f = new Intake;

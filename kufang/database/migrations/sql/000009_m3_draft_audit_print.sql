@@ -51,6 +51,14 @@ CREATE TABLE record_pdf (
 CREATE FUNCTION retain_print_references() RETURNS trigger LANGUAGE plpgsql
 SECURITY DEFINER SET search_path = kufang, pg_temp AS $$
 BEGIN
+    PERFORM 1 FROM outbox
+        WHERE id = NEW.outbox_id AND state = 'ready' AND topic = 'record_pdf'
+            AND actor_id = NEW.owner_id AND effect_key = NEW.id::text
+            AND payload->>'printJobId' = NEW.id::text
+        FOR SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'PDF intent requires a matching ready outbox job' USING ERRCODE = '23514';
+    END IF;
     PERFORM capture_references('record_pdf', NEW.id::text, NEW.scope - 'resourceRefs');
     RETURN NEW;
 END;
@@ -60,7 +68,10 @@ CREATE TRIGGER print_references AFTER INSERT ON record_pdf
 FOR EACH ROW EXECUTE FUNCTION retain_print_references();
 
 GRANT SELECT, INSERT ON draft_count_review, draft_approval_review, signed_receipt_evidence,
-    display_preference, record_pdf TO kufang_app;
+    display_preference TO kufang_app;
+GRANT SELECT ON record_pdf TO kufang_app;
+GRANT INSERT (id, owner_id, event_id, draft_id, count_id, source_revision, source_basis, scope, outbox_id)
+    ON record_pdf TO kufang_app;
 GRANT UPDATE (density, text_size) ON display_preference TO kufang_app;
 GRANT UPDATE (last_saved_at, submitted_order) ON draft TO kufang_app;
 GRANT SELECT ON draft_count_review, draft_approval_review, signed_receipt_evidence, record_pdf TO kufang_worker;

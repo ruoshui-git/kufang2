@@ -149,7 +149,11 @@ final class PrintJobs
     private function visible(string $id): stdClass
     {
         $row = $this->store->table('record_pdf as p')->join('outbox as o', 'o.id', '=', 'p.outbox_id')
-            ->where(['p.id' => $id, 'p.owner_id' => $this->access->actor])->first(['p.*', 'o.state', 'o.error_code']);
+            ->where(['p.id' => $id, 'p.owner_id' => $this->access->actor, 'o.topic' => 'record_pdf'])
+            ->whereColumn('o.actor_id', 'p.owner_id')
+            ->whereRaw('o.effect_key = p.id::text')
+            ->whereRaw("o.payload->>'printJobId' = p.id::text")
+            ->first(['p.*', 'o.state', 'o.error_code']);
         ApiError::require($row !== null, 'NOT_FOUND');
 
         try {
