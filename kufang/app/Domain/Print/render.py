@@ -136,4 +136,5 @@ class LetterRecord:
         self.surface.finish()
 
 
-LetterRecord(json.load(sys.stdin)).render()
+if __name__ == "__main__":
+    LetterRecord(json.load(sys.stdin)).render()

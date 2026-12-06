@@ -60,7 +60,7 @@ final class PrintRecords
                         if ($allocation['loan'] !== null) {
                             $trace = [...$trace, '借用明细 '.$allocation['loan']['allocationId'], '借用人 '.$allocation['loan']['borrowerId']];
                         }
-                        $rows[] = [$index === 0 ? $line['itemName'] : '', implode(' / ', $from), implode(' / ', $to),
+                        $rows[] = [$line['itemName'], implode(' / ', $from), implode(' / ', $to),
                             $index === 0 ? $entry : '',
                             $allocation['qty'].' '.$line['baseUnit'], implode(' · ', $trace)];
                     }
@@ -131,7 +131,7 @@ final class PrintRecords
                 if (isset($line['loanAllocationId'])) {
                     $trace[] = '借用明细 '.$line['loanAllocationId'];
                 }
-                $rows[] = [$index === 0 ? $item->name : '', $from, $to, $index === 0 ? $entry : '',
+                $rows[] = [$item->name, $from, $to, $index === 0 ? $entry : '',
                     $allocation['qty'].' '.$item->base_unit, implode(' · ', $trace)];
             }
         }
