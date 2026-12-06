@@ -158,7 +158,7 @@ test('CSV and XLSX preserve filtered group order, Chinese headings, quantities a
     expect(array_column($preview['columns'], 'label'))->toBe($headings);
     expect(array_column($preview['rows'], 'cells'))->toEqual(array_column([...$browse['rows'], ...$last['rows']], 'cells'));
     expect($preview['totals'])->toEqual($last['totals']);
-    expect($preview['totals']['rowCount'])->toBe(3);
+    expect($preview['totals']['rowCount'])->toBe('3');
     expect(quantities($preview['totals'])['m2ea']['available'])->toBe('31');
     expect(array_map(fn (array $group) => quantities($group['totals'])['m2ea']['available'], $preview['groups']))
         ->toEqualCanonicalizing(['18', '13']);
@@ -170,7 +170,7 @@ test('CSV and XLSX preserve filtered group order, Chinese headings, quantities a
     foreach ([$csvExport, $xlsxExport] as $export) {
         $ready = completeExport($export);
         expect($ready)->toMatchArray(['status' => 'ready', 'progress' => 100, 'errorCode' => null]);
-        expect($ready['manifest'])->toMatchArray(['rowCount' => 3, 'asOf' => NOW]);
+        expect($ready['manifest'])->toMatchArray(['rowCount' => '3', 'asOf' => NOW]);
         expect($ready['totals'])->toEqual($preview['totals']);
         $artifact = privateBytes($export.'/download');
         expect($ready['manifest']['digest'])->toBe(hash('sha256', $artifact));
@@ -317,7 +317,7 @@ test('download and CSV summary recheck a cross-scope dependency outside the sele
     $export = queueExport('movements', 'csv', ['placeId' => uid(A), 'kind' => 'transfer', 'asOf' => NOW], WEST);
     $ready = completeExport($export, WEST);
     expect($ready['status'])->toBe('ready');
-    expect($ready['manifest']['rowCount'])->toBe(1);
+    expect($ready['manifest']['rowCount'])->toBe('1');
     $bytes = privateBytes($export.'/download', WEST);
     $summary = privateBytes($export.'/summary', WEST);
     error(request('GET', $export.'/download', actor: READER), 404, 'NOT_FOUND');

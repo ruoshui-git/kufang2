@@ -47,10 +47,10 @@ test('reconciliation balances each physical key, including a matched count and a
     }
 
     $counts = get('/browse/counts', $period);
-    expect($counts['totals'])->toMatchArray(['rowCount' => 2, 'recordCount' => 2, 'lineCount' => 2]);
+    expect($counts['totals'])->toMatchArray(['rowCount' => '2', 'recordCount' => '2', 'lineCount' => '2']);
     $rows = array_column(array_column($counts['rows'], 'cells'), null, 'recordId');
-    expect($rows[$matched['eventId']])->toMatchArray(['lineCount' => 1, 'difference' => '0']);
-    expect($rows[$zero['eventId']])->toMatchArray(['lineCount' => 1, 'difference' => '-6']);
+    expect($rows[$matched['eventId']])->toMatchArray(['lineCount' => '1', 'difference' => '0']);
+    expect($rows[$zero['eventId']])->toMatchArray(['lineCount' => '1', 'difference' => '-6']);
     expect(quantities($counts['totals'])['m2ea']['difference'])->toBe('-6');
 
     error(request('GET', path($path, $period + ['kind' => 'receipt'])), 422, 'INVALID_FIELD', '/kind');
@@ -90,7 +90,7 @@ test('two-line transfers count touched stock once and keep cross-scope documents
     $full = get($path, $filter);
     expect($full['rows'])->toHaveCount(1);
     expect($full['rows'][0]['cells']['recordId'])->toBe($event);
-    expect($full['totals'])->toMatchArray(['recordCount' => 1, 'lineCount' => 2]);
+    expect($full['totals'])->toMatchArray(['recordCount' => '1', 'lineCount' => '2']);
     expect(quantities($full['totals']))->toEqual([
         'm2ea' => ['touched' => '4', 'netAvailable' => '0'],
         'm4kg' => ['touched' => '1.125', 'netAvailable' => '0'],
@@ -99,11 +99,11 @@ test('two-line transfers count touched stock once and keep cross-scope documents
     foreach (['records', 'lines'] as $layout) {
         $selection = get($path, $filter + ['layout' => $layout, 'itemId' => uid(ITEM), 'placeId' => uid(A)]);
         expect($selection['rows'])->toHaveCount(1);
-        expect($selection['totals'])->toMatchArray(['recordCount' => 1, 'lineCount' => 1]);
+        expect($selection['totals'])->toMatchArray(['recordCount' => '1', 'lineCount' => '1']);
         expect(quantities($selection['totals']))->toEqual(['m2ea' => ['touched' => '4', 'netAvailable' => '-4']]);
         $hidden = get($path, $filter + ['layout' => $layout], WEST);
         expect($hidden['rows'])->toBe([]);
-        expect($hidden['totals'])->toMatchArray(['rowCount' => 0, 'recordCount' => 0, 'lineCount' => 0]);
+        expect($hidden['totals'])->toMatchArray(['rowCount' => '0', 'recordCount' => '0', 'lineCount' => '0']);
     }
     $local = get('/browse/reconciliation', ['placeId' => uid(A), 'from' => '2026-10-15'], WEST);
     expect(quantities($local['totals'])['m2ea'])->toMatchArray(['outgoing' => '4', 'incoming' => '0', 'closing' => '6']);
