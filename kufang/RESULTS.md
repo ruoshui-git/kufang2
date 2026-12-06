@@ -252,7 +252,7 @@ KUFANG_STACK=kufang2-m3-exit-production P3A_HTTP_PORT=8348 P3A_DB_PORT=8349 scri
 
 ## Gate reproduction
 
-**Verified.** The three M4R gates completed at `2f052f5` on WSL2 with Docker and disposable PostgreSQL 18.7. Run the profiles serially from the repository root. The launcher prints each report directory. The production gate uses the hooks-off runtime and HTTP smokes. [Gate script](../scripts/m-gate.sh), [frozen commands](../docs/project/contracts/M4.md#h--self-check-against-frozen-interfaces-and-independent-runner).
+**Verified.** Root ran the final three gates at `49e7c98` on WSL2 with Docker and disposable PostgreSQL 18.7, after the M4R, M4R2 and M4R3 fixes. All three exited 0. Run the profiles serially from the repository root. The launcher prints each report directory. The production gate uses the hooks-off runtime and HTTP smokes. [Gate script](../scripts/m-gate.sh), [frozen commands](../docs/project/contracts/M4.md#h--self-check-against-frozen-interfaces-and-independent-runner).
 
 ```sh
 KUFANG_STACK=kufang2-m4-gate-dev P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/m-gate.sh dev
@@ -268,12 +268,15 @@ KUFANG_STACK=kufang2-m4-gate-prod P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/
 | SQL probes | 87/87 | 87/87 | — |
 | Independent runner, passed / failed / deferred | 84 / 0 / 3 | 84 / 0 / 3 | — |
 | Allowed / denied / assertions / retries / reconciliation failures | 5,146 / 1,073 / 39,747 / 14 / 0 | 5,146 / 1,073 / 39,747 / 14 / 0 | — |
-| Cold Pest | 439 passed, 0 failed, 15,265 assertions | 439 passed, 0 failed, 15,265 assertions | — |
-| Warm Pest | 439 passed, 0 failed, 15,265 assertions | 439 passed, 0 failed, 15,265 assertions | — |
+| Cold Pest | 442 passed, 0 failed, 15,315 assertions | 442 passed, 0 failed, 15,315 assertions | — |
+| Warm Pest | 442 passed, 0 failed, 15,315 assertions | 442 passed, 0 failed, 15,315 assertions | — |
+| Playwright, 390×844 and 1440×900 | 128 passed, 2 skipped | — | — |
 | Hooks-off HTTP smoke, cold and warm each | — | — | 5 allowed, 14 denied, 126 assertions |
 | Startup with test hooks set | — | — | Refused |
 
 **Verified.** The production HTTP smokes ignored injected test headers. Pint, Larastan, Vue type checking, ESLint, Composer validation, platform checks, Composer and pnpm audits, and the publication scan passed. The license audit evaluated 140 Composer and 398 pnpm entries with zero disallowed or unknown licenses. The production image passed the check for exclusion of build and test packages. [Gate script](../scripts/m-gate.sh), [production smoke](../prototypes/shared/src/p3a/p3b_production.py), [production image check](docker/verify-production-files).
+
+The wall times below are from the M4R worker gates at `2f052f5`. Root's final gates took 4,452 s (dev), 2,339 s (production-test) and 461 s (production) in total, with cold builds of 383, 240 and 243 s.
 
 | Verified launcher wall time (s) | Dev | Production-test | Production |
 | --- | ---: | ---: | ---: |
@@ -288,7 +291,7 @@ KUFANG_STACK=kufang2-m4-gate-prod P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/
 
 ## Acceptance coverage
 
-**Verified.** Each Pest pass ran 92 M4 cases and 347 earlier cases. All 20 original independent S0 HTTP cases passed, along with eight M4R export authorization cases, 30 export cases, 13 media cases, 12 notification cases and nine report cases. The XLSX and CSV parity case checks the visible Chinese column order, filtered and grouped rows, and per-unit totals across page boundaries. Format cases cover seven CSV formula triggers, explicit XLSX text and numeric cells, and Excel's 15-digit bound. The local push service received encrypted test deliveries. A grant loss, disabled account or revoked preference before dispatch suppressed the applicable delivery. [Independent cases](tests/Feature/M4Blackbox), [export format tests](tests/Feature/M4Exports/ArtifactTest.php), [mock push tests](tests/Feature/M4Notifications/PushTest.php).
+**Verified.** Each Pest pass ran 95 M4 cases and 347 earlier cases. All 20 original independent S0 HTTP cases passed, along with eight M4R export authorization cases, 30 export cases, 13 media cases, 12 notification cases and nine report cases. The XLSX and CSV parity case checks the visible Chinese column order, filtered and grouped rows, and per-unit totals across page boundaries. Format cases cover seven CSV formula triggers, explicit XLSX text and numeric cells, and Excel's 15-digit bound. The local push service received encrypted test deliveries. A grant loss, disabled account or revoked preference before dispatch suppressed the applicable delivery. [Independent cases](tests/Feature/M4Blackbox), [export format tests](tests/Feature/M4Exports/ArtifactTest.php), [mock push tests](tests/Feature/M4Notifications/PushTest.php).
 
 **Verified.** Each cold or warm Pest run executes one forced schedule for each M4 concurrency case. Each schedule ran four times across the completed gate runs, twice in each test profile. These cover a report racing a stock commit, revoked report scope before publication, a superseded export lease, a stage published during cleanup, native and intake decoder exhaustion, release of the decoder before the deadline, and account disablement before push dispatch. M4R adds custody loss during guarded publication, both lock orders for cover supersession and ZIP publication, both lock orders for archive pinning and cleanup, and a race between two digest schedulers. [Report snapshot](tests/Feature/M4Reports/ReportsTest.php), [publication revocation](tests/Feature/M4Blackbox/ExportsTest.php), [export lease](tests/Feature/M4Exports/ExportHttpTest.php), [dispatch race](tests/Feature/M4Notifications/PushTest.php), [M4R export authorization](tests/Feature/M4Blackbox/ExportAuthorizationTest.php), [media races](tests/Feature/M4Media/MediaTest.php), [digest scheduling](tests/Feature/M4Notifications/InboxTest.php).
 
