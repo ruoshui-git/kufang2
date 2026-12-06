@@ -15,6 +15,7 @@ const data = shallowRef<DashboardData | null>(props.data)
 const placeId = ref(new URLSearchParams(window.location.search).get('placeId'))
 const failure = ref<ApiError>()
 const busy = ref(false)
+const placeFilterKey = ref(0)
 async function apply() {
   if (busy.value) return
   busy.value = true
@@ -26,7 +27,10 @@ async function apply() {
     data.value = await api<DashboardData>(path)
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) requireLogin()
-    else failure.value = error instanceof ApiError ? error : new ApiError(0, 'NETWORK')
+    else {
+      failure.value = error instanceof ApiError ? error : new ApiError(0, 'NETWORK')
+      if (failure.value.status === 403 || failure.value.status === 404) placeFilterKey.value++
+    }
   } finally {
     busy.value = false
   }
@@ -43,7 +47,7 @@ async function apply() {
       <a class="touch text-link" href="/saved-views">已保存视图</a>
     </nav>
     <form class="panel stack" aria-label="总览范围" @submit.prevent="apply">
-      <PlaceFilter v-model="placeId" />
+      <PlaceFilter :key="placeFilterKey" v-model="placeId" />
       <UButton class="touch w-fit" type="submit" :disabled="busy">查看范围</UButton>
     </form>
     <p v-if="busy" role="status">正在查询…</p>
