@@ -5,12 +5,16 @@
     "description": "Temple inventory, asset management and equipment lending.",
     "license": "MIT",
     "require": {
-        "php": "~8.5.0",
+        "brick/math": "^1.0",
         "ext-gd": "*",
         "ext-pdo_pgsql": "*",
-        "brick/math": "^1.0",
+        "ext-pdo_sqlite": "*",
+        "ext-zip": "*",
         "inertiajs/inertia-laravel": "^3.0",
-        "laravel/framework": "^13.0"
+        "laravel/framework": "^13.0",
+        "minishlink/web-push": "^11",
+        "php": "~8.5.0",
+        "phpoffice/phpspreadsheet": "^5"
     },
     "require-dev": {
         "larastan/larastan": "3.15.0",
@@ -45,7 +49,8 @@
         "preferred-install": "dist",
         "sort-packages": true,
         "allow-plugins": {
-            "pestphp/pest-plugin": true
+            "pestphp/pest-plugin": true,
+            "php-http/discovery": false
         }
     }
 }
