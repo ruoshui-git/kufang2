@@ -1,0 +1,131 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { router } from '@inertiajs/vue3'
+import { ApiError, api, handleAccessError, useCommand } from '../api'
+import { exportError, restrictionText, type ExportFormat, type ExportPreview } from '../exportJobs'
+import { siteTime, unitName } from '../locale'
+import type { Session } from '../wire'
+import ExportTotals from './ExportTotals.vue'
+
+const props = defineProps<{ session: Session; view: string; query: Record<string, unknown> }>()
+const { busy, error, submit } = useCommand(() => props.session)
+const preview = ref<ExportPreview>()
+const previewError = ref('')
+const loading = ref(false)
+const format = ref<ExportFormat>('xlsx')
+const paperSize = ref('letter')
+const orientation = ref('portrait')
+const archive = ref(false)
+const includeAttachments = ref(false)
+let previewRequest: AbortController | undefined
+const exportQuery = computed(() => Object.fromEntries(Object.entries(props.query)
+  .filter(([key]) => !['cursor', 'limit', 'collapse', 'collapsedGroups'].includes(key))))
+
+watch(() => [props.view, props.query], () => {
+  previewRequest?.abort()
+  preview.value = undefined
+  previewError.value = ''
+  loading.value = false
+}, { deep: true })
+onBeforeUnmount(() => previewRequest?.abort())
+
+async function showPreview() {
+  previewRequest?.abort()
+  const controller = new AbortController()
+  previewRequest = controller
+  preview.value = undefined
+  previewError.value = ''
+  loading.value = true
+  const query = new URLSearchParams({ view: props.view })
+  for (const [key, value] of Object.entries(exportQuery.value)) {
+    if (Array.isArray(value) && value.length) query.set(key, value.join(','))
+    else if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number') query.set(key, String(value))
+  }
+  try {
+    const current = await api<ExportPreview>(`/exports/preview?${query}`, { signal: controller.signal })
+    if (!controller.signal.aborted) preview.value = current
+  } catch (failure) {
+    if (controller.signal.aborted) return
+    if (failure instanceof ApiError) {
+      if (failure.status === 401 || failure.status === 404) handleAccessError(failure)
+      else previewError.value = exportError(failure.code)
+    } else {
+      previewError.value = exportError('NETWORK')
+    }
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}
+
+function cellText(column: ExportPreview['columns'][number], value: unknown) {
+  if (value === null) return ''
+  if (typeof value === 'string' && column.type === 'instant') return `${siteTime(value)}（纽约时间）`
+  if (typeof value === 'string' && column.key === 'baseUnit') return unitName(value)
+  return restrictionText(value)
+}
+
+async function queue() {
+  const result = await submit<{ id: string }>('/exports', {
+    view: props.view,
+    query: exportQuery.value,
+    format: format.value,
+    paper: format.value === 'pdf' ? { size: paperSize.value, orientation: orientation.value } : null,
+    archive: archive.value ? { includeAttachments: includeAttachments.value } : null,
+  })
+  if (result) router.visit(`/exports/${result.id}`)
+}
+</script>
+
+<template>
+  <section class="panel" aria-label="导出">
+    <button type="button" class="secondary" :disabled="loading || busy" @click="showPreview">
+      {{ loading ? '正在加载预览' : '预览导出' }}
+    </button>
+    <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
+    <template v-if="preview">
+      <h2>导出预览</h2>
+      <p>生效截止 <time :datetime="preview.asOf">{{ siteTime(preview.asOf) }}</time></p>
+      <dl class="details">
+        <template v-for="filter in preview.restrictions" :key="filter.key">
+          <dt>{{ filter.label }}</dt><dd>{{ restrictionText(filter.value) }}</dd>
+        </template>
+      </dl>
+      <ExportTotals :totals="preview.totals" />
+      <div v-if="preview.rows.length" class="table-scroll" role="region" tabindex="0" aria-label="导出明细预览">
+        <table>
+          <caption>导出明细首页</caption>
+          <thead><tr><th v-for="column in preview.columns" :key="column.key" scope="col">{{ column.label }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in preview.rows" :key="JSON.stringify(row.id)">
+              <td v-for="column in preview.columns" :key="column.key">{{ cellText(column, row.cells[column.key]) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <form class="fields" @submit.prevent="queue">
+        <label>文件格式
+          <select v-model="format"><option value="xlsx">Excel (XLSX)</option><option value="csv">CSV</option><option value="pdf">打印 PDF</option></select>
+        </label>
+        <template v-if="format === 'pdf'">
+          <label>纸张
+            <select v-model="paperSize"><option value="letter">Letter</option><option value="a4">A4</option></select>
+          </label>
+          <label>方向
+            <select v-model="orientation"><option value="portrait">纵向</option><option value="landscape">横向</option></select>
+          </label>
+        </template>
+        <label class="check"><input v-model="archive" type="checkbox"> 打包为 ZIP</label>
+        <label v-if="archive" class="check"><input v-model="includeAttachments" type="checkbox"> 包含原始附件</label>
+        <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ exportError(error.code) }}</p>
+        <button :disabled="busy" type="submit">{{ busy ? '正在提交' : '生成导出文件' }}</button>
+      </form>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.table-scroll { overflow-x: auto; }
+.fields { display: grid; gap: .75rem; margin-block-start: 1rem; justify-items: start; }
+.fields label:not(.check) { display: grid; gap: .25rem; }
+.check { display: flex; align-items: center; gap: .35rem; }
+</style>
