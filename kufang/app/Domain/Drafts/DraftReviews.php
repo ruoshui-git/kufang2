@@ -93,14 +93,6 @@ final class DraftReviews
         return ['countId' => $count->id, 'reviewDigest' => $count->review_digest];
     }
 
-    public function discoverCount(WriteScope $scope, stdClass $draft): void
-    {
-        $count = $this->count($draft);
-        if ($count !== null) {
-            $scope->wholeCount($count->id);
-        }
-    }
-
     /** @return array<array-key, mixed> */
     public function status(string $id): array
     {
@@ -121,9 +113,10 @@ final class DraftReviews
      * @param  array<array-key, mixed>  $input
      * @param  list<string>  $places
      * @param  array<string, stdClass>  $locks
+     * @param  array<array-key, mixed>  $baseline
      * @return array<array-key, mixed>
      */
-    public function review(stdClass $draft, array $input, array $places, array $locks, string $now): array
+    public function review(stdClass $draft, array $input, array $places, array $locks, string $now, array $baseline): array
     {
         ApiError::require(! $draft->removed && $draft->event_id === null && $draft->version === $input['expectedVersion'], 'STALE_VERSION');
         $owner = ['draft_id' => $draft->id, 'draft_version' => $draft->version];
@@ -144,7 +137,7 @@ final class DraftReviews
         $body = Drafts::input($draft);
         $counts = new Counts($this->store, $this->access, $locks, $now);
         $id = (string) Str::uuid();
-        $result = $counts->preview($body + ['id' => $id], Drafts::indices($draft, $body['observations']));
+        $result = $counts->preview($body + ['id' => $id], Drafts::indices($draft, $body['observations']), $baseline);
         $this->store->table('draft_count_review')->insert($owner + ['count_id' => $id]);
 
         return ['countId' => $id, 'reviewDigest' => $result['reviewDigest']];

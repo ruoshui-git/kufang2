@@ -32,23 +32,34 @@ final class Counts
     /**
      * @param  array<array-key, mixed>  $input
      * @param  array<string, int>  $observationIndices
+     * @param  array<array-key, mixed>  $baseline
      * @return array<array-key, mixed>
      */
-    public function preview(array $input, array $observationIndices): array
+    public function preview(array $input, array $observationIndices, array $baseline): array
     {
         $places = $input['placeIds'];
         ApiError::require(! $this->store->table('count_session')->where('id', $input['id'])->exists(), 'IDENTITY_CONFLICT');
         $this->access->action('count', $places);
         $this->posting->live($places);
         [$observedAt, $explicit] = $this->posting->time($input['observedAt'], $places);
-        $baseline = $this->baseline($places, $observedAt);
+        $rows = $this->previewRows($input, $observationIndices, $baseline);
+
+        return $this->persistPreview($input['id'], $places, $observedAt, $explicit, $rows);
+    }
+
+    /** @param array<array-key, mixed> $input
+     * @return array<array-key, mixed>
+     */
+    public function visibleBaseline(array $input): array
+    {
+        // Resolve references at the guarded cutoff before enforcing the time rule.
+        $baseline = $this->baseline($input['placeIds'], $this->posting->appliedCutoff($input['observedAt']));
         $keys = array_column([...$baseline, ...$input['observations']], 'key');
         foreach (array_unique(array_filter(array_column($keys, 'unitId'))) as $unit) {
             $this->access->visibleUnit($unit);
         }
-        $rows = $this->previewRows($input, $observationIndices, $baseline);
 
-        return $this->persistPreview($input['id'], $places, $observedAt, $explicit, $rows);
+        return $baseline;
     }
 
     /**

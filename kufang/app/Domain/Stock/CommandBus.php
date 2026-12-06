@@ -69,7 +69,7 @@ final class CommandBus
         }
         $scope = new WriteScope($store, $access);
         $id = $target['id'] ?? $input['id'] ?? null;
-        $draft = $approval = null;
+        $draft = $draftCount = $approval = null;
         $drafts = new Drafts($store, $access);
         $approvals = new Approvals($store, $access);
         $reportPlaces = [];
@@ -80,9 +80,9 @@ final class CommandBus
                 $lockedDraft = $draftReviews->lockDraft($id);
                 if ($lockedDraft?->owner_id === $access->actor && $lockedDraft->kind === 'count'
                     && in_array($command, ['POST /drafts/{id}/review', 'POST /drafts/{id}/confirm'], true)) {
-                    $count = $draftReviews->count($lockedDraft);
-                    if ($count !== null) {
-                        $draftReviews->lockCount($count->id);
+                    $draftCount = $draftReviews->count($lockedDraft);
+                    if ($draftCount !== null) {
+                        $draftReviews->lockCount($draftCount->id);
                     }
                 }
             }
@@ -96,8 +96,8 @@ final class CommandBus
                 $draft = $drafts->visible($id, retainedScope: $sameDraft ? $storedTargets : null);
                 if (! $draft->removed) {
                     Drafts::discover($scope, $draft->kind, Drafts::input($draft));
-                    if ($draft->kind === 'count' && in_array($command, ['POST /drafts/{id}/review', 'POST /drafts/{id}/confirm'], true)) {
-                        $draftReviews->discoverCount($scope, $draft);
+                    if ($draftCount !== null) {
+                        $scope->wholeCount($draftCount->id);
                     }
                 }
                 if ($command === 'PUT /drafts/{id}') {
@@ -110,17 +110,17 @@ final class CommandBus
             }
             $scope->resources[] = ['type' => 'draft', 'id' => $id, 'ownerId' => $access->actor];
         } elseif ($command === 'POST /approvals') {
-            [$innerCommand, $innerInput, $innerTarget] = Approvals::operation($input['command'], $input['input']);
-            if ($innerCommand === 'POST /counts/{id}/confirm') {
-                $binding = $draftReviews->binding('count', $innerTarget['id']);
+            if ($input['command'] === 'count_confirm') {
+                $countId = $input['input']['countId'];
+                $binding = $draftReviews->binding('count', $countId);
                 if ($binding !== null) {
                     $linkedDraft = $draftReviews->lockDraft($binding->draft_id);
                 }
-                $draftReviews->lockCount($innerTarget['id']);
+                $draftReviews->lockCount($countId);
             }
             $store->guard('approval', $id);
             $access->lockTopology();
-            $scope->discover($innerCommand, $innerInput, $innerTarget);
+            Approvals::discover($scope, $input['command'], $input['input']);
         } elseif ($command === 'POST /approvals/{id}/approve') {
             $tentative = $store->table('approval')->where('id', $id)->first();
             ApiError::require($tentative !== null && in_array($tentative->proposer_id, $participants, true), 'NOT_FOUND');
@@ -135,7 +135,7 @@ final class CommandBus
             $store->guard('approval', $id);
             $store->table('approval')->where('id', $id)->lockForUpdate()->first();
             $access->lockTopology();
-            $approval = $approvals->visible($id, $scope);
+            ['approval' => $approval] = $approvals->discoverReview($id, $scope);
         } elseif ($command === 'POST /print-jobs') {
             $printJobs = new PrintJobs($store, $access, $hooks->now());
             $printJobs->lockSource($input['kind'], $input['id']);
@@ -155,17 +155,56 @@ final class CommandBus
                 $scope->discover($command, $input, $target);
             }
         }
-        if ($binding !== null) {
+        $data = $receiptRow === null ? null : json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
+        $storedApproval = $data === null ? null : match ($command) {
+            'POST /approvals' => $data->id,
+            'POST /approvals/{id}/approve' => $store->table('approval')->where('event_id', $data->eventId)->value('id'),
+            'POST /drafts/{id}/review' => $data->approvalId ?? null,
+            default => null,
+        };
+        if ($storedApproval !== null && $approval?->id !== $storedApproval) {
+            $approvals->discoverReview($storedApproval, $scope);
+        }
+        $approvalWrite = $command === 'POST /approvals' || $approval !== null || $storedApproval !== null
+            || ($command === 'POST /drafts/{id}/review' && isset($input['approvalId']));
+        if ($approvalWrite) {
+            $scope->requireCurrentUnits(check: false);
+        } elseif ($binding !== null) {
             $scope->requireCurrentUnits();
         }
         $digest = self::digest($command, $target, $input);
+        $matchesReceipt = $receiptRow !== null && hash_equals($receiptRow->digest, $digest);
+        $countPreview = match (true) {
+            $command === 'POST /counts' => $input,
+            $command === 'POST /drafts/{id}/review' && $draft?->kind === 'count' && ! $draft->removed
+                && $draftCount === null && ! isset($input['approvalId']) => Drafts::input($draft),
+            default => null,
+        };
+        $checkBaseline = $countPreview !== null && ! $matchesReceipt;
+        $places = array_keys($scope->places);
+        sort($places, SORT_STRING);
+        $locks = [];
+        if ($receiptRow === null || $approvalWrite || $checkBaseline) {
+            $locks = $access->lockPlaces($places, array_keys($scope->updates));
+            if ($checkBaseline || ($receiptRow === null && ($command === 'POST /openings/replace'
+                || ($input['command'] ?? $approval?->command) === 'count_confirm'
+                || ($command === 'POST /drafts/{id}/review' && $draft?->kind === 'count')))) {
+                $scope->includeExistingInventory($places);
+            }
+            $scope->guardMasters();
+            $scope->recheckMasters();
+            $access->clearItemVisibility();
+            WriteScope::visibleStored($store, $access, $scope->targets());
+        }
         if ($receiptRow !== null) {
             WriteScope::visibleStored($store, $access, $storedTargets);
-            $data = json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
             if ($command === 'POST /counts') {
                 $scope->wholeCount($data->id);
             } elseif ($command === 'POST /drafts/{id}/review' && isset($data->countId)) {
                 $scope->wholeCount($data->countId);
+            }
+            if ($checkBaseline) {
+                (new Counts($store, $access, $locks, $hooks->now()))->visibleBaseline($countPreview);
             }
             if ($command === 'POST /reports') {
                 $report = (new Reports($store, $access))->visible($data->id);
@@ -185,38 +224,27 @@ final class CommandBus
             if (isset($storedTargets['deleted'])) {
                 ApiError::require(($target['id'] ?? null) === $storedTargets['deleted']['id'], 'NOT_FOUND');
             }
-            ApiError::require(hash_equals($receiptRow->digest, $digest), 'KEY_CONFLICT');
+            ApiError::require($matchesReceipt, 'KEY_CONFLICT');
             $access->assertSessionAt($hooks->now());
 
             return new CommandResult($data, $receiptRow->http_status, replayed: true);
         }
 
-        $places = array_keys($scope->places);
-        sort($places, SORT_STRING);
-        $locks = $access->lockPlaces($places, array_keys($scope->updates));
-        if (in_array($command, ['POST /counts', 'POST /openings/replace'], true)
-            || ($input['command'] ?? $approval?->command) === 'count_confirm'
-            || ($command === 'POST /drafts/{id}/review' && $draft?->kind === 'count')) {
-            $scope->includeExistingInventory($places);
-        }
-        $scope->guardMasters();
-        $scope->recheckMasters();
-        $access->clearItemVisibility();
-        WriteScope::visibleStored($store, $access, $scope->targets());
         if ($command === 'POST /custody-recoveries') {
             $access->visibleUnit($input['unitId']);
         }
         $hooks->gate('After-Guards');
         $now = $hooks->now();
         $access->assertSessionAt($now);
+        $workflows = new Counts($store, $access, $locks, $now);
+        $baseline = $countPreview === null ? [] : $workflows->visibleBaseline($countPreview);
         $draftReviews->requireCurrent($binding, $linkedDraft);
         $catalog = new Catalog($store, $access);
-        $workflows = new Counts($store, $access, $locks, $now);
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);
         $inventory = new InventoryRead($store, $access, $now);
         $result = match ($command) {
             'POST /drafts', 'PUT /drafts/{id}', 'DELETE /drafts/{id}', 'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue' => $drafts->change($command, $id, $input, $draft, $locks, $places, $now, $session, $evidenceIndices, $submittedIndices),
-            'POST /drafts/{id}/review' => $draftReviews->review($draft, $input, $places, $locks, $now),
+            'POST /drafts/{id}/review' => $draftReviews->review($draft, $input, $places, $locks, $now, $baseline),
             'POST /drafts/{id}/receipt-lots' => $drafts->receiptLots($id, $input, $draft, $locks, $places, $now, $evidenceIndices, $submittedIndices),
             'POST /approvals' => $draftReviews->propose($binding === null ? null : [
                 'draft_id' => $binding->draft_id, 'draft_version' => $binding->draft_version,
@@ -246,7 +274,7 @@ final class CommandBus
             'POST /places/{id}/retire' => (new Places($store, $access))->retire($target['id'], $places, $locks, $input['expectedRevision'], $now),
             'POST /rooms/{id}/go-live' => (new Commissioning($store, $access, $locks, $now))->goLive($target['id'], $input['expectedRevision'], $places),
             'POST /openings/replace' => (new Commissioning($store, $access, $locks, $now))->opening($input, $places, $submittedIndices),
-            'POST /counts' => $workflows->preview($input, $submittedIndices),
+            'POST /counts' => $workflows->preview($input, $submittedIndices, $baseline),
             'POST /counts/{id}/confirm' => $inventory->posted($workflows->confirm($target['id'], $input['reviewDigest'])),
             'POST /events/{E}/corrections' => $inventory->posted($posting->correction($target['E'], $input, $submittedIndices)),
             'POST /custody-recoveries' => $inventory->posted($posting->recover($input)),
