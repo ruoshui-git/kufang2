@@ -51,6 +51,42 @@ test('authenticated logout retires only the submitted device owned by that accou
         ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$foreign['id']])[0]['enabled'])->toBeTrue();
 })->skip(noMock(), 'Requires the disposable push mock.');
 
+test('a same-origin fresh tab can recover a token scoped to logout', function (): void {
+    $fixture = new Fixture;
+    $fixture->reset();
+    $first = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/recovery-first'))->input(), Fixture::WEST));
+    $second = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/recovery-second'))->input(), Fixture::WEST));
+    $path = '/session/logout-token';
+    $origin = ['Origin' => \testOrigin()];
+    $fresh = $origin + ['X-CSRF-Token' => ''];
+    $recover = static fn (int $actor, array $headers) => \send('POST', $path, [], $actor, $headers);
+    $logout = static fn (int $actor, array $headers) => request('DELETE', '/session', actor: $actor, headers: $headers);
+
+    // A direct logout without a token still fails, and recovery is same-origin only.
+    error($logout(Fixture::WEST, $fresh), 403, 'CSRF');
+    error($recover(Fixture::WEST, ['Origin' => 'https://unrelated.invalid'] + $fresh), 403, 'CSRF');
+    error($recover(Fixture::WEST, ['Cookie' => ''] + $fresh), 401, 'UNAUTHENTICATED');
+    $recovered = $recover(Fixture::WEST, $fresh);
+    $proof = ok($recovered, 200);
+    expect($recovered[2])->toContain('Cache-Control: no-store, private');
+    expect($proof)->toMatchArray(ok(request('GET', '/session', actor: Fixture::WEST), 200));
+    $logoutHeaders = ['X-CSRF-Token' => $proof['csrfToken']] + $origin;
+    error($logout(Fixture::WEST, ['Origin' => 'https://unrelated.invalid'] + $logoutHeaders), 403, 'CSRF');
+    error($logout(Fixture::EAST, $logoutHeaders), 403, 'CSRF');
+    error(request('PUT', '/preferences/display', ['density' => 'compact', 'textSize' => 'normal'], Fixture::WEST, $logoutHeaders), 403, 'CSRF');
+
+    $response = $logout(Fixture::WEST, $logoutHeaders + ['X-Kufang-Push-Device' => $first['id']]);
+    expect(ok($response, 200))->toBe(['signedOut' => true]);
+    expect(implode("\n", $response[2]))->toContain('Set-Cookie: kufang_session=;', 'Max-Age=0');
+    error(request('GET', '/push/devices', actor: Fixture::WEST), 401, 'UNAUTHENTICATED');
+    expect($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$first['id']])[0]['enabled'])->toBeFalse()
+        ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$second['id']])[0]['enabled'])->toBeTrue();
+
+    $proof = ok($recover(Fixture::OTHER_ADMIN, $fresh), 200);
+    expect(ok($logout(Fixture::OTHER_ADMIN, ['X-CSRF-Token' => $proof['csrfToken']] + $origin), 200))->toBe(['signedOut' => true]);
+    error(request('GET', '/session', actor: Fixture::OTHER_ADMIN), 401, 'UNAUTHENTICATED');
+})->skip(noMock(), 'Requires the disposable push mock.');
+
 test('native postings create one committed intent and other whole readers see the scoped inbox', function (): void {
     $fixture = new Fixture;
     $fixture->reset();

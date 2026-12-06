@@ -67,13 +67,37 @@ final class Session
         return $buckets;
     }
 
-    public function login(Request $request, mixed $body): JsonResponse
+    private static function hasSameOrigin(Request $request): bool
     {
         // The public port can differ from the container's FastCGI listener port.
         $origin = (string) config('kufang.public_origin');
-        ApiError::require($request->header('Origin') === $origin
+
+        return $request->header('Origin') === $origin
             && $request->getHost() === parse_url($origin, PHP_URL_HOST)
-            && $request->getScheme() === parse_url($origin, PHP_URL_SCHEME), 'CSRF');
+            && $request->getScheme() === parse_url($origin, PHP_URL_SCHEME);
+    }
+
+    private static function logoutToken(Request $request): string
+    {
+        return Wire::base64url(hash_hmac('sha256', 'kufang:logout:'.self::tokenDigest($request), app('encrypter')->getKey(), true));
+    }
+
+    public static function recoverLogoutToken(Request $request, Access $access, mixed $body): JsonResponse
+    {
+        ApiError::require(self::hasSameOrigin($request), 'CSRF');
+        Wire::normalize($body, []);
+
+        return self::json(['data' => $access->session() + ['csrfToken' => self::logoutToken($request)]]);
+    }
+
+    public static function validLogoutToken(Request $request, string $csrf): bool
+    {
+        return self::hasSameOrigin($request) && hash_equals(self::logoutToken($request), $csrf);
+    }
+
+    public function login(Request $request, mixed $body): JsonResponse
+    {
+        ApiError::require(self::hasSameOrigin($request), 'CSRF');
         $input = Wire::normalize($body, ['login' => 'text', 'password' => 'text']);
         $login = strtolower($input['login']);
         $prior = self::tokenDigest($request);

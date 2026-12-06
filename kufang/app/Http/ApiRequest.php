@@ -28,14 +28,15 @@ final class ApiRequest
     public function handle(Request $request, string $command, ?callable $read = null): Response
     {
         try {
-            $write = ! str_starts_with($command, 'GET ');
+            $recoverLogoutToken = $command === 'POST /session/logout-token';
+            $write = ! $recoverLogoutToken && ! str_starts_with($command, 'GET ');
             $endpoint = Endpoints::forCommand($command);
             $upload = match ($command) {
                 'POST /uploads' => Media::upload($request),
                 'POST /media/uploads' => MediaEndpoints::upload($request),
                 default => null,
             };
-            $body = $write && $upload === null && $command !== 'DELETE /session' ? CommandInput::transport($request) : null;
+            $body = ($write || $recoverLogoutToken) && $upload === null && $command !== 'DELETE /session' ? CommandInput::transport($request) : null;
             $grantTarget = $command === 'PUT /admin/grants' ? CommandInput::tentativeAccount($body) : null;
             $store = new Store;
             $hooks = ExecutionContext::for($store, $request);
@@ -63,6 +64,9 @@ final class ApiRequest
                             }
                         }
                         $access = Access::authenticate($store, $request, $hooks, $write, $grantTarget, $command === 'DELETE /session', $participants);
+                        if ($command === 'POST /session/logout-token') {
+                            return Session::recoverLogoutToken($request, $access, $body);
+                        }
                         if ($command === 'DELETE /session') {
                             return (new Session($store, $hooks))->logout($request, $access);
                         }

@@ -2,9 +2,9 @@
 import { nextTick, onMounted, ref } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import { ApiError, api } from './api'
-import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
-import { currentBrowserPushDevice, removeBrowserPush, removeOtherBrowserPush } from './pwa'
-import type { Session } from './wire'
+import { csrfToken, refreshScope, requireLogin, takeAccessDenial } from './privacy'
+import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
+import type { LoginResult, Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
 const page = usePage<{
@@ -26,21 +26,31 @@ function focusContent() {
 
 async function signOut() {
   if (!session || busy.value) return
-  const csrf = csrfToken(session)
   const pushDevice = currentBrowserPushDevice(session.accountId)
-  const cleanup = removeBrowserPush()
-  if (!csrf) {
-    requireLogin(cleanup)
-    return
-  }
+  const revoke = (csrf: string) => api('/session', { method: 'DELETE', csrf, pushDevice })
   busy.value = true
   failed.value = false
   try {
-    await api('/session', { method: 'DELETE', csrf, pushDevice })
-    requireLogin(cleanup)
+    const csrf = csrfToken(session)
+    if (csrf) {
+      try {
+        await revoke(csrf)
+        requireLogin()
+        return
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'CSRF') throw error
+      }
+    }
+    const recovery = await api<LoginResult>('/session/logout-token', { method: 'POST', body: '{}' })
+    if (recovery.accountId !== session.accountId || recovery.expiresAt !== session.expiresAt) {
+      refreshScope()
+      return
+    }
+    await revoke(recovery.csrfToken)
+    requireLogin()
   } catch (error) {
-    if (error instanceof ApiError && (error.status === 401 || error.code === 'CSRF')) {
-      requireLogin(cleanup)
+    if (error instanceof ApiError && error.status === 401) {
+      requireLogin()
       return
     }
     failed.value = true
