@@ -162,6 +162,11 @@ final class CommandBus
         if ($receiptRow !== null) {
             WriteScope::visibleStored($store, $access, $storedTargets);
             $data = json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
+            if ($command === 'POST /counts') {
+                $scope->wholeCount($data->id);
+            } elseif ($command === 'POST /drafts/{id}/review' && isset($data->countId)) {
+                $scope->wholeCount($data->countId);
+            }
             if ($command === 'POST /reports') {
                 $report = (new Reports($store, $access))->visible($data->id);
                 (new InventoryRead($store, $access, $hooks->now()))

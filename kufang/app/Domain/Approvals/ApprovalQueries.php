@@ -8,7 +8,6 @@ use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\MovementDisplay;
-use App\Domain\Stock\WriteScope;
 use Brick\Math\BigDecimal;
 
 final class ApprovalQueries
@@ -25,7 +24,7 @@ final class ApprovalQueries
         $rows = [];
         foreach ($this->store->table('approval')->whereNull('event_id')->pluck('id') as $id) {
             try {
-                $approval = $approvals->visible($id, new WriteScope($this->store, $this->access));
+                ['approval' => $approval] = $approvals->visibleReview($id);
             } catch (ApiError $error) {
                 if ($error->error !== 'NOT_FOUND') {
                     throw $error;
@@ -42,9 +41,7 @@ final class ApprovalQueries
     /** @return array<string, mixed> */
     public function review(string $id): array
     {
-        $scope = new WriteScope($this->store, $this->access);
-        $approval = (new Approvals($this->store, $this->access))->visible($id, $scope);
-        $basis = json_decode($approval->basis, true, 512, JSON_THROW_ON_ERROR);
+        ['approval' => $approval, 'basis' => $basis] = (new Approvals($this->store, $this->access))->visibleReview($id);
         $input = json_decode($approval->input, true, 512, JSON_THROW_ON_ERROR);
         $reasons = [];
         if ($approval->command === 'count_confirm') {
@@ -56,7 +53,6 @@ final class ApprovalQueries
         $totals = [];
         foreach ($basis['rows'] as $row) {
             $key = $row['key'];
-            $scope->holdKey($key);
             $item = $this->store->table('item')->where('id', $key['itemId'])->first();
             $unit = $item->base_unit;
             $delta = BigDecimal::of($row['delta']);

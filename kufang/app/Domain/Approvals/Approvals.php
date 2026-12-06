@@ -58,10 +58,24 @@ final class Approvals
         return $row;
     }
 
+    /** @return array{approval: stdClass, basis: array<array-key, mixed>} */
+    public function visibleReview(string $id): array
+    {
+        $scope = new WriteScope($this->store, $this->access);
+        $approval = $this->visible($id, $scope);
+        $basis = self::basis($approval);
+        foreach ($basis['rows'] as $row) {
+            $scope->holdKey($row['key']);
+        }
+        $scope->requireCurrentUnits();
+
+        return ['approval' => $approval, 'basis' => $basis];
+    }
+
     /** @return array<array-key, mixed> */
     public function read(string $id): array
     {
-        $row = $this->visible($id, new WriteScope($this->store, $this->access));
+        ['approval' => $row] = $this->visibleReview($id);
 
         return [
             'id' => $id, 'command' => $row->command, 'input' => self::input($row), 'basisDigest' => $row->basis_digest,

@@ -87,9 +87,13 @@ final class PageController
                     return $props + $this->admin($store, $access, $request, $component, $query, $target, $now, $sections);
                 }
 
-                $data = $component === 'Holdings'
-                    ? InventoryQueries::pageHoldings($store, $access, $request, $now)
-                    : InventoryQueries::read($store, $access, $query, $target, $request, $now);
+                $data = match (true) {
+                    $component === 'Holdings' => InventoryQueries::pageHoldings($store, $access, $request, $now),
+                    $component === 'PrintableRecord' && $query === 'GET /events/{E}' => InventoryQueries::read(
+                        $store, $access, 'GET /events/{E}/record', $target, $request, $now,
+                    )['posted'],
+                    default => InventoryQueries::read($store, $access, $query, $target, $request, $now),
+                };
                 $display = $this->display($component, $data, $store, $access);
                 if ($component === 'Holdings') {
                     // Stock sort, filter and pagination already reload this prop together.

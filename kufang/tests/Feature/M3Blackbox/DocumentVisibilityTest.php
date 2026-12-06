@@ -1,0 +1,97 @@
+<?php
+
+namespace Tests\Feature\M3Blackbox;
+
+use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M5Blackbox\Intake;
+
+use function Tests\Feature\M2Blackbox\allocation;
+use function Tests\Feature\M2Blackbox\key;
+use function Tests\Feature\M2Blackbox\line;
+use function Tests\Feature\M2Blackbox\ok;
+use function Tests\Feature\M2Blackbox\receipt;
+use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M5Blackbox\target;
+
+require_once __DIR__.'/Support.php';
+
+test('M3R-01 approval review is opaque once a required unit moves out of scope', function (): void {
+    $f = new Intake;
+    $f->native->grant(Fixture::WEST, ['approve'], Fixture::ROOM);
+    $tag = 'SYNTHETIC-M3R-01';
+    ok(request('POST', '/units/tracked', ['id' => uid(503), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => $tag]));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 503)])));
+    ok(request('POST', '/approvals', ['id' => uid(504), 'command' => 'stock_loss', 'input' => [
+        'purpose' => 'loss', 'lines' => [line(Fixture::SERIAL, '1', [allocation('1', unit: 503)]) + [
+            'from' => uid(Fixture::ROOM), 'condition' => 'fit',
+        ]],
+    ]]));
+
+    $path = '/approvals/'.uid(504);
+    $headers = ['X-Inertia' => 'true'];
+    [$status, $body] = sendRaw('GET', $path, actor: Fixture::WEST, headers: $headers);
+    expect($status)->toBe(200);
+    $review = json_decode($body, true, 512, JSON_THROW_ON_ERROR)['props']['review'];
+    expect($review['rows'][0]['key']['unitId'])->toBe(uid(503))
+        ->and($review['display']['units'][uid(503)])->toBe($tag);
+
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 503), headers: clock(NEXT)));
+    [$status, $body] = sendRaw('GET', $path, actor: Fixture::WEST, headers: $headers);
+    expect($status)->toBe(404)
+        ->and(json_decode($body, true, 512, JSON_THROW_ON_ERROR))->toBe(['error' => ['code' => 'NOT_FOUND', 'field' => null]]);
+    deny($f, 'GET', $path, null, 404, 'NOT_FOUND', actor: Fixture::WEST);
+    expect(onlyRead('/approvals', Fixture::WEST)['rows'])->toBe([]);
+})->group(WORKFLOWS);
+
+test('M3R-02 count preview rejects a hidden required baseline without writes', function (bool $useDraft): void {
+    $f = new Intake;
+    ok(request('POST', '/units/tracked', ['id' => uid(505), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R-02']));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 505)]) + ['effectiveAt' => BEFORE]));
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 505)));
+    $f->native->grant(Fixture::WEST, ['count', 'backdate'], Fixture::ROOM);
+    $input = countInput([Fixture::ROOM], [target(Fixture::ROOM, '0', Fixture::PLAIN)], BEFORE);
+    if ($useDraft) {
+        $draft = ok(request('POST', '/drafts', ['id' => uid(506), 'kind' => 'count', 'input' => $input], Fixture::WEST));
+        $path = '/drafts/'.$draft['id'].'/review';
+        $body = ['expectedVersion' => 1];
+    } else {
+        $path = '/counts';
+        $body = $input + ['id' => uid(506)];
+    }
+
+    $headers = key(8350);
+    deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+
+    $f->native->grant(Fixture::WEST, ['read'], Fixture::OTHER_ROOM);
+    $preview = ok(request('POST', $path, $body, Fixture::WEST, $headers));
+    $count = $useDraft ? onlyRead('/counts/'.$preview['countId'], Fixture::WEST) : $preview;
+    $serialRow = array_values(array_filter($count['rows'], static fn ($row) => $row['key']['unitId'] === uid(505)))[0];
+    expect($count['observedAt'])->toBe(BEFORE)
+        ->and($serialRow['baseline'])->toBe('1')->and($serialRow['observed'])->toBeNull();
+    nativeReplay(request('POST', $path, $body, Fixture::WEST, $headers), $preview);
+    $f->sql("DELETE FROM capability WHERE account_id = ? AND name = 'read' AND place_id = ?", [uid(Fixture::WEST), uid(Fixture::OTHER_ROOM)]);
+    deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+})->with(['native count' => [false], 'draft review' => [true]])->group(WORKFLOWS);
+
+test('M3R-03 the full print data-page omits an unreadable original ID', function (): void {
+    $f = new Intake;
+    ok(request('POST', '/units/tracked', ['id' => uid(507), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R-03']));
+    $original = ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 507)])));
+    $provenance = ok(request('POST', '/events/'.$original['eventId'].'/corrections', [
+        'mode' => 'provenance', 'reason' => 'Synthetic provenance correction',
+    ]));
+    $path = '/events/'.$provenance['eventId'];
+    expect(onlyRead($path.'/record', Fixture::WEST)['posted']['originalId'])->toBe($original['eventId']);
+
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 507), headers: clock(NEXT)));
+    $record = onlyRead($path.'/record', Fixture::WEST);
+    expect($record['posted']['originalId'])->toBeNull()->and($record['links'])->toBe([]);
+
+    [$status, $html] = sendRaw('GET', $path.'/print', actor: Fixture::WEST);
+    expect($status)->toBe(200)
+        ->and(preg_match('~<script\b[^>]*\bdata-page="app"[^>]*>(.*?)</script>~s', $html, $matches))->toBe(1);
+    $page = json_decode($matches[1], true, 512, JSON_THROW_ON_ERROR);
+    expect($page['component'])->toBe('PrintableRecord')
+        ->and($matches[1])->not->toContain(json_encode($original['eventId'], JSON_THROW_ON_ERROR))
+        ->and($page['props']['data'])->toEqual($record['posted']);
+})->group(WORKFLOWS);

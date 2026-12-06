@@ -41,7 +41,12 @@ final class Counts
         $this->access->action('count', $places);
         $this->posting->live($places);
         [$observedAt, $explicit] = $this->posting->time($input['observedAt'], $places);
-        $rows = $this->previewRows($input, $observationIndices, $this->baseline($places, $observedAt));
+        $baseline = $this->baseline($places, $observedAt);
+        $keys = array_column([...$baseline, ...$input['observations']], 'key');
+        foreach (array_unique(array_filter(array_column($keys, 'unitId'))) as $unit) {
+            $this->access->visibleUnit($unit);
+        }
+        $rows = $this->previewRows($input, $observationIndices, $baseline);
 
         return $this->persistPreview($input['id'], $places, $observedAt, $explicit, $rows);
     }
