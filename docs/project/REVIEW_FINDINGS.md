@@ -358,3 +358,14 @@ Verdict: don't merge. Static review; no tests were run. Every finding is assigne
 | M3R-06 | Medium | A saved correction draft is read-only on `/drafts/{id}`, so it can't be revised on another device (M3 §B) | Fix F3: mount the correction editor with the saved input and version; test second-device edit and stale-version finalization |
 | M3R-07 | Medium | Loan and count editors cancel lookups silently, and drop a 401 when the binding is stale (D-062 rule 5) | Fix F3: route lookup replacement through the shared cancellation; handle 401 before the binding check; delayed-response tests |
 | M3R-08 | Medium | Printed split allocations repeat the line's entered quantity on every allocation row (M3 §F) | Fix F2: show entered quantity and conversion once per line, with per-allocation base quantities; assert content for a split-lot receipt in HTML and PDF |
+
+## Review M3R2 (confirmation `192bca7..740f6a6`; reviewer codex personal, task `bd697c47`)
+Verdict: don't merge. M3R-03, 04 and 05 are fixed. M3R-06 and 08 are fixed in their main path, with the follow-ups M3R2-03 and 05 below. M3R-01, 02 and 07 are partial. The loop is bounded by D-068.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M3R2-01 | High | Approval writes (approve, propose and replay) skip the current-custody check that GET now applies. A reviewer holding the ID can reach the basis or digest checks after the serial moved to a hidden room (CONTRACTS §3 visibility for GET and approve) | Fix G1: share approval scope discovery between reads, proposals and finalization; include the stored basis references on approve and replay; recheck custody under the guards before stage 5 |
+| M3R2-02 | High | Count preview checks hidden rows after action, identity and version checks, so it returns 403 or 409 where the required answer is 404 (CONTRACTS §3 stage 4 before stages 5 and 6) | Fix G1: determine the required rows at the guarded cutoff and check their visibility before identity, version, action, phase or time errors; keep the +5-minute clamp; add combined-failure tests for native and first draft-review paths |
+| M3R2-03 | Medium | After reapplying recovered input and saving, the correction page's own `dirty` flag still disables confirm and approval | Fix G3: use the workflow flag for correction drafts; extend the two-device test to reapply, save and confirm in one visit |
+| M3R2-04 | Medium (pre-existing) | Removing the count damage-source picker cancels its lookup with no message (D-062 rule 5) | Fix G3: notify the parent editor on picker removal; delayed-response test |
+| M3R2-05 | Low | Allocation rows after the first lose the item name, so a split line continuing onto a new PDF page shows unlabelled rows | Fix G2: keep the item name on every allocation row and show the entered quantity and conversion once per line |

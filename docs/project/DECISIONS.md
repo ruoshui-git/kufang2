@@ -576,3 +576,11 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - Flags are cleared only by the D-064 commissioning paths (verify or complete replacement while the room is still commissioning).
   - Live-room flags remain visible for follow-up. A rule for clearing them from live evidence is a later decision.
 - **Approved by:** root under D-046.
+
+## D-068: Bound on the M3 review loop — root decision under D-046 (2026-12-05)
+- **Why:** M3R found 8 issues (2 High). Its confirmation pass, M3R2 (`192bca7..740f6a6`), confirmed 5 fixed and 3 partial, and found 5 narrower issues. Two of them are High privacy and error-order gaps (M3R2-01 approval writes, M3R2-02 count preview stage order).
+- **Ruling:**
+  - M3R2-01..05 are fixed in one more round, each with a regression test that fails before the fix.
+  - A final confirmation pass checks only those five fixes and their adjacent callers.
+  - After it, a new finding blocks the merge only if it can leak hidden data, admit wrong stock, break the frozen contract error order, or lose an operator's saved work. Everything else goes to the M6 backlog with its review ID.
+- **Approved by:** root under D-046.
