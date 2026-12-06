@@ -49,9 +49,10 @@ test('the scheduler runs both commands under the worker role with the database c
     try {
         $run->run();
         $output = $run->getErrorOutput().$run->getOutput();
-        expect($run->getExitCode())->toBe(0, $output)
-            ->and($output)->not->toContain('SQLSTATE')->not->toMatch('/failed with exit code|Skipping/i')
-            ->toMatch('/kufang:media-maintenance.*DONE/')->toMatch('/kufang:expiry-digest.*DONE/');
+        expect($run->getExitCode())->toBe(0, $output);
+        expect($output)->not->toContain('SQLSTATE');
+        expect($output)->not->toMatch('/failed with exit code|Skipping/i');
+        expect($output)->toMatch('/kufang:media-maintenance.*DONE/')->toMatch('/kufang:expiry-digest.*DONE/');
         expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan'))->toBe([['horizon_seconds' => 31536000]]);
         expect($fixture->sql('SELECT account_id, site_day FROM expiry_digest'))
             ->toBe([['account_id' => uid(Fixture::WEST), 'site_day' => '2026-10-15']]);
