@@ -55,6 +55,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Staging is on M4** (`kufang-v2:76fb40e8df89`, main 76fb40e, data unchanged) with the RN-STG-05 scheduler fix and Web Push configured. Waiting on the owner: real closed-app Web Push and the iPhone photo picker need a phone. **M6 started** (D-072, ledger 10.0): the orchestrator on codex_ws4 drafts `contracts/M6.md` and stops for root to freeze it. Waiting on the owner (not blocking): an off-host backup target and its credentials.
+**Staging is on M4** (`kufang-v2:76fb40e8df89`, main 76fb40e, data unchanged) with the RN-STG-05 scheduler fix and Web Push configured. Waiting on the owner: real closed-app Web Push and the iPhone photo picker need a phone. **M6 started** (D-072, ledger 10.0): addendum frozen at 5bdc85f (D-073); the orchestrator on codex_ws4 runs the slices on `integration/m6` (ledger 10.2). Waiting on the owner (not blocking): an off-host backup target and its credentials.
 **Staging:** v2 at `kufang-v2:76fb40e8df89` (M4 + RN-STG-05). Matched pre-M4 recovery set kept on the host (D-070). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
