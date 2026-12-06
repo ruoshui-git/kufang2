@@ -254,7 +254,7 @@ test('saved event detail and Letter print show stable scope and do not wrap quan
   await capture(page, 'letter-event')
 })
 
-test('revise a saved correction across devices, reject the earlier review and print the cancelled receipt', async ({ page, browser, baseURL }) => {
+test('revise a saved correction across devices, reject the earlier review and print the cancelled receipt', async ({ page, browser, request, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed, receipt } = await seedScenario(origin, false)
   const db = await connectFixtureDb()
@@ -312,15 +312,15 @@ test('revise a saved correction across devices, reject the earlier review and pr
         input: { correction: { mode: 'reverse', reason } } })
       await expect(device.getByRole('button', { name: '确认入账' })).toBeEnabled()
       await capture(device, 'saved-correction-editor')
-
-      const reviewer = await other.newPage()
-      const approvalSession = await login(reviewer, seed.outsider)
-      expect(await wire(reviewer.request, `/approvals/${firstReview.approvalId}/approve`, {
-        method: 'POST', status: 409, origin, csrf: approvalSession.csrfToken, data: { basisDigest: firstReview.basisDigest },
-      })).toEqual({ code: 'STALE_VERSION', field: null })
     } finally {
       await other.close()
     }
+    const approvalSession = await wire<LoginResult>(request, '/session', {
+      method: 'POST', origin, data: { login: seed.outsider.login, password: seed.outsider.password },
+    })
+    expect(await wire(request, `/approvals/${firstReview.approvalId}/approve`, {
+      method: 'POST', status: 409, origin, csrf: approvalSession.csrfToken, data: { basisDigest: firstReview.basisDigest },
+    })).toEqual({ code: 'STALE_VERSION', field: null })
     const finalizing = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}/confirm`
       && response.request().method() === 'POST')
     await confirm.click()
