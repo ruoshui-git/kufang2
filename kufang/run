@@ -49,9 +49,9 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
     export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
 fi
 case "$KUFANG_STACK" in
-    kufang2-m[12345]-*[!a-z0-9_-]*|kufang2-m[12345]-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[12345]-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4- or kufang2-m5-' >&2; exit 2 ;;
+    kufang2-m[123456]-*[!a-z0-9_-]*|kufang2-m[123456]-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m[123456]-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4-, kufang2-m5- or kufang2-m6-' >&2; exit 2 ;;
 esac
 if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
