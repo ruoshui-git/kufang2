@@ -170,7 +170,7 @@ function changePage(cursor?: string) {
         </thead>
         <tbody>
           <tr v-for="row in data.rows" :key="row.holdingId">
-            <th scope="row">{{ row.itemName }}</th>
+            <th scope="row"><a :href="`/items/${row.itemId}/media`" class="text-link touch">{{ row.itemName }}</a></th>
             <td>{{ row.itemCode }}</td>
             <td class="numeric">{{ row.qty }} {{ unitName(row.baseUnit) }}</td>
             <td class="identifier">{{ placeName(data.display?.places[row.placeId]) }}</td>

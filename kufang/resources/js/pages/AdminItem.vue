@@ -29,6 +29,7 @@ async function remove() {
         <dt v-if="data.description">描述</dt><dd v-if="data.description" class="verbatim">{{ data.description }}</dd>
       </template>
     </dl>
+    <a :href="`/items/${data.id}/media`" class="text-link touch">图片与附件</a>
     <template v-if="writable">
       <ItemForm :session="session" :options="catalogOptions" :item="data" @saved="reload" />
       <BarcodeForm :session="session" kind="item" :id="data.id" :barcodes="data.barcodes" />

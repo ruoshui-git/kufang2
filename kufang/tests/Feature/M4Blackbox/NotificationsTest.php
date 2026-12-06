@@ -43,10 +43,10 @@ function base64url(string $bytes): string
 
 function enroll(int $actor, string $label, string $endpoint): string
 {
-    // .invalid endpoints are accepted only by the disposable mock transport.
+    // The mock transport maps this fixture host to the internal provider.
     $parts = parse_url($endpoint);
     expect($parts['scheme'] ?? null)->toBe('https');
-    expect($parts['host'] ?? '')->toEndWith('.invalid');
+    expect($parts['host'] ?? '')->toBe('push.kufang.test');
     expect(get('/push/config', actor: $actor)['available'])->toBeTrue();
 
     $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1']);
