@@ -1,0 +1,286 @@
+<?php
+
+namespace App\Domain\Reports;
+
+use App\Domain\Access\Access;
+use App\Domain\Places\Places;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\PageCursor;
+use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
+use Brick\Math\BigDecimal;
+
+final class ReportBrowse
+{
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function normalize(string $view, array $query): array
+    {
+        return ReportQuery::normalize($view, $query);
+    }
+
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function httpQuery(string $view, array $query): array
+    {
+        return ReportQuery::http($view, $query);
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function authorize(Store $store, Access $access, string $view, array $query): void
+    {
+        (new ReportAccess($store, $access, Wire::instant($store->db->scalar('SELECT transaction_timestamp()'))))->authorize($view, $query);
+    }
+
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function resolvePeriod(string $view, array $query, string $now): array
+    {
+        $cutoff = ReportQuery::cutoff($query, $now);
+
+        return ReportQuery::period($view, array_replace($query, ['asOf' => $cutoff, 'asOfDay' => null]), $cutoff);
+    }
+
+    /**
+     * The caller samples the clock and initializes Access inside its repeatable-read snapshot.
+     *
+     * @param  array<string,mixed>  $query  Typed normalized filters and presentation
+     * @param  array<array-key,mixed>|null  $scope  Export leaf intersection and optional frozen document envelope
+     * @return array<string,mixed>
+     */
+    public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false): array
+    {
+        $query = self::normalize($view, $query);
+        $historical = $query['asOf'] !== null || $query['asOfDay'] !== null;
+        $visibility = new ReportAccess($store, $access, $now, $scope);
+        // Export still checks explicit selectors with the ordinary read authorizers.
+        ($scope === null ? $visibility : new ReportAccess($store, $access, $now))->authorize($view, $query);
+        $cutoff = ReportQuery::cutoff($query, $now);
+
+        $paging = $query + ['cursor' => null, 'limit' => 50];
+        $resource = 'm4-browse:'.$view;
+        $cursor = $all ? null : PageCursor::position($access, $resource, $paging);
+        $query = ReportQuery::period($view, $query, $cutoff);
+        unset($query['limit'], $query['cursor']);
+        $sortType = ReportColumns::column($view, $query['sort'])['type'];
+
+        $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical);
+        $rollup = new ReportTotals($view);
+        $groupTotals = $rows = [];
+        $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
+        $pageSize = $paging['limit'] + 1;
+        $order = static fn ($a, $b) => self::compare($a['_position'], $b['_position'], $query, $sortType);
+        $count = 0;
+        foreach ($relation as $row) {
+            $count++;
+            ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
+            $rollup->add($row);
+            $sort = $row['cells'][$query['sort']] ?? null;
+            if ($sortType === 'quantity') {
+                $metrics = reset($row['byUnit']);
+                $sort = $metrics === false ? null : Wire::decimal($metrics[$query['sort']]);
+            } elseif (isset($row['groupKeys'][$query['sort']]) && in_array($query['sort'], ['kind', 'state', 'dueState', 'expiry'], true)) {
+                $sort = $row['groupKeys'][$query['sort']];
+            }
+            $group = array_map(static fn ($key) => $row['groupKeys'][$key] ?? $row['cells'][$key] ?? null, $query['groupBy']);
+            $row['_position'] = [...$group, $sort, ...$row['orderId']];
+            if ($query['groupBy'] !== []) {
+                $groupKey = Wire::canonical($group);
+                if (! isset($groupTotals[$groupKey])) {
+                    $labels = array_map(static fn ($key) => match ($row['cells'][$key] ?? null) {
+                        true => '是',
+                        false => '否',
+                        null => '未指定',
+                        default => $row['cells'][$key],
+                    }, $query['groupBy']);
+                    $groupTotals[$groupKey] = [
+                        'key' => $group, 'labels' => $labels, 'label' => implode(' / ', $labels),
+                        'totals' => new ReportTotals($view),
+                    ];
+                }
+                $groupTotals[$groupKey]['totals']->add($row);
+                $row['_group'] = $groupKey;
+            }
+            if ($cursor === null || self::compare($row['_position'], $cursor, $query, $sortType) > 0) {
+                $rows[] = $row;
+                if (! $all && count($rows) === 2 * $pageSize) {
+                    usort($rows, $order);
+                    $rows = array_slice($rows, 0, $pageSize);
+                }
+            }
+        }
+        usort($rows, $order);
+        $next = null;
+        if (! $all && count($rows) > $paging['limit']) {
+            $rows = array_slice($rows, 0, $paging['limit']);
+            $next = PageCursor::token($access, $resource, $paging, end($rows)['_position']);
+        }
+        $groups = [];
+        foreach ($rows as $row) {
+            if (isset($row['_group']) && ! isset($groups[$row['_group']])) {
+                $group = $groupTotals[$row['_group']];
+                $group['totals'] = $group['totals']->result();
+                $groups[$row['_group']] = $group;
+            }
+        }
+        $result = [
+            'view' => $view, 'query' => $query, 'asOf' => $cutoff,
+            'columns' => array_map(static fn ($key) => ReportColumns::column($view, $key), $query['columns']),
+            'restrictions' => ReportRestrictions::list($store, $access, $view, $query, $cutoff, $historical, $scope !== null),
+            'rows' => array_map(static fn ($row) => self::project($row, $query['columns'], $view, $all || $scope !== null), $rows),
+            'totals' => $rollup->result(), 'groups' => array_values($groups), 'nextCursor' => $next,
+        ];
+        if ($all) {
+            $result['sources'] = self::sources($rows);
+        }
+
+        return $result;
+    }
+
+    /** @param array<string,mixed> $query
+     * @return iterable<array<string,mixed>>
+     */
+    private static function relation(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, bool $historical): iterable
+    {
+        $places = $visibility->places($query);
+        if ($view === 'locations' && $query['q'] !== null) {
+            $labels = new Places($store, $access);
+            $places = array_values(array_filter($places, fn ($id) => str_contains(mb_strtolower($labels->codePath($id)), mb_strtolower($query['q']))
+                || str_contains(mb_strtolower($access->places[$id]->label), mb_strtolower($query['q']))));
+        }
+        if (in_array($view, ReportColumns::STOCK, true)) {
+            return (new ReportStock($store, $access, $view, $query, $cutoff, $places))->rows();
+        }
+
+        return (new ReportDocuments($store, $visibility, $view, $query, $cutoff, $places, $historical))->rows();
+    }
+
+    /** @param list<int|string|bool|null> $a
+     * @param  list<int|string|bool|null>  $b
+     * @param  array<string,mixed>  $query
+     */
+    private static function compare(array $a, array $b, array $query, string $type): int
+    {
+        $sort = count($query['groupBy']);
+        foreach ($a as $index => $left) {
+            $right = $b[$index];
+            if ($left === $right) {
+                continue;
+            }
+            if ($left === null || $right === null) {
+                // The expiry default keeps undated stock after actual dates.
+                $nullFirst = $index !== $sort || $query['sort'] !== 'last';
+
+                return ($left === null ? -1 : 1) * ($nullFirst ? 1 : -1);
+            }
+            $comparison = match (true) {
+                $index === $sort && ($type === 'quantity' || $type === 'count' || $query['sort'] === 'recordId') => BigDecimal::of($left)->compareTo($right),
+                is_int($left) || is_bool($left) => $left <=> $right,
+                default => strcmp($left, $right),
+            };
+            if ($comparison !== 0) {
+                return $index === $sort && $query['direction'] === 'desc' ? -$comparison : $comparison;
+            }
+        }
+
+        return 0;
+    }
+
+    /** @param array<string,mixed> $row
+     * @param  list<string>  $columns
+     * @return array<string,mixed>
+     */
+    private static function project(array $row, array $columns, string $view, bool $private): array
+    {
+        $cells = [];
+        foreach ($columns as $column) {
+            if (! in_array($column, ReportColumns::metrics($view), true)) {
+                $cells[$column] = $row['cells'][$column] ?? null;
+
+                continue;
+            }
+            $parts = [];
+            $units = $row['byUnit'];
+            ksort($units, SORT_STRING);
+            foreach ($units as $name => $metrics) {
+                $parts[] = ['baseUnit' => (string) $name, 'quantity' => Wire::decimal($metrics[$column])];
+            }
+            $cells[$column] = count($parts) <= 1 ? ($parts[0]['quantity'] ?? '0') : $parts;
+        }
+        $result = ['id' => $row['id'], 'cells' => $cells, 'links' => $row['links'] ?? []];
+        if (isset($row['_group'])) {
+            $result['groupKey'] = array_slice($row['_position'], 0, count($row['_position']) - count($row['orderId']) - 1);
+        }
+        if ($private) {
+            $result['source'] = self::sources([$row]);
+            $result['byUnit'] = ReportTotals::quantities($row['byUnit']);
+            $result['quantityUnits'] = array_column($result['byUnit'], 'baseUnit');
+            $result['groupKey'] ??= [];
+        }
+
+        return $result;
+    }
+
+    /** @param list<array<string,mixed>> $rows
+     * @return array<string,list<string>>
+     */
+    private static function sources(array $rows): array
+    {
+        $sets = ['placeIds' => [], 'itemIds' => [], 'eventIds' => [], 'activityIds' => []];
+        foreach ($rows as $row) {
+            foreach ($sets as $field => &$set) {
+                $set += $row[$field] ?? [];
+            }
+            unset($set);
+        }
+
+        return array_map(static function (array $set): array {
+            $ids = array_map('strval', array_keys($set));
+            sort($ids, SORT_STRING);
+
+            return $ids;
+        }, $sets);
+    }
+
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function summary(Store $store, Access $access, string $view, array $query, string $now): array
+    {
+        $query = self::normalize($view, $query);
+        $visibility = new ReportAccess($store, $access, $now);
+        $visibility->authorize($view, $query);
+        $cutoff = ReportQuery::cutoff($query, $now);
+        $query = ReportQuery::period($view, $query, $cutoff);
+        $totals = new ReportTotals($view);
+        foreach (self::relation($store, $access, $visibility, $view, $query, $cutoff, true) as $row) {
+            $totals->add($row);
+        }
+
+        return $totals->result();
+    }
+
+    /** @return array<string,mixed> */
+    public static function expiryDigest(Store $store, Access $access, string $now): array
+    {
+        $visibility = new ReportAccess($store, $access, $now);
+        $places = [];
+        $result = [];
+        foreach (['expired', 'soon'] as $expiry) {
+            $query = self::normalize('expiry', ['expiry' => $expiry]);
+            $totals = new ReportTotals('expiry');
+            foreach (self::relation($store, $access, $visibility, 'expiry', $query, $now, false) as $row) {
+                $totals->add($row);
+                $places += $row['placeIds'];
+            }
+            $result[$expiry] = $totals->result();
+        }
+        $ids = array_keys($places);
+        sort($ids, SORT_STRING);
+
+        return ['places' => $ids] + $result;
+    }
+}
