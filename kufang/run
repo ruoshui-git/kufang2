@@ -22,7 +22,7 @@ case "$P3B_PROFILE" in
         default_disposable=0
         export KUFANG_APP_ENV=production KUFANG_ARTIFACT=production
         case "$action" in
-            up|reset|test|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|worker-once)
+            up|reset|test|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status|worker-once)
                 if [[ -v KUFANG_P3A_TEST_HOOKS ]]; then
                     echo 'production refuses KUFANG_P3A_TEST_HOOKS' >&2
                     exit 2
@@ -597,7 +597,7 @@ case "$action" in
         pnpm exec playwright install chromium
         pnpm test:browser "$@"
         ;;
-    password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke)
+    password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status)
         load_secrets
         operator_flags=()
         if [[ $action != password-reset ]]; then operator_flags+=(-T); fi
@@ -622,7 +622,7 @@ case "$action" in
         "${compose[@]}" exec -T app php artisan "kufang:$action" "$@"
         ;;
     *)
-        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|worker-once|test-media}" >&2
+        echo "Usage: $0 {build|up|test|check|audit|probes|reset|contract|browser|down|shared-tests|production-smoke|verify-roles|verify-ingress|verify-disposable|metrics|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status|worker-once|test-media}" >&2
         exit 2
         ;;
 esac
