@@ -1,0 +1,91 @@
+# Independent review M3R: operator workflows, drafts, audit, print, go-live, intake transaction mode
+
+**Role:** independent reviewer.
+- **Don't change code**, commit or push.
+- Work read-only in a detached checkout of `origin/integration/m3` at `192bca7`. Make your own with `git worktree add --detach`, and remove it when you're done.
+- **Don't start containers or run the gates**: root is running them on this host. Static reading, `git` and `grep` are fine. So is running the Python client's unit tests with `uv` in a throwaway container (`--network none`, `--memory 512m`, named `kufang2-m3-review-*`, removed afterwards).
+
+## Under review
+- **Diff:** `git diff main...192bca7` (about 123 files, 11.7k lines added). It contains:
+  - the Stock, Print and Intake domain changes;
+  - HTTP controllers and routes;
+  - migrations `000009_m3_draft_audit_print` and `000009_m3_intake_operations`;
+  - Vue pages and components, including the shared `editorAsync.ts`;
+  - `tests/Feature/M3Blackbox` and the other Pest tests;
+  - the Playwright specs;
+  - `tools/uploads-v2` (schema v2 transaction mode).
+- **Intent:**
+  - the frozen addendum `docs/project/contracts/M3.md`, frozen by D-067;
+  - the brief `docs/project/briefs/M3-orchestrator.md`;
+  - the M3 section of `kufang/RESULTS.md`.
+- **Governing docs:**
+  - `AGENTS.md`;
+  - `CONTRACTS.md` v1.0.28;
+  - `contracts/M1.md`, `M2.md` and `M5.md`;
+  - `contract/schema.sql`;
+  - decisions D-016, D-025, D-049..D-067, especially D-062 (editor rules 1–5), D-063..D-065 (intake) and D-067 (M3 rulings).
+
+## Look for
+- **Stock semantics:**
+  - every workflow posts only through the native commands M1 ported; the engine is unchanged;
+  - overdraw races on issue, transfer and loan;
+  - count recheck against a concurrent posting;
+  - the D-067 M3-01 count clock rule;
+  - reviewed adjustments need their approval;
+  - lots and serials stay in the right room;
+  - go-live is permanent, needs the direct `commission` grant, and is refused without an opening.
+- **Authorization and privacy:**
+  - every route and Inertia page uses the native authorizers against current grants;
+  - hidden rooms, items, borrowers and evidence never leak through props, search results, drafts, audit history, print output, PDF jobs or error ordering;
+  - a draft is isolated per account, including the browser recovery data.
+- **Drafts (DRF-01):**
+  - autosave only when valid;
+  - version conflicts across two devices;
+  - recovery data stays in the browser;
+  - D-062 rules 1–5 live in the shared `editorAsync.ts`, not reimplemented per page;
+  - the M2R6-01..05 fixes and the two pre-existing editor items.
+- **Audit and corrections (AUD-01/04/05):**
+  - correction lineage;
+  - the D-067 M3-03 append-only signed-copy route;
+  - nothing is rewritten or deleted;
+  - retention.
+- **Print (PRN-01):**
+  - the Letter layout;
+  - the queued PDF is generated from authorized data only, delivered privately (`nosniff`, no inline rendering of untrusted content), and within its resource bounds;
+  - the renderer can't fetch remote resources or local files.
+- **Intake transaction mode (INTK-06/07):**
+  - schema v2 pins each place and the operation basis;
+  - untracked recount through native count preview/confirm;
+  - untracked direct transfer;
+  - lot-specific issue;
+  - serial and other unsupported allocations are rejected before any effect;
+  - D-067 M3-04 (APPROVAL_REQUIRED, no atomic agent approval);
+  - D-067 M3-05 (schema v2 rejects `resolveReview:true`);
+  - replay and stale-basis outcomes;
+  - v1 plans still behave as in M5.
+- **Migrations:**
+  - fresh install and upgrade from M5 with existing staging-shaped data (the `last_saved_at` backfill under lock);
+  - constraints;
+  - no cascades that erase evidence;
+  - grants for the runtime, migration and worker roles.
+- **Front end:**
+  - Chinese UX at 390×844;
+  - RN-M2-01 (holdings columns wrapping per character);
+  - RN-M2-02 (the account page shows the command for the running profile).
+- **Tests:**
+  - missing denied cases;
+  - whether the S0 black-box cases would catch a reversed rule;
+  - tests that can't fail;
+  - flaky timing (heartbeat, autosave) papered over rather than fixed.
+- **Publication:** no real names, phone numbers, addresses, item rows or host values in this public repo.
+- **Frozen baseline:** nothing changed in `prototypes/`, `CONTRACTS.md`, `contract/*.sql` or the M1/M2/M5 addenda.
+
+## Report
+- Give each finding an ID `M3R-NN`, with:
+  - severity (Critical/High/Medium/Low);
+  - `file:line`;
+  - a concrete failure scenario;
+  - a suggested fix.
+- Before you call something a contract violation, quote the frozen rule.
+- End with a verdict: merge, merge with fixes, or don't merge.
+- List the commands you ran and what you didn't check.
