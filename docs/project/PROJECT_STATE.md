@@ -46,6 +46,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Running:** M4 root gate (9.7) and M4R3 narrow check (9.8) at `integration/m4` 235aff4. codex_ws3 and codex_ws5 are out of credits.
+**Running:** final M4 root gate (9.10) at `integration/m4` 49e7c98. Reviews M4R..M4R3 are closed under D-071 (M4R2-03/04 and M4R3-02 → M6). Next: merge M4 to main, then the staging release. codex_ws3 and codex_ws5 are out of credits.
 **Staging:** v2 at `kufang-v2:7e96463d2ea9` (M3). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
