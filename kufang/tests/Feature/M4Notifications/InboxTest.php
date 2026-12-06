@@ -31,6 +31,16 @@ test('the scheduler enqueues maintenance and digest work for the dedicated worke
     expect(in_array('php artisan kufang:worker-once', $commands, true))->toBeFalse();
 });
 
+test('the scheduler runs under the worker role with the database cache store', function (): void {
+    (new Fixture)->reset();
+    // schedule:run reads its interrupt signal from the cache table and locks overlapping events in cache_locks.
+    $run = new Process([PHP_BINARY, 'artisan', 'schedule:run', '--no-interaction'],
+        env: workerEnvironment(['CACHE_STORE' => 'database']), timeout: 60);
+    $run->run();
+    expect($run->getErrorOutput().$run->getOutput())->not->toContain('SQLSTATE')
+        ->and($run->getExitCode())->toBe(0);
+});
+
 test('authenticated logout retires only the submitted device owned by that account', function (): void {
     $fixture = new Fixture;
     $fixture->reset();
