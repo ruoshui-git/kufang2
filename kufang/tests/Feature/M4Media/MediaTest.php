@@ -88,7 +88,7 @@ function mediaWorker(string $job, string $now = Fixture::NOW, array $extra = [])
 function runWork(Fixture $fixture, string $topic, string $now, ?string $profile = null): void
 {
     foreach (jobs($fixture, $topic, $profile) as $job) {
-        $process = mediaWorker($job, $now);
+        $process = mediaWorker($job, $now, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60']);
         $process->run();
         expect($process->isSuccessful())->toBeTrue($process->getErrorOutput().$process->getOutput());
     }
@@ -345,6 +345,28 @@ test('cleanup preserves shared derivatives, stages and archive pins, then restor
     expect(\sendRaw('GET', '/api/v1/attachments/'.$attached.'/preview', actor: Fixture::ADMIN)[0])->toBe(200);
 });
 
+test('a queued cleanup cannot unlink bytes after worker retention config is dropped', function (): void {
+    $fixture = mediaFixture();
+    $bytes = 'synthetic prior retention setting';
+    $digest = hash('sha256', $bytes);
+    ok(upload($bytes, 'text/plain'));
+    expect(schedule($fixture, ORPHAN, 60))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, ORPHAN);
+    foreach (['', 'true', '120'] as $setting) {
+        expect(schedule($fixture, SWEEP, 60))->toBe(1);
+        $job = jobs($fixture, MediaWork::CLEANUP)[0];
+        mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => $setting])->mustRun();
+        expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan')[0]['horizon_seconds'])->toBe(60)
+            ->and($fixture->sql('SELECT state FROM outbox WHERE id = ?', [$job])[0]['state'])->toBe('done')
+            ->and(Media::read($digest))->toBe($bytes)
+            ->and($fixture->sql('SELECT reclaimed FROM m4_media_orphan WHERE digest = ?', [$digest])[0]['reclaimed'])->toBeFalse();
+    }
+
+    expect(schedule($fixture, SWEEP, 60))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBeNull();
+});
+
 test('a newly published stage wins against a leased cleanup candidate', function (): void {
     $fixture = mediaFixture();
     $bytes = 'synthetic cleanup race';
@@ -356,7 +378,7 @@ test('a newly published stage wins against a leased cleanup candidate', function
     $job = jobs($fixture, MediaWork::CLEANUP)[0];
     $gate = 94701;
     $fixture->db->query("SELECT pg_advisory_lock(1345536257, $gate)");
-    $worker = mediaWorker($job, SWEEP, ['P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]);
+    $worker = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60', 'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]);
     $worker->start();
     try {
         $deadline = hrtime(true) + 5_000_000_000;
@@ -377,6 +399,74 @@ test('a newly published stage wins against a leased cleanup candidate', function
         ->and(Media::read($digest))->toBe($bytes)
         ->and($fixture->sql('SELECT state FROM outbox WHERE id = ?', [$job])[0]['state'])->toBe('done');
 });
+
+test('archive capture and queued cleanup serialize original bytes by digest', function (bool $archiveFirst): void {
+    $fixture = mediaFixture();
+    $bytes = 'synthetic archive cleanup race';
+    $digest = hash('sha256', $bytes);
+    $export = \uid(5012);
+    ok(upload($bytes, 'text/plain'));
+    expect(schedule($fixture, ORPHAN, 60))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, ORPHAN);
+    expect(schedule($fixture, SWEEP, 60))->toBe(1);
+    $job = jobs($fixture, MediaWork::CLEANUP)[0];
+    $cleanup = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60']);
+    $capture = <<<'PHP'
+        require 'vendor/autoload.php';
+        $app = require 'bootstrap/app.php';
+        $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+        $worker = new App\Domain\Jobs\Worker();
+        $attachments = [['id' => $argv[1], 'digest' => $argv[2], 'entry' => 'synthetic.txt', 'bytes' => (int) $argv[3]]];
+        try {
+            $worker->transaction(function () use ($worker, $attachments, $argv): void {
+                $store = $worker->store();
+                App\Domain\Exports\ExportDependencies::guard($store, [['activities' => [], 'attachments' => $attachments]]);
+                App\Domain\Exports\ExportDependencies::originals($attachments);
+                App\Domain\Exports\ExportDependencies::pin($store, $argv[1], $attachments);
+            });
+            echo 'pinned';
+        } catch (App\Domain\Shared\ApiError $error) {
+            echo $error->error;
+        }
+        PHP;
+    $archive = new Process([PHP_BINARY, '-r', $capture, $export, $digest, (string) strlen($bytes)], env: \workerEnvironment(), timeout: 20);
+
+    // Queue both exclusive locks behind the same holder in the chosen order.
+    $fixture->db->beginTransaction();
+    $fixture->sql('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['blob:'.$digest]);
+    $pid = $fixture->sql('SELECT pg_backend_pid() AS pid')[0]['pid'];
+    $processes = $archiveFirst ? [$archive, $cleanup] : [$cleanup, $archive];
+    try {
+        foreach ($processes as $index => $process) {
+            $process->start();
+            $deadline = hrtime(true) + 5_000_000_000;
+            do {
+                $waiting = $fixture->sql(<<<'SQL'
+                    SELECT count(*) AS total FROM pg_locks waiter JOIN pg_locks holder
+                        USING (locktype, database, classid, objid, objsubid)
+                    WHERE holder.pid = ? AND holder.granted AND NOT waiter.granted AND holder.locktype = 'advisory'
+                    SQL, [$pid])[0]['total'];
+                if ($waiting === $index + 1) {
+                    break;
+                }
+                usleep(10_000);
+            } while (hrtime(true) < $deadline);
+            expect($waiting)->toBe($index + 1);
+        }
+    } finally {
+        $fixture->db->commit();
+        foreach ($processes as $process) {
+            if ($process->isStarted()) {
+                expect($process->wait())->toBe(0, $process->getErrorOutput().$process->getOutput());
+            }
+        }
+    }
+
+    expect($archive->getOutput())->toBe($archiveFirst ? 'pinned' : 'FILE_REQUIRED')
+        ->and(Media::read($digest))->toBe($archiveFirst ? $bytes : null)
+        ->and($fixture->sql('SELECT digest FROM m4_media_archive_pin WHERE export_id = ?', [$export]))->toBe($archiveFirst ? [['digest' => $digest]] : [])
+        ->and($fixture->sql('SELECT state FROM outbox WHERE id = ?', [$job])[0]['state'])->toBe('done');
+})->with(['archive first' => [true], 'cleanup first' => [false]]);
 
 test('RN-STG-04 reports a bounded native wait, does not claim the key, and retries after release', function (): void {
     $fixture = mediaFixture();

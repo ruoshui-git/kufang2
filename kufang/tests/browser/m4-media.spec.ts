@@ -132,6 +132,10 @@ test('choose and reorder gallery images, retain a cover, then reauthorize browse
     await db.end()
   }
   await page.goBack()
+  await expect(page).toHaveURL(new URL(scoped, baseURL).href)
+  await expect(page.getByRole('heading', { name: '无法打开页面' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText('该内容不存在或您无权查看。')
+  await expect(page.getByText('合成一.png', { exact: true })).toHaveCount(0)
   await expect(page.getByText('合成二.png', { exact: true })).toHaveCount(0)
   expect((await page.request.get(retained.scopes[0].retained[0].originalUrl)).status()).toBe(404)
 })

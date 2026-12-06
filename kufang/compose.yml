@@ -40,6 +40,7 @@ x-worker-env: &worker-env
   <<: *web-env
   DB_USERNAME: kufang_worker_runtime
   DB_PASSWORD: ${KUFANG_WORKER_DB_PASSWORD:-}
+  KUFANG_MEDIA_RETENTION_SECONDS: ${KUFANG_MEDIA_RETENTION_SECONDS:-}
 
 services:
   db:
@@ -126,7 +127,6 @@ services:
     restart: unless-stopped
     environment:
       <<: *worker-env
-      KUFANG_MEDIA_RETENTION_SECONDS: ${KUFANG_MEDIA_RETENTION_SECONDS:-}
     command: [php, artisan, schedule:work, --no-interaction]
 
   operator:
