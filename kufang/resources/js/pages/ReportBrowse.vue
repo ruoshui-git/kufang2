@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ExportQueue from '../components/ExportQueue.vue'
 import { Head } from '@inertiajs/vue3'
 import { nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import Shell from '../OperatorShell.vue'
@@ -132,7 +133,7 @@ async function save() {
       <div class="actions">
         <UButton class="touch" color="neutral" variant="outline" type="button" :aria-expanded="saveOpen"
           @click="saveOpen = !saveOpen">保存当前视图</UButton>
-        <slot name="export" :view="data.view" :query="data.query" />
+        <ExportQueue :session="session" :view="data.view" :query="data.query" />
       </div>
       <p v-if="saved" role="status">已保存「{{ saved.name }}」。</p>
       <form v-if="saveOpen" class="panel stack" aria-label="保存当前视图" @submit.prevent="save">

@@ -136,7 +136,7 @@ final class PageController
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
-                if ($component === 'EventDetail' && class_exists(MediaEndpoints::class)) {
+                if ($component === 'EventDetail') {
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {

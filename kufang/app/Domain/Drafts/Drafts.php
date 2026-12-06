@@ -249,9 +249,7 @@ final class Drafts
             ApiError::require(in_array($kind, ['receipt', 'issue', 'transfer'], true), 'DEPENDENCY');
             ApiError::require($session !== null, 'UNAUTHENTICATED');
             // Keep the staged bytes guarded through queue publication, beyond the preview savepoint.
-            if (method_exists(Media::class, 'guardUploads')) {
-                (new Media($this->store))->guardUploads(array_column($body['evidence'] ?? [], 'uploadId'));
-            }
+            (new Media($this->store))->guardUploads(array_column($body['evidence'] ?? [], 'uploadId'));
             $this->store->preview(fn () => $posting->basic($kind, $body, $places));
             $version = $draft->version;
             $job = $this->store->enqueue('draft_post', "$id:$version", $this->access->actor, $now, [

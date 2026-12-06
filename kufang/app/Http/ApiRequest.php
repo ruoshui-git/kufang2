@@ -153,7 +153,7 @@ final class ApiRequest
                 }
             }
         } catch (ApiError $error) {
-            return ApiResponse::error($error, method_exists(Media::class, 'retryHeaders') ? Media::retryHeaders($request, $error) : []);
+            return ApiResponse::error($error, Media::retryHeaders($request, $error));
         }
 
         throw new \LogicException('Transaction attempts exhausted');

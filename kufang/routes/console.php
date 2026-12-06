@@ -22,9 +22,5 @@ Schedule::command('kufang:worker-once')->everySecond()->withoutOverlapping(2);
 
 Schedule::command(MediaMaintenanceCommand::class)->everyMinute()->withoutOverlapping(2);
 
-if (class_exists(ScheduleExpiryDigestCommand::class)) {
-    Schedule::command(ScheduleExpiryDigestCommand::class)->everyMinute()->withoutOverlapping(2);
-}
-if (class_exists(PushKeysGenerateCommand::class)) {
-    Artisan::registerCommand(new PushKeysGenerateCommand);
-}
+Schedule::command(ScheduleExpiryDigestCommand::class)->everyMinute()->withoutOverlapping(2);
+Artisan::registerCommand(new PushKeysGenerateCommand);

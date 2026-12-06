@@ -14,7 +14,7 @@ final class Endpoints
     /** @return list<class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>> */
     public static function available(): array
     {
-        return array_values(array_filter(self::CLASSES, class_exists(...)));
+        return self::CLASSES;
     }
 
     /** @return class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>|null */

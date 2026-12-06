@@ -97,12 +97,10 @@ final class Worker
     /** @return array<string, class-string<ExportWork|MediaWork|NotificationWork>> */
     private static function m4Handlers(): array
     {
-        $handlers = class_exists(ExportWork::class) ? ['m4_export' => ExportWork::class] : [];
+        $handlers = ['m4_export' => ExportWork::class];
         foreach ([MediaWork::class, NotificationWork::class] as $handler) {
-            if (class_exists($handler)) {
-                foreach ($handler::TOPICS as $topic) {
-                    $handlers[$topic] = $handler;
-                }
+            foreach ($handler::TOPICS as $topic) {
+                $handlers[$topic] = $handler;
             }
         }
 

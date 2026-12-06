@@ -16,10 +16,6 @@ final class MediaMaintenanceCommand extends Command
 
     public function handle(): int
     {
-        if (! class_exists(MediaWork::class)) {
-            return self::SUCCESS;
-        }
-
         $store = new Store;
         $store->db->transaction(function () use ($store): void {
             $store->db->statement('SET LOCAL ROLE kufang_worker');

@@ -127,9 +127,7 @@ final class Ledger
         }
         (new Places($this->store, $this->access))->bump($revisionIds, $locks);
         $this->store->audit($this->access->actor, $event['recorded_at'], 'event', $id, 'post', $audit, $id);
-        if (class_exists(Notifications::class)) {
-            Notifications::event($this->store, $id, $event['kind'], $this->access->actor, $event['recorded_at']);
-        }
+        Notifications::event($this->store, $id, $event['kind'], $this->access->actor, $event['recorded_at']);
 
         return $id;
     }
