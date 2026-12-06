@@ -16,6 +16,8 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
+use App\Http\M4\Endpoints;
+use App\Http\M4\MediaEndpoints;
 use App\Http\LoanCountQueries;
 use App\Http\MovementQueries;
 use Illuminate\Http\Request;
@@ -58,6 +60,10 @@ final class PageController
                         $store, $access, 'GET /preferences/display', [], Request::create('/'), $now,
                     ),
                 ];
+                $endpoint = Endpoints::forCommand($query);
+                if ($endpoint !== null) {
+                    return $props + ['data' => $endpoint::read($store, $access, $query, $target, $request, $now)];
+                }
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];
                 }
@@ -121,6 +127,9 @@ final class PageController
                 }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
+                }
+                if ($component === 'EventDetail' && class_exists(MediaEndpoints::class)) {
+                    $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {
                     $kind = match ($query) {

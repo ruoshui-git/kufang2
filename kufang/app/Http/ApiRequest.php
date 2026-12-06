@@ -12,6 +12,7 @@ use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\CommandBus;
+use App\Http\M4\Endpoints;
 use Illuminate\Database\LostConnectionDetector;
 use Illuminate\Database\LostConnectionException;
 use Illuminate\Http\Request;
@@ -27,14 +28,19 @@ final class ApiRequest
     {
         try {
             $write = ! str_starts_with($command, 'GET ');
-            $upload = $command === 'POST /uploads' ? Media::upload($request) : null;
+            $endpoint = Endpoints::forCommand($command);
+            $upload = match ($command) {
+                'POST /uploads' => Media::upload($request),
+                'POST /media/uploads' => $endpoint::upload($request),
+                default => null,
+            };
             $body = $write && $upload === null && $command !== 'DELETE /session' ? CommandInput::transport($request) : null;
             $grantTarget = $command === 'PUT /admin/grants' ? CommandInput::tentativeAccount($body) : null;
             $store = new Store;
             $hooks = ExecutionContext::for($store, $request);
             for ($attempt = 0; $attempt < 3; $attempt++) {
                 try {
-                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload, $read): Response {
+                    $response = $store->db->transaction(function () use ($store, $hooks, $request, $grantTarget, $command, $write, $body, $attempt, $upload, $read, $endpoint): Response {
                         if ($write) {
                             $store->db->statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
                             $store->db->statement("SET LOCAL lock_timeout = '10s'");
@@ -72,6 +78,11 @@ final class ApiRequest
                         if (! $write) {
                             $hooks->gate('Read-Snapshot');
 
+                            if ($endpoint !== null) {
+                                $data = $endpoint::read($store, $access, $command, $target, $request, $hooks->now());
+
+                                return $data instanceof Response ? $data : ApiResponse::data($data);
+                            }
                             if (str_starts_with($command, 'GET /attachments/')) {
                                 return (new Media($store))->delivery($target['id'], str_ends_with($command, '/thumbnail'), $access);
                             }
@@ -87,6 +98,14 @@ final class ApiRequest
                             $digest = Wire::normalize($request->header('X-Content-Sha256'), 'digest', '/digest');
                             ApiError::require(hash_equals($digest, hash('sha256', $upload['bytes'])), 'INVALID_FIELD', '/digest');
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
+                        }
+                        if ($endpoint !== null) {
+                            $input = $endpoint::normalize($command, $body);
+                            $key = CommandInput::requestKey($request, $command);
+                            $result = (new CommandBus)->executeM4($store, $access, $hooks, $endpoint, $command, $target, $input,
+                                $key, $attempt, $upload['bytes'] ?? null, Session::tokenDigest($request));
+
+                            return ApiResponse::data($result->data, $result->status, $result->replayed ? ['Idempotency-Replayed' => 'true'] : []);
                         }
                         $input = CommandInput::normalize($command, $body);
                         ApiError::require(! isset($target['code'], $input['code']) || $target['code'] === $input['code'], 'INVALID_FIELD', '/code');
@@ -133,7 +152,7 @@ final class ApiRequest
                 }
             }
         } catch (ApiError $error) {
-            return ApiResponse::error($error);
+            return ApiResponse::error($error, method_exists(Media::class, 'retryHeaders') ? Media::retryHeaders($request, $error) : []);
         }
 
         throw new \LogicException('Transaction attempts exhausted');

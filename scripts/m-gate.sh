@@ -15,10 +15,10 @@ repo=$PWD
 launcher=$repo/kufang/run
 export KUFANG_STACK=${KUFANG_STACK:-kufang2-m5-gate}
 case "$KUFANG_STACK" in
-    kufang2-m[1235]-*[!a-z0-9_-]*|kufang2-m[1235]-|*-disposable|*-disposable-prod|*_disposable|*_disposable-prod)
+    kufang2-m[12345]-*[!a-z0-9_-]*|kufang2-m[12345]-|*-disposable|*-disposable-prod|*_disposable|*_disposable-prod)
         echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[1235]-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3- or kufang2-m5-' >&2; exit 2 ;;
+    kufang2-m[12345]-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4- or kufang2-m5-' >&2; exit 2 ;;
 esac
 export P3A_HTTP_PORT=${P3A_HTTP_PORT:-8340}
 export P3A_DB_PORT=${P3A_DB_PORT:-$((P3A_HTTP_PORT + 1))}

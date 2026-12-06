@@ -5,6 +5,7 @@ use App\Domain\Intake\IntakePlans;
 use App\Http\ApiRequest;
 use App\Http\Controllers\ApiController;
 use App\Http\IntakeRequest;
+use App\Http\M4\Endpoints;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
@@ -29,4 +30,11 @@ foreach ([
 ] as $command) {
     [$method, $route] = explode(' ', $command, 2);
     Route::match([$method], $route, static fn (Request $request, IntakeRequest $action) => $action->handle($request, $command));
+}
+
+foreach (Endpoints::available() as $endpoint) {
+    foreach (array_merge($endpoint::READS, $endpoint::WRITES) as $command) {
+        [$method, $route] = explode(' ', $command, 2);
+        Route::match([$method], $route, static fn (Request $request, ApiRequest $action) => $action->handle($request, $command));
+    }
 }
