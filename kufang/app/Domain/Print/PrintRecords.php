@@ -42,7 +42,8 @@ final class PrintRecords
                 $rows = $this->countRows($record['count']['rows'], $places);
             } else {
                 foreach ($record['lines'] as $line) {
-                    foreach ($line['allocations'] as $allocation) {
+                    $entry = $line['entryQty'].' '.$line['entryUnit'].' × '.$line['factor'];
+                    foreach ($line['allocations'] as $index => $allocation) {
                         $from = $to = [];
                         foreach ($allocation['legs'] as $leg) {
                             $formatted = $this->place($leg['placeId'], $places).' · '.self::condition($leg['condition']);
@@ -59,8 +60,8 @@ final class PrintRecords
                         if ($allocation['loan'] !== null) {
                             $trace = [...$trace, '借用明细 '.$allocation['loan']['allocationId'], '借用人 '.$allocation['loan']['borrowerId']];
                         }
-                        $rows[] = [$line['itemName'], implode(' / ', $from), implode(' / ', $to),
-                            $line['entryQty'].' '.$line['entryUnit'].' × '.$line['factor'],
+                        $rows[] = [$index === 0 ? $line['itemName'] : '', implode(' / ', $from), implode(' / ', $to),
+                            $index === 0 ? $entry : '',
                             $allocation['qty'].' '.$line['baseUnit'], implode(' · ', $trace)];
                     }
                 }
@@ -122,13 +123,15 @@ final class PrintRecords
             $unit = $line['entryUnit'] ?? $item->base_unit;
             $factor = $unit === $item->base_unit ? '1' : $this->store->table('conversion')
                 ->where(['item_id' => $item->id, 'entry_unit' => $unit])->value('factor');
-            foreach ($line['allocations'] ?? [$line] as $allocation) {
+            $entry = $line['qty'].' '.$unit.($factor === null ? '' : ' × '.Wire::decimal($factor));
+            $from = $this->place($line['from'] ?? $loan?->source_place_id);
+            $to = $this->place($line['to'] ?? null);
+            foreach ($line['allocations'] ?? [$line] as $index => $allocation) {
                 $trace = self::trace($allocation);
                 if (isset($line['loanAllocationId'])) {
                     $trace[] = '借用明细 '.$line['loanAllocationId'];
                 }
-                $rows[] = [$item->name, $this->place($line['from'] ?? $loan?->source_place_id),
-                    $this->place($line['to'] ?? null), $line['qty'].' '.$unit.($factor === null ? '' : ' × '.Wire::decimal($factor)),
+                $rows[] = [$index === 0 ? $item->name : '', $from, $to, $index === 0 ? $entry : '',
                     $allocation['qty'].' '.$item->base_unit, implode(' · ', $trace)];
             }
         }
