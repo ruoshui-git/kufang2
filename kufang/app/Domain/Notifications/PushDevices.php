@@ -74,9 +74,20 @@ final class PushDevices
     public function remove(string $id): array
     {
         $this->owned($id);
-        $this->store->table('push_device')->where(['id' => $id, 'account_id' => $this->access->actor])->update(['enabled' => false]);
+        $this->disable($id);
 
         return ['id' => $id, 'removed' => true];
+    }
+
+    public function retireOnLogout(string $id): void
+    {
+        $this->store->guard('notification-account', $this->access->actor);
+        $this->disable($id);
+    }
+
+    private function disable(string $id): void
+    {
+        $this->store->table('push_device')->where(['id' => $id, 'account_id' => $this->access->actor])->update(['enabled' => false]);
     }
 
     /** @return array{id: string, status: 'queued'} */

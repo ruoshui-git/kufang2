@@ -62,7 +62,8 @@ try {
             return (object) [];
         })(),
         'sweep' => (function () use ($environment, $argv): object {
-            workerCommand(['KUFANG_MEDIA_RETENTION_SECONDS' => $argv[3]] + $environment, 'kufang:media-maintenance');
+            $environment = ['KUFANG_MEDIA_RETENTION_SECONDS' => $argv[3]] + $environment;
+            workerCommand($environment, 'kufang:media-maintenance');
             for ($job = 0; $job < 8; $job++) {
                 workerCommand($environment, 'kufang:worker-once');
             }

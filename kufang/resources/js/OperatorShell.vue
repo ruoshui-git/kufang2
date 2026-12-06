@@ -3,7 +3,7 @@ import { nextTick, onMounted, ref } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import { ApiError, api } from './api'
 import { csrfToken, requireLogin, takeAccessDenial } from './privacy'
-import { removeBrowserPush, removeOtherBrowserPush } from './pwa'
+import { currentBrowserPushDevice, removeBrowserPush, removeOtherBrowserPush } from './pwa'
 import type { Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
@@ -27,19 +27,20 @@ function focusContent() {
 async function signOut() {
   if (!session || busy.value) return
   const csrf = csrfToken(session)
+  const pushDevice = currentBrowserPushDevice(session.accountId)
+  const cleanup = removeBrowserPush()
   if (!csrf) {
-    requireLogin()
+    requireLogin(cleanup)
     return
   }
   busy.value = true
   failed.value = false
   try {
-    await removeBrowserPush(session)
-    await api('/session', { method: 'DELETE', csrf })
-    requireLogin()
+    await api('/session', { method: 'DELETE', csrf, pushDevice })
+    requireLogin(cleanup)
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.code === 'CSRF')) {
-      requireLogin()
+      requireLogin(cleanup)
       return
     }
     failed.value = true

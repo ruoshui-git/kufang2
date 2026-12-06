@@ -15,6 +15,19 @@ final class MediaRetention
 
     public function __construct(private readonly Store $store) {}
 
+    public static function configuredHorizon(): ?int
+    {
+        $setting = config('media.retention_seconds');
+        if (! is_string($setting) && ! is_int($setting)) {
+            return null;
+        }
+        $horizon = filter_var($setting, FILTER_VALIDATE_INT, [
+            'options' => ['min_range' => 1, 'max_range' => 2147483647],
+        ]);
+
+        return $horizon === false ? null : $horizon;
+    }
+
     public function schedule(string $now, ?int $horizon, int $limit): int
     {
         $state = $this->store->table('m4_media_scan')->lockForUpdate()->first();
@@ -84,8 +97,10 @@ final class MediaRetention
             if (! Worker::fence($this->store, $job, $now)) {
                 return false;
             }
-            if ($horizon !== null && count($sources) <= self::GRAPH_LIMIT) {
-                $this->recheck($digest, $sources, $horizon, $now);
+            $configured = self::configuredHorizon();
+            if ($configured !== null && $horizon !== null && count($sources) <= self::GRAPH_LIMIT) {
+                // Honor the longer horizon if the scheduler and worker disagree during a rollout.
+                $this->recheck($digest, $sources, max($configured, $horizon), $now);
             }
             Worker::finish($this->store, $job, $now, null);
 

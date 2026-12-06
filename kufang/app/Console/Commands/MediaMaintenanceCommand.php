@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Domain\Media\MediaRetention;
 use App\Domain\Media\MediaWork;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
@@ -23,8 +24,7 @@ final class MediaMaintenanceCommand extends Command
             $override = $context->option('P3B_WORKER_CLOCK');
             $now = $override === null ? $context->now() : Wire::normalize($override, 'instant');
             MediaWork::backfill($store, $now);
-            $horizon = filter_var(config('media.retention_seconds'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            MediaWork::scheduleCleanup($store, $now, $horizon === false ? null : $horizon);
+            MediaWork::scheduleCleanup($store, $now, MediaRetention::configuredHorizon());
         });
 
         return self::SUCCESS;

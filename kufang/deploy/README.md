@@ -65,12 +65,82 @@ kufang/deploy/deploy.sh up "$image_tag"
 kufang/deploy/deploy.sh status
 ```
 
-**Verified.** `migrate` reruns the forward deployment flow on the last successfully activated image. If a new `up` fails, inspect `status` and `logs`, fix the issue and retry `up` with that tag. Rollback starts the previous image with the existing database and media volumes. Review schema compatibility before choosing this path. For an incompatible migration, recover the pre-upgrade archive into a fresh project and use its matching image. [Activation and rollback](deploy.sh)
+**Verified.** `migrate` reruns the forward deployment flow on the last successfully activated image. If a new `up` fails, inspect `status` and `logs`, fix the issue and retry `up` with that tag. For compatible releases, `rollback` starts the selected image with the existing database and media volumes. Use the matched recovery procedure below for an M4 downgrade with M4-only data. [Activation and rollback](deploy.sh)
 
 ```bash
 read -r -p 'Previously loaded release tag: ' previous_tag
 kufang/deploy/deploy.sh rollback "$previous_tag"
 kufang/deploy/deploy.sh status
+```
+
+## Capture the matched pre-M4 release
+
+**Recommendation.** Reserve a maintenance window and keep a mode-0700 backup directory outside the checkout. Record the running M3 image tag and ID and keep that exact local image available. Stop web, worker and scheduler before taking either backup. Keep these writers stopped through the upgrade so the database and media archives describe the same state. Keep the private deployment settings and keys with the recovery material. [D-070](../../docs/project/DECISIONS.md#L596), [Staging services and volumes](compose.staging.yml)
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  state_dir=${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}
+  read -r -p 'New private backup directory: ' backup_set
+  mkdir -m 700 -- "$backup_set"
+  read -r KUFANG_IMAGE_TAG < "$state_dir/image-tag"
+  export KUFANG_IMAGE_TAG
+  source "$state_dir/.env"
+  compose=(docker compose --env-file "$state_dir/.env" --project-name "$KUFANG_PROJECT"
+    -f kufang/deploy/compose.staging.yml)
+  image=$KUFANG_IMAGE_REPOSITORY:$KUFANG_IMAGE_TAG
+  printf '%s\n' "$KUFANG_IMAGE_TAG" > "$backup_set/image-tag"
+  docker image inspect --format '{{.Id}}' "$image" > "$backup_set/image-id"
+  cp -- "$state_dir/.env" "$backup_set/deployment.env"
+  "${compose[@]}" stop web worker scheduler
+  archive=$(kufang/deploy/deploy.sh backup)
+  cp -- "$archive" "$backup_set/database.dump"
+  "${compose[@]}" run --rm --no-deps -T --user 0:0 --cap-add DAC_OVERRIDE --entrypoint tar web \
+    --numeric-owner -cpf - -C /var/lib/kufang/private . > "$backup_set/private-media.tar"
+  tar -tf "$backup_set/private-media.tar" >/dev/null
+  cd -- "$backup_set"
+  sha256sum image-tag image-id deployment.env database.dump private-media.tar > SHA256SUMS
+)
+```
+
+## Restore the matched pre-M4 release
+
+**Verified.** The deployment launcher checks the target image and refuses to activate a pre-M4 image over M4-only data. The check includes gallery metadata seeded by migration, preview and cleanup work created by the scheduler, and digest intents. It runs again after the writers stop. If the second check refuses, the writers remain stopped. Use the matched restore or reactivate the current M4 image to resume service. [D-070 and D-071](../../docs/project/DECISIONS.md#L596), [Rollback check](deploy.sh), [M4 data checks](m4-rollback.sql)
+
+**Recommendation.** Verify the pre-M4 set and confirm that its image ID is loaded under the recorded tag. Recover into a fresh deployment state directory, Compose project and private subnet. Keep the original M4 state and volumes for investigation or forward recovery. Stop the old project before switching traffic so it releases the Traefik route. Restore the database, then restore all private media from the same set with its recorded numeric ownership and permissions before starting any app processes. Confirm HTTPS sign-in, inventory visibility and access to a retained original after startup. [D-070](../../docs/project/DECISIONS.md#L596), [Database restore](deploy.sh), [Private media mount](compose.staging.yml)
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  read -r -p 'Matched pre-M4 backup directory: ' backup_set
+  read -r -p 'Fresh recovery state directory: ' recovery_dir
+  read -r -p 'Unused recovery project name: ' recovery_project
+  read -r -p 'Unused private recovery subnet in CIDR notation: ' recovery_subnet
+  (cd -- "$backup_set" && sha256sum -c SHA256SUMS)
+  read -r restore_tag < "$backup_set/image-tag"
+  source "$backup_set/deployment.env"
+  [[ $(docker image inspect --format '{{.Id}}' "$KUFANG_IMAGE_REPOSITORY:$restore_tag") == \
+    "$(cat "$backup_set/image-id")" ]]
+  mkdir -m 700 -- "$recovery_dir"
+  sed -e "s|^KUFANG_PROJECT=.*|KUFANG_PROJECT=$recovery_project|" \
+      -e "s|^KUFANG_DB_SUBNET=.*|KUFANG_DB_SUBNET=$recovery_subnet|" \
+      "$backup_set/deployment.env" > "$recovery_dir/.env"
+  kufang/deploy/deploy.sh down
+  unset KUFANG_PROJECT KUFANG_DB_SUBNET
+  export KUFANG_DEPLOY_DIR=$recovery_dir KUFANG_IMAGE_TAG=$restore_tag
+  kufang/deploy/deploy.sh restore "$backup_set/database.dump"
+  docker compose --env-file "$recovery_dir/.env" --project-name "$recovery_project" \
+    -f kufang/deploy/compose.staging.yml run --rm --no-deps -T --user 0:0 \
+    --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER --entrypoint /bin/sh web -ec '
+      cd /var/lib/kufang/private
+      test -z "$(find . -mindepth 1 ! -path ./.decode-lock -print -quit)"
+      exec tar --numeric-owner --same-owner --same-permissions -xpf -
+    ' < "$backup_set/private-media.tar"
+  kufang/deploy/deploy.sh up "$restore_tag"
+  kufang/deploy/deploy.sh status
+)
 ```
 
 ## Restore a database into a fresh project
@@ -123,7 +193,7 @@ docker image rm kufang2-m2-s4-build-app:production kufang2-m2-s4-build-frontend:
 
 ## M4 upgrade and Web Push
 
-**Recommendation.** Use the standard staging upgrade entry point with the verified M4 image. The additive migrations create private export, saved-view, gallery and delivery records. The scheduler enqueues previews for current item images and checks opted-in expiry digests. The dedicated worker claims and runs all outbox jobs and has access to private media and the optional VAPID key. Existing stock and uploaded evidence need no replay. Physical media reclamation remains inactive until M6 configures its backup/media horizon. [M4 contract](../../docs/project/contracts/M4.md), [D-069](../../docs/project/DECISIONS.md#L588).
+**Recommendation.** Capture the matched pre-M4 release above, then use the standard staging upgrade entry point with the verified M4 image. The additive migrations create private export, saved-view, gallery and delivery records. The scheduler enqueues previews for current item images and checks opted-in expiry digests. The dedicated worker claims and runs all outbox jobs and has access to private media and the optional VAPID key. Existing stock and uploaded evidence need no replay. Leave `KUFANG_MEDIA_RETENTION_SECONDS` empty until M6 approves the backup/media horizon. When changing that setting, recreate both the worker and the scheduler through `up` so both use the current value. [M4 contract](../../docs/project/contracts/M4.md), [D-069](../../docs/project/DECISIONS.md#L588), [Worker and scheduler settings](compose.staging.yml)
 
 **Recommendation.** Activate inbox alone with the default profile. To enable Web Push, generate a persistent VAPID pair after the M4 image is active. Use an operator-owned directory outside the repository with mode 0700. The generator writes a new mode-0600 JSON file and refuses to replace it.
 

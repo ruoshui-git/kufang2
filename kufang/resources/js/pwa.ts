@@ -1,7 +1,3 @@
-import { api } from './api'
-import { csrfToken } from './privacy'
-import type { Session } from './wire'
-
 export function installPwa() {
   const manifest = document.createElement('link')
   manifest.rel = 'manifest'
@@ -100,22 +96,26 @@ export async function removeLocalBrowserDevice(accountId: string, deviceId: stri
   if (current?.accountId === accountId && current.deviceId === deviceId) await clearBrowserSubscription()
 }
 
-export async function removeBrowserPush(session: Session) {
+export function currentBrowserPushDevice(accountId: string) {
   const current = browserEnrollment()
-  const csrf = csrfToken(session)
-  const retire = async () => {
-    if (!csrf || current?.accountId !== session.accountId || !current.deviceId) return
-    const controller = new AbortController()
-    const timeout = window.setTimeout(() => controller.abort(), 2000)
-    try {
-      await api(`/push/devices/${current.deviceId}`, {
-        method: 'DELETE', body: '{}', csrf, key: crypto.randomUUID(), signal: controller.signal,
-      })
-    } finally {
-      window.clearTimeout(timeout)
-    }
+  if (current?.accountId === accountId && typeof current.deviceId === 'string'
+    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(current.deviceId)) {
+    return current.deviceId
   }
-  await Promise.allSettled([clearBrowserSubscription(), retire()])
+}
+
+export async function removeBrowserPush() {
+  let timeout: number | undefined
+  try {
+    await Promise.race([
+      clearBrowserSubscription(),
+      new Promise<void>(resolve => { timeout = window.setTimeout(resolve, 2000) }),
+    ])
+  } catch {
+    // Keep enrollment metadata when the browser rejects cleanup so it can be retried.
+  } finally {
+    window.clearTimeout(timeout)
+  }
 }
 
 export async function removeOtherBrowserPush(accountId: string) {
