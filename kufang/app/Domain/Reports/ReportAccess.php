@@ -21,6 +21,9 @@ final class ReportAccess
     /** @var array<string, list<string>|null> */
     private array $activityScopes = [];
 
+    /** @var array<string, true>|null */
+    private readonly ?array $documentPlaces;
+
     /** @param array<array-key,mixed>|null $export */
     public function __construct(
         private readonly Store $store,
@@ -30,6 +33,7 @@ final class ReportAccess
     ) {
         $this->events = new EventRecords($store, $access, $now);
         $this->people = new People($store, $access);
+        $this->documentPlaces = isset($export['documentPlaces']) ? array_fill_keys($export['documentPlaces'], true) : null;
     }
 
     /** @param array<string,mixed> $query
@@ -162,9 +166,33 @@ final class ReportAccess
         return $this->eventScopes[$id] = $places;
     }
 
+    /** @param list<int|string> $events */
+    public static function guardEventCustody(Store $store, array $events): void
+    {
+        $units = [];
+        foreach (array_chunk($events, 1_000) as $ids) {
+            // These are the immutable unit references checked by WriteScope::wholeEvent.
+            $allocations = $store->table('allocation')->whereIn('event_id', $ids)
+                ->whereNotNull('tracked_unit_id')->select('tracked_unit_id as unit');
+            $observations = $store->table('count_session as c')->join('count_row as r', 'r.count_id', '=', 'c.id')
+                ->whereIn('c.event_id', $ids)->whereNotNull('r.tracked_unit_id')->select('r.tracked_unit_id as unit');
+            $openings = $store->table('opening_revision')->whereIn('event_id', $ids)
+                ->crossJoin($store->db->raw('LATERAL jsonb_array_elements(before_rows || target_rows) AS holding(entry)'))
+                ->whereRaw("holding.entry->'key'->>'unitId' IS NOT NULL")
+                ->selectRaw("(holding.entry->'key'->>'unitId')::uuid AS unit");
+            foreach ($allocations->union($observations)->union($openings)->pluck('unit') as $unit) {
+                $units[$unit] = true;
+            }
+        }
+        ksort($units, SORT_STRING);
+        foreach (array_keys($units) as $unit) {
+            $store->guard('tracked_unit', $unit, shared: true);
+        }
+    }
+
     private function reportPlace(string $id): bool
     {
         return $this->access->placeVisible($id) && $this->access->mode('report', $id) === 'direct'
-            && (! isset($this->export['documentPlaces']) || in_array($id, $this->export['documentPlaces'], true));
+            && ($this->documentPlaces === null || isset($this->documentPlaces[$id]));
     }
 }

@@ -146,15 +146,16 @@ final class ExportWork
         }
         if ($guard) {
             $access->lockTopology();
-            ExportDependencies::guard($store, $dependencies);
+            ExportDependencies::guard($store, $dependencies, custody: true);
         }
         ExportDependencies::requireSources($store, $dependencies);
         ApiError::require($enabled && $captured?->account_id === $row->owner_id && $expiresAt > $now, 'UNAUTHENTICATED');
         try {
-            ExportDependencies::check($store, $access, ExportJobs::decode($row->scope), $dependencies,
+            $input = ExportJobs::decode($row->request);
+            ExportDependencies::check($store, $access, ExportJobs::decode($row->scope), $input['view'], $dependencies,
                 checkBytes: $included !== null);
             if (! $guard) {
-                ExportQuery::authorize($store, $access, ExportJobs::decode($row->request));
+                ExportQuery::authorize($store, $access, $input);
             }
         } catch (ApiError $error) {
             throw $error->error === 'NOT_FOUND' ? new ApiError('FORBIDDEN') : $error;

@@ -48,7 +48,7 @@ final class ExportJobs
         if ($row->published_dependencies !== null) {
             $sets[] = self::decode($row->published_dependencies);
         }
-        ExportDependencies::check($this->store, $this->access, self::decode($row->scope), $sets, $guard);
+        ExportDependencies::check($this->store, $this->access, self::decode($row->scope), self::decode($row->request)['view'], $sets, $guard);
     }
 
     /** @param array<string, mixed> $query
@@ -193,7 +193,7 @@ final class ExportJobs
      */
     private function enqueue(array $scope, array $admission, array $input, string $now, string $session, ?string $retryOf): CommandResult
     {
-        ExportDependencies::check($this->store, $this->access, $scope, [$admission], guard: true);
+        ExportDependencies::check($this->store, $this->access, $scope, $input['view'], [$admission], guard: true);
         $id = (string) Str::uuid();
         $outbox = $this->store->enqueue('m4_export', $id, $this->access->actor, $now, ['exportId' => $id, 'sessionDigest' => $session]);
         $input['query'] = (object) $input['query'];
