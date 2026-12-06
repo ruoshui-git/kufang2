@@ -123,7 +123,7 @@ docker image rm kufang2-m2-s4-build-app:production kufang2-m2-s4-build-frontend:
 
 ## M4 upgrade and Web Push
 
-**Recommendation.** Use the standard staging upgrade entry point with the verified M4 image. The additive migrations create private export, saved-view, gallery and delivery records. The scheduler backfills previews for current item images and checks opted-in expiry digests. Existing stock and uploaded evidence need no replay. Physical media reclamation remains inactive until M6 configures its backup/media horizon. [M4 contract](../../docs/project/contracts/M4.md), [D-069](../../docs/project/DECISIONS.md#L588).
+**Recommendation.** Use the standard staging upgrade entry point with the verified M4 image. The additive migrations create private export, saved-view, gallery and delivery records. The scheduler enqueues previews for current item images and checks opted-in expiry digests. The dedicated worker claims and runs all outbox jobs and has access to private media and the optional VAPID key. Existing stock and uploaded evidence need no replay. Physical media reclamation remains inactive until M6 configures its backup/media horizon. [M4 contract](../../docs/project/contracts/M4.md), [D-069](../../docs/project/DECISIONS.md#L588).
 
 **Recommendation.** Activate inbox alone with the default profile. To enable Web Push, generate a persistent VAPID pair after the M4 image is active. Use an operator-owned directory outside the repository with mode 0700. The generator writes a new mode-0600 JSON file and refuses to replace it.
 

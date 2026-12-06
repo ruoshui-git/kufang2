@@ -17,10 +17,8 @@ foreach (['password-reset', 'account-disable', 'account-enable'] as $operation) 
 
 Artisan::registerCommand(new IntakeTokenCommand(true));
 Artisan::registerCommand(new IntakeTokenCommand(false));
-
-Schedule::command('kufang:worker-once')->everySecond()->withoutOverlapping(2);
+Artisan::registerCommand(new PushKeysGenerateCommand);
 
 Schedule::command(MediaMaintenanceCommand::class)->everyMinute()->withoutOverlapping(2);
 
 Schedule::command(ScheduleExpiryDigestCommand::class)->everyMinute()->withoutOverlapping(2);
-Artisan::registerCommand(new PushKeysGenerateCommand);

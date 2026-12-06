@@ -23,6 +23,14 @@ use function Tests\Feature\M5Blackbox\target;
 require_once __DIR__.'/Support.php';
 require_once __DIR__.'/../M3Blackbox/Support.php';
 
+test('the scheduler enqueues maintenance and digest work for the dedicated worker', function (): void {
+    $schedule = new Process([PHP_BINARY, 'artisan', 'schedule:list', '--json'], env: ['CACHE_STORE' => 'array']);
+    $schedule->mustRun();
+    $commands = array_column(json_decode($schedule->getOutput(), true, 512, JSON_THROW_ON_ERROR), 'command');
+    expect($commands)->toContain('php artisan kufang:media-maintenance', 'php artisan kufang:expiry-digest')
+        ->not->toContain('php artisan kufang:worker-once');
+});
+
 test('native postings create one committed intent and other whole readers see the scoped inbox', function (): void {
     $fixture = new Fixture;
     $fixture->reset();
