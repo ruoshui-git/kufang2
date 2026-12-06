@@ -41,6 +41,15 @@ final class DraftReviews
         $this->store->table('count_session')->where('id', $id)->lockForUpdate()->first();
     }
 
+    public function lockCounts(?string ...$ids): void
+    {
+        $ids = array_unique(array_filter($ids, static fn ($id) => $id !== null));
+        sort($ids, SORT_STRING);
+        foreach ($ids as $id) {
+            $this->lockCount($id);
+        }
+    }
+
     public function count(stdClass $draft): ?stdClass
     {
         return $this->store->table('draft_count_review as d')

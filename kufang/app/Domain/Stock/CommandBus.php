@@ -43,6 +43,12 @@ final class CommandBus
         $hooks->gate('After-Claim');
         $receiptRow = $store->table('request_receipt')->where($receipt)->first();
         $storedTargets = $receiptRow === null ? null : json_decode($receiptRow->targets, true, 512, JSON_THROW_ON_ERROR);
+        $data = $receiptRow === null ? null : json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
+        $storedCountId = match ($command) {
+            'POST /counts' => $data->id ?? null,
+            'POST /drafts/{id}/review' => $data->countId ?? null,
+            default => null,
+        };
         $draftReviews = new DraftReviews($store, $access);
         $binding = $linkedDraft = null;
         if ($receiptRow !== null && in_array($command, ['POST /drafts', 'POST /drafts/{id}/queue'], true)) {
@@ -51,8 +57,7 @@ final class CommandBus
             $this->requireMatchingReceipt($receiptRow, $command, $target, $input, 'IDEMPOTENCY_CONFLICT');
             $access->assertSessionAt($hooks->now());
 
-            return new CommandResult(json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data,
-                $receiptRow->http_status, replayed: true);
+            return new CommandResult($data, $receiptRow->http_status, replayed: true);
         }
         if (str_starts_with($command, 'POST /counts')) {
             $countId = $target['id'] ?? $input['id'];
@@ -62,9 +67,10 @@ final class CommandBus
                     $linkedDraft = $draftReviews->lockDraft($binding->draft_id);
                 }
             }
-            $store->guard('count', $countId);
-            if ($receiptRow === null) {
-                $store->table('count_session')->where('id', $countId)->lockForUpdate()->first();
+            if ($receiptRow === null || $storedCountId !== null) {
+                $draftReviews->lockCounts($countId, $storedCountId);
+            } else {
+                $store->guard('count', $countId);
             }
         }
         $scope = new WriteScope($store, $access);
@@ -81,10 +87,8 @@ final class CommandBus
                 if ($lockedDraft?->owner_id === $access->actor && $lockedDraft->kind === 'count'
                     && in_array($command, ['POST /drafts/{id}/review', 'POST /drafts/{id}/confirm'], true)) {
                     $draftCount = $draftReviews->count($lockedDraft);
-                    if ($draftCount !== null) {
-                        $draftReviews->lockCount($draftCount->id);
-                    }
                 }
+                $draftReviews->lockCounts($draftCount?->id, $storedCountId);
             }
             if ($command === 'POST /drafts/{id}/review' && isset($input['approvalId'])) {
                 $store->guard('approval', $input['approvalId']);
@@ -93,11 +97,14 @@ final class CommandBus
             if ($command !== 'POST /drafts') {
                 $sameDraft = array_any($storedTargets['resources'] ?? [],
                     static fn ($resource) => $resource['type'] === 'draft' && $resource['id'] === $id);
-                $draft = $drafts->visible($id, retainedScope: $sameDraft ? $storedTargets : null);
+                $draft = $drafts->visible($id, retainedScope: $sameDraft ? $storedTargets : null,
+                    guardedScope: $storedCountId === null ? null : $scope);
                 if (! $draft->removed) {
-                    Drafts::discover($scope, $draft->kind, Drafts::input($draft));
-                    if ($draftCount !== null) {
-                        $scope->wholeCount($draftCount->id);
+                    if ($storedCountId === null) {
+                        Drafts::discover($scope, $draft->kind, Drafts::input($draft));
+                    }
+                    if ($draftCount !== null && $draftCount->id !== $storedCountId) {
+                        $scope->wholeCount($draftCount->id, checkUnits: $storedCountId === null);
                     }
                 }
                 if ($command === 'PUT /drafts/{id}') {
@@ -155,7 +162,9 @@ final class CommandBus
                 $scope->discover($command, $input, $target);
             }
         }
-        $data = $receiptRow === null ? null : json_decode($receiptRow->response, false, 512, JSON_THROW_ON_ERROR)->data;
+        if ($storedCountId !== null) {
+            $scope->wholeCount($storedCountId, checkUnits: false);
+        }
         $storedApproval = $data === null ? null : match ($command) {
             'POST /approvals' => $data->id,
             'POST /approvals/{id}/approve' => $store->table('approval')->where('event_id', $data->eventId)->value('id'),
@@ -184,25 +193,25 @@ final class CommandBus
         $places = array_keys($scope->places);
         sort($places, SORT_STRING);
         $locks = [];
-        if ($receiptRow === null || $approvalWrite || $checkBaseline) {
+        if ($receiptRow === null || $approvalWrite || $storedCountId !== null) {
             $locks = $access->lockPlaces($places, array_keys($scope->updates));
-            if ($checkBaseline || ($receiptRow === null && ($command === 'POST /openings/replace'
+            if ($checkBaseline) {
+                $scope->includeExistingInventory($countPreview['placeIds'], locksOnly: true);
+            } elseif ($receiptRow === null && ($command === 'POST /openings/replace'
                 || ($input['command'] ?? $approval?->command) === 'count_confirm'
-                || ($command === 'POST /drafts/{id}/review' && $draft?->kind === 'count')))) {
+                || ($command === 'POST /drafts/{id}/review' && $draft?->kind === 'count'))) {
                 $scope->includeExistingInventory($places);
             }
             $scope->guardMasters();
+            if ($storedCountId !== null) {
+                $hooks->gate('After-Guards');
+            }
             $scope->recheckMasters();
             $access->clearItemVisibility();
             WriteScope::visibleStored($store, $access, $scope->targets());
         }
         if ($receiptRow !== null) {
             WriteScope::visibleStored($store, $access, $storedTargets);
-            if ($command === 'POST /counts') {
-                $scope->wholeCount($data->id);
-            } elseif ($command === 'POST /drafts/{id}/review' && isset($data->countId)) {
-                $scope->wholeCount($data->countId);
-            }
             if ($checkBaseline) {
                 (new Counts($store, $access, $locks, $hooks->now()))->visibleBaseline($countPreview);
             }
@@ -238,6 +247,9 @@ final class CommandBus
         $access->assertSessionAt($now);
         $workflows = new Counts($store, $access, $locks, $now);
         $baseline = $countPreview === null ? [] : $workflows->visibleBaseline($countPreview);
+        foreach ($baseline as $row) {
+            $scope->ref('item', $row['key']['itemId']);
+        }
         $draftReviews->requireCurrent($binding, $linkedDraft);
         $catalog = new Catalog($store, $access);
         $posting = new Posting($store, $access, $locks, $now, $damageIndices, $evidenceIndices);
