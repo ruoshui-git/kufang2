@@ -78,6 +78,11 @@ test('worker report projection bounds rows and keeps selected leaf scope separat
         expect($screen['rows'][0])->not->toHaveKeys(['byUnit', 'quantityUnits', 'source']);
         $narrow = array_replace($selected, ['documentPlaces' => [uid(Fixture::ROOM)]]);
         expect(ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $narrow, true)['rows'])->toBe([]);
+        // A captured leaf can sit outside the original subtree when the worker runs.
+        $moved = array_replace($selected, ['places' => [uid(Fixture::OTHER_ROOM)]]);
+        $afterMove = ReportBrowse::result($store, $access, 'stock', ['placeId' => uid(Fixture::ROOM)], Fixture::NOW, $moved, true);
+        expect($afterMove['sources']['placeIds'])->toBe([uid(Fixture::OTHER_ROOM)])
+            ->and($afterMove['totals']['byUnit'][0]['quantities']['available'])->toBe('4');
         $activities = ReportBrowse::result($store, $access, 'activities', ['typeId' => $activityType], Fixture::NOW, $selected, true);
         expect($activities['rows'][0]['cells']['movementCount'])->toBe('1')
             ->and($activities['rows'][0]['source']['eventIds'])->toBe([$id])

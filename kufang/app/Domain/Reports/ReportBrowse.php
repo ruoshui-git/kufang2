@@ -105,7 +105,12 @@ final class ReportBrowse
                 $row['_group'] = $groupKey;
             }
             if ($cursor === null || self::compare($row['_position'], $cursor, $query, $sortType) > 0) {
-                $rows[] = $row;
+                $projected = self::project($row, $query['columns'], $view, $all || $scope !== null);
+                $projected['_position'] = $row['_position'];
+                if (isset($row['_group'])) {
+                    $projected['_group'] = $row['_group'];
+                }
+                $rows[] = $projected;
                 if (! $all && count($rows) === 2 * $pageSize) {
                     usort($rows, $order);
                     $rows = array_slice($rows, 0, $pageSize);
@@ -118,23 +123,33 @@ final class ReportBrowse
             $rows = array_slice($rows, 0, $paging['limit']);
             $next = PageCursor::token($access, $resource, $paging, end($rows)['_position']);
         }
-        $groups = [];
-        foreach ($rows as $row) {
+        $groups = $sources = [];
+        foreach ($rows as &$row) {
             if (isset($row['_group']) && ! isset($groups[$row['_group']])) {
                 $group = $groupTotals[$row['_group']];
                 $group['totals'] = $group['totals']->result();
                 $groups[$row['_group']] = $group;
+                unset($groupTotals[$row['_group']]);
             }
+            if ($all) {
+                foreach ($row['source'] as $field => $ids) {
+                    foreach ($ids as $id) {
+                        $sources[$field][$id] = true;
+                    }
+                }
+            }
+            unset($row['_position'], $row['_group']);
         }
+        unset($row);
         $result = [
             'view' => $view, 'query' => $query, 'asOf' => $cutoff,
             'columns' => array_map(static fn ($key) => ReportColumns::column($view, $key), $query['columns']),
             'restrictions' => ReportRestrictions::list($store, $access, $view, $query, $cutoff, $historical, $scope !== null),
-            'rows' => array_map(static fn ($row) => self::project($row, $query['columns'], $view, $all || $scope !== null), $rows),
+            'rows' => $rows,
             'totals' => $rollup->result(), 'groups' => array_values($groups), 'nextCursor' => $next,
         ];
         if ($all) {
-            $result['sources'] = self::sources($rows);
+            $result['sources'] = self::sources([$sources]);
         }
 
         return $result;

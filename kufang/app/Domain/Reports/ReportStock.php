@@ -32,21 +32,14 @@ final class ReportStock
     {
         $reconcile = $this->view === 'reconciliation';
         $bounds = $reconcile ? [ReportQuery::start($this->query['from']), min($this->cutoff, ReportQuery::end($this->query['through']))] : null;
-        $physical = $this->stock($bounds);
-        $ledgers = [$physical];
+        $ledger = $this->stock($bounds);
         if ($reconcile) {
-            $ledgers[] = $this->matchedCounts($bounds);
+            $ledger->unionAll($this->matchedCounts($bounds));
         } elseif (in_array($this->view, ['stock', 'locations'], true)) {
-            $ledgers[] = $this->loans();
-        }
-        $rows = [];
-        foreach ($ledgers as $ledger) {
-            foreach ($ledger->cursor() as $entry) {
-                $this->fold($rows, $entry);
-            }
+            $ledger->unionAll($this->loans());
         }
         $day = Wire::siteDate($this->cutoff);
-        foreach ($rows as $row) {
+        foreach ($this->grouped($ledger) as $row) {
             $cells = $row['cells'];
             $qty = $row['quantities'];
             if ($reconcile) {
@@ -132,7 +125,7 @@ final class ReportStock
             ->whereIn('la.source_place_id', $this->places)
             ->groupBy('la.source_place_id', 'a.item_id', 'a.lot_id', 'a.tracked_unit_id')
             ->select('la.source_place_id as place_id', 'a.item_id', 'a.lot_id', 'a.tracked_unit_id')
-            ->selectRaw('0 AS available, 0 AS damaged, 0 AS total, sum(d.qty) AS loaned')
+            ->selectRaw('0 AS available, 0 AS damaged, 0 AS "onHand", sum(d.qty) AS loaned, 0 AS total')
             ->havingRaw('sum(d.qty) > 0');
 
         return $this->attributes($loans, 'a');
@@ -183,26 +176,51 @@ final class ReportStock
         return $query;
     }
 
-    /** @param array<string,array<string,mixed>> $rows */
-    private function fold(array &$rows, stdClass $entry): void
+    /** @return iterable<array<string,mixed>> */
+    private function grouped(Builder $ledger): iterable
     {
-        $place = $this->query['locationDetail'] ? $entry->place_id : null;
-        $lot = $this->query['lotDetail'] ? $entry->lot_id : null;
-        $unit = $this->query['serialDetail'] ? $entry->tracked_unit_id : null;
-        $id = [$place, $entry->item_id, $lot, $unit];
-        $key = Wire::canonical($id);
-        $rows[$key] ??= [
-            'id' => $id, 'orderId' => $id, 'quantities' => [],
-            'cells' => [
-                'itemCode' => $entry->code, 'itemName' => $entry->name, 'baseUnit' => $entry->base_unit,
-                'place' => $place === null ? null : $this->access->places[$place]->label,
-                'lot' => $entry->lot_code ?? null, 'serial' => $entry->asset_tag ?? null,
-                'first' => $entry->expiry_first ?? null, 'last' => $entry->expiry_last ?? null, 'note' => $entry->description,
-            ],
-            'groupKeys' => ['place' => $place, 'itemCode' => $entry->item_id, 'lot' => $lot],
-            'placeIds' => [], 'itemIds' => [$entry->item_id => true],
-        ];
-        $row = &$rows[$key];
+        // Consume adjacent physical and loan entries for each selected grain.
+        $entries = $this->store->db->query()->fromSub($ledger, 'entries')->orderBy('item_id');
+        foreach (['locationDetail' => 'place_id', 'lotDetail' => 'lot_id', 'serialDetail' => 'tracked_unit_id'] as $filter => $column) {
+            if ($this->query[$filter]) {
+                $entries->orderBy($column);
+            }
+        }
+        $row = [];
+        foreach ($entries->cursor() as $entry) {
+            $id = [$this->query['locationDetail'] ? $entry->place_id : null, $entry->item_id,
+                $this->query['lotDetail'] ? $entry->lot_id : null, $this->query['serialDetail'] ? $entry->tracked_unit_id : null];
+            if ($row !== [] && $row['id'] !== $id) {
+                yield $row;
+                $row = [];
+            }
+            $this->fold($row, $entry, $id);
+        }
+        if ($row !== []) {
+            yield $row;
+        }
+    }
+
+    /**
+     * @param  array<string,mixed>  $row
+     * @param  array{?string,string,?string,?string}  $id
+     */
+    private function fold(array &$row, stdClass $entry, array $id): void
+    {
+        [$place, , $lot] = $id;
+        if ($row === []) {
+            $row = [
+                'id' => $id, 'orderId' => $id, 'quantities' => [],
+                'cells' => [
+                    'itemCode' => $entry->code, 'itemName' => $entry->name, 'baseUnit' => $entry->base_unit,
+                    'place' => $place === null ? null : $this->access->places[$place]->label,
+                    'lot' => $entry->lot_code ?? null, 'serial' => $entry->asset_tag ?? null,
+                    'first' => $entry->expiry_first ?? null, 'last' => $entry->expiry_last ?? null, 'note' => $entry->description,
+                ],
+                'groupKeys' => ['place' => $place, 'itemCode' => $entry->item_id, 'lot' => $lot],
+                'placeIds' => [], 'itemIds' => [$entry->item_id => true],
+            ];
+        }
         $row['placeIds'][$entry->place_id] = true;
         foreach (ReportColumns::metrics($this->view) as $name) {
             $row['quantities'][$name] = ($row['quantities'][$name] ?? BigDecimal::zero())->plus($entry->$name);

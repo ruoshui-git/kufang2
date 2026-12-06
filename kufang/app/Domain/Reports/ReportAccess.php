@@ -37,12 +37,14 @@ final class ReportAccess
      */
     public function places(array $query): array
     {
-        $leaves = array_intersect($this->access->readableStorablePlaces(), $this->access->descendants($query['placeId'] ?? null));
         if ($this->export !== null) {
-            $leaves = array_intersect($leaves, $this->export['places'] ?? $this->export);
+            $leaves = $this->export['places'] ?? $this->export;
+            ApiError::require(array_all($leaves, $this->reportPlace(...)), 'FORBIDDEN');
+
+            return array_values($leaves);
         }
 
-        return array_values($leaves);
+        return array_values(array_intersect($this->access->readableStorablePlaces(), $this->access->descendants($query['placeId'] ?? null)));
     }
 
     /** @return list<string> */
