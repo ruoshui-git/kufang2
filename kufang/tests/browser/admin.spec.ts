@@ -188,8 +188,12 @@ test('place move confirmation, people, activities and account grants', async ({ 
   expect(await wire<PlaceSummary>(page.request, `/places/${seed.destination}`)).toMatchObject({ parentId: seed.temple })
   await capture(page, 'place-move-confirmation')
   await page.getByRole('button', { name: '确认移动' }).click()
-  await expect(page.getByRole('button', { name: new RegExp(`OTHER-${seed.tag}/DESTINATION`) })).toBeVisible()
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === destinationLabel)
   expect(await wire<PlaceSummary>(page.request, `/places/${seed.destination}`)).toMatchObject({ parentId: otherTemple })
+  const movedPath = `OTHER-${seed.tag}/DESTINATION`
+  await page.getByLabel('库位名称或路径').fill(movedPath)
+  await page.getByRole('button', { name: '搜索库位' }).click()
+  await expect(page.getByRole('button', { name: new RegExp(movedPath) })).toBeVisible()
 
   await page.goto('/admin/people?view=attributions')
   await page.getByRole('button', { name: '新建署名人员' }).click()

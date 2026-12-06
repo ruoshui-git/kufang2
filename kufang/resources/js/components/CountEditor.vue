@@ -158,9 +158,9 @@ async function addFinding() {
       buffer()
     }
   } catch (failure) {
-    if (!binding.valid()) return
     const error = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
     if (error.status === 401 && handleAccessError(error)) return
+    if (!binding.valid()) return
     foundMessage.value = errorMessage(error)
     return
   } finally {

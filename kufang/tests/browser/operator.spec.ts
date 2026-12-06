@@ -257,26 +257,41 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
 
 
-  await test.step('loan settlement keeps and focuses a rejected quantity', async () => {
-    await privateResponse(await page.goto(`/loans/${loan.checkoutId}/settle`), true)
-    const qty = page.getByLabel('数量（基本单位）')
+  await test.step('loan settlement saves its checkout allocation and resumes before posting', async () => {
+    const checkoutPath = `/loans/${loan.checkoutId}`
+    await privateResponse(await page.goto(`${checkoutPath}/settle`), true)
+    const qty = page.getByLabel('第 1 项结算数量')
+    const allocation = loan.allocations[0]!
+    await expect(qty).toHaveValue(allocation.remaining)
+    const save = page.getByRole('button', { name: '保存结算草稿' })
     await qty.fill('01')
-    const rejected = page.waitForResponse(result => isResponse(result, '/api/v1/settlements', 'POST'))
-    await page.getByRole('button', { name: '登记结算' }).click()
-    const invalid = await rejected
-    expect(invalid.status()).toBe(422)
-    expect(await invalid.json()).toEqual({ error: { code: 'INVALID_FIELD', field: '/lines/0/qty' } })
+    await expect(save).toBeDisabled()
     await expect(qty).toHaveValue('01')
-    await expect(qty).toHaveAttribute('aria-invalid', 'true')
-    await expect(page.getByRole('alert')).toBeFocused()
-    await capture(page, 'settlement-validation')
+    await capture(page, 'checkout-settlement-editor')
     await qty.fill('1')
-    const accepted = page.waitForResponse(result => isResponse(result, '/api/v1/settlements', 'POST'))
-    await page.getByRole('button', { name: '登记结算' }).click()
+    const saving = page.waitForResponse(result => isResponse(result, '/api/v1/drafts', 'POST'))
+    await save.click()
+    const saved = await saving
+    expect(saved.status()).toBe(201)
+    const submitted = saved.request().postDataJSON()
+    expect(submitted).toMatchObject({
+      kind: 'settlement', input: { lines: [{ loanAllocationId: allocation.id, memberId: loan.memberId, qty: '1' }] },
+    })
+    const path = `/drafts/${submitted.id}`
+    await expect(page).toHaveURL(path)
+    const draft = await wire<Draft>(page.request, path)
+    expect(draft.status).toBe('draft')
+    expect(await wire(page.request, checkoutPath)).toEqual(loan)
+    await privateResponse(await page.reload(), true)
+    await expect(qty).toHaveValue('1')
+    await capture(page, 'resumed-checkout-settlement')
+    const accepted = page.waitForResponse(result => isResponse(result, `/api/v1${path}/confirm`, 'POST'))
+    await page.getByRole('button', { name: '确认入账' }).click()
     const settlement = await accepted
     expect(settlement.status()).toBe(201)
+    expect(settlement.request().postDataJSON()).toEqual({ expectedVersion: draft.version })
     expect((await settlement.request().allHeaders())['idempotency-key'])
-      .not.toBe((await invalid.request().allHeaders())['idempotency-key'])
+      .not.toBe((await saved.request().allHeaders())['idempotency-key'])
     await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
   })
 

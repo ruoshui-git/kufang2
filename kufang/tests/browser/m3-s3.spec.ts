@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import type { Draft, LoginResult } from '../../resources/js/wire.ts'
+import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
@@ -254,8 +254,9 @@ test('saved event detail and Letter print show stable scope and do not wrap quan
   await capture(page, 'letter-event')
 })
 
-test('correct a saved receipt and download its cancelled Letter PDF', async ({ page, baseURL }) => {
-  const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
+test('revise a saved correction across devices, reject the earlier review and print the cancelled receipt', async ({ page, browser, request, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed, receipt } = await seedScenario(origin, false)
   const db = await connectFixtureDb()
   try {
     await db.query(`INSERT INTO kufang.capability (account_id,name,place_id,mode)
@@ -270,13 +271,68 @@ test('correct a saved receipt and download its cancelled Letter PDF', async ({ p
     await db.query(`INSERT INTO kufang.capability (account_id,name,place_id,mode)
       SELECT $1,name,$2,'direct' FROM unnest(ARRAY['correct', 'adjust']) AS name`,
     [seed.principal.accountId, seed.countPlace])
+    await db.query("INSERT INTO kufang.capability SELECT $1,name,$2,'direct' FROM unnest(ARRAY['read','approve']) AS name",
+      [seed.outsider.accountId, seed.temple])
+    await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_read',NULL,'direct')", [seed.outsider.accountId])
     await page.reload()
     await correct.click()
     await page.getByLabel('更正方式').selectOption('reverse')
-    const reason = '合成撤销入库凭证'
-    await page.getByLabel('更正原因').fill(reason)
+    const firstReason = '合成撤销入库凭证'
+    await page.getByLabel('更正原因').fill(firstReason)
+    await page.getByRole('button', { name: '保存更正草稿' }).click()
+    await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+    const draftPath = new URL(page.url()).pathname
+    const firstDraft = await wire<Draft>(page.request, draftPath)
     const confirm = page.getByRole('button', { name: '确认入账' })
     await expect(confirm).toBeEnabled()
+    async function propose() {
+      const pending = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}/review`
+        && response.request().method() === 'POST')
+      await page.getByRole('button', { name: '提交审批' }).click()
+      const result = await pending
+      expect(result.status()).toBe(201)
+      return (await result.json()).data as ApprovalDraftReview
+    }
+    const firstReview = await propose()
+    const reason = '另一设备修订的合成撤销原因'
+    const other = await browser.newContext({ baseURL: origin, viewport: page.viewportSize() })
+    try {
+      const device = await other.newPage()
+      await login(device, seed.principal)
+      await device.goto(draftPath)
+      await expect(device.getByLabel('更正方式')).toHaveValue('reverse')
+      await expect(device.getByLabel('更正原因')).toHaveValue(firstReason)
+      await device.getByLabel('更正原因').fill(reason)
+      const saving = device.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}`
+        && response.request().method() === 'PUT')
+      await device.getByRole('button', { name: '保存更正草稿' }).click()
+      const saved = await saving
+      expect(saved.status()).toBe(200)
+      expect(saved.request().postDataJSON()).toMatchObject({ expectedVersion: firstDraft.version,
+        input: { correction: { mode: 'reverse', reason } } })
+      await expect(device.getByRole('button', { name: '确认入账' })).toBeEnabled()
+      await capture(device, 'saved-correction-editor')
+    } finally {
+      await other.close()
+    }
+    const approvalSession = await wire<LoginResult>(request, '/session', {
+      method: 'POST', origin, data: { login: seed.outsider.login, password: seed.outsider.password },
+    })
+    expect(await wire(request, `/approvals/${firstReview.approvalId}/approve`, {
+      method: 'POST', status: 409, origin, csrf: approvalSession.csrfToken, data: { basisDigest: firstReview.basisDigest },
+    })).toEqual({ code: 'STALE_VERSION', field: null })
+    const finalizing = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}/confirm`
+      && response.request().method() === 'POST')
+    await confirm.click()
+    const rejected = await finalizing
+    expect(rejected.status()).toBe(409)
+    expect(rejected.request().postDataJSON()).toEqual({ expectedVersion: firstDraft.version })
+    expect(await rejected.json()).toEqual({ error: { code: 'STALE_VERSION', field: null } })
+    await expect(page).toHaveURL(draftPath)
+    await expect(page.getByRole('alert')).toContainText('记录已有变更')
+    await page.getByText('重新加载草稿', { exact: true }).click()
+    await expect(page.getByLabel('更正原因')).toHaveValue(reason)
+    expect((await propose()).approvalId).not.toBe(firstReview.approvalId)
     await confirm.click()
     await expect(page).toHaveURL(/\/events\/\d+\/print$/)
     const correctionPath = new URL(page.url()).pathname.replace(/\/print$/, '')
