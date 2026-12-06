@@ -31,6 +31,26 @@ test('the scheduler enqueues maintenance and digest work for the dedicated worke
     expect(in_array('php artisan kufang:worker-once', $commands, true))->toBeFalse();
 });
 
+test('authenticated logout retires only the submitted device owned by that account', function (): void {
+    $fixture = new Fixture;
+    $fixture->reset();
+    $first = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-first'))->input(), Fixture::WEST));
+    $second = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-second'))->input(), Fixture::WEST));
+    $foreign = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-foreign'))->input(), Fixture::EAST));
+    $header = 'X-Kufang-Push-Device';
+    $logout = static fn (int $actor, string $device, array $extra = []) => request('DELETE', '/session', actor: $actor,
+        headers: $extra + [$header => $device]);
+
+    error($logout(Fixture::WEST, $first['id'], ['X-CSRF-Token' => 'invalid']), 403, 'CSRF');
+    expect(ok($logout(Fixture::OTHER_ADMIN, $foreign['id']), 200))->toBe(['signedOut' => true]);
+    expect($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$first['id']])[0]['enabled'])->toBeTrue();
+    expect(ok($logout(Fixture::WEST, $first['id']), 200))->toBe(['signedOut' => true]);
+    error(request('GET', '/push/devices', actor: Fixture::WEST), 401, 'UNAUTHENTICATED');
+    expect($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$first['id']])[0]['enabled'])->toBeFalse()
+        ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$second['id']])[0]['enabled'])->toBeTrue()
+        ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$foreign['id']])[0]['enabled'])->toBeTrue();
+})->skip(noMock(), 'Requires the disposable push mock.');
+
 test('native postings create one committed intent and other whole readers see the scoped inbox', function (): void {
     $fixture = new Fixture;
     $fixture->reset();
@@ -137,6 +157,52 @@ test('expiry scheduler uses the site day, shared expiry rows and the retained pl
     ok(request('PUT', '/notifications/preferences', ['pushEvents' => false, 'dailyExpiryDigest' => false], $west), 200);
     expect(inbox($west)['unreadCount'])->toBe(0);
 })->skip(! class_exists(ReportBrowse::class), 'Requires the S1 report projection.');
+
+test('two simultaneous digest schedulers commit one daily digest and one intent', function (): void {
+    $fixture = new Fixture;
+    $fixture->reset();
+    $actor = uid(Fixture::WEST);
+    ok(request('PUT', '/notifications/preferences', ['pushEvents' => false, 'dailyExpiryDigest' => true], Fixture::WEST), 200);
+    ok(request('POST', '/lots', lot(8441, '2026-10-14', '2026-10-14')));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::LOT, '2', [allocation('2', 8441)])));
+
+    $fixture->db->beginTransaction();
+    $fixture->sql('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['notification-account:'.$actor]);
+    $pid = $fixture->sql('SELECT pg_backend_pid() AS pid')[0]['pid'];
+    $command = [PHP_BINARY, 'artisan', 'kufang:expiry-digest'];
+    $environment = workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::NOW]);
+    $schedulers = [new Process($command, env: $environment, timeout: 20), new Process($command, env: $environment, timeout: 20)];
+    try {
+        foreach ($schedulers as $scheduler) {
+            $scheduler->start();
+        }
+        $deadline = hrtime(true) + 5_000_000_000;
+        do {
+            $waiting = $fixture->sql(<<<'SQL'
+                SELECT count(*) AS total FROM pg_locks waiter JOIN pg_locks holder
+                    USING (locktype, database, classid, objid, objsubid)
+                WHERE holder.pid = ? AND holder.granted AND NOT waiter.granted AND holder.locktype = 'advisory'
+                SQL, [$pid])[0]['total'];
+            if ($waiting === 2) {
+                break;
+            }
+            usleep(10_000);
+        } while (hrtime(true) < $deadline);
+        expect($waiting)->toBe(2);
+    } finally {
+        $fixture->db->commit();
+        foreach ($schedulers as $scheduler) {
+            if ($scheduler->isStarted()) {
+                expect($scheduler->wait())->toBe(0, $scheduler->getErrorOutput().$scheduler->getOutput());
+            }
+        }
+    }
+
+    expect($fixture->sql('SELECT account_id, site_day, expired_rows, soon_rows FROM expiry_digest'))
+        ->toBe([['account_id' => $actor, 'site_day' => '2026-10-15', 'expired_rows' => 1, 'soon_rows' => 0]]);
+    expect($fixture->sql("SELECT effect_key FROM outbox WHERE topic = 'notification_digest'"))
+        ->toBe([['effect_key' => $actor.':2026-10-15']]);
+});
 
 test('terminal export notices reach the authorized owner independently of event push preference', function (): void {
     $fixture = new Fixture;

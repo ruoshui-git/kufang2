@@ -15,18 +15,20 @@ export class ApiError extends Error {
 
 export async function api<T>(
   path: string,
-  { method = 'GET', body, csrf, key, signal }: {
+  { method = 'GET', body, csrf, key, signal, pushDevice }: {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
     body?: string
     csrf?: string
     key?: string
     signal?: AbortSignal
+    pushDevice?: string
   } = {},
 ): Promise<T> {
   const headers = new Headers({ Accept: 'application/json' })
   if (body !== undefined) headers.set('Content-Type', 'application/json')
   if (csrf) headers.set('X-CSRF-Token', csrf)
   if (key) headers.set('Idempotency-Key', key)
+  if (pushDevice) headers.set('X-Kufang-Push-Device', pushDevice)
 
   const response = await fetch(`/api/v1${path}`, {
     method, headers, body, signal,

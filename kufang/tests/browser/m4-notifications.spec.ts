@@ -1,9 +1,68 @@
-import { createECDH, randomBytes } from 'node:crypto'
+import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic } from './fixtures.ts'
 
 test.skip(synthetic, 'The inbox exercises native outbox fan-out and live access checks.')
+
+for (const freshTab of [true, false]) {
+  test(freshTab ? 'fresh-tab logout attempts local push unsubscribe without CSRF'
+    : 'logout retires the current device when browser unsubscribe fails', async ({ page, context, baseURL }) => {
+    const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+    const device = randomUUID()
+    const secondDevice = randomUUID()
+    const db = await connectFixtureDb()
+    try {
+      for (const id of [device, secondDevice]) {
+        await db.query(`INSERT INTO kufang.push_device
+          (id, account_id, label, endpoint_hash, keys_hash, endpoint, public_key, auth_secret)
+          VALUES ($1,$2,'合成设备',$3,$3,$4,'synthetic-public','synthetic-auth')`,
+        [id, seed.principal.accountId, randomBytes(32).toString('hex'), `https://push.kufang.test/push/${id}`])
+      }
+      await context.addInitScript(shouldUnsubscribe => {
+        ServiceWorkerContainer.prototype.getRegistration = async () => ({
+          pushManager: { getSubscription: async () => localStorage.getItem('synthetic-enrolled') ? {
+            unsubscribe: async () => {
+              localStorage.setItem('synthetic-unsubscribe-attempted', 'yes')
+              if (!shouldUnsubscribe) throw new Error('Synthetic unsubscribe failure')
+              localStorage.removeItem('synthetic-enrolled')
+              return true
+            },
+          } : null },
+        }) as ServiceWorkerRegistration
+      }, freshTab)
+
+      await page.goto('/login')
+      await page.getByLabel('账号').fill(seed.principal.login)
+      await page.getByLabel('密码').fill(seed.principal.password)
+      await page.getByRole('button', { name: '登录', exact: true }).click()
+      await expect(page).toHaveURL(/\/holdings$/)
+      await page.evaluate(enrollment => {
+        localStorage.setItem('kufang-browser-push', JSON.stringify(enrollment))
+        localStorage.setItem('synthetic-enrolled', 'yes')
+      }, { accountId: seed.principal.accountId, publicKey: 'synthetic', deviceId: device })
+
+      const signingOut = freshTab ? await context.newPage() : page
+      if (freshTab) await signingOut.goto('/holdings')
+      expect(await signingOut.evaluate(() => Boolean(sessionStorage.getItem('kufang.csrf')))).toBe(!freshTab)
+      await signingOut.route('**/api/v1/push/devices/*', route => route.abort())
+      await signingOut.getByRole('button', { name: '退出登录' }).click()
+      await expect(signingOut).toHaveURL(/\/login$/)
+      expect(await signingOut.evaluate(() => localStorage.getItem('synthetic-unsubscribe-attempted'))).toBe('yes')
+      if (freshTab) {
+        expect(await signingOut.evaluate(() => localStorage.getItem('synthetic-enrolled'))).toBeNull()
+      } else {
+        expect((await signingOut.request.get('/api/v1/push/devices')).status()).toBe(401)
+        expect((await db.query<{ enabled: boolean }>('SELECT enabled FROM kufang.push_device WHERE id = $1', [device])).rows)
+          .toEqual([{ enabled: false }])
+      }
+      expect((await db.query<{ enabled: boolean }>('SELECT enabled FROM kufang.push_device WHERE id = $1', [secondDevice])).rows)
+        .toEqual([{ enabled: true }])
+    } finally {
+      await db.end()
+    }
+  })
+}
 
 test('another reader can manage an inbox and loses the notice when its source is revoked', async ({ page, baseURL }) => {
   const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
