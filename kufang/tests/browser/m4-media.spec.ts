@@ -72,8 +72,9 @@ async function grantMedia(account: string) {
 }
 
 async function add(page: Page, label: string, name: string, mimeType: string, buffer: Buffer) {
-  await page.getByLabel(label, { exact: true }).setInputFiles({ name, mimeType, buffer })
-  await page.getByRole('button', { name: label, exact: true }).click()
+  const input = page.getByLabel(label, { exact: true })
+  await input.setInputFiles({ name, mimeType, buffer })
+  await page.locator('form').filter({ has: input }).getByRole('button', { name: '上传附件', exact: true }).click()
   await expect(page.getByText(name, { exact: true })).toBeVisible()
 }
 

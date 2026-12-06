@@ -6,12 +6,9 @@ use App\Domain\Access\Access;
 use App\Domain\Reports\ReportBrowse;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
-use Illuminate\Contracts\Console\Kernel;
-use Illuminate\Foundation\Application;
 use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
 use Tests\Feature\M5Blackbox\Intake;
-use Tests\TestCase;
 
 use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\lot;
@@ -21,20 +18,6 @@ use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M3Blackbox\transfer;
 
 require_once __DIR__.'/../M3Blackbox/Support.php';
-
-abstract class ProjectionTestCase extends TestCase
-{
-    public function createApplication(): Application
-    {
-        $app = require Application::inferBasePath().'/bootstrap/app.php';
-        // The disposable test service supplies its configuration through environment variables.
-        $app->useEnvironmentPath('/dev')->loadEnvironmentFrom('null');
-        $this->traitsUsedByTest = class_uses_recursive(static::class);
-        $app->make(Kernel::class)->bootstrap();
-
-        return $app;
-    }
-}
 
 uses(ProjectionTestCase::class);
 
@@ -70,6 +53,12 @@ test('worker report projection bounds rows and keeps selected leaf scope separat
             'eventIds' => [$id], 'itemIds' => [uid(Fixture::PLAIN)], 'activityIds' => [$activityId],
             'placeIds' => [uid(Fixture::ROOM), uid(Fixture::OTHER_ROOM)],
         ])->and($result['rows'][0]['cells']['touched'])->toBe('4');
+        $admission = ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $selected + ['rowMode' => 'sources'], true);
+        expect($admission)->toBe(['query' => $result['query'], 'sources' => $result['sources']]);
+        $export = ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $selected + ['rowMode' => 'export'], true);
+        expect($export['sources'])->toBe($result['sources'])
+            ->and($export['rows'][0])->toBe(['cells' => $result['rows'][0]['cells'], 'baseUnit' => 'm2ea'])
+            ->and($export['totals'])->toBe($result['totals']);
         $preview = ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $selected);
         expect($preview['rows'][0]['quantityUnits'])->toBe(['m2ea'])
             ->and($preview['rows'][0]['byUnit'])->toBe($result['rows'][0]['byUnit'])

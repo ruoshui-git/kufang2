@@ -49,6 +49,6 @@ async function upload() {
     <label :for="inputId">{{ label }}</label>
     <input :id="inputId" class="touch max-w-full" type="file" :accept="mediaAccept" :disabled="uploading" @change="select" />
     <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ mediaProblem(error) }}</p>
-    <UButton class="touch w-fit" type="submit" :disabled="!file || uploading">{{ uploading ? '正在上传…' : label }}</UButton>
+    <UButton class="touch w-fit" type="submit" :disabled="!file || uploading">{{ uploading ? '正在上传…' : '上传附件' }}</UButton>
   </form>
 </template>

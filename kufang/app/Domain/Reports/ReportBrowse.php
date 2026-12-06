@@ -12,6 +12,8 @@ use Brick\Math\BigDecimal;
 
 final class ReportBrowse
 {
+    private const SOURCE_FIELDS = ['placeIds', 'itemIds', 'eventIds', 'activityIds'];
+
     /** @param array<string,mixed> $query
      * @return array<string,mixed>
      */
@@ -69,7 +71,8 @@ final class ReportBrowse
 
         $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical);
         $rollup = new ReportTotals($view);
-        $groupTotals = $rows = [];
+        $groupTotals = $rows = $sources = [];
+        $rowMode = $scope['rowMode'] ?? null;
         $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
         $pageSize = $paging['limit'] + 1;
         $order = static fn ($a, $b) => self::compare($a['_position'], $b['_position'], $query, $sortType);
@@ -77,6 +80,16 @@ final class ReportBrowse
         foreach ($relation as $row) {
             $count++;
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
+            if ($all) {
+                foreach (self::SOURCE_FIELDS as $field) {
+                    foreach ($row[$field] ?? [] as $id => $matched) {
+                        $sources[$field][$id] = true;
+                    }
+                }
+            }
+            if ($rowMode === 'sources') {
+                continue;
+            }
             $rollup->add($row);
             $sort = $row['cells'][$query['sort']] ?? null;
             if ($sortType === 'quantity') {
@@ -105,7 +118,7 @@ final class ReportBrowse
                 $row['_group'] = $groupKey;
             }
             if ($cursor === null || self::compare($row['_position'], $cursor, $query, $sortType) > 0) {
-                $projected = self::project($row, $query['columns'], $view, $all || $scope !== null);
+                $projected = self::project($row, $query['columns'], $view, $all || $scope !== null, $rowMode === 'export');
                 $projected['_position'] = $row['_position'];
                 if (isset($row['_group'])) {
                     $projected['_group'] = $row['_group'];
@@ -117,26 +130,22 @@ final class ReportBrowse
                 }
             }
         }
+        if ($rowMode === 'sources') {
+            return ['query' => $query, 'sources' => self::sources($sources)];
+        }
         usort($rows, $order);
         $next = null;
         if (! $all && count($rows) > $paging['limit']) {
             $rows = array_slice($rows, 0, $paging['limit']);
             $next = PageCursor::token($access, $resource, $paging, end($rows)['_position']);
         }
-        $groups = $sources = [];
+        $groups = [];
         foreach ($rows as &$row) {
             if (isset($row['_group']) && ! isset($groups[$row['_group']])) {
                 $group = $groupTotals[$row['_group']];
                 $group['totals'] = $group['totals']->result();
                 $groups[$row['_group']] = $group;
                 unset($groupTotals[$row['_group']]);
-            }
-            if ($all) {
-                foreach ($row['source'] as $field => $ids) {
-                    foreach ($ids as $id) {
-                        $sources[$field][$id] = true;
-                    }
-                }
             }
             unset($row['_position'], $row['_group']);
         }
@@ -149,7 +158,7 @@ final class ReportBrowse
             'totals' => $rollup->result(), 'groups' => array_values($groups), 'nextCursor' => $next,
         ];
         if ($all) {
-            $result['sources'] = self::sources([$sources]);
+            $result['sources'] = self::sources($sources);
         }
 
         return $result;
@@ -208,7 +217,7 @@ final class ReportBrowse
      * @param  list<string>  $columns
      * @return array<string,mixed>
      */
-    private static function project(array $row, array $columns, string $view, bool $private): array
+    private static function project(array $row, array $columns, string $view, bool $private, bool $export): array
     {
         $cells = [];
         foreach ($columns as $column) {
@@ -225,12 +234,17 @@ final class ReportBrowse
             }
             $cells[$column] = count($parts) <= 1 ? ($parts[0]['quantity'] ?? '0') : $parts;
         }
-        $result = ['id' => $row['id'], 'cells' => $cells, 'links' => $row['links'] ?? []];
+        $result = ['cells' => $cells];
+        if (! $export) {
+            $result = ['id' => $row['id']] + $result + ['links' => $row['links'] ?? []];
+        }
         if (isset($row['_group'])) {
             $result['groupKey'] = array_slice($row['_position'], 0, count($row['_position']) - count($row['orderId']) - 1);
         }
-        if ($private) {
-            $result['source'] = self::sources([$row]);
+        if ($export) {
+            $result['baseUnit'] = count($row['byUnit']) === 1 ? (string) array_key_first($row['byUnit']) : null;
+        } elseif ($private) {
+            $result['source'] = self::sources($row);
             $result['byUnit'] = ReportTotals::quantities($row['byUnit']);
             $result['quantityUnits'] = array_column($result['byUnit'], 'baseUnit');
             $result['groupKey'] ??= [];
@@ -239,25 +253,19 @@ final class ReportBrowse
         return $result;
     }
 
-    /** @param list<array<string,mixed>> $rows
+    /** @param array<string,mixed> $row
      * @return array<string,list<string>>
      */
-    private static function sources(array $rows): array
+    private static function sources(array $row): array
     {
-        $sets = ['placeIds' => [], 'itemIds' => [], 'eventIds' => [], 'activityIds' => []];
-        foreach ($rows as $row) {
-            foreach ($sets as $field => &$set) {
-                $set += $row[$field] ?? [];
-            }
-            unset($set);
+        $sets = [];
+        foreach (self::SOURCE_FIELDS as $field) {
+            $ids = array_map('strval', array_keys($row[$field] ?? []));
+            sort($ids, SORT_STRING);
+            $sets[$field] = $ids;
         }
 
-        return array_map(static function (array $set): array {
-            $ids = array_map('strval', array_keys($set));
-            sort($ids, SORT_STRING);
-
-            return $ids;
-        }, $sets);
+        return $sets;
     }
 
     /** @param array<string,mixed> $query

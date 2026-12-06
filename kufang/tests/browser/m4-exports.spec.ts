@@ -50,6 +50,7 @@ test('queues the browser selection, restores progress from the list, and downloa
   const id = page.url().split('/').at(-1)!
   await expect(page.getByRole('status')).toContainText('等待生成')
   await page.getByRole('link', { name: '返回导出任务' }).click()
+  await expect(page).toHaveURL(/\/exports$/)
   await page.reload()
   await page.getByRole('link', { name: new RegExp(id.slice(0, 8)) }).click()
   await expect(page.getByRole('status')).toContainText('等待生成')
@@ -87,6 +88,7 @@ test('restores a failed export after a new login and retries as a new job', asyn
   await expect(page.getByRole('status')).toHaveText('生成失败')
   await expect(page.getByRole('alert')).toContainText('发起导出的会话已失效')
   await page.getByRole('button', { name: '重新导出' }).click()
+  await expect(page).not.toHaveURL(`${origin}/exports/${job.id}`)
   await expect(page).toHaveURL(/\/exports\/[\da-f-]{36}$/)
   const retry = page.url().split('/').at(-1)!
   expect(retry).not.toBe(job.id)

@@ -170,7 +170,10 @@ test('M3 §H plans transfer lot issue and recount in submitted order and atomica
     }
     $after = totals($f);
     expect($after['event'])->toBe($before['event'] + 3)->and($after['stock_delta'])->toBe($before['stock_delta'] + 4)
-        ->and($after['request_receipt'])->toBe($before['request_receipt'] + 1)->and($after['outbox'])->toBe($before['outbox']);
+        ->and($after['request_receipt'])->toBe($before['request_receipt'] + 1)->and($after['outbox'])->toBe($before['outbox'] + 3);
+    $notices = $f->sql("SELECT payload->>'source' AS source FROM outbox WHERE topic = 'notification_fanout' AND payload->>'source' IN (?, ?, ?)",
+        array_column($result['operations'], 'eventId'));
+    expect(array_column($notices, 'source'))->toEqualCanonicalizing(array_column($result['operations'], 'eventId'));
     $plain = onlyRead('/holdings?itemId='.uid(Fixture::PLAIN))['rows'];
     expect(array_column($plain, 'qty', 'placeId'))->toBe([
         uid(Fixture::ROOM) => '4', uid(Fixture::SHELF) => '3', uid(Fixture::OTHER_ROOM) => '9',

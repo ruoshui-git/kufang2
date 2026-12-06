@@ -80,8 +80,12 @@ final class ExportQuery
         self::linked();
         if ($all) {
             $scope['maxRows'] = $admission ? self::maxRows('csv') : self::maxRows($input['format']);
+            $scope['rowMode'] = $admission ? 'sources' : 'export';
         }
         $result = ReportBrowse::result($store, $access, $input['view'], $input['query'], $now, $scope, $all);
+        if ($admission) {
+            return $result;
+        }
         if ($all) {
             ApiError::require(count($result['rows']) <= $scope['maxRows'] && (int) $result['totals']['rowCount'] <= $scope['maxRows'], 'LIMIT');
         }
