@@ -82,15 +82,17 @@ if [[ $KUFANG_DISPOSABLE == 1 ]]; then
         compose_project+=-prod
     fi
     compose_files+=(-f "$app_dir/compose.disposable.yml")
-    if [[ $P3B_PROFILE != production && -f $app_dir/tests/Feature/M4Notifications/push_mock.py ]]; then
+fi
+generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$compose_project
+secrets_file=${KUFANG_SECRETS_FILE:-$generated_dir/credentials}
+test_push_file=$generated_dir/test-push
+if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production && -f $app_dir/tests/Feature/M4Notifications/push_mock.py ]]; then
+    if [[ $action == up || $action == reset || -s $test_push_file ]]; then
         compose_files+=(-f "$app_dir/compose.push-test.yml")
         test_push=1
     fi
 fi
 compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
-generated_dir=${XDG_CACHE_HOME:-$HOME/.cache}/kufang/m1/$compose_project
-secrets_file=${KUFANG_SECRETS_FILE:-$generated_dir/credentials}
-test_push_file=$generated_dir/test-push
 
 load_test_push() {
     if [[ ${test_push:-0} != 1 || ! -s $test_push_file ]]; then return 0; fi
