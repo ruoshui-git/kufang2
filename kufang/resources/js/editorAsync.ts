@@ -21,17 +21,19 @@ export function useEditorAsync() {
   const optional = new Set<() => void>()
   let navigationTimer: number | undefined
 
-  function bind(check: () => string | undefined = () => undefined, abort?: () => void) {
+  function bind(check: () => string | undefined = () => undefined, options: {
+    abort?: () => void; cancelOnWrite?: string
+  } = {}) {
     if (locked.value) return
     pending.value++
-    if (!abort) blocking.value++
+    if (!options.cancelOnWrite) blocking.value++
     let finished = false
     function finish() {
       if (finished) return
       finished = true
       optional.delete(cancelOptional)
       pending.value--
-      if (!abort) blocking.value--
+      if (!options.cancelOnWrite) blocking.value--
     }
     function valid() {
       if (finished || locked.value) return false
@@ -39,16 +41,16 @@ export function useEditorAsync() {
       if (message) notice.value = message
       return !message
     }
-    function cancel(message: string) {
+    function cancel(message?: string) {
       if (finished) return
-      notice.value = message
-      abort?.()
+      if (message) notice.value = message
+      options.abort?.()
       finish()
     }
     function cancelOptional() {
-      cancel('已取消活动或业务署名查找。')
+      cancel(options.cancelOnWrite)
     }
-    if (abort) optional.add(cancelOptional)
+    if (options.cancelOnWrite) optional.add(cancelOptional)
     return { valid, finish, cancel }
   }
 

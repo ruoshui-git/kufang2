@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
+import CorrectionEditor from '../components/CorrectionEditor.vue'
 import LoanCountEditor from '../components/LoanCountEditor.vue'
 import NavigationRetry from '../components/NavigationRetry.vue'
 import ReceiptEditor from '../components/ReceiptEditor.vue'
 import TransferEditor from '../components/TransferEditor.vue'
 import { placeName } from '../admin'
-import { errorMessage, useCommand } from '../api'
+import { api, ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { useDraftEditor } from '../draftEditor'
 import type { EditorNavigate } from '../editorAsync'
 import { conditions, kindName, siteTime, unitName } from '../locale'
 import type { LoanCountOptions } from '../loanCount'
 import type {
-  ApprovalDraftReview, CatalogOptions, CountDraftReview, Display, Draft, DraftInitial, GeneratedLotGroup, ItemOption,
+  ApprovalDraftReview, CatalogOptions, CountDraftReview, Display, Draft, DraftInitial, EventRecord, GeneratedLotGroup, ItemOption,
   NewDraftLot, PlaceOption, PlaceSummary, ReceiptInput, Session, TransferInput,
 } from '../wire'
 
@@ -29,10 +30,12 @@ const props = defineProps<{
   canGenerateLots?: boolean
   catalogOptions?: CatalogOptions
   loanCountOptions?: LoanCountOptions
+  recoverySource?: string
+  originalRecord?: EventRecord
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
 const workflow = useDraftEditor({ session: () => props.session, initial: props.initial, saved: props.data,
-  onSaved: applyPreference })
+  recoverySource: props.recoverySource, onSaved: applyPreference })
 const { error: extraError, showError, submit } = useCommand(() => props.session)
 const { editor, saved, id, input, conflict, recovery, unavailable, ready, local, hasSaveToRetry } = workflow
 const { locked: busy, blocking, notice } = editor
@@ -51,17 +54,41 @@ watch(error, async problem => {
 })
 const title = computed(() => `${currentDraft.value ? '审核' : '新建'}${kindName(kind)}草稿`)
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
-const effectiveAt = computed(() => 'effectiveAt' in input.value ? input.value.effectiveAt : undefined)
+const correction = computed(() => 'correction' in input.value ? input.value : undefined)
+const correctionRecord = shallowRef<EventRecord>()
+const correctionError = shallowRef<ApiError>()
+const retryRecord = ref(0)
+const originalId = computed(() => unavailable.value || currentDraft.value?.status === 'posted' ? undefined : correction.value?.originalId)
+watch([originalId, retryRecord], async ([id], _previous, cleanup) => {
+  correctionError.value = undefined
+  correctionRecord.value = undefined
+  if (!id) return
+  if (props.originalRecord?.posted.eventId === id) {
+    correctionRecord.value = props.originalRecord
+    return
+  }
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const record = await api<EventRecord>(`/events/${id}/record`, { signal: controller.signal })
+    if (!controller.signal.aborted) correctionRecord.value = record
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
+    if (!controller.signal.aborted) correctionError.value = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
+  }
+}, { immediate: true })
+const effectiveAt = computed(() => 'effectiveAt' in input.value ? input.value.effectiveAt : correction.value?.correction.effectiveAt)
 const pendingPreference = ref<{ placeId: string | null }>()
 const remembered = ref(props.rememberedDestination?.id ?? null)
 let requestedPreference: { placeId: string | null } | undefined
 const countReview = ref(props.review?.count)
 const approvalReview = ref(props.review?.approval)
 const reviewVersion = ref(props.review?.version)
-const approvalId = ref(crypto.randomUUID())
-const needsProposal = computed(() => kind === 'correction' || kind === 'count'
+let approvalAttempt: { version: number; id: string } | undefined
+const needsProposal = computed(() => !!correction.value && correction.value.correction.mode !== 'provenance' || kind === 'count'
   || (kind === 'issue' && 'purpose' in input.value && input.value.purpose !== 'distribution'))
-const canProceed = computed(() => workflow.canConfirm.value && !dirty.value && !busy.value && !blocking.value && !pendingPreference.value)
+const canProceed = computed(() => workflow.canConfirm.value && !dirty.value && !busy.value && !blocking.value && !pendingPreference.value
+  && (!correction.value || correctionRecord.value?.eligibleActions.includes(correction.value.correction.mode)))
 const fields = computed(() => {
   const match = error.value?.field?.match(/^\/input\/lines\/(\d+)\/(itemId|to|entryUnit|qty|allocations)(?:\/|$)/)
   const names = { itemId: '物品', to: '入库库位', entryUnit: '录入单位', qty: '数量', allocations: '分配明细' }
@@ -130,7 +157,10 @@ async function reviewCount() {
   }
 }
 async function propose() {
-  const result = await workflow.review(approvalReview.value?.approvalId ?? approvalId.value)
+  const version = saved.value?.version
+  if (version === undefined) return
+  if (approvalAttempt?.version !== version) approvalAttempt = { version, id: crypto.randomUUID() }
+  const result = await workflow.review(approvalAttempt.id)
   if (result && 'approvalId' in result) {
     approvalReview.value = result
     reviewVersion.value = saved.value?.version
@@ -144,6 +174,7 @@ async function propose() {
     <h1>{{ title }}</h1>
     <p v-if="unavailable" class="error" role="alert">此草稿不可用，或当前账号的访问权限已变更。</p>
     <template v-else>
+      <slot name="context" />
       <section v-if="currentDraft" class="panel stack" aria-label="草稿信息">
         <dl class="details">
           <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
@@ -198,6 +229,17 @@ async function propose() {
           @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
         <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
           :workflow="workflow" :options="loanCountOptions" :display="display" />
+        <template v-else-if="originalId">
+          <template v-if="correctionRecord">
+            <a class="touch text-link" :href="`/events/${originalId}`">查看原始凭证</a>
+            <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow" />
+          </template>
+          <div v-else-if="correctionError" class="panel actions">
+            <p class="error" role="alert">{{ errorMessage(correctionError) }}</p>
+            <UButton class="touch" type="button" @click="retryRecord++">重试载入原始凭证</UButton>
+          </div>
+          <p v-else role="status">正在载入原始凭证…</p>
+        </template>
         <section v-else-if="lines.length" class="stack" aria-labelledby="draft-lines">
           <h2 id="draft-lines">物品明细</h2>
           <ol class="stack">

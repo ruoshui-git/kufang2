@@ -37,6 +37,66 @@ async function confirmDraft(page: Page) {
   return wire<Posted>(page.request, `/events/${eventId}`)
 }
 
+test('replacing a pending checkout lookup shows a cancellation notice', async ({ page, baseURL }) => {
+  const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  await page.goto('/loans/new')
+  const query = page.getByLabel('搜索借用人')
+  const lookup = page.getByRole('button', { name: '查找借用人', exact: true })
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route(url => url.pathname === '/api/v1/people/members' && url.searchParams.get('q') === '旧查询',
+    async route => {
+      await held
+      await route.fulfill({ json: { data: { rows: [{ id: seed.lamp, displayName: '过时借用人' }], nextCursor: null } } })
+    })
+  try {
+    await query.fill('旧查询')
+    const requested = page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === '旧查询')
+    await lookup.click()
+    await requested
+    await query.fill('新查询')
+    await expect(page.getByText('筛选条件已变更，请重新查找。')).toBeVisible()
+    await expect(lookup).toBeEnabled()
+  } finally {
+    release()
+  }
+  await expect(page.getByRole('option', { name: '过时借用人' })).toHaveCount(0)
+  await capture(page, 'cancelled-checkout-lookup')
+})
+
+test('a count lookup handles a received 401 after its search changes', async ({ page, baseURL }) => {
+  const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+  await login(page, seed.principal)
+  await page.addInitScript(() => {
+    const parse = Response.prototype.json
+    Response.prototype.json = async function () {
+      if (this.status === 401 && new URL(this.url).pathname === '/api/v1/counts/holdings') {
+        // Pause after Fetch has received the status, before api() processes it.
+        await new Promise<void>(resolve => {
+          window.addEventListener('release-count-response', () => resolve(), { once: true })
+          document.documentElement.dataset.countResponseReceived = 'true'
+        })
+      }
+      return parse.call(this)
+    }
+  })
+  await page.route(url => url.pathname === '/api/v1/counts/holdings' && url.searchParams.get('q') === '旧查询',
+    route => route.fulfill({ status: 401, json: { error: { code: 'UNAUTHENTICATED', field: null } } }))
+  await page.goto('/counts/new')
+  await page.getByRole('checkbox', { name: /合成起始库位/ }).check()
+  await page.getByRole('button', { name: '开始盘点' }).click()
+  const query = page.getByLabel('物品编码或名称')
+  await query.fill('旧查询')
+  await query.press('Enter')
+  await expect(page.locator('html')).toHaveAttribute('data-count-response-received', 'true')
+  await query.fill('新查询')
+  await page.evaluate(() => window.dispatchEvent(new Event('release-count-response')))
+  await expect(page).toHaveURL(/\/login$/)
+  expect(await page.evaluate(() => sessionStorage.getItem('kufang.csrf'))).toBeNull()
+  await capture(page, 'expired-count-lookup-session')
+})
+
 test('dated and undated checkouts and an ordered multi-borrower settlement', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)

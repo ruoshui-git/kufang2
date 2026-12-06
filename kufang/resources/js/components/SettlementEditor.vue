@@ -20,32 +20,38 @@ const civil = ref(local?.civil ?? initial.civil)
 const offset = ref(local?.offset ?? initial.offset)
 const selections = local?.selected ?? original.lines.map(line => ({ id: line.loanAllocationId, line }))
 const rows = ref<Row[]>(selections.map(row => ({ ...row, key: crypto.randomUUID() })))
+const seeded = !workflow.saved.value && !local && selections.length > 0
 const after = computed(() => effectiveTime(civil.value, offset.value, original.effectiveAt))
 const { locked, blocking } = workflow.editor
 const q = ref('')
 const placeId = ref('')
-const controllers = new Map<string, AbortController>()
+const lookups = new Map<string, (message?: string) => void>()
 const { page, busy, message, load } = useEditorPage<LoanAllocationOption>('/loans/eligible', () => ({ q: q.value, placeId: placeId.value }), workflow.editor)
-
-function buffer() {
-  const lines = rows.value.flatMap(row => row.line ? [row.line] : [])
-  const valid = after.value !== undefined && lines.length > 0 && lines.length === rows.value.length
+const lines = computed(() => rows.value.flatMap(row => row.line ? [row.line] : []))
+const valid = computed(() => after.value !== undefined && lines.value.length > 0 && lines.value.length === rows.value.length
     && rows.value.every(row => row.option?.eligible && row.line?.memberId === row.option.memberId
       && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId)
-    && lines.every(line => validQuantity(line.qty) && (!line.unitId || Number(line.qty) === 1)
-      && (line.outcome === 'lost' || !!line.to))
-  workflow.update({ ...original, effectiveAt: after.value ?? null, lines }, {
-    valid, local: { civil: civil.value, offset: offset.value, selected: rows.value.map(({ id, line }) => ({ id, line })) },
+    && lines.value.every(line => validQuantity(line.qty) && (!line.unitId || Number(line.qty) === 1)
+      && (line.outcome === 'lost' || !!line.to)))
+
+function buffer() {
+  workflow.update({ ...original, effectiveAt: after.value ?? null, lines: lines.value }, {
+    valid: valid.value, local: { civil: civil.value, offset: offset.value, selected: rows.value.map(({ id, line }) => ({ id, line })) },
   })
 }
 watch([civil, offset], buffer)
 
-async function resolve(row: Row) {
+function save() {
+  buffer()
+  return workflow.save()
+}
+
+async function resolve(row: Row, bufferWhenLoaded = true) {
   const controller = new AbortController()
   const binding = workflow.editor.bind(() => rows.value.some(existing => existing.key === row.key)
-    ? undefined : '此借用明细已移除。')
+    ? undefined : '此借用明细已移除。', { abort: () => controller.abort() })
   if (!binding) return
-  controllers.set(row.key, controller)
+  lookups.set(row.key, binding.cancel)
   row.loading = true
   row.message = undefined
   try {
@@ -60,16 +66,16 @@ async function resolve(row: Row) {
       row.message = '此明细已不能结算，请移除后选择当前借用明细。'
     }
   } catch (failure) {
-    if (!binding.valid()) return
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
+    if (!binding.valid()) return
     row.option = undefined
     row.message = failure instanceof ApiError && failure.status === 404
       ? '此明细已不可查看，请移除后重新选择。' : '未能载入明细，可以重试。'
   } finally {
     row.loading = false
-    controllers.delete(row.key)
+    lookups.delete(row.key)
     binding.finish()
-    if (rows.value.some(existing => existing.key === row.key)) buffer()
+    if ((bufferWhenLoaded || workflow.dirty.value) && rows.value.some(existing => existing.key === row.key)) buffer()
   }
 }
 
@@ -82,7 +88,7 @@ function choose(id: string) {
 }
 function remove(row: Row) {
   rows.value = rows.value.filter(candidate => candidate.key !== row.key)
-  controllers.get(row.key)?.abort()
+  lookups.get(row.key)?.('已取消已移除明细的查找。')
   buffer()
 }
 function updateOutcome(row: Row) {
@@ -95,12 +101,12 @@ function updateOutcome(row: Row) {
   buffer()
 }
 onMounted(() => {
-  for (const row of rows.value) void resolve(row)
+  for (const row of rows.value) void resolve(row, !seeded)
   const selected = new URLSearchParams(window.location.search).get('allocation')
   if (!rows.value.length && selected && /^[0-9a-f-]{36}$/.test(selected)) choose(selected)
   void load()
 })
-onScopeDispose(() => { for (const controller of controllers.values()) controller.abort() })
+onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
 </script>
 
 <template>
@@ -175,7 +181,8 @@ onScopeDispose(() => { for (const controller of controllers.values()) controller
     </section>
     <section class="panel stack">
       <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" hint="留空时使用入账时间。" />
-      <UButton class="touch w-fit" type="button" :disabled="!!blocking || !workflow.dirty.value" @click="workflow.save">保存结算草稿</UButton>
+      <UButton class="touch w-fit" type="button" :disabled="!!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value"
+        @click="save">保存结算草稿</UButton>
     </section>
   </fieldset>
 </template>

@@ -42,7 +42,7 @@ async function search(field: Key, cursor?: string | null) {
   const binding = props.editor.bind(() => {
     if (revision !== scopeRevision) return '明细库位已变更，请重新查找。'
     if (query !== queries.value[field]) return '搜索内容已变更，请重新查找。'
-  }, () => controller.abort())
+  }, { abort: () => controller.abort(), cancelOnWrite: '已取消活动或业务署名查找。' })
   if (!binding) return
   const placeIds = props.placeIds.join(',')
   const q = cursor ? lastQuery.value[field] : queries.value[field]

@@ -19,6 +19,7 @@ const equal = (a: unknown, b: unknown) => canonical(a) === canonical(b)
 
 export function useDraftEditor(options: {
   session: Session | (() => Session); initial?: DraftInitial; saved?: Draft; autosaveDelay?: number
+  recoverySource?: string
   onSaved?: (draft: Draft) => Promise<void | boolean>
 }) {
   const start = (options.saved ?? options.initial)!
@@ -27,7 +28,8 @@ export function useDraftEditor(options: {
   const kind = start.kind
   const path = () => `/drafts/${id.value}`
   const key = () => draftRecoveryKey(session().accountId, kind, id.value)
-  const openKey = () => draftRecoveryKey(session().accountId, kind, 'originalId' in start.input ? `new.${start.input.originalId}` : 'new')
+  const source = 'originalId' in start.input ? start.input.originalId : options.recoverySource
+  const openKey = () => draftRecoveryKey(session().accountId, kind, source ? `new.${source}` : 'new')
   const editor = useEditorAsync()
   const saved = shallowRef(options.saved)
   const input = shallowRef(copy(start.input))

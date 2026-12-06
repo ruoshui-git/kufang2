@@ -67,22 +67,27 @@ export function useEditorPage<Row>(path: string, params: () => Record<string, st
   const page = shallowRef<PageRows<Row>>({ rows: [], nextCursor: null })
   const busy = ref(false)
   const message = ref('')
-  let active: { stop: () => void } | undefined
+  let active: ReturnType<EditorAsync['bind']>
   const context = () => queryPath(path, params())
+  const changed = '筛选条件已变更，请重新查找。'
   watch(context, () => {
-    active?.stop()
+    active?.cancel(changed)
     page.value = { rows: [], nextCursor: null }
     message.value = ''
   }, { flush: 'sync' })
 
   async function load(cursor: string | null = null) {
-    active?.stop()
+    active?.cancel('已取消上一次查找。')
     const requested = context()
     const controller = new AbortController()
-    const binding = editor.bind(() => requested === context() ? undefined : '筛选条件已变更，请重新查找。')
+    const binding = editor.bind(() => requested === context() ? undefined : changed, {
+      abort: () => {
+        controller.abort()
+        busy.value = false
+      },
+    })
     if (!binding) return
-    const current = { stop() { controller.abort(); binding.finish() } }
-    active = current
+    active = binding
     busy.value = true
     message.value = ''
     try {
@@ -91,13 +96,13 @@ export function useEditorPage<Row>(path: string, params: () => Record<string, st
       page.value = result
       if (!result.rows.length) message.value = '没有符合条件的记录。'
     } catch (failure) {
-      if (!binding.valid()) return
       const error = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
       if (error.status === 401 && handleAccessError(error)) return
+      if (!binding.valid()) return
       page.value = { rows: [], nextCursor: null }
       message.value = errorMessage(error)
     } finally {
-      if (active === current) {
+      if (active === binding) {
         active = undefined
         busy.value = false
       }
@@ -105,7 +110,7 @@ export function useEditorPage<Row>(path: string, params: () => Record<string, st
     }
   }
 
-  onScopeDispose(() => active?.stop())
+  onScopeDispose(() => active?.cancel())
   return { page, busy, message, load }
 }
 
