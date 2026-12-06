@@ -97,6 +97,54 @@ test('a count lookup handles a received 401 after its search changes', async ({ 
   await capture(page, 'expired-count-lookup-session')
 })
 
+test('removing a count damage-source picker reports the cancelled lookup', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const db = await connectFixtureDb()
+  try {
+    await db.query("INSERT INTO kufang.capability VALUES ($1,'damage',$2,'direct')", [seed.principal.accountId, seed.origin])
+  } finally {
+    await db.end()
+  }
+  const { csrfToken } = await login(page, seed.principal)
+  const post = { method: 'POST', origin, status: 201, csrf: csrfToken } as const
+  await wire(page.request, '/damage', { ...post, data: { lines: [{
+    from: seed.origin, to: seed.origin, itemId: seed.lamp, entryUnit: 'ea', qty: '2',
+    allocations: [{ lotId: null, unitId: null, qty: '2' }],
+  }] } })
+  const key = { placeId: seed.origin, itemId: seed.lamp, condition: 'damaged', lotId: null, unitId: null }
+  const draft = await wire<Draft>(page.request, '/drafts', { ...post, data: {
+    id: randomUUID(), kind: 'count', input: { placeIds: [seed.origin], observedAt: null, observations: [{ key, qty: '2' }] },
+  } })
+  const draftPath = `/drafts/${draft.id}`
+  await page.goto(draftPath)
+  const row = page.getByRole('list', { name: '盘点录入明细' }).getByRole('listitem').filter({ hasText: '· 损坏' })
+  const qty = row.getByLabel(`${lampName}实盘数量`)
+  const lookup = row.getByRole('button', { name: '查找损坏库存来源' })
+  const sourceRequest = (url: URL) => url.pathname === '/api/v1/damage/pending'
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route(sourceRequest, async route => {
+    await held
+    await route.fulfill({ json: { data: { rows: [], nextCursor: null } } })
+  }, { times: 1 })
+  try {
+    await expect(qty).toHaveValue('2')
+    await qty.fill('1')
+    const requested = page.waitForRequest(request => sourceRequest(new URL(request.url())))
+    await lookup.click()
+    await requested
+    await expect(lookup).toBeDisabled()
+    await qty.fill('2')
+    await expect(lookup).toHaveCount(0)
+    await expect(page.getByRole('status').filter({ hasText: '已取消损坏库存来源查找。' })).toBeVisible()
+    await expect(page).toHaveURL(draftPath)
+    await capture(page, 'cancelled-count-damage-sources')
+  } finally {
+    release()
+  }
+})
+
 test('dated and undated checkouts and an ordered multi-borrower settlement', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)

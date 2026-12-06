@@ -10,8 +10,10 @@ type Arrival = { key: HoldingKey; arrivalDeltaId: string; arrivalEventId: string
 const props = defineProps<{ holding: HoldingKey; sources: Use[]; editor: EditorAsync }>()
 const emit = defineEmits<{ update: [sources: Use[]] }>()
 const id = useId()
-const { page, busy, message, load } = useEditorPage<Arrival>('/damage/pending',
-  () => ({ placeId: props.holding.placeId, itemId: props.holding.itemId }), props.editor)
+const { page, busy, message, load } = useEditorPage<Arrival>(
+  '/damage/pending', () => ({ placeId: props.holding.placeId, itemId: props.holding.itemId }),
+  props.editor, { cancelOnDispose: '已取消损坏库存来源查找。' },
+)
 const arrivals = computed(() => page.value.rows.filter(row => holdingIdentity(row.key) === holdingIdentity(props.holding)))
 function change(deltaId: string, qty: string) {
   emit('update', [...props.sources.filter(source => source.deltaId !== deltaId), ...(qty ? [{ deltaId, qty }] : [])])
