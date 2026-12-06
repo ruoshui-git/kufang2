@@ -27,6 +27,15 @@ Updated 2026-12-06. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
   The D-068 loop bound sent M3R3-03 and M3R4-01 (Low) to M6.
 - Skipped non-R1 rows: LOAN-04, CNT-04.
 - Staging rooms stay in commissioning until the owner chooses which go live.
+**M4 reports, exports, media, notifications: done** (rows 9.0–9.11). Merged to main as `8bd33db` (app identical to `integration/m4` `49e7c98`).
+- Root gate at `49e7c98` green in dev / production-test / production:
+  - runner 84/0/3 exact;
+  - probes 87/87;
+  - Pest 442 (15,315);
+  - Playwright 128 + 2 skipped (phone exports, D-012);
+  - production refuses hooks.
+- Contract `contracts/M4.md` (D-069, D-070). Reviews M4R (8 findings), M4R2 (3 blockers), M4R3 (1 blocker, fixed by root). The D-071 loop bound sent M4R2-03/04 and M4R3-02 to M6.
+- Skipped non-R1 rows: REP-07, NOT-02. Media reclamation stays off until M6 sets a retention horizon.
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
@@ -46,6 +55,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Running:** final M4 root gate (9.10) at `integration/m4` 49e7c98. Reviews M4R..M4R3 are closed under D-071 (M4R2-03/04 and M4R3-02 → M6). Next: merge M4 to main, then the staging release. codex_ws3 and codex_ws5 are out of credits.
+**Next:** the M4 staging release (root, D-055), then M6. codex_ws3 and codex_ws5 are out of credits.
 **Staging:** v2 at `kufang-v2:7e96463d2ea9` (M3). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
