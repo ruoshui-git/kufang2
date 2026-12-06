@@ -4,8 +4,10 @@ namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
 use App\Domain\Media\Media;
+use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
 
 final class ExportDependencies
 {
@@ -36,7 +38,7 @@ final class ExportDependencies
         }
         $attachments = $archive ? self::select($store, $access, $sources['itemIds'], $events, $scope) : [];
 
-        return ['places' => array_keys($places), 'activities' => $activities, 'attachments' => $attachments];
+        return ['places' => array_keys($places), 'activities' => $activities, 'events' => $events, 'attachments' => $attachments];
     }
 
     /**
@@ -94,16 +96,23 @@ final class ExportDependencies
     }
 
     /** @param list<array<string, mixed>> $sets */
-    public static function guard(Store $store, array $sets): void
+    public static function guard(Store $store, array $sets, bool $custody = false): void
     {
-        $activities = $attachments = [];
+        $events = $activities = $attachments = [];
         foreach ($sets as $set) {
+            foreach ($set['events'] ?? [] as $id) {
+                $events[$id] = true;
+            }
             foreach ($set['activities'] as $id) {
                 $activities[$id] = true;
             }
             foreach ($set['attachments'] as $row) {
                 $attachments[$row['id']] = $row;
             }
+        }
+        if ($custody) {
+            // Ledger writers take tracked-unit guards before activity and blob guards.
+            ReportAccess::guardEventCustody($store, array_keys($events));
         }
         $ids = array_keys($activities);
         sort($ids, SORT_STRING);
@@ -136,7 +145,7 @@ final class ExportDependencies
      * @param  array<string, mixed>  $scope
      * @param  list<array<string, mixed>>  $dependencies
      */
-    public static function check(Store $store, Access $access, array $scope, array $dependencies, bool $guard = false, bool $checkBytes = false): void
+    public static function check(Store $store, Access $access, array $scope, string $view, array $dependencies, bool $guard = false, bool $checkBytes = false): void
     {
         if ($guard) {
             self::guard($store, $dependencies);
@@ -145,13 +154,19 @@ final class ExportDependencies
         foreach ($scope['places'] as $place) {
             ApiError::require(ExportQuery::canReport($access, $place), 'NOT_FOUND');
         }
+        $visibility = new ReportAccess($store, $access, Wire::instant($store->db->scalar('SELECT transaction_timestamp()')), $scope);
         $attachments = [];
         foreach ($dependencies as $set) {
+            // Pre-release document snapshots without retained event IDs cannot be reauthorized.
+            ApiError::require(isset($set['events']) || ! in_array($view, ['activities', 'counts', 'loans', 'movements'], true), 'NOT_FOUND');
             foreach ($set['places'] as $place) {
                 ApiError::require(isset($documentPlaces[$place]) && ExportQuery::canReport($access, $place), 'NOT_FOUND');
             }
-            foreach (array_chunk($set['activities'], 1_000) as $ids) {
-                self::checkActivities($store, $access, $ids, $documentPlaces, $scope['globalReport']);
+            foreach ($set['activities'] as $id) {
+                ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');
+            }
+            foreach ($set['events'] ?? [] as $id) {
+                ApiError::require($visibility->event((string) $id) !== null, 'NOT_FOUND');
             }
             foreach ($set['attachments'] as $attachment) {
                 $attachments[$attachment['id']] = $attachment;
@@ -170,22 +185,6 @@ final class ExportDependencies
         }
         if ($checkBytes) {
             self::originals($attachments);
-        }
-    }
-
-    /** @param list<string> $ids
-     * @param  array<string, true>  $documentPlaces
-     */
-    private static function checkActivities(Store $store, Access $access, array $ids, array $documentPlaces, bool $globalReport): void
-    {
-        ApiError::require($store->table('activity')->whereIn('id', $ids)->count() === count($ids), 'NOT_FOUND');
-        $scoped = [];
-        foreach ($store->table('activity_place')->whereIn('activity_id', $ids)->get() as $row) {
-            $scoped[$row->activity_id] = true;
-            ApiError::require(isset($documentPlaces[$row->place_id]) && ExportQuery::canReport($access, $row->place_id), 'NOT_FOUND');
-        }
-        if (count($scoped) !== count($ids)) {
-            ApiError::require($globalReport && $access->mode('report') === 'direct', 'NOT_FOUND');
         }
     }
 

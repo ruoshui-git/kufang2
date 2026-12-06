@@ -61,13 +61,19 @@ final class ItemMedia
         $this->store->table('m4_media_item_attachment')->updateOrInsert(['attachment_id' => $attachment], ['position' => $position]);
     }
 
-    public function supersede(string $item, ?string $place): void
+    public function supersede(string $item, ?string $place, ?string $replacementDigest = null): void
     {
         $active = $this->attachments($item, $place)->where(['role' => 'cover', 'detached' => false]);
-        $id = $active->value('id');
-        if ($id !== null) {
-            $active->where('id', $id)->update(['detached' => true]);
-            $this->store->table('m4_media_item_attachment')->insert(['attachment_id' => $id, 'superseded' => true]);
+        $cover = $active->first(['id', 'digest']);
+        // ZIP publication and intake acquire the same digest guards in sorted order.
+        $digests = array_unique(array_filter([$cover?->digest, $replacementDigest]));
+        sort($digests, SORT_STRING);
+        foreach ($digests as $digest) {
+            $this->store->guard('blob', $digest);
+        }
+        if ($cover !== null) {
+            $active->where('id', $cover->id)->update(['detached' => true]);
+            $this->store->table('m4_media_item_attachment')->insert(['attachment_id' => $cover->id, 'superseded' => true]);
         }
     }
 
@@ -203,11 +209,10 @@ final class ItemMedia
 
     private function changeCover(string $item, ?string $place, ?stdClass $selected, string $now): void
     {
-        $this->supersede($item, $place);
+        $this->supersede($item, $place, $selected?->digest);
         if ($selected === null) {
             return;
         }
-        $this->store->guard('blob', $selected->digest);
         ApiError::require(Media::read($selected->digest) !== null, 'FILE_REQUIRED');
         $this->store->table('attachment')->insert([
             'id' => (string) Str::uuid(), 'digest' => $selected->digest, 'item_id' => $item, 'place_id' => $place,
