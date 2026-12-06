@@ -31,6 +31,36 @@ test('the scheduler enqueues maintenance and digest work for the dedicated worke
     expect(in_array('php artisan kufang:worker-once', $commands, true))->toBeFalse();
 });
 
+test('the scheduler runs both commands under the worker role with the database cache store', function (): void {
+    $fixture = new Fixture;
+    $fixture->reset();
+    $settings = ['pushEvents' => false, 'dailyExpiryDigest' => true];
+    expect(ok(request('PUT', '/notifications/preferences', $settings, Fixture::WEST), 200))->toEqual($settings);
+    $password = (string) getenv('KUFANG_TEST_WORKER_DB_PASSWORD');
+    expect($password)->not->toBe('');
+    $fixture->sql('UPDATE m4_media_scan SET horizon_seconds = NULL, after_digest = NULL');
+    // schedule:run reads its pause signal from public.cache and takes overlap locks in public.cache_locks. The
+    // scheduled children inherit this login. Laravel still prints DONE for a child that exits nonzero and only logs
+    // the failure, so each command must also leave its committed effect: the recorded retention horizon and the digest.
+    $run = new Process([PHP_BINARY, 'artisan', 'schedule:run', '--no-interaction'], env: [
+        'DB_USERNAME' => 'kufang_worker_runtime', 'DB_PASSWORD' => $password, 'CACHE_STORE' => 'database',
+        'P3B_WORKER_CLOCK' => '2026-10-15T12:00:00.000000Z', 'KUFANG_MEDIA_RETENTION_SECONDS' => '31536000',
+    ] + getenv(), timeout: 60);
+    try {
+        $run->run();
+        $output = $run->getErrorOutput().$run->getOutput();
+        expect($run->getExitCode())->toBe(0, $output);
+        expect($output)->not->toContain('SQLSTATE');
+        expect($output)->not->toMatch('/failed with exit code|Skipping/i');
+        expect($output)->toMatch('/kufang:media-maintenance.*DONE/')->toMatch('/kufang:expiry-digest.*DONE/');
+        expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan'))->toBe([['horizon_seconds' => 31536000]]);
+        expect($fixture->sql('SELECT account_id, site_day FROM expiry_digest'))
+            ->toBe([['account_id' => uid(Fixture::WEST), 'site_day' => '2026-10-15']]);
+    } finally {
+        $fixture->sql('UPDATE m4_media_scan SET horizon_seconds = NULL, after_digest = NULL');
+    }
+});
+
 test('authenticated logout retires only the submitted device owned by that account', function (): void {
     $fixture = new Fixture;
     $fixture->reset();
