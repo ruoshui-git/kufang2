@@ -192,6 +192,15 @@ test('reconciliation validates the cursor before rejecting a future period', fun
     error(request('GET', $path), 422, 'INVALID_TIME', '/from');
 });
 
+test('browse validates the cursor before rejecting a future cutoff', function (): void {
+    (new Fixture)->reset();
+    foreach (['/browse/stock?asOfDay=2026-10-16' => '/asOfDay', '/browse/stock?asOf=2026-10-15T16:00:00.000001Z' => '/asOf',
+        '/browse/reconciliation?asOfDay=2026-10-16' => '/asOfDay'] as $path => $field) {
+        error(request('GET', $path.'&cursor=malformed'), 422, 'INVALID_FIELD', '/cursor');
+        error(request('GET', $path), 422, 'INVALID_TIME', $field);
+    }
+});
+
 test('default reconciliation period binds the returned query and preserves totals across pages', function (): void {
     new Intake;
     ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '2')));

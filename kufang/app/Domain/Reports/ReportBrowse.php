@@ -60,12 +60,14 @@ final class ReportBrowse
         $visibility = new ReportAccess($store, $access, $now, $scope);
         // Export still checks explicit selectors with the ordinary read authorizers.
         ($scope === null ? $visibility : new ReportAccess($store, $access, $now))->authorize($view, $query);
-        $cutoff = ReportQuery::cutoff($query, $now);
+        // Derive the cutoff and period defaults for the cursor digest; the time checks follow cursor validation.
+        $cutoff = ReportQuery::cutoff($query, $now, check: false);
         $query = ReportQuery::periodDefaults($view, $query, $cutoff);
 
         $paging = $query + ['cursor' => null, 'limit' => 50];
         $resource = 'm4-browse:'.$view;
         $cursor = $all ? null : PageCursor::position($access, $resource, $paging);
+        ReportQuery::cutoff($query, $now);
         ReportQuery::validatePeriod($view, $query, $cutoff);
         unset($query['limit'], $query['cursor']);
         $sortType = ReportColumns::column($view, $query['sort'])['type'];

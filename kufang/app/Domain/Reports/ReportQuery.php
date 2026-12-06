@@ -131,18 +131,22 @@ final class ReportQuery
             && count($keys) === count(array_unique($keys)), 'INVALID_FIELD', $path);
     }
 
-    /** @param array<string,mixed> $query */
-    public static function cutoff(array $query, string $now, string $path = ''): string
+    /**
+     * With $check false the cutoff is only derived, so a caller can validate the cursor first (CONTRACTS §3 order).
+     *
+     * @param  array<string,mixed>  $query
+     */
+    public static function cutoff(array $query, string $now, string $path = '', bool $check = true): string
     {
         $now = Wire::instant($now);
         if ($query['asOf'] !== null) {
-            ApiError::require($query['asOf'] <= $now, 'INVALID_TIME', $path.'/asOf');
+            ApiError::require(! $check || $query['asOf'] <= $now, 'INVALID_TIME', $path.'/asOf');
 
             return $query['asOf'];
         }
         $today = Wire::siteDate($now);
         $day = $query['asOfDay'] ?? $today;
-        ApiError::require($day <= $today, 'INVALID_TIME', $path.'/asOfDay');
+        ApiError::require(! $check || $day <= $today, 'INVALID_TIME', $path.'/asOfDay');
 
         return $day === $today ? $now : self::end($day);
     }
