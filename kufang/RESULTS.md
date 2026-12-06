@@ -245,3 +245,82 @@ KUFANG_STACK=kufang2-m3-exit-production P3A_HTTP_PORT=8348 P3A_DB_PORT=8349 scri
 ## Outside this verification
 
 **Verified scope.** LOAN-04 (separate legacy lending switches) and CNT-04 (retired count scope and baseline controls) are Rejected and were skipped. Browser verification uses Chromium viewport emulation. Physical iPhone image picking, a remote staging upgrade and production data were outside this run. [Requirements](../docs/project/REQUIREMENTS.md), [Playwright configuration](playwright.config.ts), [M3 brief](../docs/project/briefs/M3-orchestrator.md#exit-gate).
+
+# M4 · Reports, exports, media and notifications
+
+**Verified scope.** M4 delivers the dashboard, nine browse views, effective history, reconciliation and saved views (REP-01/02/03/06/08). It adds queued XLSX, CSV and PDF exports, private archives and spreadsheet safety (REP-04/05, IMP-05), private galleries and attachments (MED-01/02/04), and the inbox, optional Web Push and expiry digest (NOT-01). RN-STG-04 adds a bounded wait for the shared decoder permit and a correlated retry when the wait expires. [Frozen addendum](../docs/project/contracts/M4.md), [requirements](../docs/project/REQUIREMENTS.md), [decoder handling](app/Domain/Media/Media.php).
+
+## Gate reproduction
+
+**Verified.** The three gates completed at `554286a` on WSL2 with Docker and disposable PostgreSQL 18.7. Run the profiles serially from the repository root. The launcher prints each report directory. The production gate uses the hooks-off runtime and HTTP smokes. [Gate script](../scripts/m-gate.sh), [frozen commands](../docs/project/contracts/M4.md#h--self-check-against-frozen-interfaces-and-independent-runner).
+
+```sh
+KUFANG_STACK=kufang2-m4-gate-dev P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/m-gate.sh dev
+KUFANG_STACK=kufang2-m4-gate-prodtest P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/m-gate.sh production-test
+KUFANG_STACK=kufang2-m4-gate-prod P3A_HTTP_PORT=8340 P3A_DB_PORT=8341 ./scripts/m-gate.sh production
+```
+
+| Verified check | Dev | Production-test | Production |
+| --- | ---: | ---: | ---: |
+| Gate exit | 0 | 0 | 0 |
+| Offline shared suite | 35 passed, 10 database cases skipped | 35 passed, 10 database cases skipped | 35 passed, 10 database cases skipped |
+| Shared suite with PostgreSQL | 45/45 | 45/45 | — |
+| SQL probes | 87/87 | 87/87 | — |
+| Independent runner, passed / failed / deferred | 84 / 0 / 3 | 84 / 0 / 3 | — |
+| Allowed / denied / assertions / retries / reconciliation failures | 5,146 / 1,073 / 39,747 / 14 / 0 | 5,146 / 1,073 / 39,747 / 14 / 0 | — |
+| Cold Pest | 418 passed, 0 failed, 14,837 assertions | 418 passed, 0 failed, 14,837 assertions | — |
+| Warm Pest | 418 passed, 0 failed, 14,837 assertions | 418 passed, 0 failed, 14,837 assertions | — |
+| Hooks-off HTTP smoke, cold and warm each | — | — | 5 allowed, 14 denied, 126 assertions |
+| Startup with test hooks set | — | — | Refused |
+
+**Verified.** The production HTTP smokes ignored injected test headers. Pint, Larastan, Vue type checking, ESLint, Composer validation, platform checks, Composer and pnpm audits, and the publication scan passed. The license audit evaluated 140 Composer and 398 pnpm entries with zero disallowed or unknown licenses. The production image passed the check for exclusion of build and test packages. [Gate script](../scripts/m-gate.sh), [production smoke](../prototypes/shared/src/p3a/p3b_production.py), [production image check](docker/verify-production-files).
+
+| Verified launcher wall time (s) | Dev | Production-test | Production |
+| --- | ---: | ---: | ---: |
+| Cold build | 270.60 | 249.99 | 317.80 |
+| Warm build | 5.22 | 4.52 | 5.99 |
+| Stack startup | 12.00 | 15.41 | 11.58 |
+| Cold Pest | 957.73 | 652.75 | — |
+| Warm Pest | 1,015.15 | 605.78 | — |
+| Independent runner | 1,098.18 | 600.93 | — |
+| Playwright | 760.24 | — | — |
+| Cold / warm HTTP smoke | — | — | 1.62 / 5.37 |
+
+## Acceptance coverage
+
+**Verified.** Each Pest pass ran 71 M4 cases. All 20 independent S0 HTTP cases passed, along with 23 export, 10 media, 10 notification and eight report cases. The XLSX and CSV parity case checks the visible Chinese column order, filtered and grouped rows, and per-unit totals across page boundaries. Format cases cover seven CSV formula triggers, explicit XLSX text and numeric cells, and Excel's 15-digit bound. The local push service received encrypted test deliveries. A grant loss, disabled account or revoked preference before dispatch suppressed the applicable delivery. [Independent cases](tests/Feature/M4Blackbox), [export format tests](tests/Feature/M4Exports/ArtifactTest.php), [mock push tests](tests/Feature/M4Notifications/PushTest.php).
+
+**Verified.** Each cold or warm Pest run executes one forced schedule for each M4 concurrency case. Each schedule ran four times across the completed gate runs, twice in each test profile. These cover a report racing a stock commit, revoked report scope before publication, a superseded export lease, a stage published during cleanup, native and intake decoder exhaustion, release of the decoder before the deadline, and account disablement before push dispatch. [Report snapshot](tests/Feature/M4Reports/ReportsTest.php), [publication revocation](tests/Feature/M4Blackbox/ExportsTest.php), [export lease](tests/Feature/M4Exports/ExportHttpTest.php), [media races](tests/Feature/M4Media/MediaTest.php), [dispatch race](tests/Feature/M4Notifications/PushTest.php).
+
+| Verified Chromium viewport | Existing passed | M4 passed | Skipped | Failed | M4 axe captures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Desktop 1440 × 900 | 55 | 7 | 0 | 0 | 16 |
+| Phone 390 × 844 | 55 | 5 | 2 | 0 | 14 |
+
+**Verified.** The dev suite produced 328 PNG artifacts. Thirty direct M4 screenshots followed axe checks with zero serious or critical violations. The phone export skips follow D-012. [Browser configuration](playwright.config.ts), [M4 browser suites](tests/browser), [D-012](../docs/project/DECISIONS.md#d-012-owner-answers--first-release-scope-2026-12-04).
+
+**Verified.** A separate synthetic CSV-capacity run queued and downloaded all 50,000 detail rows with matching companion totals. Admission took 1.42 s. The optimized worker took 10.89 s at 0.25 CPU with a cgroup peak of 154.5 MiB under the 160 MiB staging limit. [Export worker](app/Domain/Exports/ExportWork.php), [worker resources](deploy/compose.staging.yml).
+
+## Source size
+
+**Verified.** The following source deltas come from `git diff --numstat f124f88..554286a`. The backend includes bootstrap, configuration, routes and migrations. Frontend includes the service worker. The totals include dependency files and deployment tooling.
+
+| Area | Changed files | Added lines | Removed lines |
+| --- | ---: | ---: | ---: |
+| Backend and schema | 62 | 6,844 | 95 |
+| Frontend and service worker | 31 | 2,232 | 5 |
+| Pest fixtures and harnesses | 21 | 3,068 | 4 |
+| Browser specs and fixtures | 4 | 464 | 0 |
+| Dependency manifests and lockfiles | 4 | 1,419 | 111 |
+| Runtime, deployment and documentation | 10 | 153 | 14 |
+| Total | 132 | 14,180 | 229 |
+
+## Staging upgrade
+
+**Verified.** The standard deployment applies five migrations for exports, media, notifications, saved views and shared worker reads. The media migration assigns existing gallery order by attachment UUID within each item and place and retains superseded cover history. The scheduler queues existing image previews in batches of up to 100 unique digests and evaluates opted-in expiry digests after 08:00 America/New_York. The dedicated worker processes outbox jobs, including preview generation, exports and optional push. [Deployment flow](deploy/deploy.sh), [media migration](database/migrations/0001_01_01_000010_m4_media.php), [preview backfill](app/Domain/Media/MediaWork.php), [scheduler](routes/console.php).
+
+**Recommendation.** Use the [staging upgrade and Web Push instructions](deploy/README.md#m4-upgrade-and-web-push) to provision the persistent VAPID pair and provider allowlist when enabling push. Leave `KUFANG_MEDIA_RETENTION_SECONDS` unset until M6 defines the backup and media horizon. Keep existing stock and intake associations in place. [D-069](../docs/project/DECISIONS.md#L588).
+
+## Outside this verification
+
+**Verified scope.** The skipped non-R1 rows are REP-07 (ERPNext reporting join keys) and NOT-02 (Frappe Notification Log and Desk). Both are Rejected. M4 reused the MED-03 intake associations from M5. The browser gate used Chromium emulation and the push tests used a local mock service. Physical iPhone photo picking, actual closed-app Web Push and the staging upgrade remain root staging checks. [Requirements](../docs/project/REQUIREMENTS.md), [M4 brief](../docs/project/briefs/M4-orchestrator.md), [M4 acceptance](../docs/project/contracts/M4.md#g--allowed-and-denied-cases).
