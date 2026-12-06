@@ -369,3 +369,14 @@ Verdict: don't merge. M3R-03, 04 and 05 are fixed. M3R-06 and 08 are fixed in th
 | M3R2-03 | Medium | After reapplying recovered input and saving, the correction page's own `dirty` flag still disables confirm and approval | Fix G3: use the workflow flag for correction drafts; extend the two-device test to reapply, save and confirm in one visit |
 | M3R2-04 | Medium (pre-existing) | Removing the count damage-source picker cancels its lookup with no message (D-062 rule 5) | Fix G3: notify the parent editor on picker removal; delayed-response test |
 | M3R2-05 | Low | Allocation rows after the first lose the item name, so a split line continuing onto a new PDF page shows unlabelled rows | Fix G2: keep the item name on every allocation row and show the entered quantity and conversion once per line |
+
+## Review M3R3 (final confirmation `740f6a6..95d9006`, D-068 scope; reviewer codex personal, task `f1155076`)
+Verdict: don't merge. M3R2-01, 03, 04 and 05 are fixed. M3R2-02 is partial: fresh previews are correct, but receipt-retry handling has the two gaps below. Both block under D-068 (contract error order; hidden data).
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M3R3-01 | Medium | A changed count retry returns 404 instead of 409 `KEY_CONFLICT`, because inventory gathered for locking enters the read-scope check (CONTRACTS §3: recheck read scope for submitted targets and independently for stored targets) | Fix H1: keep lock-only inventory out of the visibility set; check submitted cutoff rows and stored count rows independently |
+| M3R3-02 | High (narrowed from pre-M3) | An exact count replay checks custody unit by unit without the guards, so a concurrent custody swap can return a count with a required unit that was never readable. Before M3 the replay didn't check custody at all | Fix H1: discover the stored rows, take the place and master guards in the existing order, and check custody and replay while holding them; concurrency test |
+| M3R3-03 | Low | A page break inside one allocation row doesn't repeat the item label | M6 backlog (D-068) |
+
+After H1, root verifies with the red-then-green tests, the full gate and its own reading of the diff, plus one confirmation limited to M3R3-01/02. Further findings follow D-068.
