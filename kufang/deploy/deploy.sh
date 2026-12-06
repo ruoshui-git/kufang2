@@ -150,12 +150,48 @@ start_application() {
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 45 worker scheduler
 }
 
+image_understands_m4() {
+    local support
+    support=$(docker run --rm --pull=never --name "$KUFANG_PROJECT-m4-compatibility" --network none --read-only \
+        --memory=64m --cpus=0.15 --entrypoint /bin/sh "$KUFANG_IMAGE_REPOSITORY:$KUFANG_IMAGE_TAG" -ec '
+            if [ -f /app/database/migrations/0001_01_01_000010_m4_media.php ]; then
+                printf "m4\n"
+            else
+                printf "legacy\n"
+            fi
+        ') || fail 'Cannot verify target image compatibility'
+    case "$support" in
+        m4) return 0 ;;
+        legacy) return 1 ;;
+        *) fail 'Cannot verify target image compatibility' ;;
+    esac
+}
+
+guard_pre_m4_image() {
+    local has_m4_writes
+    local restore='See "Restore the matched pre-M4 release" in kufang/deploy/README.md.'
+    has_m4_writes=$(db_admin psql -XqAt -v ON_ERROR_STOP=1 < "$deploy_dir/m4-rollback.sql") ||
+        fail "Cannot verify M4 rollback safety. $restore"
+    case "$has_m4_writes" in
+        f) ;;
+        t) fail "M4-only data exists. Refusing to activate a pre-M4 image over this database. $restore" ;;
+        *) fail "Cannot verify M4 rollback safety. $restore" ;;
+    esac
+}
+
 activate() {
     local mode=$1 tag=$2
     select_image "$tag"
     docker network inspect "$KUFANG_EDGE_NETWORK" >/dev/null
     start_database
+    local pre_m4=0
+    if ! image_understands_m4; then
+        pre_m4=1
+        guard_pre_m4_image
+    fi
     "${compose[@]}" stop web worker scheduler
+    # Writers can commit between the preflight and shutdown. Check the quiesced database.
+    if ((pre_m4)); then guard_pre_m4_image; fi
     if [[ $mode != rollback ]]; then
         bootstrap_roles
         "${compose[@]}" run --rm --no-deps -T migrate
