@@ -98,7 +98,10 @@ export async function removeLocalBrowserDevice(accountId: string, deviceId: stri
 
 export function currentBrowserPushDevice(accountId: string) {
   const current = browserEnrollment()
-  if (current?.accountId === accountId && typeof current.deviceId === 'string') return current.deviceId
+  if (current?.accountId === accountId && typeof current.deviceId === 'string'
+    && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(current.deviceId)) {
+    return current.deviceId
+  }
 }
 
 export async function removeBrowserPush() {
