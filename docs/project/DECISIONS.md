@@ -641,3 +641,28 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - the hand-off package from the implementation plan;
   - `HANDOFF.md`, listing every root decision under D-046 for the owner.
 - **Approved by:** root under D-046, with the owner's go-ahead to plan and start M6.
+
+## D-073: M6 freeze rulings (CONTRACT ISSUES M6-01, M6-02) — root decision under D-046 (2026-12-06)
+- **M6-01 (the REQ-OPS-01 DECISION NEEDED).**
+  - The primary-cap service budgets in `contracts/M6.md` §D are adopted as initial release thresholds:
+    - current reads: p95 1 s / p99 2 s;
+    - historical reads and ordinary mutations: 2 s / 4 s;
+    - evidence upload and CSV enqueue: 3 s / 6 s;
+    - 1,000-line posts: ≤ 20 s each;
+    - CSV and image derivative work: ≤ 120 s each;
+    - throughput: ≥ 95% of offers completed in the window, with a drain of at most 120 s.
+  - These numbers are uncalibrated. A miss is reported with its measurement and cause, and the threshold is never relaxed silently.
+  - Lost work, a scope leak, an unplanned error or a primary-cap OOM always fails the gate.
+- **M6-02 (media retention horizon, M4-01).**
+  - Physical reclamation needs both a 35-day minimum orphan age and proof from a verified combined recovery catalog that no retained restorable point, in-flight checkpoint, release hold or active restore references the bytes.
+  - A missing or stale catalog disables destructive cleanup.
+  - The setting stays unset by default. Root turns it on per environment only after that environment has a verified catalog.
+- **Release-transition drill.**
+  - V1 is the milestone's starting `main` image and V2 is the M6 build.
+  - No job-payload version change is added to production code just for the drill. A test-only variant may live only in the drill harness.
+- **Bounds:**
+  - the checkpoint writer barrier holds writers for at most 2 s, and the load drills measure it;
+  - a 100× load run stops after 2 hours of wall time and is reported;
+  - the ops status endpoint is internal only, and the CLI is the primary interface;
+  - deploy refuses activation without the dedicated edge network (RN-STG-01).
+- **Approved by:** root under D-046.
