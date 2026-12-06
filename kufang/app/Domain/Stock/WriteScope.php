@@ -346,10 +346,24 @@ final class WriteScope
         $this->requireCurrentUnits();
     }
 
-    public function requireCurrentUnits(): void
+    /** @param array<array-key, mixed> $basis */
+    public function approvalBasis(array $basis): void
+    {
+        foreach ($basis['scope'] as $place) {
+            $this->place($place['placeId']);
+        }
+        foreach ($basis['rows'] as $row) {
+            $this->holdKey($row['key'] + ['damageFrom' => $row['damageFrom']], false);
+        }
+        foreach ($basis['loanBasis'] as $loan) {
+            $this->loan($loan['loanAllocationId'], false);
+        }
+    }
+
+    public function requireCurrentUnits(bool $check = true): void
     {
         foreach (array_keys($this->masters['tracked_unit'] ?? []) as $unit) {
-            $this->resource('unit_custody', $unit);
+            $this->resource('unit_custody', $unit, check: $check);
         }
     }
 
@@ -415,12 +429,12 @@ final class WriteScope
         }
     }
 
-    private function loan(?string $id): void
+    private function loan(?string $id, bool $affected = true): void
     {
         if ($id !== null) {
             $loan = $this->store->loan()->where('la.id', $id)->first();
             ApiError::require($loan !== null, 'NOT_FOUND');
-            $this->place($loan->source_place_id);
+            $this->place($loan->source_place_id, $affected);
             $this->ref('item', $loan->item_id);
             $this->trace(['lotId' => $loan->lot_id, 'unitId' => $loan->tracked_unit_id]);
             $this->master('member', $loan->member_id);
@@ -484,10 +498,12 @@ final class WriteScope
     }
 
     /** @param list<string>|null $places */
-    private function resource(string $kind, string $id, ?array $places = null): void
+    private function resource(string $kind, string $id, ?array $places = null, bool $check = true): void
     {
         $ref = ['kind' => $kind, 'id' => $id] + ($places === null ? [] : ['places' => $places]);
-        self::visibleResource($this->store, $this->access, $ref);
+        if ($check) {
+            self::visibleResource($this->store, $this->access, $ref);
+        }
         $this->resourceRefs[Wire::canonical($ref)] = $ref;
         $this->master($kind, $id);
     }

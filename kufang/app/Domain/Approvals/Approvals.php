@@ -21,7 +21,7 @@ final class Approvals
      * @param  array<array-key, mixed>  $input
      * @return array<array-key, mixed>
      */
-    public static function operation(string $command, array $input): array
+    private static function operation(string $command, array $input): array
     {
         return match ($command) {
             'dispose', 'stock_loss' => ['POST /issues', $input, []],
@@ -43,33 +43,46 @@ final class Approvals
         return json_decode($approval->basis, true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function visible(string $id, WriteScope $scope): stdClass
+    /** @param array<array-key, mixed> $input */
+    public static function discover(WriteScope $scope, string $command, array $input, ?string $proposer = null): void
     {
-        $row = $this->store->table('approval')->where('id', $id)->first();
-        ApiError::require($row !== null, 'NOT_FOUND');
-        [$command, $input, $target] = self::operation($row->command, self::input($row));
-        $scope->discover($command, $input, $target, $row->proposer_id);
-        if ($row->proposer_id !== $this->access->actor) {
-            foreach (array_keys($scope->places) as $place) {
+        [$command, $body, $target] = self::operation($command, $input);
+        $scope->discover($command, $body, $target, $proposer);
+    }
+
+    /** @return array{approval: stdClass, basis: array<array-key, mixed>} */
+    public function discoverReview(string $id, WriteScope $scope): array
+    {
+        $approval = $this->store->table('approval')->where('id', $id)->first();
+        ApiError::require($approval !== null, 'NOT_FOUND');
+        $reviewScope = $approval->proposer_id !== $this->access->actor && $scope->places !== []
+            ? new WriteScope($this->store, $this->access) : $scope;
+        $body = self::input($approval);
+        $basis = self::basis($approval);
+        self::discover($reviewScope, $approval->command, $body, $approval->proposer_id);
+        $reviewScope->approvalBasis($basis);
+        if ($approval->proposer_id !== $this->access->actor) {
+            foreach (array_keys($reviewScope->places) as $place) {
                 ApiError::require($this->access->mode('approve', $place) === 'direct', 'NOT_FOUND');
             }
         }
 
-        return $row;
+        if ($reviewScope !== $scope) {
+            self::discover($scope, $approval->command, $body, $approval->proposer_id);
+            $scope->approvalBasis($basis);
+        }
+
+        return ['approval' => $approval, 'basis' => $basis];
     }
 
     /** @return array{approval: stdClass, basis: array<array-key, mixed>} */
     public function visibleReview(string $id): array
     {
         $scope = new WriteScope($this->store, $this->access);
-        $approval = $this->visible($id, $scope);
-        $basis = self::basis($approval);
-        foreach ($basis['rows'] as $row) {
-            $scope->holdKey($row['key']);
-        }
+        $review = $this->discoverReview($id, $scope);
         $scope->requireCurrentUnits();
 
-        return ['approval' => $approval, 'basis' => $basis];
+        return $review;
     }
 
     /** @return array<array-key, mixed> */
@@ -168,9 +181,8 @@ final class Approvals
 
         ApiError::require($row->proposer_id !== $this->access->actor
             && $this->store->table('account')->where('id', $row->proposer_id)->where('enabled', true)->exists(), 'FORBIDDEN');
-        [$command, $input, $target] = self::operation($row->command, $body);
         try {
-            (new WriteScope($this->store, $proposer))->discover($command, $input, $target);
+            self::discover(new WriteScope($this->store, $proposer), $row->command, $body);
         } catch (ApiError $error) {
             ApiError::require($error->error !== 'NOT_FOUND', 'FORBIDDEN');
             throw $error;

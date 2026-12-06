@@ -95,3 +95,70 @@ test('M3R-03 the full print data-page omits an unreadable original ID', function
         ->and($matches[1])->not->toContain(json_encode($original['eventId'], JSON_THROW_ON_ERROR))
         ->and($page['props']['data'])->toEqual($record['posted']);
 })->group(WORKFLOWS);
+
+test('M3R2-01 approval writes are opaque when a required serial moves out of scope', function (string $operation): void {
+    $f = new Intake;
+    $f->native->grant(Fixture::WEST, ['approve', 'adjust'], Fixture::ROOM);
+    ok(request('POST', '/units/tracked', ['id' => uid(508), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R2-01']));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 508)])));
+    $proposal = ['id' => uid(509), 'command' => 'stock_loss', 'input' => [
+        'purpose' => 'loss', 'lines' => [line(Fixture::SERIAL, '1', [allocation('1', unit: 508)]) + [
+            'from' => uid(Fixture::ROOM), 'condition' => 'fit',
+        ]],
+    ]];
+    $path = '/approvals';
+    $body = $proposal;
+    $headers = key(8351);
+    if ($operation !== 'propose') {
+        $pending = ok(request('POST', '/approvals', $proposal));
+        $path .= '/'.$pending['id'].'/approve';
+        $body = ['basisDigest' => $pending['basisDigest']];
+    }
+
+    if ($operation === 'replay') {
+        $posted = ok(request('POST', $path, $body, Fixture::WEST, $headers));
+        nativeReplay(request('POST', $path, $body, Fixture::WEST, $headers), $posted);
+        $f->native->grant(Fixture::ADMIN, ['recover_custody']);
+        ok(request('POST', '/custody-recoveries', [
+            'unitId' => uid(508), 'sourceEventId' => $posted['eventId'], 'fromState' => 'lost',
+            'to' => uid(Fixture::OTHER_ROOM), 'condition' => 'fit', 'reason' => 'Synthetic rediscovery',
+        ], headers: clock(NEXT)));
+    } else {
+        ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 508), headers: clock(NEXT)));
+    }
+
+    deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+})->with(['approve', 'replay', 'propose'])->group(WORKFLOWS);
+
+test('M3R2-02 count preview gives hidden baseline precedence over other failures', function (bool $useDraft, string $failure): void {
+    $f = new Intake;
+    $f->native->grant(Fixture::WEST, ['count', 'backdate'], Fixture::ROOM);
+    ok(request('POST', '/units/tracked', ['id' => uid(510), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'SYNTHETIC-M3R2-02']));
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: 510)]) + ['effectiveAt' => BEFORE]));
+    $observedAt = $failure === 'time' ? '2026-10-15T16:05:00.000001Z' : BEFORE;
+    $input = countInput([Fixture::ROOM], [target(Fixture::ROOM, '0', Fixture::PLAIN)], $observedAt);
+    if ($useDraft) {
+        $draft = ok(request('POST', '/drafts', ['id' => uid(511), 'kind' => 'count', 'input' => $input], Fixture::WEST));
+        $path = '/drafts/'.$draft['id'].'/review';
+        $body = ['expectedVersion' => $failure === 'version' ? 2 : 1];
+    } else {
+        $path = '/counts';
+        $body = $input + ['id' => uid(511)];
+        if ($failure === 'identity') {
+            ok(request('POST', $path, $body, Fixture::WEST));
+        }
+    }
+
+    ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, 510)));
+    if ($failure === 'grant') {
+        $f->sql("DELETE FROM capability WHERE account_id = ? AND name = 'count' AND place_id = ?", [uid(Fixture::WEST), uid(Fixture::ROOM)]);
+    }
+
+    deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST);
+})->with([
+    'native missing grant' => [false, 'grant'],
+    'native duplicate ID' => [false, 'identity'],
+    'native invalid time' => [false, 'time'],
+    'draft missing grant' => [true, 'grant'],
+    'draft stale version' => [true, 'version'],
+])->group(WORKFLOWS);

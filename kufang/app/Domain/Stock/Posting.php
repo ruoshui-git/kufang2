@@ -78,8 +78,13 @@ final class Posting
         $max = (new DateTimeImmutable($this->now))->modify('+5 minutes')->format(Wire::INSTANT);
         ApiError::require($supplied <= $max, 'INVALID_TIME');
 
-        return [min($supplied, $this->now), $checkBackdate
+        return [$this->appliedCutoff($supplied), $checkBackdate
             ? $this->authorizeBackdate($supplied, $places) : $supplied < $this->now];
+    }
+
+    public function appliedCutoff(?string $supplied): string
+    {
+        return min($supplied ?? $this->now, $this->now);
     }
 
     /** @param list<string> $places */
