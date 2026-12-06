@@ -25,9 +25,10 @@ All of it is in Chinese and works on desktop and phone.
 - **Also in M4:** RN-STG-04 from `docs/project/REVIEW_FINDINGS.md`.
   - The single image-decoder permit in `Domain/Media` is taken with a non-blocking `flock`, so an upload during a busy thumbnail job gets an unlogged `503 RETRYABLE`.
   - Fix it within the media work (for example a bounded wait or a fair queue, plus logging), with tests.
-- **Open questions to settle in the addendum as `CONTRACT ISSUE`s.** Propose an answer for each; root rules at the freeze.
-  - `REQUIREMENTS.md`, the DECISION NEEDED on REQ-REP-02: does a historical report show effective history with current corrections, or also reproduce the state known at a past report run? D-011 already settles events dated before a later count.
-  - `REQUIREMENTS.md`, the DECISION NEEDED on REQ-MED-02: the retention rules for superseded evidence, which the focused UI and API still need.
+- **Already settled (don't reopen):** REQ-REP-02's history question is answered by D-017 (P2R-10): reports show effective history including current corrections, and every export stores a snapshot manifest (query, as-of, row count, digest). Reproducing the state known at a past run is done through that stored manifest and artifact, not a second history mode. D-011 settles events dated before a later count. Cite these in the addendum.
+- **Open question to settle in the addendum as a `CONTRACT ISSUE`.** Propose an answer; root rules at the freeze.
+  - `REQUIREMENTS.md`, the DECISION NEEDED on REQ-MED-02: the retention rules for superseded evidence, which the focused UI and API still need. Start from what M3 (`contracts/M3.md` E/F) and M5 (D-063, cover supersession keeps history) already fixed.
+- **Phone:** exports and bulk import are exempt from phone acceptance (D-012). Dashboard, browse views, saved views, galleries and the inbox are not.
 - **Normative:**
   - `CONTRACTS.md` v1.0.28, `contract/schema.sql` and `probes.sql`;
   - `contracts/M1.md`, `M2.md`, `M5.md` and `M3.md`;
