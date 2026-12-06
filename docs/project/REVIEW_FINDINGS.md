@@ -387,3 +387,19 @@ Verdict: merge. M3R3-01 and M3R3-02 are fixed. The lock order is unchanged. The 
 | ID | Severity | Finding | Disposition |
 |---|---|---|---|
 | M3R4-01 | Low | No test of a changed draft-review retry where the submitted and stored count IDs differ and each side's custody is hidden independently | M6 backlog (D-068) |
+
+## Review M4R (`main...e598739`; reviewer codex personal, task `5c7202b7`)
+Verdict: don't merge. Static review; no tests were run. Every finding goes to the M4R fix round (ledger 9.3) under D-071.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M4R-01 | High | Unscoped activity exports: selection needs `manage_people`, but the retained dependency check needs only global `report`, so a revocation can publish a narrower file or keep serving the label (M4 §D) | Fix G1: one activity authorizer for selection and retained dependencies; revocation tests before execution, publication and download |
+| M4R-02 | High | Document exports keep only place, activity and attachment dependencies; a serial moving to a hidden room hides the receipt, yet a queued export omits it silently and a rendered one still publishes and serves it (M4 §D, D-051) | Fix G1: persist required document dependencies; recheck whole-record access at execution, publication and download under guards; custody-loss test |
+| M4R-03 | Medium | Default reconciliation signs the cursor before filling the default period, so page two returns 422 at `/cursor` (M4 §A) | Fix G3: resolve the period before building and checking the cursor; follow-the-cursor test with stable totals |
+| M4R-04 | Medium | Cover supersession doesn't take the digest guard the ZIP publication holds, so a ready export can reference a detached cover (M4 §D) | Fix G1: serialize supersession and publication through a shared guard; force both lock orders in a test |
+| M4R-05 | High | Export caps are enforced after rows and group totals are materialized; one statement timeout, deadline checked after save/close; 50k-row CSV peaked at 154.5 of 160 MiB (M4 §D) | Fix G2: budgets during retrieval, bounded spill, one attempt deadline across retrieval and rendering; long-text, many-group measurement under the staging cap (D-071) |
+| M4R-06 | Medium | The worker authorizes unlink from a horizon copied into the database, so a removed setting can still delete bytes (D-069) | Fix G3: require the worker's current deployment setting at unlink; test removing it with cleanup queued |
+| M4R-07 | High | The runbook and generic rollback still allow an image-only M4→M3 downgrade; M3 would leave M4 jobs pending and write galleries and covers without M4 rows (D-070) | Fix G3: matched image + database + media restore procedure in the runbook; guard the rollback command against a live M4→M3 downgrade, counting scheduler writes as M4 data |
+| M4R-08 | Medium | Sign-out skips the browser unsubscribe in a tab without the CSRF record and swallows both cleanup failures, so push can continue after the session ends (M4 §F) | Fix G3: unsubscribe locally on every sign-out path and retire the identified device in the authenticated logout; fresh-tab, failure and second-device tests |
+
+Reviewer's additional test gaps, assigned with the fixes: cover supersession during ZIP publication (G1), custody loss during a document export (G1), an archive pin racing cleanup (G3), two simultaneous digest schedulers (G3), and an assertion of the reauthorized page state in the media browser-back case (G3). Four runs per forced concurrency schedule were judged sufficient for the orderings they control.

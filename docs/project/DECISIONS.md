@@ -597,3 +597,12 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 - **Issue:** an image-only rollback to the M3 image over a database that already holds M4 supplemental event attachments would run M3's older place-scoped authorization over them, so M4's whole-document rule wouldn't apply.
 - **Ruling: accepted as recommended.** A downgrade from M4 to M3 on staging restores the matched pre-M4 set: the M3 image, the database dump taken just before the M4 upgrade, and the private media as of that dump. An image-only rollback is allowed only while no M4-only data exists (straight after the upgrade, before any M4 write). The release runbook says so, and root takes the pre-upgrade backup as for every release.
 - **Approved by:** root under D-046.
+
+## D-071: M4R fix round, export resource budget and a bound on the M4 review loop — root decision under D-046 (2026-12-06)
+- **Why:** M4R (`main...e598739`) found 8 issues (4 High): export authorization dependencies (M4R-01/02/04), export resource bounds (M4R-05), rollback safety (M4R-07), and smaller cursor, retention and sign-out gaps.
+- **Ruling:**
+  - All of M4R-01..08 and the reviewer's listed test gaps are fixed in one round, each with a regression test that fails before the fix (or, for M4R-05 and M4R-07, a measurement or a guarded command that demonstrably refuses).
+  - **M4R-05 budget:** retrieval stops at the frozen row caps and a byte budget before the full result is materialized; one wall-clock deadline (120 s) covers retrieval, rendering and packaging; output spills to bounded private storage. Acceptance: a staging-cap run (worker 160 MiB) at the CSV and XLSX row caps with maximum-length notes and many groups peaks at or below 120 MiB (25% headroom) or fails cleanly with `LIMIT`. If that can't be met at the frozen caps, the fixer raises a `CONTRACT ISSUE` proposing lower caps instead of shipping a thinner margin.
+  - **M4R-07:** the runbook documents the D-070 matched restore. The rollback command refuses an M4→M3 image downgrade when any M4-only row exists, scheduler-created rows included, and names the restore procedure.
+  - A confirmation pass then checks only these fixes and their adjacent callers. After it, a new finding blocks the merge only if it can leak hidden data, admit wrong stock, break the frozen contract error order, or lose an operator's saved work or files. Everything else goes to the M6 backlog with its review ID.
+- **Approved by:** root under D-046.
