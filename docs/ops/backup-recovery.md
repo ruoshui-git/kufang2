@@ -49,6 +49,14 @@ scripts/m6/recovery/expire --project "$KUFANG_STACK" --retention-file /absolute/
 
 ## Verify and restore
 
+**Recommendation.** Run the native application drill from the integrated tree in the orchestrator's exclusive drill slot. Its setup builds the selected app revision and the POSIX backup layer and removes its disposable resources after the run. Keep the resulting aggregate report outside the checkout. [Integrated drill driver](../../scripts/m6/recovery/run.py)
+
+```bash
+M6_OUTPUT=$(mktemp -d)
+python3 scripts/m6/recovery/run.py --revision "$(git rev-parse HEAD)" \
+  --output "$M6_OUTPUT/physical-recovery.json"
+```
+
 **Verified.** The checkpoint takes a consistent live inventory before the marker, drains the assigned top-level XIDs visible in the first post-marker snapshot, and then reads the committed media journal. The union includes requirements for commits around the marker and transient references between checkpoints. No writer lock is acquired, so `barrierHeldMs` is zero. A post-cutoff transaction provides a WAL time fence. The backup controller closes the cutoff segment, reads back every required segment and advances the status snapshot only after the encrypted completion manifest verifies. The published catalog offers individually verified checkpoints. [Checkpoint and archive proof](../../kufang/ops/backup/backup.py) · [Journal triggers](../../kufang/database/migrations/sql/000013_m6_recovery.sql) · [Media signature and storage](../../kufang/ops/backup/media.py)
 
 **Recommendation.** Read `status.json` through the operator status command or the private app mount. Check full and differential timestamps, WAL/media verification times, combined cutoff, oldest recoverable point and last drill. Compare the combined age to 15 minutes. Expiry and interrupted operations can leave a hold requiring operator review. A retained watermark gives a previous point to check during an incident. [Status publication](../../kufang/ops/backup/backup.py) · [M6 status contract](../project/contracts/M6.md#e--monitoring-and-authorization)
