@@ -11,6 +11,7 @@ use App\Testing\TestExecutionContext as Harness;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Assert;
 use Tests\Feature\M5Backend\Fixture as IntakeFixture;
 
@@ -2853,7 +2854,7 @@ test('oppositely ordered intake catalog updates take exclusive item locks withou
     }
     $secret = random_bytes(32);
     $ctl->prepare("INSERT INTO kufang.intake_token (id, account_id, digest, issued_at, expires_at) VALUES (?, ?, ?, '2026-10-14Z', '2026-10-16Z')")
-        ->execute([(string) \Illuminate\Support\Str::uuid(), uid(80), hash('sha256', $secret)]);
+        ->execute([(string) Str::uuid(), uid(80), hash('sha256', $secret)]);
     // A fresh token and source network keep repeated runs out of earlier admission buckets.
     $headers = ['Authorization' => 'Bearer '.Wire::base64url($secret), 'Cookie' => '',
         'X-P3A-Source-IP' => sprintf('10.%d.%d.1', random_int(0, 255), random_int(0, 255))];
