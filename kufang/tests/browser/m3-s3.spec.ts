@@ -393,7 +393,7 @@ test('Letter print keeps the label and quantities with each continuation of a lo
     await db.end()
   }
   const receipt = await wire<{ eventId: string }>(page.request, '/receipts', {
-    method: 'POST', origin, csrf: loginResult.csrfToken,
+    method: 'POST', origin, csrf: loginResult.csrfToken, status: 201,
     data: {
       effectiveAt: null,
       lines: [{

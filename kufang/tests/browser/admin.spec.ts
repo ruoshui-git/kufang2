@@ -1000,7 +1000,7 @@ for (const kind of ['transfer', 'receipt'] as const) {
     else {
       await page.getByRole('button', { name: '添加物品' }).click()
       const added = page.getByRole('group', { name: '第 3 项' })
-      await expect(added.getByRole('button', { name: '合成盘点库位', exact: true })).toBeVisible()
+      await expect(added.getByRole('button', { name: '入库库位 合成盘点库位', exact: true })).toBeVisible()
       await added.getByRole('button', { name: '移除此项' }).click()
       await receiptRow.getByRole('button', { name: '此项使用默认库位' }).click()
     }

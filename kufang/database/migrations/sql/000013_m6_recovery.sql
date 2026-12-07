@@ -19,7 +19,7 @@ CREATE TABLE m6_recovery_point (
     manifest_bytes bigint NOT NULL CHECK (manifest_bytes > 0)
 );
 CREATE TABLE m6_recovery_root (
-    point_id uuid REFERENCES m6_recovery_point ON DELETE CASCADE,
+    point_id uuid REFERENCES m6_recovery_point,
     digest sha256 NOT NULL,
     PRIMARY KEY (point_id, digest)
 );

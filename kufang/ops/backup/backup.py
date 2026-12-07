@@ -459,6 +459,10 @@ def retention_roots(hold):
     db(f"""
         BEGIN;
         {LOCK}
+        DELETE FROM kufang.m6_recovery_root r
+            USING kufang.m6_recovery_point p
+            WHERE r.point_id = p.id
+              AND p.base_label <> ALL(string_to_array(:'labels', ','));
         DELETE FROM kufang.m6_recovery_point
             WHERE base_label <> ALL(string_to_array(:'labels', ','));
         COPY (
