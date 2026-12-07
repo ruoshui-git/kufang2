@@ -351,7 +351,7 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 ## Staging and uploads client
 
-**Verified.** On the integration branch, `KUFANG_UPLOADS_TEST_PORT=8349 uv run --offline --directory tools/uploads-v2 --locked pytest -q` passed 102 cases in 9.09 s. The tests cover exact-key evidence retry, room and shelf rollups, split basis reads, bounded BZIP2 extraction, iterative descriptor matching, and the serialized plan size bound. [Uploads client tests](../tools/uploads-v2/tests)
+**Verified.** On the integration branch, `KUFANG_UPLOADS_TEST_PORT=8349 uv run --offline --directory tools/uploads-v2 --locked pytest -q` passed 102 cases. The latest run took 6.64 s. The tests cover exact-key evidence retry, room and shelf rollups, split basis reads, bounded BZIP2 extraction, iterative descriptor matching, and the serialized plan size bound. [Uploads client tests](../tools/uploads-v2/tests)
 
 **Verified in S4.** `bash kufang/deploy/verify-local.sh --ingress-only kufang-v2:76fb40e8df89` passed 15 local checks in 65.663 s against the starting app image. A synthetic sibling route stayed available while trusted HTTPS was exercised from two Traefik addresses. The native intake decoder returned `503 RETRYABLE` after 1.155 s with neither a staging record nor a receipt, then accepted one stage on exact retry. The export rollback guard refused a pre-M6 image with a generated export before stopping web. POSIX and S3 Compose topology checks passed and the local POSIX repository process started with its paired sockets and networking disabled. These results precede integrated M6 readiness and physical recovery verification. [Staging fixture](deploy/verify-local.sh) · [Export generation guard](deploy/m6-rollback.sql)
 
@@ -365,7 +365,7 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 | Command | Passed |
 | --- | ---: |
-| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 10 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 11 |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/release` | 5 |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s kufang/ops/backup` | 8 |
 
@@ -444,3 +444,5 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Secrets and test hooks | Staging requires owner-only deployment configuration. Repository credentials stay on the repository side, and the optional ops bearer mounts inside web. The production entrypoint rejects the test-hook variable and the production image check requires test sources and build tools to be absent. [Deployment launcher](deploy/deploy.sh) · [Backup mounts](deploy/compose.backup.yml) · [Ops bearer mount](deploy/compose.ops-token.yml) · [Production entrypoint](docker/start) · [Production files check](docker/verify-production-files) |
 | Logging | API failures emit a route template and correlation ID. Database failures add a validated SQLSTATE. The login-role settings and regression test cover PostgreSQL statement and diagnostic redaction. [API error logging](app/Http/ApiFailure.php) · [DB error logging](app/Domain/Shared/DatabaseFailure.php) · [Database roles](docker/postgres/roles.sql) |
 | Dependencies | The locked Composer, pnpm and Python inventories, advisories and licenses appear in the support policy. The production build verifies the delivered frontend file hashes. [Support and audit evidence](../docs/ops/support-policy.md) · [Production files check](docker/verify-production-files) |
+
+**Verified.** The integrated license check processed 140 Composer and 398 installed pnpm versions plus the platform-specific lock entries, with zero disallowed or unknown licenses. The V2 shipping image passed the frontend file hash and build/test artifact check. The archived integration tree at `c9b515d` passed the Gitleaks publication scan with zero findings. [License checker](docker/licenses.py) · [Production files check](docker/verify-production-files) · [Publication gate](../scripts/m-gate.sh)
