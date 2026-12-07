@@ -36,9 +36,11 @@ def check(response, status, code=None):
 class Session:
     def __init__(self, origin, login, password):
         endpoint = urlsplit(origin)
-        if endpoint.hostname != "127.0.0.1" or not 8310 <= endpoint.port <= 8319:
+        port = endpoint.port
+        if (port not in (*range(8310, 8320), *range(8340, 8350))
+                or origin != f"http://127.0.0.1:{port}"):
             raise ValueError("S2 requires a scoped loopback listener")
-        self.origin, self.port = origin, endpoint.port
+        self.origin, self.port = origin, port
         self.headers = {"Origin": origin, "Accept": "application/json"}
         result = check(self.request("POST", "/session", {"login": "s2-" + login, "password": password}), 200)
         self.headers["Cookie"] = result.headers["set-cookie"].split(";", 1)[0]

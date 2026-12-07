@@ -308,7 +308,11 @@ def restore(args, scratch, checkpoint, *, repo=None, promote=False, check=True):
         command.append("--synthetic-promote")
     environment = os.environ | ({"KUFANG_DRILL_REPOSITORY_VOLUME": repo} if repo else {})
     result = run(command, env=environment, timeout=360, check=False)
-    proof = json.loads(result.stdout)
+    try:
+        proof = json.loads(result.stdout)
+    except ValueError as error:
+        detail = result.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"restore returned no proof (exit {result.returncode})\n{detail}") from error
     require(bool(result.returncode) != check, f"unexpected {proof.get('phase')} recovery result")
     return proof
 
@@ -463,6 +467,7 @@ def main():
                   {west: 6, east: 2}, {"done": 1, "ready": 2})
         rto = time.monotonic() - started
         rpo = (incident - datetime.fromisoformat(checkpoint["cutoffAt"])).total_seconds()
+        print(f"Measured physical recovery RPO {rpo:.3f} s and RTO {rto:.3f} s", file=sys.stderr)
         thresholds_passed = 0 <= rpo <= 900 and rto <= 7200
         wal_start, wal_end = (int(checkpoint_proof["archive"][key], 16) for key in ("start", "end"))
         require(wal_end - wal_start >= 2, "fixture must have an interior segment to remove")
