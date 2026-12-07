@@ -475,6 +475,20 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified follow-up checks.** On `b32aef7`, the capped fixture passed 12 offer classes, seven controls, six query-plan classes and the signed-leg mutation. It reconciled 1,749 holdings, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open allocations. The four synthetic ingress identities held concurrent upload slots. Each same-identity overlap was denied even with a different submitted forwarding header. The command took 201.07 s including the app build. The focused Pest rerun at `5518766` passed eight cases and 181 assertions in 30.55 s. It covered a 251-line batch rollback, all successful signed legs, idempotent replay, two native worker loop cases and earlier lease and attempt-budget tests. [Focused fixture](../scripts/m6/load/check_fixture.py) · [Ingress configuration](../scripts/m6/load/ingress.conf) · [Worker loop tests](tests/Feature/M4Notifications/WorkerLoopTest.php) · [Posting tests](tests/Feature/InventoryTest.php)
 
+## Exact-cap rerun
+
+**Verified · CONTRACT ISSUE M6-01.** The `61fbe28` 10× no-backup control ran on WSL2 with the S1 overlay provisioned and exact CPU quotas totaling 2 vCPU. All 2,160 main offers completed during the peak at 12/s, and the two 1,000-line posts committed in 6.59 s and 6.77 s. The timed queue drained in 59.98 s and the warmup queue in 17.99 s. The combined memory peak was 774.63 MiB. The observer recorded at most 20 application and 21 total DB connections, five lock waiters and zero OOMs, restarts, deadlocks or observation errors. Six uploads received 503 `RETRYABLE` while a preceding request from the same synthetic identity was still in flight. Five of these failures took 1–2 ms. The oracle found six expected receipt identities absent and stopped before verifying the remaining terminal effects. The run took 493.57 s including setup and teardown. [Measurement driver](../scripts/m6/load/run.py) · [Native upload admission](docker/nginx.conf) · [D-073 thresholds](../docs/project/contracts/M6.md)
+
+| Verified no-backup class | Successful samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.035 / **2.064** / **3.378** | 1 / 2 |
+| Historical reads | 214 | 0.034 / **2.112** / 3.573 | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 772 | 0.069 / **3.243** / **4.540** | 2 / 4 |
+| Successful evidence uploads | 14 | 1.961 / **3.781** / 3.781 | 3 / 6 |
+| CSV enqueue | 2 | 0.352 / 0.352 / 0.352 | 3 / 6 |
+
+**Verified prior control.** The interrupted exact-cap rerun used the same runtime source at `b32aef7` with the `61fbe28` harness. Its no-backup sample had current p95/p99 of 0.814/1.514 s and a maximum bulk post time of 5.600 s. It reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents. CSV and derivative maxima were 11.924 s and 37.682 s. It recorded zero unplanned HTTP responses. The report revocation control did fail because the explicit test worker used its fixed clock, earlier than the newly enqueued job's run time. The follow-up sets the real clock for these explicit claims and tests the successful download, the denied publication and download, and access after regrant. [Revocation control](../scripts/m6/load/run.py) · [Test clock](app/Testing/TestExecutionContext.php)
+
 ## Source size
 
 **Verified.** The starting integration candidate changed 158 files from the M4 staging baseline. Line deltas come from `git diff --numstat 76fb40e..b7c6f61`. The application tree at `d3129c5`, used for the physical restore, release transition and CSP runs, matches this candidate apart from `RESULTS.md`. The main contract, canonical schema and probes, and the prototypes have no diff against the M4 baseline. [M6 freeze](../docs/project/contracts/M6.md)
