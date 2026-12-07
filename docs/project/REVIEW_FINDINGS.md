@@ -463,3 +463,29 @@ Verdict: no blocker. R1–R3, R5–R7, R9, R10, S-F3 and S-F6 fixed. The new fin
 | M6R2-N6 | Minor | The S-F1 doc named only the cipher pass | Fixed by root: any option, including S3 keys |
 | M6R2-N7 | Nit | The drain waits on all topics | D-076 ruling 5: accepted |
 
+## Review M6R3 (final review `main...4f26745`, confirmation at `984ed87`; reviewer codex_ws3)
+Verdict at `4f26745`: don't merge until the S3 media lookup and the post-drain deadlock gate are fixed. Confirmation at `984ed87`: merge after the fresh-clone gate passes.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M6R3-01 | Important | A new media object whose stat returned exit 0 with `null` or empty output crashed `copy_from_live` before manifest publication | Fixed in `c43aab9`: object and manifest lookups share one stat helper; readback checks size and SHA-256 before reuse and after upload |
+| M6R3-02 | Minor | The load gate passed a report with no `runDeadlocks` | Fixed in `c43aab9`: a missing post-drain reading fails the gate; regression test added |
+| M6R3-03 | Minor | A backend can publish a deadlock increment after the immediate post-drain read | Partly fixed in `c43aab9`: the final read follows an 11 s settle period. Live publication timing is unverified; accepted |
+| M6R3-04 | Minor | The readiness ingress check could pass an unbudgeted spelling | Fixed in `c43aab9`: each spelling must start with 200, reach 503, return only 200/503, and every 503 carries nginx's `Retry-After: 1` |
+| M6R3-05 | Minor | Manifest stat tests missed exits 3/4 and empty output | Fixed in `c43aab9`: parameterized missing and failure responses |
+| M6R3-06 | Minor | Repeated N5 runs accumulate admission calls under a fixed token and source network | Fixed in `c43aab9`: fresh token id and a random /24 per run (dev and production-test only) |
+| M6R3-07 | Minor | D-076 named M6S-02 for the expiry and restore hardening; the N5 row was stale | Fixed in `984ed87` (M6S-05) |
+| M6R3-08 | Minor | RESULTS overstated observer coverage and the memory envelope | Fixed in `984ed87`: 175/181 and 236/238 samples, actual caps 2,944/3,072 MiB |
+| M6R3-09 | Minor | Settle-period samples could lift an incomplete observation over the 90% floor | Fixed by root in `5a4766b`: coverage ends at the drain snapshot; the final deadlock read stays separate |
+| M6R3-10 | Nit | M6R2-N2 pointed to a missing M6R3 entry | Fixed by this section |
+
+## Root fresh-clone gate fixes (`984ed87..4dbcebb`; reviewer codex_ws3 approved `de0a7bb`)
+The gate at `984ed87` failed on four items. All were fixed and the gate at `4dbcebb` passed in every profile.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M6G-01 | Important | Contract probe: `m6_recovery_root.point_id` used `ON DELETE CASCADE`; every foreign key must be NO ACTION | Fixed in `de0a7bb`: the cascade is removed and expiry deletes the expired points' roots explicitly in the same transaction and lock |
+| M6G-02 | Minor | Browser M2R-06 still used the old destination-button name | Fixed in `de0a7bb` |
+| M6G-03 | Minor | The new Letter print browser test expected 200 from `POST /receipts`, which returns 201 | Fixed in `de0a7bb` |
+| M6G-04 | Nit | Pint: fully qualified `Str` in the N5 test | Fixed in `4dbcebb` |
+| M6G-05 | Low | A database that applied the earlier M6 migration keeps the cascade | Accepted: only disposable local stacks ran it; staging upgrades from M4 and receives the corrected migration |
