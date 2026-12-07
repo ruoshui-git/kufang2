@@ -22,7 +22,7 @@ final class OpsStatus
     ];
 
     /** @return array{database: array{reachable: bool, schema: string}, storage: array{ready: bool}, ready: bool} */
-    public static function readiness(): array
+    public static function readiness(?bool $webStorageReady = null): array
     {
         $database = ['reachable' => false, 'schema' => 'unknown'];
         try {
@@ -61,7 +61,7 @@ final class OpsStatus
         $marker = config('ops.restore_marker_file');
         $restoring = is_string($marker) && $marker !== ''
             && (! is_readable(dirname($marker)) || file_exists($marker) || is_link($marker));
-        $storage = self::storage();
+        $storage = $webStorageReady ?? self::storage();
 
         return [
             'database' => $database,
@@ -94,9 +94,9 @@ final class OpsStatus
     }
 
     /** @return array<string, mixed> */
-    public static function snapshot(): array
+    public static function snapshot(?bool $webStorageReady = null): array
     {
-        $status = self::readiness();
+        $status = self::readiness($webStorageReady);
         $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
         $database = $status['database'] + ['maxXidAge' => null, 'freezeMaxAge' => null];
         $scheduler = ['lastSuccessAt' => null, 'ageSeconds' => null];

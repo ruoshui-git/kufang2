@@ -348,6 +348,14 @@ case "$action" in
             [[ -t 0 && -t 1 ]] || fail 'password-reset requires a terminal'
             flags=()
         fi
+        if [[ $1 == ops-status ]]; then
+            web_storage_ready=0
+            if timeout -k 1s 2s "${compose[@]}" exec -T --user www-data web timeout -k 1s 0.5s \
+                php /app/app/Domain/Ops/ready_storage.php /var/lib/kufang/private >/dev/null 2>&1; then
+                web_storage_ready=1
+            fi
+            flags+=(-e "KUFANG_OPS_WEB_STORAGE_READY=$web_storage_ready")
+        fi
         if [[ $1 == push-keys-generate ]]; then
             [[ $# == 3 && $2 == --output && $(id -u) != 0 ]] ||
                 fail 'Run operator push-keys-generate --output PATH as the deployment user'

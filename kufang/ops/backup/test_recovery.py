@@ -1,14 +1,24 @@
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import io
+import json
+import os
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
 import tempfile
+import uuid
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from backup import scheduled_backup, wal_range
-from media import MediaRepository, manifest_key, safe_entry, source_file, verified
+from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
 
@@ -88,7 +98,7 @@ class RecoveryTests(unittest.TestCase):
                 repository = MediaRepository(config)
                 stored = {}
 
-                def rclone(_config, action, *args, stdin=None):
+                def rclone(_config, action, *args, stdin=None, pass_fds=()):
                     if action == "lsjson":
                         if args[-1] in stored:
                             return CompletedProcess([], 0, stdout=b'{"Name": "manifest", "IsDir": false}')
@@ -98,7 +108,7 @@ class RecoveryTests(unittest.TestCase):
                     return CompletedProcess([], 0)
 
                 with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
-                        patch.object(repository, "copy_from_repo"):
+                        patch.object(repository, "copy_from_repo"), patch.object(repository, "list_objects", return_value=()):
                     repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
                     key = "media:" + manifest_key(JOB)
                     first = stored[key]
@@ -115,26 +125,84 @@ class RecoveryTests(unittest.TestCase):
                 config.write_text("type = s3\n")
                 repository = MediaRepository(config)
                 with patch("media.REPOSITORY", root), \
-                        patch("media.rclone", return_value=CompletedProcess([], *failure)) as lookup:
+                        patch("media.rclone", return_value=CompletedProcess([], *failure)) as lookup, \
+                        patch.object(repository, "list_objects", return_value=()):
                     with self.assertRaisesRegex(BackupError, "could not check repository object"):
                         repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
-                    lookup.assert_called_once_with(config, "lsjson", "--stat", "media:" + manifest_key(JOB))
+                    lookup.assert_called_once()
+                    self.assertEqual(lookup.call_args.args, (config, "lsjson", "--stat", "media:" + manifest_key(JOB)))
 
-    def test_live_copy_treats_a_missing_object_stat_as_absent(self):
-        payload = b"synthetic media"
-        digest = hashlib.sha256(payload).hexdigest()
-        for missing in self.MISSING:
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
-                config = Path(directory) / "rclone.conf"
-                config.write_text("type = s3\n")
-                repository = MediaRepository(config)
-                with patch("media.safe_entry", return_value=[digest]), \
-                        patch("media.rclone", return_value=CompletedProcess([], missing[0], stdout=missing[1])), \
-                        patch("media.source_file", return_value=io.BytesIO(payload)), \
-                        patch.object(repository, "upload") as upload, patch.object(repository, "copy_from_repo") as readback:
-                    self.assertTrue(repository.copy_from_live(digest, digest, "blob", len(payload)))
-                    upload.assert_called_once()
-                    readback.assert_called_once()
+    def test_s3_manifest_upload_requests_conditional_create_after_a_missing_lookup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "media").mkdir()
+            config = root / "rclone.conf"
+            config.write_text("type = s3\n")
+            repository = MediaRepository(config)
+            # Simulate another writer creating the manifest after the lookup.
+            stored = b"other manifest"
+
+            def rclone(_config, action, *args, stdin=None, pass_fds=()):
+                nonlocal stored
+                if action == "lsjson":
+                    return CompletedProcess([], 4, stdout=b"")
+                self.assertEqual(action, "rcat")
+                self.assertIn("--s3-upload-cutoff", args)
+                self.assertEqual(args[args.index("--s3-upload-cutoff") + 1], "1Gi")
+                for flag in ("--s3-no-head-object", "--s3-no-head", "--s3-no-check-bucket"):
+                    self.assertIn(flag, args)
+                if "--header" in args and args[args.index("--header") + 1] == "If-None-Match: *":
+                    return CompletedProcess([], 1)
+                stored = stdin.read()
+                return CompletedProcess([], 0)
+
+            with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
+                    patch.object(repository, "copy_from_repo"), patch.object(repository, "list_objects", return_value=()):
+                with self.assertRaisesRegex(BackupError, "media write failed"):
+                    repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
+            self.assertEqual(stored, b"other manifest")
+
+    def test_mutating_child_keeps_publication_lock_after_publisher_is_killed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "media").mkdir()
+            config = root / "rclone.conf"
+            config.write_text("type = s3\n")
+            ready, child = socket.socketpair()
+            with ready, child:
+                ready.settimeout(5)
+                pid = os.fork()
+                if pid == 0:
+                    ready.close()
+
+                    def rclone(_config, _action, **kwargs):
+                        return subprocess.run(
+                            [sys.executable, "-c", "import os; os.write(1, b'x'); os.read(0, 1)"],
+                            stdin=child, stdout=child, timeout=8, **kwargs,
+                        )
+
+                    try:
+                        repo = MediaRepository(config)
+                        with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
+                                patch.object(repo, "publish_locked", side_effect=lambda *_args: repo.run("rcat")):
+                            repo.publish({}, io.StringIO())
+                    finally:
+                        os._exit(0)
+                child.close()
+                try:
+                    self.assertEqual(ready.recv(1), b"x")
+                finally:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                lock = os.open(root / "media", os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    ready.sendall(b"x")
+                    self.assertEqual(ready.recv(1), b"")
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                finally:
+                    os.close(lock)
 
     def test_repository_broker_admits_only_expected_writer_commands(self):
         remote = ("pgbackrest --config=/run/kufang-backup/pgbackrest.conf --remote-type=repo --repo=1 "
@@ -164,6 +232,436 @@ class RecoveryTests(unittest.TestCase):
                 private_settings(file)
             file.chmod(0o600)
             self.assertEqual(private_settings(file), {"type": "posix"})
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        (self.root / "media").mkdir()
+        source = self.root / "source"
+        source.mkdir()
+        self.enterContext(patch("media.REPOSITORY", self.root))
+        self.enterContext(patch("media.SOURCE", source))
+        self.config = self.root / "rclone.conf"
+        self.config.write_text("type = local\n")
+        self.index_path = self.root / "media" / "verified-objects.sqlite3"
+        self.live = {}
+        self.remote = {}
+        self.replacements = []
+        self.readbacks = []
+        self.manifests = []
+        for payload in (b"synthetic one", b"synthetic two", b"synthetic three"):
+            digest = hashlib.sha256(payload).hexdigest()
+            (source / digest).write_bytes(payload)
+            self.live[digest] = payload
+
+    def publish(self, *, interrupt_download=False, scrub=False, faulty_repair=None):
+        repo = MediaRepository(self.config)
+        inventory = io.StringIO("".join(f"{digest},{digest},blob,{len(payload)}\n"
+                                        for digest, payload in sorted(self.live.items())))
+
+        def list_objects(selection=None):
+            selected = selection.read_text().splitlines() if selection else None
+            return [(digest, len(payload), "opaque-" + digest, stamp) for digest, (payload, stamp) in self.remote.items()
+                    if selected is None or object_key(digest) in selected]
+
+        def download(root, sizes, *, repairable=False):
+            if interrupt_download:
+                raise BackupError("interrupted repair")
+            self.readbacks.extend(sizes)
+            readback = root / "readback"
+            readback.mkdir()
+            for digest in sizes:
+                target = readback / object_key(digest)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self.remote[digest][0])
+            return readback
+
+        def upload(root, entries):
+            (root / "verified-source").mkdir()
+            for digest, (parts, size) in entries.items():
+                with source_file(self.root / "source", parts) as stream:
+                    verified(stream, digest, size)
+                self.replacements.append(digest)
+                payload = b"x" * size if digest == faulty_repair else self.live[digest]
+                self.remote[digest] = (payload, str(uuid.uuid4()))
+
+        with patch.object(repo, "list_objects", side_effect=list_objects), \
+                patch.object(repo, "upload_objects", side_effect=upload), \
+                patch.object(repo, "download_objects", side_effect=download), \
+                patch.object(repo, "run", return_value=CompletedProcess([], 0)), \
+                patch.object(repo, "upload_manifest", side_effect=lambda *_args: self.manifests.append(True)), \
+                (nullcontext() if scrub else patch.object(repo, "scrub_batch", return_value={})), \
+                patch.object(repo, "copy_from_repo"):
+            return repo.publish({"id": str(uuid.uuid4()), "repositoryId": JOB}, inventory)
+
+    def test_checkpoints_reuse_durable_readback_evidence(self):
+        self.assertEqual(self.publish()["copied"], 3)
+        self.assertCountEqual(self.readbacks, self.live)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 0)
+        self.assertEqual(self.readbacks, [])
+        self.assertEqual(len(self.manifests), 2)
+
+    def test_repairs_missing_truncated_and_changed_same_size_objects(self):
+        self.publish()
+        missing, truncated, changed = self.live
+        del self.remote[missing]
+        self.remote[truncated] = (b"x", self.remote[truncated][1])
+        self.remote[changed] = (b"x" * len(self.live[changed]), "changed")
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 3)
+        self.assertCountEqual(self.readbacks, [missing, truncated, changed, changed])
+        self.assertEqual({digest: data for digest, (data, _stamp) in self.remote.items()}, self.live)
+
+    def test_interrupted_seed_keeps_completed_batches_but_never_trusts_unread_objects(self):
+        completed, interrupted, last = sorted(self.live)
+        verify = MediaRepository.verify_batch
+
+        def stop_before(digest):
+            def stop(repo, index, batch):
+                if digest in batch:
+                    raise BackupError("between batches")
+                return verify(repo, index, batch)
+            return stop
+
+        with patch("media.BATCH_FILES", 1), patch.object(MediaRepository, "verify_batch", stop_before(interrupted)):
+            with self.assertRaisesRegex(BackupError, "between batches"):
+                self.publish()
+        self.assertEqual(self.readbacks, [completed])
+        self.assertEqual(self.replacements, [completed])
+
+        def interrupt(repo, index, batch):
+            if interrupted not in batch:
+                return verify(repo, index, batch)
+            # This leaves bytes at the final key but interrupts before readback.
+            with patch.object(repo, "download_objects", side_effect=BackupError("interrupted")):
+                return verify(repo, index, batch)
+
+        self.readbacks.clear()
+        with patch("media.BATCH_FILES", 1), patch.object(MediaRepository, "verify_batch", interrupt):
+            with self.assertRaisesRegex(BackupError, "interrupted"):
+                self.publish()
+        self.assertEqual(self.readbacks, [])
+        self.assertEqual(self.manifests, [])
+        self.assertEqual(self.replacements, [completed, interrupted])
+
+        with patch("media.BATCH_FILES", 1), patch.object(MediaRepository, "verify_batch", stop_before(last)):
+            with self.assertRaisesRegex(BackupError, "between batches"):
+                self.publish()
+        self.assertEqual(self.readbacks, [interrupted])
+        self.assertEqual(self.manifests, [])
+        self.assertEqual(self.replacements, [completed, interrupted])
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertEqual(self.readbacks, [last])
+        self.assertEqual(len(self.manifests), 1)
+
+    def test_interrupted_repair_invalidates_the_previous_proof_even_if_identity_matches_again(self):
+        self.publish()
+        digest = next(iter(self.live))
+        original_stamp = self.remote[digest][1]
+        self.remote[digest] = (b"x", original_stamp)
+        with self.assertRaisesRegex(BackupError, "interrupted repair"):
+            self.publish(interrupt_download=True)
+
+        # Model an object at the previous size and timestamp after the failure.
+        self.remote[digest] = (b"x" * len(self.live[digest]), original_stamp)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertEqual(self.readbacks, [digest, digest])
+
+    def test_s3_never_reuses_a_proof_for_the_same_timestamp_and_size(self):
+        self.config.write_text("type = s3\n")
+        self.publish()
+        digest = next(iter(self.live))
+        data, stamp = self.remote[digest]
+        self.remote[digest] = (b"x" * len(data), stamp)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertCountEqual(self.readbacks, [*self.live, digest])
+        self.assertEqual(self.remote[digest][0], data)
+
+    def test_quarantines_a_corrupt_index_and_rebuilds_from_readback(self):
+        self.publish()
+        damaged = b"not a database" * 64
+        self.index_path.write_bytes(damaged)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 0)
+        self.assertCountEqual(self.readbacks, self.live)
+        self.assertEqual([file.read_bytes() for file in self.index_path.parent.glob("*.corrupt-*")], [damaged])
+        self.readbacks.clear()
+        self.publish()
+        self.assertEqual(self.readbacks, [])
+
+    def test_integrity_check_rebuilds_when_only_the_verified_primary_key_index_is_corrupt(self):
+        self.publish()
+        digest = min(self.live)
+        with closing(sqlite3.connect(self.index_path)) as index:
+            page_size, = index.execute("PRAGMA page_size").fetchone()
+            root_page, = index.execute("""
+                SELECT rootpage FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'verified'
+                """).fetchone()
+        # Change the key bytes on the autoindex page without touching table rows.
+        with self.index_path.open("r+b") as file:
+            start = (root_page - 1) * page_size
+            file.seek(start)
+            key = f"opaque-{digest}".encode()
+            offset = file.read(page_size).index(key) + len(key) - 1
+            file.seek(start + offset)
+            file.write(b"z")
+        damaged = self.index_path.read_bytes()
+        with closing(sqlite3.connect(self.index_path)) as index:
+            self.assertEqual(index.execute("PRAGMA quick_check(1)").fetchone(), ("ok",))
+            self.assertIn("sqlite_autoindex_verified_1", index.execute("PRAGMA integrity_check(1)").fetchone()[0])
+        # Pruning this object would otherwise try to remove the corrupt key.
+        del self.remote[digest]
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertCountEqual(self.readbacks, self.live)
+        self.assertEqual([file.read_bytes() for file in self.index_path.parent.glob("*.corrupt-*")], [damaged])
+
+    def test_corruption_during_publication_quarantines_the_index_and_sidecars_before_retry(self):
+        self.publish()
+        suffixes = ("-journal", "-wal", "-shm")
+        rename = Path.rename
+
+        def quarantine(source, target):
+            lock = os.open(self.root / "media", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(lock)
+            return rename(source, target)
+
+        for code in (sqlite3.SQLITE_CORRUPT_INDEX, sqlite3.SQLITE_NOTADB):
+            with self.subTest(code=code):
+                error = sqlite3.DatabaseError("index became corrupt during publication")
+                error.sqlite_errorcode = code
+
+                def fail(_index):
+                    for suffix in suffixes:
+                        self.index_path.with_name(self.index_path.name + suffix).write_text(suffix)
+                    raise error
+
+                old = set(self.index_path.parent.glob("*.corrupt-*"))
+                with patch.object(MediaRepository, "verify_required", side_effect=fail), \
+                        patch.object(Path, "rename", quarantine), \
+                        self.assertRaisesRegex(sqlite3.DatabaseError, "index became corrupt"):
+                    self.publish()
+                self.assertFalse(self.index_path.exists())
+                quarantined = set(self.index_path.parent.glob("*.corrupt-*")) - old
+                database, = [file for file in quarantined if not file.name.endswith(suffixes)]
+                for suffix in suffixes:
+                    self.assertFalse(self.index_path.with_name(self.index_path.name + suffix).exists())
+                    self.assertEqual(database.with_name(database.name + suffix).read_text(), suffix)
+                self.readbacks.clear()
+                self.assertEqual(self.publish()["copied"], 0)
+                self.assertCountEqual(self.readbacks, self.live)
+
+    def test_index_io_failure_does_not_quarantine_the_database(self):
+        self.publish()
+        before = self.index_path.read_bytes()
+        for code in (sqlite3.SQLITE_IOERR, sqlite3.SQLITE_PERM):
+            with self.subTest(code=code):
+                error = sqlite3.OperationalError("synthetic index failure")
+                error.sqlite_errorcode = code
+                index = Mock()
+                index.execute.side_effect = error
+                with patch("media.sqlite3.connect", return_value=index) as connect:
+                    with self.assertRaisesRegex(sqlite3.OperationalError, "synthetic index failure"):
+                        self.publish()
+                    connect.assert_called_once_with(self.index_path)
+                with patch.object(MediaRepository, "verify_required", side_effect=error), \
+                        self.assertRaisesRegex(sqlite3.OperationalError, "synthetic index failure"):
+                    self.publish()
+                self.assertEqual(self.index_path.read_bytes(), before)
+                self.assertEqual(list(self.index_path.parent.glob("*.corrupt-*")), [])
+
+    def test_checkpoint_scrub_is_byte_bounded_and_rotates_oldest_first(self):
+        self.publish()
+        with closing(sqlite3.connect(self.index_path)) as index, index:
+            index.execute("ALTER TABLE verified DROP COLUMN checked_at")
+        order = sorted(self.live)
+        with patch("media.SCRUB_BYTES", 14):
+            for digest in (*order, order[0]):
+                self.readbacks.clear()
+                proof = self.publish(scrub=True)
+                self.assertEqual(proof["scrubbed"], 1)
+                self.assertEqual(proof["scrubbedBytes"], len(self.live[digest]))
+                self.assertEqual(self.readbacks, [digest])
+                self.assertEqual(proof["copied"], 0)
+
+    def test_checkpoint_scrub_limits_object_count_below_the_byte_budget(self):
+        self.publish()
+        self.readbacks.clear()
+        with patch("media.BATCH_FILES", 2):
+            proof = self.publish(scrub=True)
+        self.assertEqual(proof["scrubbed"], 2)
+        self.assertEqual(len(self.readbacks), 2)
+        self.assertEqual(proof["copied"], 0)
+
+    def test_scrub_repairs_corruption_under_the_same_stamp(self):
+        self.publish()
+        digest = min(self.live)
+        data, stamp = self.remote[digest]
+        self.remote[digest] = (b"x" * len(data), stamp)
+        self.readbacks.clear()
+        with patch("media.SCRUB_BYTES", 1):
+            self.assertEqual(self.publish(scrub=True)["copied"], 1)
+        self.assertEqual(self.readbacks, [digest, digest])
+        self.assertEqual(self.remote[digest][0], data)
+
+    def test_checkpoint_rejects_a_repair_with_the_expected_size_but_wrong_readback_digest(self):
+        self.publish()
+        digest = next(iter(self.live))
+        data, _stamp = self.remote[digest]
+        self.remote[digest] = (b"?" * len(data), "changed")
+        self.readbacks.clear()
+        with self.assertRaisesRegex(BackupError, "checksum mismatch"):
+            self.publish(faulty_repair=digest)
+        self.assertEqual(self.readbacks, [digest, digest])
+        self.assertEqual(len(self.manifests), 1)
+        with closing(sqlite3.connect(self.index_path)) as index:
+            self.assertIsNone(index.execute("SELECT 1 FROM verified WHERE encrypted = ?",
+                                            (f"opaque-{digest}",)).fetchone())
+
+    def test_scrub_refuses_the_checkpoint_and_invalidates_proof_if_live_bytes_are_corrupt(self):
+        self.publish()
+        digest = min(self.live)
+        data, stamp = self.remote[digest]
+        damaged = b"x" * len(data)
+        self.remote[digest] = (damaged, stamp)
+        live = self.root / "source" / digest
+        live.write_bytes(damaged)
+        with patch("media.SCRUB_BYTES", 1), self.assertRaisesRegex(BackupError, "checksum mismatch"):
+            self.publish(scrub=True)
+        self.assertEqual(len(self.manifests), 1)
+        live.write_bytes(data)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertEqual(self.readbacks, [digest, digest])
+
+    def posix_object_paths(self, pending, digest):
+        attempt = uuid.UUID(pending.removeprefix("media:pending/"))
+        root = self.root / "media"
+        final = Path("o" * 26, digest[:2].zfill(26), digest.zfill(128))
+        return root / ("p" * 26) / attempt.hex.zfill(77) / final, root / final
+
+    def posix_rclone(self, _config, action, *args, **_kwargs):
+        if action == "copy":
+            pending = args[1].removesuffix("/objects")
+            for source in Path(args[0]).glob("*/*"):
+                staged, _final = self.posix_object_paths(pending, source.name)
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                staged.write_bytes(b"encrypted:" + source.read_bytes())
+        elif action == "backend":
+            self.assertEqual(args[:3], ("encode", "media:", "--json"))
+            encrypted = []
+            for path in args[3:]:
+                pending, _objects, _prefix, digest = path.rsplit("/", 3)
+                staged, _final = self.posix_object_paths("media:" + pending, digest)
+                encrypted.append(staged.relative_to(self.root / "media").as_posix())
+            return CompletedProcess([], 0, stdout=json.dumps(encrypted).encode())
+        else:
+            self.assertIn(action, ("purge", "rcat", "moveto"))
+        return CompletedProcess([], 0)
+
+    def test_posix_object_stays_readable_when_publication_stops_at_rename(self):
+        repo = MediaRepository(self.config)
+        repo.pending = f"media:pending/{JOB}"
+        digest, data = next(iter(self.live.items()))
+        staged, target = self.posix_object_paths(repo.pending, digest)
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"previous ciphertext")
+        with patch("media.rclone", side_effect=self.posix_rclone), patch("media.sync_repository"), \
+                patch("media.os.rename", side_effect=InterruptedError("before rename")), \
+                self.assertRaisesRegex(InterruptedError, "before rename"):
+            repo.upload_objects(self.root, {digest: ([digest], len(data))})
+        self.assertEqual(target.read_bytes(), b"previous ciphertext")
+        self.assertEqual(staged.read_bytes(), b"encrypted:" + data)
+
+    def test_posix_publish_atomically_replaces_an_existing_object(self):
+        repo = MediaRepository(self.config)
+        repo.pending = f"media:pending/{JOB}"
+        digest, data = next(iter(self.live.items()))
+        staged, target = self.posix_object_paths(repo.pending, digest)
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"previous ciphertext")
+        rename = os.rename
+
+        def replace(*args, **kwargs):
+            self.assertEqual(target.read_bytes(), b"previous ciphertext")
+            self.assertEqual(staged.read_bytes(), b"encrypted:" + data)
+            rename(*args, **kwargs)
+
+        with target.open("rb") as original, patch("media.rclone", side_effect=self.posix_rclone), \
+                patch("media.sync_repository"), patch("media.os.rename", side_effect=replace) as replacement:
+            repo.upload_objects(self.root, {digest: ([digest], len(data))})
+            self.assertEqual(original.read(), b"previous ciphertext")
+        replacement.assert_called_once()
+        self.assertEqual(target.read_bytes(), b"encrypted:" + data)
+        self.assertFalse(staged.exists())
+
+    def test_posix_rejects_missing_and_nonregular_staged_objects_before_publication(self):
+        digest, data = next(iter(self.live.items()))
+        for symlink in (False, True):
+            with self.subTest(symlink=symlink), tempfile.TemporaryDirectory(dir=self.root) as directory:
+                repo = MediaRepository(self.config)
+                repo.pending = f"media:pending/{uuid.uuid4()}"
+                staged, target = self.posix_object_paths(repo.pending, digest)
+                if symlink:
+                    staged.parent.mkdir(parents=True)
+                    staged.symlink_to(self.root / "source" / digest)
+
+                def rclone(config, action, *args, **kwargs):
+                    if action == "copy":
+                        return CompletedProcess([], 0)
+                    return self.posix_rclone(config, action, *args, **kwargs)
+
+                with patch("media.rclone", side_effect=rclone), patch("media.sync_repository"), \
+                        self.assertRaisesRegex(BackupError, "missing or not a regular file"):
+                    repo.upload_objects(Path(directory), {digest: ([digest], len(data))})
+                self.assertFalse(target.exists())
+
+    def test_posix_staging_is_attempt_specific_and_only_purged_under_lock(self):
+        repo = MediaRepository(self.config)
+        calls = []
+
+        def rclone(config, action, *args, **kwargs):
+            with self.assertRaises(BlockingIOError):
+                lock = os.open(self.root / "media", os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(lock)
+            calls.append((action, *args))
+            return self.posix_rclone(config, action, *args, **kwargs)
+
+        def transfer(*_args):
+            with tempfile.TemporaryDirectory() as directory:
+                digest, data = next(iter(self.live.items()))
+                repo.upload_objects(Path(directory), {digest: ([digest], len(data))})
+                repo.upload_manifest(io.BytesIO(b"manifest"), manifest_key(JOB), 8)
+
+        attempts = []
+        with patch("media.rclone", side_effect=rclone), patch("media.sync_repository"), \
+                patch.object(repo, "publish_locked", side_effect=transfer):
+            for _ in range(2):
+                calls.clear()
+                repo.publish({}, io.StringIO())
+                self.assertEqual([call[0] for call in calls], ["purge", "copy", "backend", "rcat", "moveto"])
+                self.assertEqual(calls[0][1], "media:pending")
+                pending = calls[1][2].removesuffix("/objects")
+                uuid.UUID(pending.removeprefix("media:pending/"))
+                digest = next(iter(self.live))
+                self.assertEqual(calls[2][4:], (pending.removeprefix("media:") + "/" + object_key(digest),))
+                self.assertEqual(calls[3][1], pending + "/manifest")
+                self.assertEqual(calls[4][1], pending + "/manifest")
+                attempts.append(pending)
+        self.assertNotEqual(*attempts)
 
 
 if __name__ == "__main__":
