@@ -118,7 +118,7 @@ final class OpsStatusTest extends ProjectionTestCase
 
     public function test_operator_json_uses_the_web_storage_verdict(): void
     {
-        config(['ops.web_storage_ready' => '1']);
+        config(['database.connections.pgsql.username' => 'kufang_operator', 'ops.web_storage_ready' => '1']);
         $this->artisan('kufang:ops-status', ['--json' => true])
             ->expectsOutputToContain('"storage":{"ready":true}')
             ->doesntExpectOutputToContain('"NOT_READY"')
@@ -129,8 +129,35 @@ final class OpsStatusTest extends ProjectionTestCase
             ->expectsOutputToContain('"storage":{"ready":false}')
             ->expectsOutputToContain('"NOT_READY"')
             ->assertSuccessful();
+    }
 
-        $this->getJson('/ready')->assertOk()->assertExactJson(['data' => ['ready' => true]]);
+    public function test_cli_ignores_the_web_storage_verdict_outside_the_operator_service(): void
+    {
+        config(['database.connections.pgsql.username' => 'kufang_runtime', 'ops.web_storage_ready' => '0']);
+        $this->artisan('kufang:ops-status', ['--json' => true])
+            ->expectsOutputToContain('"storage":{"ready":true}')
+            ->doesntExpectOutputToContain('"NOT_READY"')
+            ->assertSuccessful();
+    }
+
+    public function test_http_status_and_readiness_use_the_live_storage_probe(): void
+    {
+        $tokenFile = tempnam(sys_get_temp_dir(), 'kufang-ops-token-');
+        $token = bin2hex(random_bytes(32));
+        file_put_contents($tokenFile, $token."\n");
+        config([
+            'database.connections.pgsql.username' => 'kufang_operator',
+            'ops.web_storage_ready' => '0',
+            'ops.token_file' => $tokenFile,
+        ]);
+        try {
+            $this->getJson('/ready')->assertOk()->assertExactJson(['data' => ['ready' => true]]);
+            $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])->withToken($token)
+                ->getJson('http://127.0.0.1:8321/api/v1/ops/status')->assertOk()
+                ->assertJsonPath('storage.ready', true)->assertJsonPath('ready', true);
+        } finally {
+            unlink($tokenFile);
+        }
     }
 
     public function test_measures_eligible_queue_lag_and_expired_leases_separately_from_future_work(): void

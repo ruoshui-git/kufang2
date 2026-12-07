@@ -1,7 +1,7 @@
 """Stream bounded, content-addressed objects and manifests through rclone crypt."""
 
 import csv
-from contextlib import closing
+from contextlib import closing, contextmanager
 import ctypes
 import fcntl
 import hashlib
@@ -14,6 +14,7 @@ import sqlite3
 import stat
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -27,9 +28,10 @@ BLOCK = 1024 * 1024
 MAX_HEADER = 64 * 1024
 BATCH_BYTES = 128 * 1024 * 1024
 BATCH_FILES = 256
+SCRUB_BYTES = 64 * 1024 * 1024
 BATCH_OPTIONS = ("--transfers", "2", "--checkers", "2", "--buffer-size", "1Mi", "--retries", "1",
                  "--s3-upload-concurrency", "1")
-PENDING_OBJECTS = "media:pending/object-batch"
+PENDING = "media:pending"
 CRYPT_PATH = re.compile(r"[0-9a-v]{26}/[0-9a-v]{26}/[0-9a-v]{128}\Z")
 
 
@@ -127,9 +129,13 @@ class MediaRepository:
         self.config = config
         self.posix = "type = local\n" in config.read_text()
         self.rclone_calls = 0
+        self.publish_lock = None
+        self.pending = None
 
     def run(self, action, *args, **kwargs):
         self.rclone_calls += 1
+        if self.publish_lock is not None:
+            kwargs["pass_fds"] = (self.publish_lock,)
         return rclone(self.config, action, *args, **kwargs)
 
     def stat(self, key):
@@ -148,25 +154,20 @@ class MediaRepository:
         except ValueError:
             raise BackupError("could not check repository object") from None
 
-    def upload(self, reader, key, size, *, immutable=False):
+    def upload_manifest(self, reader, key, size):
         remote = f"media:{key}"
         if self.posix:
-            pending = f"media:pending/{uuid.uuid4()}"
-            try:
-                result = self.run("rcat", pending, "--size", str(size), stdin=reader)
-                if result.returncode != 0:
-                    raise BackupError("media write failed")
-                sync_repository()
-                option = ["--immutable"] if immutable else []
-                if self.run("moveto", pending, remote, *option).returncode != 0:
-                    raise BackupError("media publication failed")
-                sync_repository()
-            finally:
-                self.run("deletefile", pending)
+            pending = f"{self.pending}/manifest"
+            if self.run("rcat", pending, "--size", str(size), stdin=reader).returncode:
+                raise BackupError("media write failed")
+            sync_repository()
+            if self.run("moveto", pending, remote, "--immutable").returncode:
+                raise BackupError("media publication failed")
+            sync_repository()
         else:
-            # The publisher holds the repository lock across the existence check
-            # and upload. A failed lookup must never permit a manifest write.
-            if immutable and self.stat(key) is not None:
+            # rclone 1.60.1 rcat lacks conditional create. Both the publisher and
+            # its rcat child hold the local lock across this check and write.
+            if self.stat(key) is not None:
                 raise BackupError("checkpoint manifest already exists")
             if self.run("rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
                 raise BackupError("media write failed")
@@ -181,10 +182,7 @@ class MediaRepository:
             remote.seek(0)
             verified(remote, digest, size, output)
 
-    def object_stamp(self, item, encrypted):
-        if not self.posix:
-            # LastModified comes from the S3 listing, without a HEAD per object.
-            return item["ModTime"]
+    def object_stamp(self, encrypted):
         parts = encrypted.split("/")
         try:
             parent = directory_fd(REPOSITORY / "media", parts[:-1])
@@ -223,8 +221,8 @@ class MediaRepository:
                 encrypted = item["EncryptedPath"]
                 if not CRYPT_PATH.fullmatch(encrypted):
                     raise BackupError("unexpected encrypted object path")
-                stamp = self.object_stamp(item, encrypted)
-                if stamp:
+                stamp = self.object_stamp(encrypted) if self.posix else ""
+                if stamp is not None:
                     yield digest, item["Size"], encrypted, stamp
             raise BackupError("incomplete media repository listing")
 
@@ -246,17 +244,13 @@ class MediaRepository:
             target.parent.mkdir(parents=True, exist_ok=True)
             with source_file(SOURCE, parts) as stream, target.open("xb") as output:
                 verified(stream, digest, size, output)
-        if self.posix:
-            result = self.run("purge", PENDING_OBJECTS, "--retries", "1")
-            if result.returncode not in (0, 3, 4):
-                raise BackupError("could not clear interrupted media staging")
-        destination = PENDING_OBJECTS if self.posix else "media:objects"
+        destination = f"{self.pending}/objects" if self.posix else "media:objects"
         if self.run("copy", str(source / "objects"), destination, "--ignore-times", "--no-traverse",
                     *BATCH_OPTIONS).returncode:
             raise BackupError("media write failed")
         if self.posix:
             sync_repository()
-            if self.run("move", PENDING_OBJECTS, "media:objects", "--ignore-times", "--no-traverse",
+            if self.run("move", destination, "media:objects", "--ignore-times", "--no-traverse",
                         *BATCH_OPTIONS).returncode:
                 raise BackupError("media publication failed")
             sync_repository()
@@ -279,9 +273,9 @@ class MediaRepository:
                     except (BackupError, OSError):
                         continue
                     index.execute("""
-                        INSERT OR REPLACE INTO verified SELECT encrypted, bytes, stamp
+                        INSERT OR REPLACE INTO verified SELECT encrypted, bytes, stamp, ?
                         FROM listed WHERE digest = ?
-                        """, (digest,))
+                        """, (time.time_ns(), digest))
                     del entries[digest]
                 shutil.rmtree(readback)
             # Invalidate previously verified identities before any repair can
@@ -303,8 +297,9 @@ class MediaRepository:
             for digest, size in sizes.items():
                 with source_file(readback, object_key(digest).split("/")) as stream:
                     verified(stream, digest, size)
-            index.executemany("INSERT OR REPLACE INTO verified VALUES (?, ?, ?)",
-                              ((encrypted, size, stamp) for size, encrypted, stamp in identities.values()))
+            checked_at = time.time_ns()
+            index.executemany("INSERT OR REPLACE INTO verified VALUES (?, ?, ?, ?)",
+                              ((encrypted, size, stamp, checked_at) for size, encrypted, stamp in identities.values()))
             index.executemany("INSERT OR REPLACE INTO listed VALUES (?, ?, ?, ?)",
                               ((digest, *identity) for digest, identity in identities.items()))
             index.commit()
@@ -314,18 +309,25 @@ class MediaRepository:
         lock = directory_fd(REPOSITORY / "media", [])
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            self.publish_lock = lock
+            self.pending = f"{PENDING}/{uuid.uuid4()}"
+            if self.posix:
+                result = self.run("purge", PENDING, "--retries", "1")
+                if result.returncode not in (0, 3, 4):
+                    raise BackupError("could not clear interrupted media staging")
             return self.publish_locked(metadata, inventory)
         finally:
+            self.publish_lock = None
+            self.pending = None
+            # Close the descriptor without unlocking the shared open file
+            # description. A surviving rclone child keeps its lock until exit.
             os.close(lock)
 
     def publish_locked(self, metadata, inventory):
         entries = 0
-        copied = 0
         previous = None
         inventory_hash = hashlib.sha256()
-        batch = {}
-        batch_bytes = 0
-        with (closing(sqlite3.connect(REPOSITORY / "media" / "verified-objects.sqlite3")) as index,
+        with (self.verification_index() as index,
               tempfile.TemporaryFile() as rows, tempfile.TemporaryFile() as manifest):
             # Scope evidence to the repository identity and the actual crypt
             # configuration. A changed target or key starts with no evidence.
@@ -333,7 +335,13 @@ class MediaRepository:
             index.execute("PRAGMA synchronous = FULL")
             index.execute("CREATE TABLE IF NOT EXISTS scope (namespace TEXT PRIMARY KEY)")
             # Persist only opaque crypt names, not the plaintext inventory keys.
-            index.execute("CREATE TABLE IF NOT EXISTS verified (encrypted TEXT PRIMARY KEY, bytes INT, stamp TEXT)")
+            index.execute("""
+                CREATE TABLE IF NOT EXISTS verified (
+                    encrypted TEXT PRIMARY KEY, bytes INT, stamp TEXT, checked_at INTEGER NOT NULL DEFAULT 0
+                )
+                """)
+            if not any(column[1] == "checked_at" for column in index.execute("PRAGMA table_info(verified)")):
+                index.execute("ALTER TABLE verified ADD COLUMN checked_at INTEGER NOT NULL DEFAULT 0")
             if index.execute("SELECT 1 FROM scope WHERE namespace = ?", (namespace,)).fetchone() is None:
                 index.execute("DELETE FROM verified")
                 index.execute("DELETE FROM scope")
@@ -342,37 +350,33 @@ class MediaRepository:
             index.execute("CREATE TEMP TABLE listed (digest TEXT PRIMARY KEY, bytes INT, encrypted TEXT UNIQUE, stamp TEXT)")
             index.executemany("INSERT INTO listed VALUES (?, ?, ?, ?)", self.list_objects())
             index.execute("DELETE FROM verified WHERE encrypted NOT IN (SELECT encrypted FROM listed)")
-            index.commit()
+            index.execute("CREATE TEMP TABLE required (digest TEXT PRIMARY KEY, path TEXT, bytes INT)")
             for row in csv.reader(inventory, strict=True):
                 if len(row) != 4:
                     raise BackupError("invalid checkpoint inventory row")
                 path, digest, kind, raw_size = row
                 size = int(raw_size)
-                parts = safe_entry(path, digest, kind, size)
+                safe_entry(path, digest, kind, size)
                 encoded = canonical({"path": path, "sha256": digest, "class": kind, "bytes": size})
                 if entries >= MAX_ROWS or rows.tell() + len(encoded) > MAX_INVENTORY:
                     raise BackupError("checkpoint inventory exceeds configured bound")
                 if previous and path <= previous:
                     raise BackupError("checkpoint inventory has duplicate or unordered paths")
                 previous = path
-                if batch_bytes + size > BATCH_BYTES or len(batch) >= BATCH_FILES:
-                    copied += self.verify_batch(index, batch)
-                    batch.clear()
-                    batch_bytes = 0
-                if digest in batch:
-                    if batch[digest][1] != size:
-                        raise BackupError("conflicting sizes for checkpoint media digest")
-                elif index.execute("""
-                    SELECT 1 FROM verified JOIN listed l USING (encrypted, bytes, stamp)
-                    WHERE l.digest = ? AND l.bytes = ?
-                    """, (digest, size)).fetchone() is None:
-                    batch[digest] = (parts, size)
-                    batch_bytes += size
+                if not index.execute("""
+                    INSERT INTO required VALUES (?, ?, ?) ON CONFLICT(digest) DO UPDATE SET bytes = excluded.bytes
+                    WHERE required.bytes = excluded.bytes
+                    """, (digest, path, size)).rowcount:
+                    raise BackupError("conflicting sizes for checkpoint media digest")
                 inventory_hash.update(encoded)
                 rows.write(encoded)
                 entries += 1
-            if batch:
-                copied += self.verify_batch(index, batch)
+            index.commit()
+            scrub = self.scrub_batch(index) if self.posix else {}
+            scrubbed = len(scrub)
+            scrubbed_bytes = sum(size for _parts, size in scrub.values())
+            copied = self.verify_batch(index, scrub) if scrub else 0
+            copied += self.verify_required(index)
             metadata.update({"inventorySha256": inventory_hash.hexdigest(), "entries": entries})
             manifest.write(canonical(metadata))
             rows.seek(0)
@@ -382,10 +386,81 @@ class MediaRepository:
             digest = hashlib.file_digest(manifest, "sha256").hexdigest()
             manifest.seek(0)
             key = manifest_key(metadata["id"])
-            self.upload(manifest, key, size, immutable=True)
+            self.upload_manifest(manifest, key, size)
             self.copy_from_repo(key, digest, size)
         return {"status": "verified", "digest": digest, "bytes": size, "entries": entries, "copied": copied,
-                "repositoryId": metadata["repositoryId"], "rcloneCalls": self.rclone_calls}
+                "repositoryId": metadata["repositoryId"], "rcloneCalls": self.rclone_calls,
+                "scrubbed": scrubbed, "scrubbedBytes": scrubbed_bytes}
+
+    @contextmanager
+    def verification_index(self):
+        if not self.posix:
+            # S3's current-object listing has no guaranteed per-write identity.
+            # Keep the listing and readback evidence only for this checkpoint.
+            with closing(sqlite3.connect("")) as index:
+                yield index
+            return
+
+        path = REPOSITORY / "media" / "verified-objects.sqlite3"
+        quarantine = path.with_name(f"{path.name}.corrupt-{time.time_ns()}")
+        if path.exists():
+            with closing(sqlite3.connect(path)) as index:
+                try:
+                    healthy = index.execute("PRAGMA quick_check(1)").fetchone() == ("ok",)
+                except sqlite3.DatabaseError as error:
+                    code = getattr(error, "sqlite_errorcode", 0) & 0xff
+                    if code not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                        raise
+                    healthy = False
+                if healthy:
+                    yield index
+                    return
+            path.rename(quarantine)
+        # Also handle a publisher killed after moving the database and before
+        # moving its sidecars. A new index must never replay an old journal.
+        for suffix in ("-journal", "-wal", "-shm"):
+            try:
+                path.with_name(path.name + suffix).rename(quarantine.with_name(quarantine.name + suffix))
+            except FileNotFoundError:
+                pass
+        with closing(sqlite3.connect(path)) as index:
+            yield index
+
+    def scrub_batch(self, index):
+        batch = {}
+        total = 0
+        with closing(index.execute("""
+            SELECT r.digest, r.path, r.bytes FROM required r
+            JOIN listed l USING (digest, bytes) JOIN verified v USING (encrypted, bytes, stamp)
+            ORDER BY v.checked_at, v.encrypted LIMIT ?
+            """, (BATCH_FILES,))) as candidates:
+            for digest, path, size in candidates:
+                # A single oversized object still gets a turn when it is oldest.
+                if batch and total + size > SCRUB_BYTES:
+                    break
+                batch[digest] = (path.split("/"), size)
+                total += size
+        return batch
+
+    def verify_required(self, index):
+        batch = {}
+        total = 0
+        copied = 0
+        for digest, path, size in index.execute("SELECT digest, path, bytes FROM required ORDER BY digest"):
+            if index.execute("""
+                SELECT 1 FROM verified JOIN listed l USING (encrypted, bytes, stamp)
+                WHERE l.digest = ? AND l.bytes = ?
+                """, (digest, size)).fetchone() is not None:
+                continue
+            if batch and (total + size > BATCH_BYTES or len(batch) >= BATCH_FILES):
+                copied += self.verify_batch(index, batch)
+                batch.clear()
+                total = 0
+            batch[digest] = (path.split("/"), size)
+            total += size
+        if batch:
+            copied += self.verify_batch(index, batch)
+        return copied
 
 
 def write_selection(root, sizes):

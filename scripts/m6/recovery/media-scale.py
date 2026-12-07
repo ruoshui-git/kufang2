@@ -71,6 +71,7 @@ def checkpoint(stack, action):
     print(json.dumps({
         "action": action, "wallSeconds": round(elapsed, 3), "state": proof["state"],
         "entries": proof["media"].get("entries"), "copied": proof["media"].get("copied"),
+        "scrubbed": proof["media"].get("scrubbed"), "scrubbedBytes": proof["media"].get("scrubbedBytes"),
         "rcloneCalls": proof["media"].get("rcloneCalls"), "barrierHeldMs": proof["checkpoint"]["barrierHeldMs"],
         "captureMethod": proof["checkpoint"]["method"],
     }), flush=True)
@@ -157,6 +158,8 @@ def main():
                 total += added
                 elapsed, proof = checkpoint(stack, "checkpoint")
                 require_verified(proof, total, copied=added)
+                if proof["media"]["scrubbedBytes"] != 64 * 1024 * 1024:
+                    raise RuntimeError("seeded checkpoint did not scrub 64 MiB")
                 if elapsed > 60:
                     raise RuntimeError("seeded checkpoint exceeded 60 seconds")
             restore(stack, reader, proof, total)
