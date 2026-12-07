@@ -368,3 +368,19 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s kufang/ops/backup` | 8 |
 
 **Verified in S2.** The focused fixture smoke on V1 `29e16b6` exercised 12 offer classes, seven controls and six query-plan classes in 24.49 s. The independent check reconciled 1,749 holding keys, 15 receipts, 11 events, 1,095 stock legs and 89 loan legs. Omitting a signed stock leg failed reconciliation. The smoke used one representative request per class. [Fixture smoke](../scripts/m6/load/check_fixture.py) · [Load and release commands](../scripts/m6/load/README.md)
+
+## Focused backup recovery
+
+**Verified in S1.** The local POSIX fixture used image `sha256:3d96318dd4c8228f920aab3a8c77957a07d28890cd4f73e36d3d1c9d3f322e69` with PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. It passed encrypted full and differential backup, contiguous WAL readback, encrypted media manifest readback, and a SHA-256 check on the original recovered at an explicit UTC target. [Backup image](ops/backup/Dockerfile) · [POSIX recovery commands](../docs/ops/backup-recovery.md)
+
+| S1 focused POSIX check | Result | Wall time |
+| --- | --- | ---: |
+| Named physical restore | Passed | 30.498 s |
+| Explicit UTC restore | Passed | 19.137 s |
+| Interior WAL segment removed | Recovery rejected at archive verification | 16.085 s |
+| Exact WAL segment restored in the same copy | Passed | 18.124 s |
+| Required original removed | Recovery rejected at media verification | 19.158 s |
+| Exact original restored in the same copy | Passed | 17.911 s |
+| Verify oldest retained point during expiry | Passed | 20.166 s |
+
+**Verified in S1.** An active restore hold blocked expiry admission. The fresh expiry fixture removed zero objects and the subsequent checkpoint verified six WAL segments and one original. These are focused smoke timings. The measured application RPO/RTO drill includes the recovery and authorization checks in the frozen contract. POSIX and S3 staging Compose both rendered with no host ports and separate backup state and repository mounts. The S3 reader and expiry recipe awaits an isolated endpoint exercise. [Recovery and expiry](../docs/ops/backup-recovery.md) · [Frozen measurement](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
