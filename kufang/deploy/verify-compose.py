@@ -3,9 +3,10 @@
 import json
 import sys
 from decimal import Decimal
+from ipaddress import IPv4Network
 from pathlib import Path
 
-host, router, edge, output = sys.argv[1:]
+host, router, edge, sibling_host, output = sys.argv[1:]
 config = json.load(sys.stdin)
 services = config["services"]
 assert set(services) == {"db", "web", "worker", "scheduler", "migrate", "operator"}
@@ -24,6 +25,9 @@ assert all(service["environment"]["P3B_PROFILE"] == "production"
            for name, service in services.items() if name != "db")
 web = services["web"]
 assert web["environment"]["KUFANG_PUBLIC_ORIGIN"] == f"https://{host}"
+assert not IPv4Network(web["environment"]["KUFANG_TRUSTED_PROXIES"]).overlaps(
+    IPv4Network(config["networks"]["default"]["ipam"]["config"][0]["subnet"])
+)
 labels = web["labels"]
 router_key = f"traefik.http.routers.{router}"
 service_key = f"traefik.http.services.{router}.loadbalancer.server.port"
@@ -49,9 +53,16 @@ route = {
                 "service": labels[f"{router_key}.service"],
                 "tls": {},
             },
+            "sibling": {
+                "entryPoints": ["websecure"],
+                "rule": f"Host(`{sibling_host}`)",
+                "service": "sibling",
+                "tls": {},
+            },
         },
         "services": {
             router: {"loadBalancer": {"servers": [{"url": f"http://web:{labels[service_key]}"}]}},
+            "sibling": {"loadBalancer": {"servers": [{"url": "http://sibling"}]}},
         },
     },
     "tls": {"certificates": [{"certFile": "/verify/edge.crt", "keyFile": "/verify/edge.key"}]},

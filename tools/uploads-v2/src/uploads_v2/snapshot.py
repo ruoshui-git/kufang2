@@ -2,13 +2,16 @@
 
 import os
 import shutil
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
+from functools import reduce
 from pathlib import Path
 
 from .basis import MAX_BASIS_ROOMS
 from .model import (
+    MAX_BODY,
     MAX_ROWS,
+    JsonBodyLimit,
     Object,
     base_unit,
     canonical,
@@ -28,9 +31,28 @@ from .snapshot_inputs import (
 from .snapshot_media import Asset, SnapshotMedia
 from .source import load_inputs, tree_hash
 
+# The caller chooses the approval reference later. Reserve the exact encoded
+# envelope and one byte for a valid reference; the actual POST checks its own size.
+MIN_APPLY_OVERHEAD = len(
+    canonical(
+        {
+            "plan": None,
+            "approval": {
+                "reviewDigest": "0" * 64,
+                "approvedAt": "2000-01-01T00:00:00.000000Z",
+                "reference": "x",
+                "artifactDigest": "0" * 64,
+            },
+        }
+    )
+) - len(b"null")
 
-def write(path: Path, value: Object | list) -> None:
-    path.write_bytes(canonical(value) + b"\n")
+
+def write(path: Path, value: Object | list, *, fixture: bool = False) -> None:
+    data = canonical(value) + b"\n"
+    if fixture and len(data) > MAX_BODY:
+        raise JsonBodyLimit("snapshot package fixture exceeds 16 MiB")
+    path.write_bytes(data)
 
 
 @dataclass
@@ -69,6 +91,46 @@ class SnapshotSeed:
         self.assets = output / "media"
         self.register = output / "register.private.csv"
         self.pins = output / "source-pins.private.json"
+
+    def split(self, part: Part) -> tuple[Part, Part]:
+        entries = defaultdict(set)
+        for entry in part.entries:
+            entries[self.source.observations[entry]["location"]].add(entry)
+
+        units = [
+            Part(rooms={room: action}, entries=entries.pop(room, set()))
+            for room, action in sorted(part.rooms.items())
+        ]
+        units.extend(
+            Part(entries={entry})
+            for room in sorted(entries)
+            for entry in sorted(entries[room])
+        )
+        units.extend(Part(items={item}) for item in sorted(part.items))
+        units.extend(Part(media={key}) for key in sorted(part.media))
+        units.extend(Part(gaps={key}) for key in sorted(part.gaps))
+        units.extend(Part(retire={item}) for item in sorted(part.retire))
+        if len(units) > 1:
+            middle = len(units) // 2
+            left = reduce(Part.join, units[:middle])
+            right = reduce(Part.join, units[middle:])
+        elif (
+            part.rooms
+            and part.entries
+            and ("replace" in part.rooms.values() or len(part.entries) > 1)
+        ):
+            # Keep each write or verification bound to a complete room target.
+            # Move observations to a later verify when the opening is too big.
+            room, action = next(iter(part.rooms.items()))
+            ordered = sorted(part.entries)
+            middle = len(ordered) // 2
+            left = Part(rooms={room: action}, entries=set(ordered[:middle]))
+            right = Part(rooms={room: "verify"}, entries=set(ordered[middle:]))
+        else:
+            raise JsonBodyLimit("one indivisible snapshot operation exceeds 16 MiB")
+        for child in (left, right):
+            child.split_reasons.update(part.split_reasons | {"json_bytes"})
+        return left, right
 
     def dependencies(
         self, part: Part
@@ -521,7 +583,7 @@ class SnapshotSeed:
         files["00_manifest.json"] = file_sha(package / "00_manifest.json")
         for name, rows in fixtures.items():
             path = f"fixtures/{name}.json"
-            write(package / path, rows)
+            write(package / path, rows, fixture=True)
             files[path] = file_sha(package / path)
         config["package_sha256"] = tree_hash(files)
         write(folder / "batch.json", config)
@@ -535,9 +597,11 @@ class SnapshotSeed:
                 )
         inputs = load_inputs(folder, self.register, folder / "mapping.json", None)
         bundle = plan_batch(inputs, 1, part_ref, None, prior)
+        plan = bundle["plan"]
+        if len(canonical(plan)) + MIN_APPLY_OVERHEAD > MAX_BODY:
+            raise JsonBodyLimit("snapshot apply envelope exceeds 16 MiB")
         write(folder / "offline-basis.private.json", prior)
         write(folder / "offline-plan.private.json", bundle)
-        plan = bundle["plan"]
         require(
             {room["roomId"]: room["action"] for room in plan["rooms"]}
             == {
@@ -628,9 +692,19 @@ class SnapshotSeed:
         self.assets.mkdir()
         self.register.write_bytes(source.register)
         write(self.pins, source.pins)
-        parts = [
-            self.make_part(index, part) for index, part in enumerate(self.pack(), 1)
-        ]
+        parts = []
+        pending = deque(self.pack())
+        while pending:
+            part = pending.popleft()
+            index = len(parts) + 1
+            # Materialize using the committed state of preceding parts. Only
+            # accepted candidates advance that state or consume a part index.
+            try:
+                parts.append(self.make_part(index, part))
+            except JsonBodyLimit:
+                shutil.rmtree(self.output / "parts" / f"room-group-{index:02}")
+                left, right = self.split(part)
+                pending.extendleft((right, left))
         refs = {}
         for value, asset in sorted(self.media.references.items()):
             refs[value] = {

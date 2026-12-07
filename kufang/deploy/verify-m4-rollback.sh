@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-[[ $# == 1 && $1 =~ ^kufang2-m4-[a-z0-9_-]+-disposable-db-1$ ]] || {
-    echo "Usage: $0 DISPOSABLE_M4_POSTGRES_CONTAINER" >&2
+[[ $# == 1 && $1 =~ ^kufang2-m[46]-[a-z0-9_-]+-disposable-db-1$ ]] || {
+    echo "Usage: $0 DISPOSABLE_M4_OR_M6_POSTGRES_CONTAINER" >&2
     exit 2
 }
 source_db=$1
@@ -19,7 +19,7 @@ export FIXTURE_CONTAINER=${source_db%-disposable-db-1}-rollback-db
 export FIXTURE_CALLS=$scratch/calls
 export KUFANG_DEPLOY_DIR=$scratch/deploy
 export KUFANG_PROJECT=kufang2-m4-rollback-fixture KUFANG_PUBLIC_HOST=rollback.kufang.test
-export KUFANG_EDGE_PEER=192.0.2.2 KUFANG_DB_SUBNET=192.0.2.0/24
+export KUFANG_EDGE_TRAEFIK=synthetic-traefik KUFANG_EDGE_CIDR=10.235.95.0/24 KUFANG_DB_SUBNET=10.235.96.0/24
 
 cleanup() {
     local result=$?
@@ -55,11 +55,20 @@ cat > "$scratch/bin/docker" <<'DOCKER'
 set -euo pipefail
 case "$1 $2" in
     'image inspect') printf 'P3B_PROFILE=production\n' ;;
-    'network inspect') ;;
+    'network ls') printf 'edge-id\n' ;;
+    'network inspect')
+        cat <<'JSON'
+[{"Id":"edge-id","Name":"kufang-v2-edge","Driver":"bridge","Scope":"local","Internal":true,"EnableIPv6":false,"Labels":{"net.kufang.edge-project":"kufang2-m4-rollback-fixture"},"IPAM":{"Config":[{"Subnet":"10.235.95.0/24"}]},"Containers":{"traefik-id":{"IPv4Address":"10.235.95.2/24","IPv6Address":""}}}]
+JSON
+        ;;
+    'container inspect')
+        printf '%s\n' '[{"Id":"traefik-id","Name":"/synthetic-traefik","State":{"Running":true},"Config":{}}]'
+        ;;
     'run --rm')
         case " $* " in
-            *:m3\ *) printf 'legacy\n' ;;
-            *:m4\ *) printf 'm4\n' ;;
+            *:m3\ *) printf '0 0 0\n' ;;
+            *:m4\ *) printf '1 0 0\n' ;;
+            *:m6\ *) printf '1 1 1\n' ;;
             *) exit 1 ;;
         esac ;;
     'compose --env-file')
@@ -74,6 +83,7 @@ case "$1 $2" in
                     "$FIXTURE_DOCKER" exec "$FIXTURE_CONTAINER" psql -h 127.0.0.1 -U postgres -XqAt -v ON_ERROR_STOP=1 \
                         -c 'UPDATE kufang.m4_media_scan SET horizon_seconds = 60'
                 fi ;;
+            ps) printf 'synthetic-db-id\n' ;;
             up|run) ;;
             *) exit 1 ;;
         esac ;;
