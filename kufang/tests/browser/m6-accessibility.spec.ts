@@ -118,7 +118,7 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['events', '/events'], ['event', `/events/${receipt.eventId}`],
     ['correction', `/events/${receipt.eventId}/correct`], ['event-print', `/events/${receipt.eventId}/print`],
   ]
-  for (const [label, path] of routes) await visit(page, label, path)
+  for (const [label, path] of routes) await visit(page, label, path, 200, label === 'catalog-item')
   await page.goto(`/approvals/${proposal}`)
   await expect(page.getByRole('button', { name: '批准并入账' })).toHaveCount(0)
 
