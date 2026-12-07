@@ -230,7 +230,10 @@ def worker_at_gate(stack, job, clock, number, mutation=None):
                     process.kill()
                     process.wait()
                     raise
-                assert_that(status == 0, f"Worker exited {status} at publication gate")
+                if status != 0:
+                    log.seek(0)
+                    detail = log.read().decode(errors="replace").strip()
+                    raise AssertionError(f"Worker exited {status} at publication gate\n{detail}")
 
 
 def publication(stack, job, expected, want_state, tries):
@@ -298,6 +301,9 @@ def fence_mutation(ref, temp):
     assert_that(count == 1, "Could not locate the real fence for the test-only mutation")
     path = temp / "Worker.mutated.php"
     path.write_text(mutated)
+    # The containing directory stays private. The read-only bind mount must be
+    # readable by the container worker even when the caller uses umask 077.
+    path.chmod(0o644)
     return path
 
 
