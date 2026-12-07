@@ -45,7 +45,11 @@ class Stack:
     def __init__(self, temp, mode, memory=1536, backup=False):
         self.path = Path(temp)
         self.project = "kufang2-m6-s2-" + secrets.token_hex(5) + "-disposable"
-        self.port = 8310 if mode == "load" else 8314
+        port_block = os.environ.get("KUFANG_M6_PORT_BLOCK", "8310")
+        if port_block not in ("8310", "8340"):
+            raise ValueError("Use the M6 S2 or integration port block")
+        self.port_base = int(port_block)
+        self.port = self.port_base + (0 if mode == "load" else 4)
         self.origin = f"http://127.0.0.1:{self.port}"
         self.backup = backup
         self.envelope = limits(memory, backup)
@@ -154,7 +158,8 @@ class Stack:
             raise RuntimeError("Unexpected Compose network")
         for service in config["services"].values():
             for port in service.get("ports", []):
-                if port.get("host_ip") != "127.0.0.1" or not 8310 <= int(port["published"]) <= 8319:
+                if (port.get("host_ip") != "127.0.0.1"
+                        or int(port["published"]) not in range(self.port_base, self.port_base + 10)):
                     raise RuntimeError("Unexpected S2 port binding")
         self.volume_names = {f"{self.project}_{key}" for key in config["volumes"]}
 

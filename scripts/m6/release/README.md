@@ -13,7 +13,7 @@ and a quiet orchestrator-granted drill slot. Run this command after the load
 cases have stopped.
 
 ```sh
-python3 scripts/m6/release/run.py \
+KUFANG_M6_PORT_BLOCK=8340 python3 scripts/m6/release/run.py \
   --revision "$M6_REVISION" --slot "$M6_SLOT" \
   --output "$M6_OUTPUT/release-transition.json"
 ```

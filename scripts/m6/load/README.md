@@ -15,6 +15,7 @@ Use the same inputs when comparing results. [Stack lifecycle](stack.py)
 ```sh
 M6_OUTPUT=$(mktemp -d)
 M6_REVISION=$(git rev-parse HEAD)
+export KUFANG_M6_PORT_BLOCK=8340
 python3 scripts/m6/load/run.py paired-capped-load \
   --revision "$M6_REVISION" --slot "$M6_SLOT" \
   --output "$M6_OUTPUT/paired-capped-load.json"
