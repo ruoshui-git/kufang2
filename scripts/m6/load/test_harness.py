@@ -3,13 +3,14 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import struct
+import tarfile
 import tempfile
 import unittest
 import zlib
 
 from fixture import Fixture, cohort_holdings, core, holding, png
 from measure import percentiles, validate_backup
-from stack import Stack, limits
+from stack import Stack, image_context_entry, limits
 from workload import MIX, Workload, compare_counter, offers
 
 
@@ -45,6 +46,15 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(sum(cpu for _, cpu in envelope.values()), 2)
         with tempfile.TemporaryDirectory() as temp:
             self.assertTrue(Stack(temp, "release").project.startswith("kufang2-m6-s2-"))
+
+    def test_image_context_is_traversable_without_accepting_archive_escape(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = tarfile.TarInfo("kufang/bootstrap/cache")
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o700
+            self.assertEqual(image_context_entry(directory, temp).mode, 0o755)
+            with self.assertRaises(tarfile.OutsideDestinationError):
+                image_context_entry(tarfile.TarInfo("../outside"), temp)
 
 
 class OracleTests(unittest.TestCase):

@@ -30,6 +30,13 @@ def revision(ref):
                capture_output=True, text=True).stdout.strip()
 
 
+def image_context_entry(member, destination):
+    member = tarfile.data_filter(member, destination)
+    # The build runs in a private directory even when the caller uses umask 077.
+    # The sealed image still needs its directory paths traversable by www-data.
+    return member.replace(mode=0o755) if member.isdir() else member
+
+
 def limits(memory, backup):
     if memory not in (1536, 3072):
         raise ValueError("Unsupported S2 memory envelope")
@@ -97,7 +104,7 @@ class Stack:
             with archive.open("wb") as stream:
                 run(["git", "archive", ref, "kufang"], cwd=ROOT, stdout=stream)
             with tarfile.open(archive) as stream:
-                stream.extractall(temp, filter="data")
+                stream.extractall(temp, filter=image_context_entry)
             self.images.add(image)
             run([*DOCKER, "build", "--force-rm", "--memory=768m", "--memory-swap=768m",
                  "--cpu-quota=100000", "--target", target, "--tag", image, "--label",
