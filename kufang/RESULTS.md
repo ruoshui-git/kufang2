@@ -400,6 +400,15 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified.** The equivalent checkpoint capture held writers for 0 ms. The higher event ID committed before the cutoff and survived. The lower ID committed after the cutoff and was absent until it was explicitly reissued. Three retained events, one lost acknowledgement and one reissued event reconciled. The app verified authorized SHA-256 downloads of an original, a thumbnail, an archived export and its summary, with denied requests for the same four resources. [Application drill and oracles](../scripts/m6/recovery/drill.py) · [Checkpoint capture](ops/backup/backup.py)
 
+**Verified on WSL2.** `KUFANG_M6_PORT_BLOCK=8340 python3 scripts/m6/release/run.py --revision d3129c5 --slot orchestrator --output "$M6_OUTPUT/release-transition.json"` passed in 113.69 s using revision-checked local images. V1 `29e16b6` has the same application tree as `3cd6210`. The V2 readiness checks returned 503 before migration and 200 after migration, and forward repair returned 200. Both HTTP acknowledgement-loss controls passed. The worker faults exercised death after durable derivative bytes but before DB publication, and death after PostgreSQL committed but before the worker saw the acknowledgement. The native schema-version-one payload survived activation and V2 reclaimed the expired lease. The stale V1 publisher was blocked, and the isolated fence mutation made the stale-publication assertion fail. The oracle verified 6 receipts, 6 signed legs, 15 holding keys, 12 durable effects across 13 intents and one retained unsupported intent. The shipping image refused test hooks. [Release driver](../scripts/m6/release/run.py) · [PostgreSQL fault relay](../scripts/m6/release/pg_fault.py)
+
+| Verified release image | Image ID |
+| --- | --- |
+| V1 production | `sha256:1e322e28b6d48640fd4fa9a869cf75045e99fb482419ccc036a317fc2afa06de` |
+| V2 production | `sha256:b46b2fb20600486acd97b0ea713afd46e9e66ff185523e67c6fcc6df5e21d0b6` |
+| V1 production-test | `sha256:f131fc73f2a7a46e9fe70112264aeff5dc0340adbfca279fa4131a07874696c9` |
+| V2 production-test | `sha256:c72978018cf117f755703221d6c73e192adecbf54f93151a2fbbcd69e81333a4` |
+
 ## Export capacity and hardening
 
 **Verified in S3 at `bef9bba`.** The short-note worker runs used the 160 MiB container cap. Each completed at the frozen row ceiling with no OOM and a cgroup peak below 120 MiB. [Capacity fixture](tests/bench/m4-export-resources.sh) · [Frozen criteria](../docs/project/contracts/M6.md#f--hardening-and-app-regression-acceptance)
