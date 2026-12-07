@@ -448,3 +448,49 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Dependencies | The locked Composer, pnpm and Python inventories, advisories and licenses appear in the support policy. The production build verifies the delivered frontend file hashes. [Support and audit evidence](../docs/ops/support-policy.md) · [Production files check](docker/verify-production-files) |
 
 **Verified.** The integrated license check processed 140 Composer and 398 installed pnpm versions plus the platform-specific lock entries, with zero disallowed or unknown licenses. The V2 shipping image passed the frontend file hash and build/test artifact check. The archived integration tree at `c9b515d` passed the Gitleaks publication scan with zero findings. [License checker](docker/licenses.py) · [Production files check](docker/verify-production-files) · [Publication gate](../scripts/m-gate.sh)
+
+## Load measurements
+
+**Verified baseline · CONTRACT ISSUE M6-01.** On WSL2, the `b7c6f61` 10× no-backup control for `timed-peak-with-backup` (ADV-14/20/30) ran with the backup services provisioned in the 2 vCPU / 3 GiB envelope. It completed 2,160/2,160 main offers in the 180 s window at 12.000/s, above the 11.4/s floor. The warmup and timed drain both left queued work. The timed drain reached 120.061 s. Both 1,000-line posts timed out at 30 s against the 20 s limit. Ten image uploads received HTTP 503 `RETRYABLE` in 1–2 ms. The receipt identity check found ten expected keys absent and the separate full-key holding comparison matched. Durable publication checks could not complete after the receipt mismatch. Peak sampled aggregate memory was 793.81 MiB, maximum database usage was 21 application and 22 total connections, and at most three locks waited concurrently. The observer recorded zero service OOM events, restarts, swap use, database deadlocks or sampling errors. The sample took 663.52 s including setup, both offer windows, drains, and teardown. No other gate or browser suite ran during the measurement. [Method and reproduction](../scripts/m6/load/README.md) · [Frozen thresholds](../docs/project/contracts/M6.md#d--load-method-and-contract-issue-m6-01)
+
+| Verified no-backup control class | Completed samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.034 / **1.031** / 1.295 | 1 / 2 |
+| Historical reads | 214 | 0.035 / 1.046 / 1.238 | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 768 | 0.063 / 1.596 / 1.985 | 2 / 4 |
+| Successful evidence uploads | 10 | 0.720 / 1.523 / 1.523 | 3 / 6 |
+| CSV enqueue | 2 | 0.234 / 0.239 / 0.239 | 3 / 6 |
+
+**Verified baseline · CONTRACT ISSUE M6-01.** The matched `b7c6f61` peak with backup also completed 2,160/2,160 main offers at 12.000/s. Both 1,000-line posts timed out after 30 s, 13 image uploads returned 503 `RETRYABLE`, and queued work persisted at the 120.379 s drain. The receipt check found 13 expected identities absent and the separate full-key holding comparison matched. The differential completed in 19.896 s. The overall backup command ran for 54.307 s in the peak and the combined checkpoint failed before WAL and media verification. It reported the equivalent capture method and a 0 ms writer hold. Peak combined memory was 803.38 MiB, maximum database usage was 21 application and 23 total connections, and up to six locks waited. The observer recorded zero OOM events, restarts, swap use, database deadlocks or sampling errors. The sample took 652.25 s and the full pair took 1,793.81 s including app and database image builds. [Measurement driver](../scripts/m6/load/run.py) · [Backup proof check](../scripts/m6/load/measure.py)
+
+| Verified backup-overlap class | Completed samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.035 / **5.666** / **6.269** | 1 / 2 |
+| Historical reads | 214 | 0.036 / **5.725** / **6.181** | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 765 | 0.080 / **6.408** / **12.584** | 2 / 4 |
+| Successful evidence uploads | 7 | 1.110 / 2.442 / 2.442 | 3 / 6 |
+| CSV enqueue | 2 | 0.229 / 0.233 / 0.233 | 3 / 6 |
+
+**Verified source.** The original worker starts a fresh Laravel process for each poll and notification preparation also launches a PHP heartbeat process. The load generator sends its four authorized sessions through one Docker ingress identity, and nginx allows one concurrent upload per client address. A timed-run reconciliation diagnostic compared DB receipt rows with oracle expectation objects when reporting the missing identities. That difference count cannot establish a payload mismatch. [Worker entry point](docker/worker) · [Notification preparation](app/Domain/Notifications/NotificationWork.php) · [Upload admission](docker/nginx.conf) · [Receipt reconciliation](../scripts/m6/load/workload.py)
+
+## Source size
+
+**Verified.** The starting integration candidate changed 158 files from the M4 staging baseline. Line deltas come from `git diff --numstat 76fb40e..b7c6f61`. The application tree at `d3129c5`, used for the physical restore, release transition and CSP runs, matches this candidate apart from `RESULTS.md`. The main contract, canonical schema and probes, and the prototypes have no diff against the M4 baseline. [M6 freeze](../docs/project/contracts/M6.md)
+
+| Area | Changed files | Added lines | Removed lines |
+| --- | ---: | ---: | ---: |
+| Backend, schema and configuration | 35 | 1,507 | 347 |
+| Frontend | 13 | 270 | 36 |
+| Feature tests, fixtures and export benchmark | 12 | 485 | 55 |
+| Browser specs and fixtures | 8 | 618 | 35 |
+| Recovery tooling and release drills | 40 | 5,793 | 0 |
+| Uploads client and tests | 11 | 548 | 64 |
+| Runtime, deployment and dependency locks | 23 | 699 | 98 |
+| Documentation and milestone records | 16 | 932 | 6 |
+| Total | 158 | 10,852 | 641 |
+
+## Outside this verification
+
+**Verified scope.** Recovery used synthetic data and a local POSIX repository. The S3-compatible configuration was checked through Compose, with no endpoint exercise. The owner-selected off-host repository and host-loss recovery under REQ-OPS-03 remain open. The M6 upgrade, backup bootstrap, scratch restore and shared ingress routing on staging belong to root. The one-day cutover runbook is a draft with no live rehearsal in this milestone. [D-072](../docs/project/DECISIONS.md#L610) · [Staging deployment](../docs/ops/staging-deployment.md) · [Cutover draft](../docs/ops/cutover-runbook.md)
+
+**Verified scope.** The accessibility run used Chromium with desktop and mobile viewports. The iPhone photo picker and closed-app Web Push on a physical phone remain outside the local run. Root owns the independent milestone and security reviews. [Accessibility procedure](../docs/ops/accessibility-validation.md) · [Project state](../docs/project/PROJECT_STATE.md) · [M6 brief](../docs/project/briefs/M6-orchestrator.md)
