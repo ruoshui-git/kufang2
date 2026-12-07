@@ -83,13 +83,14 @@ def limits(memory, backup, *, load_ingress=False):
 
 
 class Stack:
-    def __init__(self, temp, mode, memory=1536, backup=False, *, load_ingress=False):
+    def __init__(self, temp, mode, memory=1536, backup=False, *, load_ingress=False, media_scale=False):
         if load_ingress and mode != "load":
             raise ValueError("The synthetic ingress is only for the load fixture")
         self.path = Path(temp)
-        self.project = "kufang2-m6-s2-" + secrets.token_hex(5) + "-disposable"
-        port_block = os.environ.get("KUFANG_M6_PORT_BLOCK", "8310")
-        if port_block not in ("8310", "8340"):
+        prefix = "kufang2-mscale-" if media_scale else "kufang2-m6-s2-"
+        self.project = prefix + secrets.token_hex(5) + "-disposable"
+        port_block = "8350" if media_scale else os.environ.get("KUFANG_M6_PORT_BLOCK", "8310")
+        if not media_scale and port_block not in ("8310", "8340"):
             raise ValueError("Use the M6 S2 or integration port block")
         self.port_base = int(port_block)
         self.port = self.port_base + (0 if mode == "load" else 4)

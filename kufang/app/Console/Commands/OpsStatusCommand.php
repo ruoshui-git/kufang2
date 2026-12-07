@@ -14,7 +14,12 @@ final class OpsStatusCommand extends Command
     public function handle(): int
     {
         $flags = JSON_THROW_ON_ERROR | ($this->option('json') ? 0 : JSON_PRETTY_PRINT);
-        $this->line(json_encode(OpsStatus::snapshot(), $flags));
+        $webStorageReady = match (config('ops.web_storage_ready')) {
+            '1' => true,
+            '0' => false,
+            default => null,
+        };
+        $this->line(json_encode(OpsStatus::snapshot($webStorageReady), $flags));
 
         return self::SUCCESS;
     }

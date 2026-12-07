@@ -116,6 +116,23 @@ final class OpsStatusTest extends ProjectionTestCase
         }
     }
 
+    public function test_operator_json_uses_the_web_storage_verdict(): void
+    {
+        config(['ops.web_storage_ready' => '1']);
+        $this->artisan('kufang:ops-status', ['--json' => true])
+            ->expectsOutputToContain('"storage":{"ready":true}')
+            ->doesntExpectOutputToContain('"NOT_READY"')
+            ->assertSuccessful();
+
+        config(['ops.web_storage_ready' => '0']);
+        $this->artisan('kufang:ops-status', ['--json' => true])
+            ->expectsOutputToContain('"storage":{"ready":false}')
+            ->expectsOutputToContain('"NOT_READY"')
+            ->assertSuccessful();
+
+        $this->getJson('/ready')->assertOk()->assertExactJson(['data' => ['ready' => true]]);
+    }
+
     public function test_measures_eligible_queue_lag_and_expired_leases_separately_from_future_work(): void
     {
         $fixture = new Fixture;

@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backup import STATUS, verify_wal
-from media import MAX_HEADER, MAX_INVENTORY, MAX_ROWS, MediaRepository, canonical, directory_fd, manifest_key, object_key, safe_entry
+from media import (BATCH_BYTES, BATCH_FILES, MAX_HEADER, MAX_INVENTORY, MAX_ROWS, MediaRepository, canonical,
+                   directory_fd, manifest_key, object_key, safe_entry, source_file, verified)
 from settings import LABEL, BackupError, media_config, pg_config, private_settings, repository_id
 
 PGDATA = Path("/var/lib/postgresql/18/docker")
@@ -158,6 +159,22 @@ def paused(process, meta, named):
     raise BackupError("PostgreSQL did not confirm the requested recovery target")
 
 
+def restore_batch(repo, batch):
+    with tempfile.TemporaryDirectory(prefix="restore-batch-") as directory:
+        readback = repo.download_objects(Path(directory), {digest: size for _parts, digest, size in batch})
+        for parts, digest, size in batch:
+            parent = directory_fd(MEDIA, parts[:-1], create=True)
+            try:
+                fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+                with os.fdopen(fd, "wb") as target, source_file(readback, object_key(digest).split("/")) as source:
+                    verified(source, digest, size, target)
+                    target.flush()
+                    os.fsync(target.fileno())
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+
+
 def restore_media(inventory_path, manifest_path):
     # Run media creation as the application filesystem identity. The
     # dedicated volume is fresh and the repository mount is read-only.
@@ -167,6 +184,8 @@ def restore_media(inventory_path, manifest_path):
         entries = iter(manifest)
         stored = None
         restored = 0
+        batch = []
+        batch_bytes = 0
         for path, digest, kind, size_text in csv.reader(inventory, strict=True):
             size = int(size_text)
             parts = safe_entry(path, digest, kind, size)
@@ -177,17 +196,16 @@ def restore_media(inventory_path, manifest_path):
                     raise BackupError("required media is missing from the pinned manifest") from exc
             if (stored["path"], stored["sha256"], stored["class"], stored["bytes"]) != (path, digest, kind, size):
                 raise BackupError("required media differs from the pinned manifest")
-            parent = directory_fd(MEDIA, parts[:-1], create=True)
-            try:
-                fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
-                with os.fdopen(fd, "wb") as target:
-                    repo.copy_from_repo(object_key(digest), digest, size, target)
-                    target.flush()
-                    os.fsync(target.fileno())
-                os.fsync(parent)
-            finally:
-                os.close(parent)
-            restored += 1
+            if batch_bytes + size > BATCH_BYTES or len(batch) >= BATCH_FILES:
+                restore_batch(repo, batch)
+                restored += len(batch)
+                batch.clear()
+                batch_bytes = 0
+            batch.append((parts, digest, size))
+            batch_bytes += size
+        if batch:
+            restore_batch(repo, batch)
+            restored += len(batch)
         return restored
 
 

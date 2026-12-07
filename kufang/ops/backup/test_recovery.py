@@ -2,13 +2,14 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import tempfile
+import uuid
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from backup import scheduled_backup, wal_range
-from media import MediaRepository, manifest_key, safe_entry, source_file, verified
+from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
 
@@ -98,7 +99,7 @@ class RecoveryTests(unittest.TestCase):
                     return CompletedProcess([], 0)
 
                 with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
-                        patch.object(repository, "copy_from_repo"):
+                        patch.object(repository, "copy_from_repo"), patch.object(repository, "list_objects", return_value=()):
                     repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
                     key = "media:" + manifest_key(JOB)
                     first = stored[key]
@@ -115,26 +116,11 @@ class RecoveryTests(unittest.TestCase):
                 config.write_text("type = s3\n")
                 repository = MediaRepository(config)
                 with patch("media.REPOSITORY", root), \
-                        patch("media.rclone", return_value=CompletedProcess([], *failure)) as lookup:
+                        patch("media.rclone", return_value=CompletedProcess([], *failure)) as lookup, \
+                        patch.object(repository, "list_objects", return_value=()):
                     with self.assertRaisesRegex(BackupError, "could not check repository object"):
                         repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
                     lookup.assert_called_once_with(config, "lsjson", "--stat", "media:" + manifest_key(JOB))
-
-    def test_live_copy_treats_a_missing_object_stat_as_absent(self):
-        payload = b"synthetic media"
-        digest = hashlib.sha256(payload).hexdigest()
-        for missing in self.MISSING:
-            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
-                config = Path(directory) / "rclone.conf"
-                config.write_text("type = s3\n")
-                repository = MediaRepository(config)
-                with patch("media.safe_entry", return_value=[digest]), \
-                        patch("media.rclone", return_value=CompletedProcess([], missing[0], stdout=missing[1])), \
-                        patch("media.source_file", return_value=io.BytesIO(payload)), \
-                        patch.object(repository, "upload") as upload, patch.object(repository, "copy_from_repo") as readback:
-                    self.assertTrue(repository.copy_from_live(digest, digest, "blob", len(payload)))
-                    upload.assert_called_once()
-                    readback.assert_called_once()
 
     def test_repository_broker_admits_only_expected_writer_commands(self):
         remote = ("pgbackrest --config=/run/kufang-backup/pgbackrest.conf --remote-type=repo --repo=1 "
@@ -164,6 +150,102 @@ class RecoveryTests(unittest.TestCase):
                 private_settings(file)
             file.chmod(0o600)
             self.assertEqual(private_settings(file), {"type": "posix"})
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        (self.root / "media").mkdir()
+        source = self.root / "source"
+        source.mkdir()
+        self.enterContext(patch("media.REPOSITORY", self.root))
+        self.enterContext(patch("media.SOURCE", source))
+        self.config = self.root / "rclone.conf"
+        self.config.write_text("type = s3\n")
+        self.live = {}
+        self.remote = {}
+        self.replacements = []
+        self.readbacks = []
+        self.manifests = []
+        for payload in (b"synthetic one", b"synthetic two", b"synthetic three"):
+            digest = hashlib.sha256(payload).hexdigest()
+            (source / digest).write_bytes(payload)
+            self.live[digest] = payload
+
+    def publish(self):
+        repo = MediaRepository(self.config)
+        inventory = io.StringIO("".join(f"{digest},{digest},blob,{len(payload)}\n"
+                                        for digest, payload in sorted(self.live.items())))
+
+        def list_objects(selection=None):
+            selected = selection.read_text().splitlines() if selection else None
+            return [(digest, len(payload), stamp) for digest, (payload, stamp) in self.remote.items()
+                    if selected is None or object_key(digest) in selected]
+
+        def download(root, sizes, *, repairable=False):
+            self.readbacks.extend(sizes)
+            readback = root / "readback"
+            readback.mkdir()
+            for digest in sizes:
+                target = readback / object_key(digest)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(self.remote[digest][0])
+            return readback
+
+        def upload(root, entries):
+            (root / "verified-source").mkdir()
+            for digest in entries:
+                self.replacements.append(digest)
+                self.remote[digest] = (self.live[digest], str(uuid.uuid4()))
+
+        with patch.object(repo, "list_objects", side_effect=list_objects), \
+                patch.object(repo, "upload_objects", side_effect=upload), \
+                patch.object(repo, "download_objects", side_effect=download), \
+                patch.object(repo, "upload", side_effect=lambda *_args, **_kwargs: self.manifests.append(True)), \
+                patch.object(repo, "copy_from_repo"):
+            return repo.publish({"id": str(uuid.uuid4()), "repositoryId": JOB}, inventory)
+
+    def test_checkpoints_reuse_durable_readback_evidence(self):
+        self.assertEqual(self.publish()["copied"], 3)
+        self.assertCountEqual(self.readbacks, self.live)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 0)
+        self.assertEqual(self.readbacks, [])
+        self.assertEqual(len(self.manifests), 2)
+
+    def test_repairs_missing_truncated_and_changed_same_size_objects(self):
+        self.publish()
+        missing, truncated, changed = self.live
+        del self.remote[missing]
+        self.remote[truncated] = (b"x", self.remote[truncated][1])
+        self.remote[changed] = (b"x" * len(self.live[changed]), "changed")
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 3)
+        self.assertCountEqual(self.readbacks, [missing, truncated, changed, changed])
+        self.assertEqual({digest: data for digest, (data, _stamp) in self.remote.items()}, self.live)
+
+    def test_interrupted_seed_keeps_completed_batches_but_never_trusts_unread_objects(self):
+        completed, interrupted, _last = sorted(self.live)
+        verify = MediaRepository.verify_batch
+
+        def interrupt(repo, index, batch):
+            if interrupted not in batch:
+                return verify(repo, index, batch)
+            # This leaves bytes at the final key but interrupts before readback.
+            with patch.object(repo, "download_objects", side_effect=BackupError("interrupted")):
+                return verify(repo, index, batch)
+
+        with patch("media.BATCH_FILES", 1), patch.object(MediaRepository, "verify_batch", interrupt):
+            with self.assertRaisesRegex(BackupError, "interrupted"):
+                self.publish()
+        self.assertEqual(self.readbacks, [completed])
+        self.assertEqual(self.manifests, [])
+        self.assertEqual(self.replacements, [completed, interrupted])
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertCountEqual(self.readbacks, set(self.live) - {completed})
+        self.assertEqual(len(self.manifests), 1)
 
 
 if __name__ == "__main__":
