@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""pgBackRest SSH-compatible client over a private Compose Unix socket."""
+
+import os
+import socket
+import sys
+import threading
+
+
+def send(client):
+    with os.fdopen(0, "rb", buffering=0) as source:
+        while block := source.read(65536):
+            client.sendall(block)
+    client.shutdown(socket.SHUT_WR)
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[-2] != "kufang-repository@kufang-repository":
+        raise SystemExit("unexpected repository host")
+    command = sys.argv[-1].encode()
+    if not command or len(command) > 8192 or b"\n" in command:
+        raise SystemExit("invalid repository command")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect("/run/kufang-backup-control/pg.sock")
+        client.sendall(command + b"\n")
+        if client.recv(1) != b"+":
+            raise SystemExit("repository refused the requested command")
+        threading.Thread(target=send, args=(client,), daemon=True).start()
+        with os.fdopen(1, "wb", buffering=0) as output:
+            while block := client.recv(65536):
+                output.write(block)
+
+
+if __name__ == "__main__":
+    main()

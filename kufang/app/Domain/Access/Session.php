@@ -11,7 +11,6 @@ use DateTimeImmutable;
 use Illuminate\Hashing\Argon2IdHasher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Cookie;
 
 final class Session
@@ -162,9 +161,8 @@ final class Session
     public function logout(Request $request, Access $access): JsonResponse
     {
         $device = $request->header('X-Kufang-Push-Device');
-        if (is_string($device) && Str::isUuid($device)) {
-            (new PushDevices($this->store, $access))->retireOnLogout($device);
-        }
+        $proof = $request->cookies->all()[PushDevices::PROOF_COOKIE] ?? null;
+        (new PushDevices($this->store, $access))->retireOnLogout($device, is_string($proof) ? $proof : null);
         $this->store->table('auth_session')->where('token_digest', self::tokenDigest($request))->delete();
         $this->hooks->gate('Before-Commit');
         $access->assertSessionAt($this->hooks->now());
@@ -177,7 +175,7 @@ final class Session
             }
         };
 
-        return self::json(['data' => ['signedOut' => true]])->withCookie($clear);
+        return self::json(['data' => ['signedOut' => true]])->withCookie($clear)->withCookie(PushDevices::clearProof());
     }
 
     /**

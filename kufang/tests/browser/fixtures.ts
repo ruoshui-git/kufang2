@@ -237,3 +237,23 @@ export function fixtureOrigin(baseURL?: string) {
   if (!baseURL) throw new Error('Playwright baseURL is missing.')
   return new URL(baseURL).origin
 }
+
+export function pdfFixture() {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 80] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>',
+    '<< /Length 20 >>\nstream\n0 0 50 30 re 0.5 g f\nendstream',
+    '<< /Type /Annot /Subtype /Link /Rect [0 0 50 30] /A << /S /URI /URI (https://example.invalid/media-preview) >> >>',
+  ]
+  let bytes = '%PDF-1.7\n'
+  const offsets = [0]
+  for (const [i, object] of objects.entries()) {
+    offsets.push(bytes.length)
+    bytes += `${i + 1} 0 obj\n${object}\nendobj\n`
+  }
+  const xref = bytes.length
+  bytes += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`
+  for (const offset of offsets.slice(1)) bytes += `${String(offset).padStart(10, '0')} 00000 n \n`
+  return Buffer.from(bytes + `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
+}

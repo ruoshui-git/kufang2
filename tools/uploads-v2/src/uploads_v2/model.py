@@ -36,6 +36,11 @@ class InputError(Exception):
         self.code = code
 
 
+class JsonBodyLimit(InputError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message, "LIMIT")
+
+
 class HoldingKey(TypedDict):
     placeId: str
     itemId: str

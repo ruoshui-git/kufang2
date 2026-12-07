@@ -185,7 +185,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await page.getByLabel('搜索结果').selectOption(seed.bowl)
     await expect(page.getByLabel('录入单位').locator(`option[value="${boxUnit}"]`)).toHaveCount(1)
     await page.getByLabel('录入单位').selectOption(boxUnit)
-    await page.getByRole('button', { name: '合成起始库位', exact: true }).click()
+    await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()
     await expect(page.getByText(new RegExp(roomLabel))).toBeVisible()
     await page.getByRole('radio', { name: new RegExp(destinationLabel) }).check()
     await expect(page.getByRole('button', { name: '确认入账' })).toBeDisabled()

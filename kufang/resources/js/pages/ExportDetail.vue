@@ -81,10 +81,10 @@ async function retry() {
       </dl>
       <ExportTotals v-if="job.totals" :totals="job.totals" />
       <p v-if="pollError" role="status">{{ pollError }}</p>
-      <button v-if="pendingExport(job)" type="button" class="secondary" @click="refresh">刷新进度</button>
+      <button v-if="pendingExport(job)" type="button" class="secondary touch" @click="refresh">刷新进度</button>
       <p v-if="job.errorCode" role="alert">{{ exportError(job.errorCode) }}</p>
       <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ exportError(error.code) }}</p>
-      <button v-if="job.status === 'failed'" :disabled="busy" type="button" @click="retry">重新导出</button>
+      <button v-if="job.status === 'failed'" class="touch" :disabled="busy" type="button" @click="retry">重新导出</button>
       <div v-if="job.downloadUrl" class="download-links">
         <a class="text-link touch" :href="job.downloadUrl" download>下载导出文件</a>
         <a v-if="job.summaryUrl" class="text-link touch" :href="job.summaryUrl" download>下载汇总 CSV</a>

@@ -3,6 +3,7 @@
 use App\Domain\Shared\DatabaseFailure;
 use App\Http\ApiFailure;
 use App\Http\ApiResponse;
+use App\Http\Controllers\OpsController;
 use App\Http\Middleware\PrivateInertia;
 use App\Http\Middleware\PublicWebOrigin;
 use Illuminate\Database\LostConnectionException;
@@ -13,6 +14,7 @@ use Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull;
 use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\Middleware\ValidatePostSize;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -22,9 +24,14 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
         apiPrefix: 'api/v1',
+        then: static function (): void {
+            Route::get('/ready', [OpsController::class, 'ready']);
+            Route::get('/api/v1/ops/status', [OpsController::class, 'status']);
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->remove([TrimStrings::class, ConvertEmptyStringsToNull::class, ValidatePostSize::class]);
+        $middleware->preventRequestsDuringMaintenance(except: ['up', 'ready', 'api/v1/ops/status']);
         $middleware->encryptCookies(except: ['kufang_session']);
         $middleware->web(prepend: [PublicWebOrigin::class], append: [PrivateInertia::class]);
     })

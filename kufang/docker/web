@@ -12,6 +12,11 @@ for proxy in "${proxies[@]}"; do
     fi
 done
 {
+    case ${P3B_PROFILE:-production} in
+        dev) csp=0 ;;
+        *) csp=1 ;;
+    esac
+    printf 'map $server_port $kufang_csp_enabled { default %s; }\n' "$csp"
     for proxy in "${proxies[@]}"; do
         printf 'set_real_ip_from %s;\n' "$proxy"
     done

@@ -12,8 +12,8 @@ use Tests\Feature\M4Reports\ProjectionTestCase;
 
 uses(ProjectionTestCase::class);
 
-it('rejects projected long rows during retrieval and leaves no staged or published artifact', function () {
-    $fixture = ResourceFixture::seed(150);
+it('rejects an export over the CSV byte ceiling and leaves no staged or published artifact', function () {
+    $fixture = ResourceFixture::seed(350);
     [$id, $job] = ResourceFixture::queue($fixture, 'csv');
     $published = dirname(ExportFiles::publishedPath($id, str_repeat('0', 64)));
     $stages = glob(dirname($published).'/staging/*');
@@ -102,3 +102,44 @@ it('cleans a child whose private spill reaches its operating system file limit',
     }
     expect(is_dir($stage))->toBeFalse();
 });
+
+it('ends an export blocked during private storage work and fences off late effects', function (string $phase) {
+    $fixture = ResourceFixture::seed(2, shortNotes: true);
+    [$id, $job] = ResourceFixture::queue($fixture, 'csv');
+    $gate = 91073;
+    $fixture->sql('SELECT pg_advisory_lock(1345536257, ?)', [$gate]);
+    $process = new Process(workerCommand($job), env: workerEnvironment([
+        'P3B_WORKER_CLOCK' => Fixture::LATER, 'P3B_EXPORT_DEADLINE_SECONDS' => '3',
+        'P3B_EXPORT_GATE_'.$phase => (string) $gate,
+    ]), timeout: 8);
+    $started = hrtime(true);
+    try {
+        $process->start();
+        do {
+            $waiting = $fixture->sql("SELECT count(*) AS count FROM pg_locks WHERE locktype = 'advisory' AND objid = ? AND NOT granted", [$gate])[0]['count'];
+            if ($waiting === 0) {
+                usleep(10000);
+            }
+        } while ($waiting === 0 && $process->isRunning());
+        expect($waiting)->toBe(1);
+        $process->wait();
+        expect($process->getExitCode())->toBe(0, $process->getErrorOutput())
+            ->and((hrtime(true) - $started) / 1e9)->toBeLessThan(6);
+        $state = $fixture->sql('SELECT o.state, o.error_code, j.manifest, j.storage_generation FROM outbox o
+            JOIN m4_export_job j ON j.outbox_id = o.id WHERE o.id = ?', [$job])[0];
+        expect($state)->toBe(['state' => 'failed', 'error_code' => 'LIMIT', 'manifest' => null, 'storage_generation' => null]);
+    } finally {
+        $fixture->sql('SELECT pg_advisory_unlock(1345536257, ?)', [$gate]);
+        $process->stop();
+    }
+
+    assertError(send('GET', '/exports/'.$id.'/download', actor: Fixture::WEST), 404, 'NOT_FOUND');
+    $retry = data(send('POST', '/exports/'.$id.'/retry', [], actor: Fixture::WEST), 202);
+    $retryJob = (string) $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$retry['id']])[0]['outbox_id'];
+    new Process(workerCommand($retryJob), env: workerEnvironment(['P3B_WORKER_CLOCK' => Fixture::LATER]), timeout: 20)->mustRun();
+    expect(data(send('GET', '/exports/'.$retry['id'], actor: Fixture::WEST), 200)['status'])->toBe('ready')
+        ->and($fixture->sql('SELECT count(*) AS count FROM m4_export_job WHERE manifest IS NOT NULL')[0]['count'])->toBe(1)
+        ->and($fixture->sql('SELECT count(*) AS count FROM outbox_effect WHERE outbox_id IN (?, ?)', [$job, $retryJob])[0]['count'])->toBe(1);
+    [$status, $bytes] = sendRaw('GET', '/api/v1/exports/'.$retry['id'].'/download', actor: Fixture::WEST);
+    expect($status)->toBe(200)->and($bytes)->toContain('EXPORT-RESOURCE-100001', 'EXPORT-RESOURCE-100002');
+})->with(['WRITE', 'REHASH', 'FSYNC']);

@@ -1,6 +1,7 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import type { LoginResult } from '../../resources/js/wire.ts'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic } from './fixtures.ts'
 
 test.skip(synthetic, 'The inbox exercises native outbox fan-out and live access checks.')
@@ -10,11 +11,11 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
   const enrolled = scenario !== 'fresh without enrollment'
   test(`logout revokes the old session and preserves other devices (${scenario})`, async ({ page, context, baseURL }) => {
     const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
-    const device = randomUUID()
+    let device = randomUUID()
     const secondDevice = randomUUID()
     const db = await connectFixtureDb()
     try {
-      for (const id of enrolled ? [device, secondDevice] : []) {
+      for (const id of enrolled ? [secondDevice] : []) {
         await db.query(`INSERT INTO kufang.push_device
           (id, account_id, label, endpoint_hash, keys_hash, endpoint, public_key, auth_secret)
           VALUES ($1,$2,'合成设备',$3,$3,$4,'synthetic-public','synthetic-auth')`,
@@ -36,10 +37,27 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
       await page.getByLabel('密码').fill(seed.principal.password)
       await page.getByRole('button', { name: '登录', exact: true }).click()
       await expect(page).toHaveURL(/\/holdings$/)
-      if (enrolled) await page.evaluate(enrollment => {
-        localStorage.setItem('kufang-browser-push', JSON.stringify(enrollment))
-        localStorage.setItem('synthetic-enrolled', 'yes')
-      }, { accountId: seed.principal.accountId, publicKey: 'synthetic', deviceId: device })
+      if (enrolled) {
+        const receiver = createECDH('prime256v1')
+        receiver.generateKeys()
+        const session = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
+        const response = await page.request.post('/api/v1/push/devices', {
+          headers: { 'X-CSRF-Token': session.csrfToken, 'Idempotency-Key': randomUUID() },
+          data: {
+            label: '合成设备',
+            endpoint: `https://push.kufang.test/push/${device}`,
+            keys: { p256dh: receiver.getPublicKey().toString('base64url'), auth: randomBytes(16).toString('base64url') },
+          },
+        })
+        expect(response.status()).toBe(201)
+        device = (await response.json()).data.id
+        expect((await context.cookies()).find(cookie => cookie.name === 'kufang_push_enrollment'))
+          .toMatchObject({ secure: true, httpOnly: true, sameSite: 'Lax' })
+        await page.evaluate(enrollment => {
+          localStorage.setItem('kufang-browser-push', JSON.stringify(enrollment))
+          localStorage.setItem('synthetic-enrolled', 'yes')
+        }, { accountId: seed.principal.accountId, publicKey: 'synthetic', deviceId: device })
+      }
 
       const signingOut = freshTab ? await context.newPage() : page
       if (freshTab) await signingOut.goto('/holdings')
