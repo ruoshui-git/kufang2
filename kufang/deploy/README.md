@@ -206,7 +206,7 @@ read -r -p 'Loaded image tag matching the archive: ' restore_tag
 
 ## Remove the stack
 
-**Verified.** `down` removes the project's containers and internal network and retains PostgreSQL and media. After verifying an independent copy of the data and state you intend to keep, use `down --volumes` to delete both named volumes. The external `kufang-edge` and its Traefik service are managed outside this project. Archive the private state directory separately or remove it when decommissioning. [Removal command](deploy.sh), [Network and volume definitions](compose.staging.yml)
+**Verified.** `down` removes the project's containers and internal network and retains PostgreSQL and media. After verifying an independent copy of the data and state you intend to keep, use `down --volumes` to delete both named volumes. The dedicated external edge, Traefik, and the external backup repository volume have separate lifecycles. Archive the private state directory separately or remove it when decommissioning. [Removal command](deploy.sh), [Network and volume definitions](compose.staging.yml)
 
 ```bash
 kufang/deploy/deploy.sh down
@@ -216,12 +216,13 @@ kufang/deploy/deploy.sh down --volumes
 
 ## Reproduce S4 locally
 
-**Recommendation.** Use a local Docker context with Compose, Bash, OpenSSL, curl and Python 3. Run the following from the repository root. The fixture binds TLS on loopback port 8350 by default. Set `KUFANG_VERIFY_PORT` to a free port in the assigned block, 8340–8349 for integration or 8350–8359 for the staging slice. It uses a disposable Traefik v3.7 bridge, a self-signed certificate and synthetic accounts. It translates the checked Compose labels to Traefik's file provider for the local TLS test. This leaves Docker-provider discovery and ACME issuance to root's staging check. The default rollback test derives a distinct image with identical code and schema. Pass an optional compatible previous production image as the second image argument for release-to-release verification. [Fixture](verify-local.sh), [Route checks](verify-compose.py)
+**Recommendation.** Use a local Docker context with Compose, Bash, OpenSSL, curl and Python 3. Run the following from the repository root. Set a separate M6 fixture namespace and bind TLS on a free loopback port in the assigned block, 8330–8339 for S4 or 8340–8349 for integration. It uses a disposable Traefik v3.7 bridge, a self-signed certificate and synthetic accounts. It translates the checked Compose labels to Traefik's file provider for the local TLS test. This leaves Docker-provider discovery and ACME issuance to root's staging check. The default rollback test derives a distinct image with identical code and schema. Pass an optional compatible previous production image as the second image argument for release-to-release verification. [Fixture](verify-local.sh), [Route checks](verify-compose.py)
 
 ```bash
-env KUFANG_STACK=kufang2-m2-s4-build P3B_PROFILE=production kufang/run build
-scripts/m-gate.sh staging kufang2-m2-s4-build-app:production
-docker image rm kufang2-m2-s4-build-app:production kufang2-m2-s4-build-frontend:local
+env KUFANG_STACK=kufang2-m6-stage-build P3B_PROFILE=production kufang/run build
+env KUFANG_STACK=kufang2-m6-stage-fixture KUFANG_VERIFY_PORT=8340 \
+  scripts/m-gate.sh staging kufang2-m6-stage-build-app:production
+docker image rm kufang2-m6-stage-build-app:production kufang2-m6-stage-build-frontend:local
 ```
 
 **Recommendation.** The existing quality gate uses the named volume `$KUFANG_STACK-quality` for Pint and PHPStan. It persists across disposable tool containers and stack resets. To remove that cache for a particular stack, run `docker volume rm "$KUFANG_STACK-quality"` after all quality tool containers for that stack exit. [Launcher](../run), [D-056](../../docs/project/DECISIONS.md#d-056-php-toolchain-stays-composer--pint--larastan--pest-mago-on-watch--root-decision-under-d-046-2026-12-04)

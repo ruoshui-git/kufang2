@@ -22,6 +22,13 @@ previous=${2:-}
 prefix=kufang2-m2-s4-verify
 if ((m4_media)); then prefix=kufang2-m4-media-verify; fi
 if ((ingress_only)); then prefix=kufang2-m6-s4-ingress; fi
+case "${KUFANG_STACK:-}" in
+    kufang2-m6-*[!a-z0-9_-]*|kufang2-m6-)
+        echo 'Invalid M6 staging fixture namespace' >&2
+        exit 2
+        ;;
+    kufang2-m6-*) prefix=$KUFANG_STACK ;;
+esac
 project=$prefix-stage
 restore_project=$prefix-restore
 edge=$prefix-edge
@@ -32,7 +39,10 @@ host=stage.kufang.test
 sibling_host=sibling.kufang.test
 origin=https://$host
 port=${KUFANG_VERIFY_PORT:-8350}
-if ((ingress_only)); then
+if [[ ${KUFANG_STACK:-} == kufang2-m6-* ]]; then
+    port=${KUFANG_VERIFY_PORT:-8340}
+    [[ $port =~ ^83[34][0-9]$ ]] || { echo 'Choose an assigned M6 staging fixture port from 8330–8349' >&2; exit 2; }
+elif ((ingress_only)); then
     port=${KUFANG_VERIFY_PORT:-8330}
     [[ $port =~ ^833[0-9]$ ]] || { echo 'Choose a local port from 8330–8339' >&2; exit 2; }
 else

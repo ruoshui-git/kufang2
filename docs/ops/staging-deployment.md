@@ -28,7 +28,7 @@ docker network inspect "$KUFANG_EDGE_NETWORK"
 4. **Recommendation.** Provision the POSIX configuration offline with the command below. The integrated profile uses `kufang/ops/backup/compose.yml`, a DB startup entrypoint at `/opt/kufang-backup/db-start` and a repository entrypoint at `/opt/kufang-backup/repository-start`. The backup writer file mounts at `/run/secrets/kufang-backup-writer.json`. Backup control mounts the repository read/write and DB read-only. The DB writes aggregate backup status to `/var/lib/kufang-backup-status`, mounted read-only for web and operator. [M6 §§A, E](../project/contracts/M6.md)
 
    ```bash
-   scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_CONFIG"
+   scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE"
    ```
 
    **Assumption.** S1 supplied the following container-side integration commands. Here `compose` means the deploy wrapper's fully configured Compose command for the exact verified project, operated under its deployment lock. Root must use S4's finalized entry point and verify the first full set and archive check before accepting staging backups. Normal actions on the same `backup.py` command are `run --type full`, `run --type diff`, `checkpoint`, `status` and `schedule`. Recovery and expiry use separately provisioned identities and scratch volumes. Their exact staging invocation is pending.

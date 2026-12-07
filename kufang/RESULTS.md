@@ -348,3 +348,11 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | `mago --config /bench/mago.toml --colors never lint --reporting-format=json` | 0.153 s | 0.164 s | 5,973 diagnostics |
 
 **Verified in S4.** Each command exited 1 in both runs. The check left source files untouched. D-056 retains Pint, Larastan and Pest in the production toolchain. [D-056](../docs/project/DECISIONS.md#L416)
+
+## Staging and uploads client
+
+**Verified.** On the integration branch, `KUFANG_UPLOADS_TEST_PORT=8349 uv run --offline --directory tools/uploads-v2 --locked pytest -q` passed 102 cases in 9.09 s. The tests cover exact-key evidence retry, room and shelf rollups, split basis reads, bounded BZIP2 extraction, iterative descriptor matching, and the serialized plan size bound. [Uploads client tests](../tools/uploads-v2/tests)
+
+**Verified in S4.** `bash kufang/deploy/verify-local.sh --ingress-only kufang-v2:76fb40e8df89` passed 15 local checks in 65.663 s against the starting app image. A synthetic sibling route stayed available while trusted HTTPS was exercised from two Traefik addresses. The native intake decoder returned `503 RETRYABLE` after 1.155 s with neither a staging record nor a receipt, then accepted one stage on exact retry. The export rollback guard refused a pre-M6 image with a generated export before stopping web. POSIX and S3 Compose topology checks passed and the local POSIX repository process started with its paired sockets and networking disabled. These results precede integrated M6 readiness and physical recovery verification. [Staging fixture](deploy/verify-local.sh) · [Export generation guard](deploy/m6-rollback.sql)
+
+**Verified in S4.** The locked audit covered 140 Composer packages, 460 pnpm package versions and seven Python versions, with zero reported advisories or disallowed licenses. The frontend lock has no PrimeVue or PrimeUIX. The lockfile digests on integration match the audited digests. [Support policy and audit evidence](../docs/ops/support-policy.md)
