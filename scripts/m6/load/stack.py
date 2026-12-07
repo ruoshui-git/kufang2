@@ -221,9 +221,9 @@ class Stack:
                      stdout=subprocess.DEVNULL)
         self.migrate()
         self.sql("""
-            ALTER ROLE kufang_runtime CONNECTION LIMIT 16;
+            ALTER ROLE kufang_runtime CONNECTION LIMIT 14;
             ALTER ROLE kufang_worker_runtime CONNECTION LIMIT 8;
-            ALTER ROLE kufang_draft_worker CONNECTION LIMIT 4;
+            ALTER ROLE kufang_draft_worker CONNECTION LIMIT 6;
             ALTER ROLE kufang_operator CONNECTION LIMIT 2;
             ALTER ROLE kufang_migration CONNECTION LIMIT 1;
             ALTER ROLE kufang_backup CONNECTION LIMIT 1;
