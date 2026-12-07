@@ -24,6 +24,7 @@ services:
     entrypoint: [/opt/kufang-backup/repository-start]
     init: true
     cpus: 0.25
+    cpu_shares: 2
     mem_limit: 128m
     memswap_limit: 128m
     security_opt: [no-new-privileges:true]

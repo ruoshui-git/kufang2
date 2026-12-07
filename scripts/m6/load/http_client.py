@@ -1,7 +1,9 @@
 """Wire client shared by load and release. Only the scoped loopback listener is used."""
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from http.client import HTTPConnection
 import json
+import re
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -33,6 +35,16 @@ def check(response, status, code=None):
     if (response.status, observed) != (status, code):
         raise AssertionError(f"HTTP expected {status}/{code}, got {response.status}/{response.error()}")
     return response
+
+def retry_delay(retry_after, attempt):
+    if retry_after and re.fullmatch(r"[0-9]+", retry_after):
+        return float(retry_after)
+    if retry_after and re.match(r"^[A-Za-z]{3}, ", retry_after):
+        try:
+            return max(0, parsedate_to_datetime(retry_after).timestamp() - time.time())
+        except (ValueError, OverflowError, OSError):
+            pass
+    return .25 * 2 ** (attempt - 1)
 
 
 class Session:
@@ -75,3 +87,23 @@ class Session:
                             payload, started, time.monotonic())
         finally:
             connection.close()
+
+    def upload(self, path, body, key, headers, attempts):
+        deadline = time.monotonic() + 10
+        for attempt in range(1, 5):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            trace = {"attempt": attempt, "start": time.monotonic()}
+            attempts.append(trace)
+            response = self.request("POST", path, body, key=key, headers=headers, timeout=remaining)
+            trace.update(status=response.status, code=response.error(), end=response.finished)
+            if response.finished >= deadline:
+                raise TimeoutError("upload retry budget expired")
+            if response.status != 503 or trace["code"] != "RETRYABLE" or attempt == 4:
+                break
+            delay = retry_delay(response.headers.get("retry-after"), attempt)
+            if time.monotonic() + delay >= deadline:
+                break
+            time.sleep(delay)
+        return response

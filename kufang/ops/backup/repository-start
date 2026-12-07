@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 umask 077
-exec python3 /opt/kufang-backup/repository.py
+exec ionice -c 3 nice -n 19 python3 /opt/kufang-backup/repository.py

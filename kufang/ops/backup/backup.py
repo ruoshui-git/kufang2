@@ -37,10 +37,6 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def past(timestamp):
-    return time.time() - datetime.fromisoformat(timestamp).timestamp()
-
-
 def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300):
     result = subprocess.run(argv, input=sql, stdout=output, stderr=subprocess.PIPE, text=True, timeout=timeout)
     if result.returncode:
@@ -409,16 +405,19 @@ def backup_and_checkpoint(backup_type, bootstrap=False):
     return 0 if proof["state"] == "verified" else 1
 
 
+def scheduled_backup(status, utc):
+    if not 2 <= utc.hour < 4:
+        return None
+    last_backup = status["lastSuccessfulBackupAt"]
+    if last_backup and datetime.fromisoformat(last_backup).date() == utc.date():
+        return None
+    return "full" if utc.weekday() == 6 else "diff"
+
+
 def schedule():
     while True:
-        status = read_status()
-        request = None
-        if not status["lastFullAt"] or past(status["lastFullAt"]) >= 7 * 86400:
-            request = "full"
-        elif not status["lastSuccessfulBackupAt"] or past(status["lastSuccessfulBackupAt"]) >= 86400:
-            request = "diff"
         started = time.monotonic()
-        backup_and_checkpoint(request)
+        backup_and_checkpoint(scheduled_backup(read_status(), datetime.now(timezone.utc)))
         time.sleep(max(1, 300 - (time.monotonic() - started)))
 
 
@@ -528,6 +527,9 @@ def main():
     release = command.add_parser("release")
     release.add_argument("id", type=uuid.UUID)
     args = parser.parse_args()
+    if args.action in ("bootstrap", "run", "checkpoint", "schedule"):
+        os.nice(19)
+        subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())], check=True)
     if args.action == "status":
         print(canonical(read_status()).decode(), end="")
     elif args.action == "hold":

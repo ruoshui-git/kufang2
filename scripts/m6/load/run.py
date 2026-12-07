@@ -7,6 +7,7 @@ import platform
 from pathlib import Path
 import signal
 import subprocess
+from statistics import median
 import sys
 import tempfile
 import time
@@ -15,17 +16,19 @@ sys.dont_write_bytecode = True
 
 from fixture import ACTORS, HERE, HISTORY_CUTOFF, Fixture, actor, arena, core, instant, read_holdings, text
 from http_client import Session, check
-from measure import Observer, TIMED_SECONDS, WARM_SECONDS, thresholds, timed, verify_durable
+from measure import (Observer, THRESHOLDS, TIMED_SECONDS, WARM_SECONDS, percentile_failures,
+                     thresholds, timed, verify_durable)
 from stack import Deadline, ROOT, Stack, limits, revision, run, stop_signal
 from workload import Workload, offers
 
 PAIRED = "paired-capped-load"
 BACKUP = "timed-peak-with-backup"
+CHECKPOINT = "checkpoint-only-peak"
 
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=(PAIRED, BACKUP))
+    parser.add_argument("case", choices=(PAIRED, BACKUP, CHECKPOINT))
     parser.add_argument("--revision", default="HEAD", help="committed M6 application revision")
     parser.add_argument("--output", type=Path, required=True, help="new local JSON report outside the checkout")
     parser.add_argument("--compose-overlay", type=Path)
@@ -33,15 +36,22 @@ def arguments():
     parser.add_argument("--backup-command")
     parser.add_argument("--scale", type=int, choices=(1, 10, 100), action="append",
                         help="focus a subsequent measurement on specific scales and record full matrix coverage")
+    parser.add_argument("--peak-only", action="store_true", help="skip steady samples in the paired matrix")
     parser.add_argument("--slot", required=True, help="orchestrator-granted local measurement slot label")
     args = parser.parse_args()
-    if args.case == BACKUP:
-        if not all((args.compose_overlay, args.prepare_backup_command, args.backup_command)):
-            parser.error("backup case requires the S1 overlay, preparation and timed backup commands")
-        if args.scale not in (None, [10]):
-            parser.error("matched backup pair uses the same 10× fixture and offers")
+    if args.case in (BACKUP, CHECKPOINT):
+        if not all((args.compose_overlay, args.prepare_backup_command)):
+            parser.error("backup and checkpoint cases require the S1 overlay and preparation command")
+        if args.case == BACKUP and not args.backup_command:
+            parser.error("the differential pair requires a timed backup command")
+        if args.case == CHECKPOINT:
+            if args.backup_command:
+                parser.error("checkpoint-only mode runs its own checkpoint command")
+            args.backup_command = "scripts/m6/recovery/backup --project {project} checkpoint"
+        if args.scale not in (None, [10]) or args.peak_only:
+            parser.error("the backup and checkpoint cases use the fixed 10× peak")
     if args.case == PAIRED and any((args.compose_overlay, args.prepare_backup_command, args.backup_command)):
-        parser.error("use the timed-peak-with-backup case for S1 overlap")
+        parser.error("choose a backup or checkpoint case for S1 overlap")
     if args.output.resolve().is_relative_to(ROOT):
         parser.error("put raw reports outside the checkout")
     return args
@@ -206,7 +216,8 @@ def single(stack, image, args, spec):
             sample["seed"] = seed
             sample["startingSizes"] = size(stack)
             observer = Observer(stack)
-            sample |= timed(stack, work, schedule, TIMED_SECONDS, args.backup_command if overlap else None, observer)
+            sample |= timed(stack, work, schedule, TIMED_SECONDS, args.backup_command if overlap else None,
+                            observer, backup_type=None if args.case == CHECKPOINT else "diff")
             sample["observations"] = observer.summary()
             sample["endingSizes"] = size(stack)
             sample["controls"] = work.cases
@@ -229,7 +240,10 @@ def single(stack, image, args, spec):
                 verification_errors.append(sample["warmup"]["failure"])
             if capture:
                 sample["queryPlans"] = plans(stack, work)
-            sample["failures"] = thresholds(sample, memory == 3072)
+            sample["failures"] = thresholds(
+                sample, memory == 3072, performance=scale <= 10 and args.case != BACKUP,
+                per_run_percentiles=args.case != PAIRED or (scale, rate) != (10, 12),
+            )
     except (AssertionError, KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sample.setdefault("failures", []).append(str(error))
     finally:
@@ -242,10 +256,23 @@ def single(stack, image, args, spec):
 def specs(args):
     if args.case == BACKUP:
         return [(10, 12, 3072, 1, False, False), (10, 12, 3072, 1, True, False)]
+    if args.case == CHECKPOINT:
+        return [(10, 12, 3072, 1, True, False)]
     return [(scale, rate, 3072, repeat, False, scale == 10 and rate == 12 and repeat == 1)
-            for scale in args.scale or (1, 10, 100) for rate in (4, 12)
+            for scale in args.scale or (1, 10, 100) for rate in ((12,) if args.peak_only else (4, 12))
             for repeat in range(1, 4 if scale == 10 and rate == 12 else 2)] + (
             [(100, 12, 1536, 1, False, False)] if not args.scale or 100 in args.scale else [])
+
+
+def peak_medians(samples):
+    peaks = [s for s in samples if (s["scale"], s["rate"]) == (10, 12)]
+    if not peaks:
+        return None
+    if len(peaks) != 3 or any(not THRESHOLDS.keys() <= s.get("budgetClasses", {}).keys() for s in peaks):
+        return {"failures": ["M6-01 three complete 10× peak latency distributions are required"]}
+    classes = {kind: {p: median(s["budgetClasses"][kind][p] for s in peaks) for p in ("p95", "p99")}
+               for kind in THRESHOLDS}
+    return {"budgetClasses": classes, "failures": percentile_failures(classes)}
 
 
 def compare_pair(base, backup):
@@ -291,7 +318,7 @@ def main():
               "warmupSeconds": WARM_SECONDS, "runsExpected": len(available), "runs": []}
     with args.output.open("x") as output, tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-") as temp:
         total_started = time.monotonic()
-        stack = Stack(temp, "load", memory=3072, backup=args.case == BACKUP, load_ingress=True)
+        stack = Stack(temp, "load", memory=3072, backup=args.case in (BACKUP, CHECKPOINT), load_ingress=True)
         try:
             image = stack.build(current, "production-test")
             report["appBuildWallSeconds"] = time.monotonic() - total_started
@@ -310,6 +337,8 @@ def main():
                 print(f"{args.case} {spec[0]}x {spec[1]}/s {spec[2]} MiB #{spec[3]}: "
                       f"{'FAIL' if sample['failures'] else 'PASS'} ({sample['wallSeconds']:.1f}s)", flush=True)
                 write_report(output, report)
+            if args.case == PAIRED and (medians := peak_medians(report["runs"])) is not None:
+                report["10xPeakMedian"] = medians
             if args.case == BACKUP:
                 report["matchedDifference"] = compare_pair(*report["runs"])
         finally:
@@ -318,7 +347,8 @@ def main():
             finally:
                 report["wallSeconds"] = time.monotonic() - total_started
                 write_report(output, report)
-    return int(any(sample["failures"] for sample in report["runs"]))
+    return int(any(sample["failures"] for sample in report["runs"])
+               or bool(report.get("10xPeakMedian", {}).get("failures")))
 
 
 if __name__ == "__main__":

@@ -10,4 +10,4 @@ export KUFANG_BACKUP_PEER=1
 exec /kufang-db/start \
     -c ident_file=/run/kufang-backup-db/pg_ident.conf \
     -c wal_level=replica -c archive_mode=on -c archive_timeout=60s \
-    -c 'archive_command=pgbackrest --config=/opt/kufang-backup/pgbackrest-client.conf --stanza=kufang archive-push "%p"'
+    -c 'archive_command=/opt/kufang-backup/pgbackup archive-push "%p"'

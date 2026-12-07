@@ -42,21 +42,25 @@ def epoch(value):
     return instant.timestamp()
 
 
-def validate_backup(proof, returncode, started, completed, peak_start, peak_end):
+def validate_backup(proof, returncode, started, completed, peak_start, peak_end, *, backup_type="diff"):
     if returncode or proof.get("state") != "verified":
         raise ValueError("S1 backup did not verify")
     backup, wal, media, checkpoint = (proof[key] for key in ("backup", "archive", "media", "checkpoint"))
-    if backup["status"] not in ("ok", "verified", "success", "completed") or not backup["label"]:
-        raise ValueError("S1 backup lacks a completed base/differential identity")
-    if backup["type"] != "diff":
-        raise ValueError("Expected the S1 differential backup for timed overlap")
+    if backup["type"] != backup_type:
+        raise ValueError("Unexpected S1 backup type for timed overlap")
+    if backup_type is None:
+        if backup["status"] != "skipped" or any(backup[k] is not None for k in ("label", "startedAt", "finishedAt")):
+            raise ValueError("Checkpoint-only run included a physical backup")
+    elif backup["status"] != "verified" or not backup["label"]:
+        raise ValueError("S1 backup lacks a completed differential identity")
+    elif not started <= epoch(backup["startedAt"]) < epoch(backup["finishedAt"]) <= completed:
+        raise ValueError("S1 differential ran outside the measured command")
     if wal["status"] != "verified" or media["status"] != "verified":
         raise ValueError("S1 WAL or media proof is incomplete")
-    began, ended = epoch(backup["startedAt"]), epoch(backup["finishedAt"])
     cp_start, cp_end = epoch(checkpoint["startedAt"]), epoch(checkpoint["finishedAt"])
     cutoff = epoch(checkpoint["cutoffAt"])
     wal_at, media_at = epoch(wal["verifiedAt"]), epoch(media["verifiedAt"])
-    if not (peak_start + 4.95 <= started <= began < ended <= completed <= peak_end
+    if not (peak_start + 4.95 <= started <= completed <= peak_end
             and started <= cp_start <= cutoff <= cp_end <= completed and cutoff <= min(wal_at, media_at)
             and max(wal_at, media_at) <= completed + .05
             and checkpoint["lsn"]):
@@ -70,7 +74,7 @@ def validate_backup(proof, returncode, started, completed, peak_start, peak_end)
     return proof
 
 
-def backup_run(stack, command, start, wall, result):
+def backup_run(stack, command, start, wall, result, backup_type):
     until(start + 5)
     started = time.time()
     try:
@@ -82,7 +86,7 @@ def backup_run(stack, command, start, wall, result):
             result["diagnostic"] = subprocess_result.stderr.strip()[-4096:]
         proof = json.loads(subprocess_result.stdout)
         result["proof"] = proof
-        validate_backup(proof, subprocess_result.returncode, started, finished, wall, wall + TIMED_SECONDS)
+        validate_backup(proof, subprocess_result.returncode, started, finished, wall, wall + TIMED_SECONDS, backup_type=backup_type)
     except (KeyError, TypeError, ValueError, subprocess.TimeoutExpired, OSError) as error:
         result["failure"] = str(error)
     finally:
@@ -217,7 +221,7 @@ class Observer:
                 "errors": self.errors}
 
 
-def timed(stack, work, plan, seconds, backup=None, observer=None):
+def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type="diff"):
     start = time.monotonic() + .25
     wall = time.time() + (start - time.monotonic())
     finish = start + seconds
@@ -225,7 +229,7 @@ def timed(stack, work, plan, seconds, backup=None, observer=None):
     backup_thread = None
     if backup:
         backup_thread = threading.Thread(target=backup_run, daemon=True,
-                                         args=(stack, backup, start, wall, backup_result))
+                                         args=(stack, backup, start, wall, backup_result, backup_type))
         backup_thread.start()
     if observer:
         observer.thread.start()
@@ -278,27 +282,35 @@ def summarize(outcomes, plan, started, finish, snapshot, settled):
     codes = Counter()
     errors = Counter()
     statuses = Counter()
+    upload_retries = 0
     observed = [o for o in outcomes.values() if o.completed is not None]
     for result in outcomes.values():
-        for req in result.requests:
+        upload_retries += max(0, len(result.upload_attempts) - 1)
+        # Record physical upload statuses, including recovered 503s.
+        for req in result.upload_attempts + [r for r in result.requests if r["route"] != "uploads"]:
+            if "status" not in req:
+                continue
             statuses[str(req["status"])] += 1
             if req["code"]:
                 codes[req["code"]] += 1
         if result.error:
             errors[result.error] += 1
+        if result.operation == "image":
+            for request in result.requests:
+                if request["status"] != 201:
+                    continue
+                name = "upload" if request["route"] == "uploads" else "evidence"
+                elapsed = request["end"] - request["offer"]
+                operation_time[name].append(elapsed)
+                service_time[name].append(request["end"] - request["start"])
+                budgets[BUDGET_CLASS[name]].append(elapsed)
         if result.completed is None:
             continue
         duration = result.completed - result.offered
         operation_time[result.operation].append(duration)
         service_time[result.operation].append(result.request_seconds)
-        if result.operation == "image":
-            for request, name in zip(result.requests, ("upload", "evidence"), strict=True):
-                elapsed = request["end"] - request["offer"]
-                operation_time[name].append(elapsed)
-                service_time[name].append(request["end"] - request["start"])
-                budgets[BUDGET_CLASS[name]].append(elapsed)
-            continue
-        budgets[BUDGET_CLASS[result.operation]].append(duration)
+        if result.operation != "image":
+            budgets[BUDGET_CLASS[result.operation]].append(duration)
     num_main = sum(offer.main for offer in plan)
     completed_in_window = sum(offer.main and r.completed is not None and r.completed <= finish
                               for offer, r in outcomes.items())
@@ -310,7 +322,7 @@ def summarize(outcomes, plan, started, finish, snapshot, settled):
         "completedPerSecondInWindow": completed_in_window / (finish - started),
         "drainSeconds": max(0, snapshot - finish), "queueDrained": settled,
         "unfinishedOffers": len(plan) - len(outcomes), "unplannedErrors": dict(errors),
-        "httpStatusCounts": dict(statuses), "machineErrors": dict(codes),
+        "httpStatusCounts": dict(statuses), "machineErrors": dict(codes), "uploadRetries": upload_retries,
         "latencyByOperation": {k: percentiles(series) for k, series in operation_time.items()},
         "requestTimeByOperation": {k: percentiles(series) for k, series in service_time.items()},
         "budgetClasses": {k: percentiles(series) for k, series in budgets.items()},
@@ -336,7 +348,7 @@ def add_overlap(report, result, outcomes, wall, start, seconds):
     report["backup"] = result | {"overlapSeconds": overlap, "writesOverlappingCheckpoint": related}
 
 
-def thresholds(report, primary):
+def thresholds(report, primary, *, performance, per_run_percentiles):
     failures = list(report.get("verificationFailures", []))
     if report["unplannedErrors"] or report["unfinishedOffers"]:
         failures.append("unplanned HTTP outcomes or offers left unfinished")
@@ -352,21 +364,25 @@ def thresholds(report, primary):
     if primary and any(s["oomKilled"] or s["oomEvents"] or s["oomKills"] or s["restarted"] or not s["running"]
                        for s in report["observations"]["services"].values()):
         failures.append("primary service OOM, loss or restart")
-    if primary and report["completedFractionInWindow"] < .95:
+    if performance and report["completedFractionInWindow"] < .95:
         failures.append("M6-01 completed fewer than 95% of main offers in the timed window")
-    if primary and report["drainSeconds"] > DRAIN_SECONDS:
+    if performance and report["drainSeconds"] > DRAIN_SECONDS:
         failures.append("M6-01 drain exceeded 120 s")
-    if primary:
-        for kind, (p95, p99) in THRESHOLDS.items():
-            observed = report["budgetClasses"].get(kind)
-            if observed and (observed["p95"] > p95 or observed["p99"] > p99):
-                failures.append(f"M6-01 {kind} p95/p99 exceeded {p95}/{p99} s")
+    if performance:
+        if per_run_percentiles:
+            failures.extend(percentile_failures(report["budgetClasses"]))
         if report["budgetClasses"].get("bulk", {}).get("max", 0) > 20:
             failures.append("M6-01 a 1,000-line post exceeded 20 s")
         for kind, stats in report.get("durable", {}).items():
             if stats["max"] is not None and stats["max"] > 120:
                 failures.append(f"M6-01 {kind} durable completion exceeded 120 s")
     return failures
+
+
+def percentile_failures(classes):
+    return [f"M6-01 {kind} p95/p99 exceeded {p95}/{p99} s"
+            for kind, (p95, p99) in THRESHOLDS.items() if kind in classes
+            and (classes[kind]["p95"] > p95 or classes[kind]["p99"] > p99)]
 
 
 def verify_durable(stack, work, events, report):

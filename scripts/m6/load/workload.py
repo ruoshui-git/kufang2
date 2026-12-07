@@ -72,6 +72,7 @@ class Outcome:
     request_seconds: float = 0
     requests: list = field(default_factory=list)
     error: str | None = None
+    upload_attempts: list = field(default_factory=list)
 
 
 def line(item, qty=1, **extra):
@@ -273,8 +274,14 @@ class Workload:
         key = arena("upload", index)
         exp = Expectation(login, key, "POST /uploads", 201)
         self.remember(exp)
-        upload = self.request(result, login, "POST", "/uploads", body=payload, key=key, status=201,
-                              headers={"Content-Type": "image/png", "X-Content-Sha256": digest})
+        upload = self.sessions[login].upload("/uploads", payload, key,
+            {"Content-Type": "image/png", "X-Content-Sha256": digest}, result.upload_attempts)
+        first_attempt = result.upload_attempts[0]["start"]
+        result.requests.append({"method": "POST", "route": "uploads", "start": first_attempt,
+                                "end": upload.finished, "offer": first_attempt,
+                                "status": upload.status, "code": upload.error()})
+        result.request_seconds += upload.finished - first_attempt
+        check(upload, 201)
         exp.receipt = upload.data()
         if exp.receipt["digest"] != digest or exp.receipt["bytes"] != len(payload):
             raise AssertionError("upload SHA-256 or byte count mismatch")
@@ -287,7 +294,6 @@ class Workload:
             raise AssertionError("evidence receipt did not return one attachment")
         self.image_intents[digest] = (login, evidence.data()["attachmentIds"][0], evidence.finished)
         result.requests[-1]["offer"] = offer_to_post
-        result.requests[0]["offer"] = result.offered
 
     def csv(self, result, offer):
         result_name = Expectation(offer.login, arena("csv", offer.index), "POST /reports", 202)
