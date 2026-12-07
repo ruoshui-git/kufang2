@@ -1,8 +1,12 @@
 <?php
 
+use App\Domain\Access\Access;
 use App\Domain\Access\Session;
 use App\Domain\Media\Media;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Domain\Stock\Posting;
 use App\Testing\TestExecutionContext as Harness;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
@@ -2755,4 +2759,83 @@ test('a receipt with distinct holdings rolls back on a later projection batch an
     expect(Wire::canonical(data($replay)))->toBe(Wire::canonical($posted))
         ->and($replay[2])->toContain('Idempotency-Replayed: true')
         ->and(counts())->toBe($after);
+});
+
+test('a second conversion chunk reports missing items and units in input order', function (): void {
+    $room = liveFixtureRoom(9002);
+    $valid = line(['to' => $room]);
+    $missingItem = line(['to' => $room], item: 9002);
+    $missingConversion = line(['to' => $room], entry: 'bag');
+    $prefix = array_fill(0, 250, $valid);
+    assertError(send('POST', '/receipts', ['lines' => [...$prefix, $missingConversion]]), 422, 'UNREPRESENTABLE_QTY', '/lines/250/entryUnit');
+    assertError(send('POST', '/receipts', ['lines' => [...$prefix, $missingItem]]), 404, 'NOT_FOUND');
+
+    // The API checks item visibility first. Exercise the posting conversion path directly for error ordering.
+    $app = require __DIR__.'/../../bootstrap/app.php';
+    $app->useEnvironmentPath('/dev')->loadEnvironmentFrom('null');
+    $app->make(Kernel::class)->bootstrap();
+    restore_error_handler();
+    restore_exception_handler();
+    $store = new Store;
+    $store->db->transaction(function () use ($store, $prefix, $valid, $missingItem, $missingConversion): void {
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $now = '2026-10-15T16:00:00.000000Z';
+        $posting = new Posting($store, Access::principal($store, uid(80)), [], $now);
+        foreach ([
+            [[$missingConversion, $missingItem], 'UNREPRESENTABLE_QTY', '/lines/250/entryUnit'],
+            [[$missingItem, $missingConversion], 'NOT_FOUND', null],
+            [[$valid, $missingConversion], 'UNREPRESENTABLE_QTY', '/lines/251/entryUnit'],
+        ] as [$suffix, $code, $field]) {
+            expect(fn () => $posting->basicLines('receipt', ['lines' => [...$prefix, ...$suffix]], $now))
+                ->toThrow(fn (ApiError $error) => expect([$error->error, $error->field])->toBe([$code, $field]));
+        }
+    });
+});
+
+test('one holding chunk updates existing rows and inserts missing rows', function (): void {
+    $room = liveFixtureRoom(9003);
+    data(receive(9003, '4', 8));
+    $posted = data(send('POST', '/receipts', ['lines' => [
+        line(['to' => $room], '2', 8),
+        line(['to' => $room], '3', 3),
+    ]]));
+    $rows = fixtureDb()->prepare('SELECT d.line_no, h.item_id, d.qty::text AS leg, h.qty::text AS balance
+        FROM kufang.stock_delta d JOIN kufang.holding h ON h.id = d.holding_id
+        WHERE d.event_id = ? ORDER BY d.line_no');
+    $rows->execute([$posted['eventId']]);
+    expect($rows->fetchAll(PDO::FETCH_ASSOC))->toBe([
+        ['line_no' => 1, 'item_id' => uid(8), 'leg' => '2', 'balance' => '6'],
+        ['line_no' => 2, 'item_id' => uid(3), 'leg' => '3', 'balance' => '3'],
+    ]);
+});
+
+test('oppositely ordered overlapping multi-item posts both commit without 40P01 (3 repetitions)', function (): void {
+    $west = liveFixtureRoom(9004);
+    $east = liveFixtureRoom(9005);
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $deadlocks = 'SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()';
+    $baseline = $reader->query($deadlocks)->fetchColumn();
+    $before = counts();
+    foreach (range(1, 3) as $repeat) {
+        $westGate = 9700 + $repeat * 2;
+        $eastGate = $westGate + 1;
+        $ctl->exec("SELECT pg_advisory_lock(1345536257, $westGate), pg_advisory_lock(1345536257, $eastGate)");
+        try {
+            $first = sendPending('/receipts', ['lines' => [line(['to' => $west], item: 3), line(['to' => $west], item: 8)]],
+                ['X-P3A-Gate-Before-Commit' => (string) $westGate]);
+            $second = sendPending('/receipts', ['lines' => [line(['to' => $east], item: 8), line(['to' => $east], item: 3)]],
+                ['X-P3A-Gate-Before-Commit' => (string) $eastGate]);
+            expect(gatePid($reader, $westGate))->not->toBe(gatePid($reader, $eastGate));
+        } finally {
+            $ctl->exec("SELECT pg_advisory_unlock(1345536257, $westGate), pg_advisory_unlock(1345536257, $eastGate)");
+        }
+        expect(data(pendingResponse($first))['lineCount'])->toBe(2)
+            ->and(data(pendingResponse($second))['lineCount'])->toBe(2);
+    }
+    expect($reader->query($deadlocks)->fetchColumn())->toBe($baseline)
+        ->and(counts())->toBe([$before[0] + 6, $before[1] + 12, $before[2] + 6, $before[3] + 6]);
+    $holdings = $reader->prepare('SELECT qty::text FROM kufang.holding WHERE place_id IN (?, ?) ORDER BY place_id, item_id');
+    $holdings->execute([$west, $east]);
+    expect($holdings->fetchAll(PDO::FETCH_COLUMN))->toBe(['3', '3', '3', '3']);
 });
