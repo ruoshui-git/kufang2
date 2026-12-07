@@ -13,6 +13,8 @@ final class MediaRetention
 {
     private const GRAPH_LIMIT = 1024;
 
+    private const MINIMUM_HORIZON = 3024000;
+
     public function __construct(private readonly Store $store) {}
 
     public static function configuredHorizon(): ?int
@@ -22,7 +24,7 @@ final class MediaRetention
             return null;
         }
         $horizon = filter_var($setting, FILTER_VALIDATE_INT, [
-            'options' => ['min_range' => 1, 'max_range' => 2147483647],
+            'options' => ['min_range' => self::MINIMUM_HORIZON, 'max_range' => 2147483647],
         ]);
 
         return $horizon === false ? null : $horizon;
@@ -31,7 +33,7 @@ final class MediaRetention
     public function schedule(string $now, ?int $horizon, int $limit): int
     {
         $state = $this->store->table('m4_media_scan')->lockForUpdate()->first();
-        $enabled = $horizon !== null && $horizon > 0 && $horizon <= 2147483647;
+        $enabled = $horizon !== null && $horizon >= self::MINIMUM_HORIZON && $horizon <= 2147483647;
         $horizon = $enabled ? $horizon : null;
         if ($state->horizon_seconds !== $horizon) {
             $this->store->table('m4_media_scan')->update(['horizon_seconds' => $horizon]);
@@ -84,6 +86,7 @@ final class MediaRetention
         }
 
         return $worker->transaction(function () use ($worker, $job, $digest): bool {
+            $this->store->guard('recovery', 'admission', shared: true);
             $sources = $this->sources($digest);
             if (count($sources) <= self::GRAPH_LIMIT) {
                 foreach ($sources as $source) {
@@ -131,6 +134,13 @@ final class MediaRetention
         $sourceMarkers = $this->store->table('m4_media_orphan')->whereIn('digest', $sources)->pluck('since')->all();
         if (count($sourceMarkers) !== count($sources)
             || ! array_all($sourceMarkers, fn ($since) => $this->due($since, $horizon, $now))) {
+            return;
+        }
+        $proof = $this->store->db->scalar(
+            'SELECT kufang.m6_can_reclaim(string_to_array(?, \',\')::kufang.sha256[], ?::timestamptz)',
+            [implode(',', $sources), max($sourceMarkers)],
+        );
+        if (! $proof) {
             return;
         }
         Media::reclaim($digest);

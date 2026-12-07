@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+if [[ $# -ne 6 || $1 != --project || $3 != --retention-file || $5 != --reader-file ||
+      ! $2 =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,43}$ || $4 != /* || $4 == *','* || ! -f $4 || -L $4 || $6 != /* || $6 == *','* || ! -f $6 || -L $6 ]]; then
+    printf 'Usage: %s --project PROJECT --retention-file PATH --reader-file PATH\n' "$0" >&2
+    exit 2
+fi
+project=$2
+key=$4
+reader=$6
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+if (( available < 1048576 )); then
+    printf 'Expiry requires at least 1 GiB available before starting its container\n' >&2
+    exit 2
+fi
+mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$project" \
+    --filter 'label=com.docker.compose.service=db')
+if (( ${#ids[@]} != 1 )); then
+    printf 'Expiry requires the exact source Compose project\n' >&2
+    exit 2
+fi
+volume="$project"_backup-repository
+docker volume inspect "$volume" >/dev/null
+image=$(docker inspect --format '{{.Image}}' "${ids[0]}")
+private=$(mktemp -d)
+scratch="$project-expiry-proof-$(openssl rand -hex 4)"
+scratch_db="$scratch-postgres"
+scratch_media="$scratch-media"
+scratch_status="$scratch-status"
+clean() {
+    docker volume rm "$scratch_db" "$scratch_media" "$scratch_status" >/dev/null 2>&1 || true
+    rm -rf -- "$private"
+}
+trap clean EXIT
+
+backup=("$root"/scripts/m6/recovery/backup --project "$project")
+"${backup[@]}" retention-begin >"$private/hold.json"
+hold=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold"])' <"$private/hold.json")
+printf 'Expiry holds destructive admission until completion. Hold %s\n' "$hold" >&2
+run=(docker run --rm --name "$project-expire" --network none --cpus .5 --memory 256m --memory-swap 256m
+    --mount "type=volume,source=$volume,target=/var/lib/kufang-backup-repository"
+    --mount "type=bind,source=$key,target=/run/secrets/kufang-backup-retention.json,readonly"
+    --mount "type=bind,source=$private,target=/run/kufang-retention,readonly"
+    --entrypoint python3 "$image" /opt/kufang-backup/retention.py)
+"${run[@]}" expire >"$private/labels.json"
+docker exec -i --user postgres "${ids[0]}" python3 /opt/kufang-backup/backup.py retention-roots "$hold" \
+    <"$private/labels.json" >"$private/roots.csv"
+oldest=$(awk -F, '$1 == "oldest" {print $2}' "$private/roots.csv")
+if [[ ! $oldest =~ ^[a-f0-9-]{36}$ ]]; then
+    printf 'No uniquely identified oldest verified point survives expiry\n' >&2
+    exit 1
+fi
+"${backup[@]}" point "$oldest" --retention-hold "$hold" >"$private/point.json"
+docker volume create "$scratch_db" >/dev/null
+docker volume create "$scratch_media" >/dev/null
+docker volume create "$scratch_status" >/dev/null
+docker run --rm --name "$scratch" --network none --cpus .75 --memory 384m --memory-swap 384m \
+    --mount "type=volume,source=$volume,target=/var/lib/kufang-backup-repository,readonly" \
+    --mount "type=volume,source=$scratch_db,target=/var/lib/postgresql,volume-nocopy" \
+    --mount "type=volume,source=$scratch_media,target=/var/lib/kufang/private,volume-nocopy" \
+    --mount "type=volume,source=$scratch_status,target=/var/lib/kufang-backup-status,volume-nocopy" \
+    --mount "type=bind,source=$reader,target=/run/secrets/kufang-backup-reader.json,readonly" \
+    --mount "type=bind,source=$private/point.json,target=/run/secrets/kufang-recovery-pin.json,readonly" \
+    --entrypoint python3 "$image" /opt/kufang-backup/restore.py --pin /run/secrets/kufang-recovery-pin.json
+"${run[@]}" prune
+"${backup[@]}" release "$hold"
+"${backup[@]}" checkpoint
