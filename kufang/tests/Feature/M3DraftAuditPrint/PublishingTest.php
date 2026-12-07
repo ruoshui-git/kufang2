@@ -323,3 +323,29 @@ test('a correction draft posts provenance through the native path and retains th
     deny($f, 'PUT', $path, ['expectedVersion' => 1, 'input' => $body], 409, 'STALE_VERSION');
     deny($f, 'DELETE', $path, ['expectedVersion' => 1], 409, 'STALE_VERSION');
 });
+
+test('M3R3-03 a Letter page break inside one allocation repeats the label and quantities', function (): void {
+    $f = new Intake;
+    $name = 'Split row item';
+    $lotCode = str_repeat("synthetic row trace\n", 150);
+    $item = uid(Fixture::LOT);
+    $f->sql('UPDATE item SET name = ? WHERE id = ?', [$name, $item]);
+    $f->sql('INSERT INTO lot (id, item_id, code) VALUES (?, ?, ?)', [uid(969), $item, $lotCode]);
+    $f->sql("INSERT INTO lot_revision (lot_id, revision, precision) VALUES (?, 1, 'unknown')", [uid(969)]);
+    $event = ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::LOT, '7', [allocation('7', 969)])))['eventId'];
+
+    $document = printDocument('/events/'.$event.'/print');
+    expect($document->rows)->toHaveCount(1);
+    $process = new Process(['/usr/bin/python3', __DIR__.'/trace_pdf_continuation.py', __DIR__.'/../../../app/Domain/Print/render.py']);
+    $process->setInput(Wire::canonical($document));
+    $pages = json_decode($process->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+    expect(count($pages))->toBeGreaterThan(1);
+    foreach ($pages as $lines) {
+        expect($lines)->toContain($name, '7 m2ea', '7 m2ea × 1');
+    }
+
+    $job = eventPrint($f, $event);
+    runPdf($job['job']);
+    [$status, $pdf] = sendRaw('GET', '/api/v1'.$job['path'].'/pdf', actor: Fixture::ADMIN);
+    expect($status)->toBe(200)->and($pdf)->toStartWith('%PDF-');
+});

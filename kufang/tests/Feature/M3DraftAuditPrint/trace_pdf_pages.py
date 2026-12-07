@@ -10,8 +10,8 @@ pages = {}
 
 
 class TracedRecord(LetterRecord):
-    def draw_cells(self, lines, heights, start, end, height, header):
-        super().draw_cells(lines, heights, start, end, height, header)
+    def draw_cells(self, lines, heights, start, end, height, header, continued, repeated_height):
+        super().draw_cells(lines, heights, start, end, height, header, continued, repeated_height)
         if not header and start == 0:
             pages.setdefault(self.page, []).append(
                 [lines[column][0].layout.get_text() for column in (0, 3)]

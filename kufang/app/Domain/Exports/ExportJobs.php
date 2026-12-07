@@ -129,7 +129,7 @@ final class ExportJobs
         $manifest = self::decode($row->manifest);
         $digest = $summary ? $row->summary_digest : $manifest['digest'];
         $size = (int) ($summary ? $row->summary_size : $row->primary_size);
-        $path = ExportFiles::publishedPath($row->id, $digest);
+        $path = ExportFiles::publishedPath($row->id, $digest, $row->storage_generation);
         ExportFiles::check($path, $digest, $size);
         $extension = $summary ? 'csv' : ($request['archive'] === null ? $request['format'] : 'zip');
 
