@@ -389,6 +389,17 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified in S1.** An active restore hold blocked expiry admission. The fresh expiry fixture removed zero objects and the subsequent checkpoint verified six WAL segments and one original. These are focused smoke timings. The measured application RPO/RTO drill includes the recovery and authorization checks in the frozen contract. POSIX and S3 staging Compose both rendered with no host ports and separate backup state and repository mounts. The S3 reader and expiry recipe awaits an isolated endpoint exercise. [Recovery and expiry](../docs/ops/backup-recovery.md) · [Frozen measurement](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
 
+## Decisive release transition and physical restore
+
+**Verified on WSL2 · INV-18, ADV-17, ADV-02, ADV-15, ADV-16.** `python3 scripts/m6/recovery/run.py --revision d3129c5 --output "$M6_OUTPUT/physical-recovery.json"` passed on the isolated production-test app and a local POSIX repository with no other drill or browser suite running. RPO was **21.094 s** against 900 s. RTO was **26.168 s** against 7,200 s, including application readiness, reconciliation, authorization, replay and reissue. The whole command took 350.93 s including builds, fixture setup, the two faults and repairs, and cleanup. The backup DB image config digest was `sha256:630d48eb021e7c2b99a7bb0d4582a07b7dc1f52b9fe2b6e507bd616e4ffbc97b`. [Recovery driver](../scripts/m6/recovery/run.py) · [Contract](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+
+| Verified fault in a disposable repository copy | Phase that rejected recovery | Rejection time | Verified after repair |
+| --- | --- | ---: | ---: |
+| Interior WAL segment omitted | Archive | 15.214 s | 18.877 s |
+| Required original omitted | Media | 18.185 s | 18.582 s |
+
+**Verified.** The equivalent checkpoint capture held writers for 0 ms. The higher event ID committed before the cutoff and survived. The lower ID committed after the cutoff and was absent until it was explicitly reissued. Three retained events, one lost acknowledgement and one reissued event reconciled. The app verified authorized SHA-256 downloads of an original, a thumbnail, an archived export and its summary, with denied requests for the same four resources. [Application drill and oracles](../scripts/m6/recovery/drill.py) · [Checkpoint capture](ops/backup/backup.py)
+
 ## Export capacity and hardening
 
 **Verified in S3 at `bef9bba`.** The short-note worker runs used the 160 MiB container cap. Each completed at the frozen row ceiling with no OOM and a cgroup peak below 120 MiB. [Capacity fixture](tests/bench/m4-export-resources.sh) · [Frozen criteria](../docs/project/contracts/M6.md#f--hardening-and-app-regression-acceptance)
