@@ -4,9 +4,11 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
 
 from backup import scheduled_backup, wal_range
-from media import safe_entry, source_file, verified
+from media import MediaRepository, manifest_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
 
@@ -73,6 +75,37 @@ class RecoveryTests(unittest.TestCase):
                            ("000000010000000100000000", 17 * MB)):
             with self.assertRaises(BackupError):
                 list(wal_range("000000010000000000000001", last, size))
+
+    def test_s3_broker_refuses_an_existing_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "media").mkdir()
+            config = root / "rclone.conf"
+            config.write_text("type = s3\n")
+            repository = MediaRepository(config)
+            stored = {}
+
+            def rclone(_config, action, *args, stdin=None):
+                if action == "lsjson":
+                    return CompletedProcess([], 0 if args[-1] in stored else 4)
+                self.assertEqual(action, "rcat")
+                stored[args[0]] = stdin.read()
+                return CompletedProcess([], 0)
+
+            with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
+                    patch.object(repository, "copy_from_repo"):
+                repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
+                key = "media:" + manifest_key(JOB)
+                first = stored[key]
+                with self.assertRaisesRegex(BackupError, "manifest already exists"):
+                    repository.publish({"id": JOB, "repositoryId": JOB, "changed": True}, io.StringIO())
+                self.assertEqual(stored, {key: first})
+
+            with patch("media.REPOSITORY", root), \
+                    patch("media.rclone", return_value=CompletedProcess([], 5)) as lookup:
+                with self.assertRaisesRegex(BackupError, "could not check checkpoint manifest"):
+                    repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
+                lookup.assert_called_once_with(config, "lsjson", "--stat", key)
 
     def test_repository_broker_admits_only_expected_writer_commands(self):
         remote = ("pgbackrest --config=/run/kufang-backup/pgbackrest.conf --remote-type=repo --repo=1 "

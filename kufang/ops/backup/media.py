@@ -2,6 +2,7 @@
 
 import csv
 import ctypes
+import fcntl
 import hashlib
 import json
 import os
@@ -132,6 +133,23 @@ class MediaRepository:
                 sync_repository()
             finally:
                 rclone(self.config, "deletefile", pending)
+        elif immutable:
+            # Broker requests fork. Serialize the remote existence check and
+            # upload on the shared repository directory, including for S3.
+            lock = directory_fd(REPOSITORY / "media", [])
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                existing = rclone(self.config, "lsjson", "--stat", remote).returncode
+                if existing == 0:
+                    raise BackupError("checkpoint manifest already exists")
+                # rclone distinguishes missing directories (3) and files (4)
+                # from other errors. A failed lookup must not permit a write.
+                if existing not in (3, 4):
+                    raise BackupError("could not check checkpoint manifest")
+                if rclone(self.config, "rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
+                    raise BackupError("media write failed")
+            finally:
+                os.close(lock)
         elif rclone(self.config, "rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
             raise BackupError("media write failed")
 
