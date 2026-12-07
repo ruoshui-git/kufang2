@@ -206,7 +206,9 @@ def capture(spool, proof, checkpoint_id, hold):
     # the first post-marker snapshot are visible as ended. pg_xact_status alone
     # cannot establish visibility, since CLOG can advance before ProcArray.
     boundary = db("SELECT pg_current_snapshot();")
-    deadline = time.monotonic() + 2
+    # Writers continue during this wait. A concurrent large receipt may
+    # legitimately run longer than the frozen two-second writer-hold budget.
+    deadline = time.monotonic() + 30
     while db("""
         SELECT NOT EXISTS (
             SELECT 1 FROM pg_snapshot_xip(:'boundary'::pg_snapshot) x
@@ -307,79 +309,102 @@ def proof_for(backup_type):
                    "startedAt": None, "finishedAt": None, "label": None},
         "archive": {"status": "pending", "verifiedAt": None},
         "media": {"status": "pending", "verifiedAt": None},
-        "checkpoint": {"method": "equivalent-capture", "startedAt": None, "finishedAt": None,
+        "checkpoint": {"status": "pending", "method": "equivalent-capture", "startedAt": None, "finishedAt": None,
                        "barrierHeldMs": 0, "cutoffAt": None, "lsn": None},
     }
 
 
 def backup_and_checkpoint(backup_type, bootstrap=False):
-    status = read_status()
     proof = proof_for(backup_type)
     stage = "backup" if backup_type else "archive"
     hold = str(uuid.uuid4())
-    context = None
+    lock = None
+    admitted = False
     try:
-        with (STATE / "checkpoint.lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise BackupError("another backup or checkpoint is active") from exc
-            context = lock
-            acquire_hold(hold, "checkpoint")
-            try:
-                if bootstrap:
-                    pg("stanza-create")
-                    pg("check")
-                if backup_type:
-                    proof["backup"]["startedAt"] = now()
-                    pg("backup", f"--type={backup_type}", "--no-expire-auto")
-                    proof["backup"]["finishedAt"] = now()
-                    latest = physical_status()["backup"][-1]
-                    if latest["type"] != backup_type or latest.get("error"):
-                        raise BackupError("requested backup did not complete")
-                    proof["backup"].update({"status": "verified", "label": latest["label"]})
-                    status["lastSuccessfulBackupAt"] = proof["backup"]["finishedAt"]
-                    key = "lastFullAt" if backup_type == "full" else "lastDifferentialAt"
-                    status[key] = status["lastSuccessfulBackupAt"]
+        lock = (STATE / "checkpoint.lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BackupError("another backup or checkpoint is active") from exc
+        status = read_status()
+        acquire_hold(hold, "checkpoint")
+        admitted = True
+        retain_hold = False
+        try:
+            if bootstrap:
+                pg("stanza-create")
+                pg("check")
+            if backup_type:
+                proof["backup"]["startedAt"] = now()
+                pg("backup", f"--type={backup_type}", "--no-expire-auto")
+                proof["backup"]["finishedAt"] = now()
+                latest = physical_status()["backup"][-1]
+                if latest["type"] != backup_type or latest.get("error"):
+                    raise BackupError("requested backup did not complete")
+                proof["backup"].update({"status": "verified", "label": latest["label"]})
+                status["lastSuccessfulBackupAt"] = proof["backup"]["finishedAt"]
+                key = "lastFullAt" if backup_type == "full" else "lastDifferentialAt"
+                status[key] = status["lastSuccessfulBackupAt"]
+            stage = "checkpoint"
+            point_id = str(uuid.uuid4())
+            checkpoint = proof["checkpoint"]
+            with tempfile.TemporaryDirectory(prefix="checkpoint-") as directory:
+                spool = Path(directory)
+                inventory, before, marker, segment, system, segment_size = capture(spool, checkpoint, point_id, hold)
                 stage = "archive"
-                point_id = str(uuid.uuid4())
-                checkpoint = proof["checkpoint"]
-                with tempfile.TemporaryDirectory(prefix="checkpoint-") as directory:
-                    spool = Path(directory)
-                    inventory, before, marker, segment, system, segment_size = capture(spool, checkpoint, point_id, hold)
-                    base = base_for(physical_status(), system, segment)
-                    wal = verify_wal(base["archive"]["start"], segment, segment_size, spool)
-                    status["walVerifiedAt"] = now()
-                    proof["archive"].update({"status": "verified", "verifiedAt": status["walVerifiedAt"], **wal})
-                    stage = "media"
-                    metadata = {
-                        "version": 1, "id": point_id, "build": os.environ["KUFANG_BACKUP_BUILD"],
-                        "systemIdentifier": system, "timeline": int(segment[:8], 16),
-                        "baseLabel": base["label"], "cutoffAt": checkpoint["cutoffAt"], "lsn": checkpoint["lsn"],
-                        "marker": marker, "wal": wal,
-                    }
-                    manifest = publish_media(metadata, inventory)
-                    status["mediaVerifiedAt"] = now()
-                    proof["media"].update(manifest, verifiedAt=status["mediaVerifiedAt"])
-                    publish_catalog(metadata, inventory, before, manifest, hold)
-                    checkpoint["id"] = point_id
-                status["oldestRecoverableAt"] = db(f"""
-                    SELECT to_char(oldest_at AT TIME ZONE 'UTC','{TS_FORMAT}') FROM kufang.m6_recovery_catalog;
-                    """)
-                status["combinedAt"] = checkpoint["cutoffAt"]
-                status["state"] = "verified"
-                proof["state"] = "verified"
-            finally:
-                # A crash leaves an explicit durable checkpoint hold. Ordinary
-                # observed failures may release their unregistered attempt.
+                base = base_for(physical_status(), system, segment)
+                wal = verify_wal(base["archive"]["start"], segment, segment_size, spool)
+                status["walVerifiedAt"] = now()
+                proof["archive"].update({"status": "verified", "verifiedAt": status["walVerifiedAt"], **wal})
+                stage = "media"
+                metadata = {
+                    "version": 1, "id": point_id, "build": os.environ["KUFANG_BACKUP_BUILD"],
+                    "systemIdentifier": system, "timeline": int(segment[:8], 16),
+                    "baseLabel": base["label"], "cutoffAt": checkpoint["cutoffAt"], "lsn": checkpoint["lsn"],
+                    "marker": marker, "wal": wal,
+                }
+                manifest = publish_media(metadata, inventory)
+                status["mediaVerifiedAt"] = now()
+                proof["media"].update(manifest, verifiedAt=status["mediaVerifiedAt"])
+                stage = "checkpoint"
+                publish_catalog(metadata, inventory, before, manifest, hold)
+                checkpoint.update({"status": "verified", "id": point_id})
+            status["oldestRecoverableAt"] = db(f"""
+                SELECT to_char(oldest_at AT TIME ZONE 'UTC','{TS_FORMAT}') FROM kufang.m6_recovery_catalog;
+                """)
+            status["combinedAt"] = checkpoint["cutoffAt"]
+            status["state"] = "verified"
+            proof["state"] = "verified"
+        except (BackupError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if stage in ("archive", "media"):
+                # A repository fault can invalidate an older proof as well.
+                # Disable destructive cleanup before releasing its admission hold.
+                retain_hold = True
+                db(f"BEGIN; {LOCK} DELETE FROM kufang.m6_recovery_catalog; COMMIT;")
+                retain_hold = False
+                status.update({"combinedAt": None, "oldestRecoverableAt": None})
+            raise
+        finally:
+            # A crash leaves an explicit durable checkpoint hold. Ordinary
+            # observed failures may release their unregistered attempt.
+            if not retain_hold:
                 release_hold(hold)
     except (BackupError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print(f"backup {stage}: {exc}", file=sys.stderr)
         proof[stage]["status"] = "failed"
-        if context is not None:
+        if admitted:
             status["state"] = "failed" if status["combinedAt"] else "unknown"
-    if context is not None:
-        atomic_status(status)
+    finally:
+        try:
+            if admitted:
+                atomic_status(status)
+        except OSError:
+            print("backup status: could not publish the private snapshot", file=sys.stderr)
+            proof["state"] = "failed"
+            proof["checkpoint"]["status"] = "failed"
+        finally:
+            if lock is not None:
+                lock.close()
     print(canonical(proof).decode(), end="", flush=True)
     return 0 if proof["state"] == "verified" else 1
 
@@ -457,6 +482,27 @@ def retention_roots(hold):
         COMMIT;
         """, output=sys.stdout, labels=",".join(labels))
 
+
+def retention_finish(hold):
+    if db("SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'id';", id=hold) != "retention":
+        raise BackupError("expiry completion requires the active retention hold")
+    db(f"""
+        BEGIN;
+        {LOCK}
+        DELETE FROM kufang.m6_media_requirement
+        WHERE ctid IN (
+            SELECT j.ctid FROM kufang.m6_media_requirement j
+            CROSS JOIN LATERAL (
+                SELECT cutoff_at, before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at LIMIT 1
+            ) oldest
+            WHERE oldest.cutoff_at < clock_timestamp() - interval '35 days'
+              AND j.xact < pg_snapshot_xmin(oldest.before_snapshot)
+            LIMIT 50000
+        );
+        DELETE FROM kufang.m6_recovery_hold WHERE id = :'hold'::uuid;
+        COMMIT;
+        """, hold=hold)
+
 def main():
     parser = argparse.ArgumentParser()
     command = parser.add_subparsers(dest="action", required=True)
@@ -467,6 +513,8 @@ def main():
     command.add_parser("status")
     command.add_parser("schedule")
     command.add_parser("retention-begin")
+    finish = command.add_parser("retention-finish")
+    finish.add_argument("hold", type=uuid.UUID)
     drill = command.add_parser("record-drill")
     drill.add_argument("hold", type=uuid.UUID)
     roots = command.add_parser("retention-roots")
@@ -508,11 +556,17 @@ def main():
     elif args.action == "record-drill":
         if db("SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'id';", id=str(args.hold)) != "restore":
             raise BackupError("recording a drill requires an active restore pin")
-        status = read_status()
-        status["lastDrillAt"] = now()
-        atomic_status(status)
+        with (STATE / "checkpoint.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            status = read_status()
+            status["lastDrillAt"] = now()
+            atomic_status(status)
     elif args.action == "retention-begin":
-        retention_begin()
+        with (STATE / "checkpoint.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            retention_begin()
+    elif args.action == "retention-finish":
+        retention_finish(str(args.hold))
     elif args.action == "retention-roots":
         retention_roots(str(args.hold))
     else:
@@ -522,4 +576,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (BackupError, OSError, subprocess.SubprocessError) as exc:
+        print(f"backup control: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None

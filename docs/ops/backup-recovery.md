@@ -79,3 +79,9 @@ scripts/m6/recovery/drill --project "${KUFANG_STACK}-disposable" \
 ```
 
 **Verified.** The DB build inputs pin PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. PostgreSQL uses the PostgreSQL License and pgBackRest and rclone use MIT. The base supplies the operating system and resulting image package manifests are available under `/usr/share/doc`. [Dockerfile](../../kufang/ops/backup/Dockerfile) · [PostgreSQL license](https://www.postgresql.org/about/licence/) · [pgBackRest license at 2.60.1](https://github.com/pgbackrest/pgbackrest/blob/release/2.60.1/LICENSE) · [rclone license at 1.60.1](https://github.com/rclone/rclone/blob/v1.60.1/COPYING)
+
+## S3 operator configuration
+
+**Verified.** The checked-in local restore and expiry wrappers use a network-disabled container. Their underlying runners accept the same role-specific repository settings and can address an S3-compatible target over TLS when launched on a separately provisioned recovery network. There is no networked staging reader or expiry wrapper. [Restore wrapper](../../scripts/m6/recovery/restore) · [Expiry wrapper](../../scripts/m6/recovery/expire) · [S3 configuration](../../kufang/ops/backup/settings.py)
+
+**Recommendation.** Treat a networked invocation as operator configuration pending verification against an isolated endpoint. Keep the resource limits, fresh scratch volumes, read-only reader-key and pin mounts, and `restore.py --pin /run/secrets/kufang-recovery-pin.json` entrypoint from the local wrapper. Use the dedicated recovery network for endpoint access and no published ports. For expiry, use independent retention credentials with `retention.py expire` and `retention.py prune` under the durable source hold, and use the recovery reader for the oldest-point restore. Preserve the order and the source database commands in the local expiry wrapper. [Recovery runner](../../kufang/ops/backup/restore.py) · [Expiry order](../../scripts/m6/recovery/expire)

@@ -85,7 +85,7 @@ class Api:
         self.port = parsed.port
         self.origin = origin
 
-    def request(self, actor, route, key=None, data=None, *, headers=None):
+    def dispatch(self, actor, route, key, data, headers):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=25)
         if isinstance(data, dict):
             data = json.dumps(data, separators=(",", ":")).encode()
@@ -95,6 +95,14 @@ class Api:
         fields.update(headers or {})
         try:
             conn.request("GET" if data is None else "POST", "/api/v1" + route, data, fields)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
+    def request(self, actor, route, key=None, data=None, *, headers=None):
+        conn = self.dispatch(actor, route, key, data, headers)
+        try:
             response = conn.getresponse()
             return response.status, dict((k.lower(), v) for k, v in response.getheaders()), response.read()
         finally:
@@ -146,6 +154,23 @@ def open_gate(process, gate):
         process.stdin.close()
         require(process.wait(timeout=10) == 0, "failed to release drill gate")
 
+
+
+def gate_waiting(db, gate):
+    return query(db, f"SELECT count(*) FROM pg_locks WHERE classid={GATE_CLASS} AND objid={gate} AND NOT granted;") == "1"
+
+
+def lost_ack(db, source, actor, key, body, gate):
+    holder = gate_process(db, gate)
+    connection = None
+    try:
+        connection = source.dispatch(actor, "/receipts", key, body, {"X-P3A-Gate-After-Commit": str(gate)})
+        wait_for(lambda: gate_waiting(db, gate), "lost-ack receipt never reached its post-commit gate", seconds=10)
+    finally:
+        if connection is not None:
+            connection.close()
+        open_gate(holder, gate)
+    return source.post(actor, "/receipts", key, body, replay=True)
 
 def line(item, qty, room, direction):
     return {"itemId": item, "entryUnit": "m6ea", "qty": str(qty), direction: room,
@@ -376,10 +401,10 @@ def main():
         pending = tasks.submit(source.post, left, "/receipts", low_key, low,
                                headers={"X-P3A-Gate-Before-Commit": str(gate)})
         try:
-            wait_for(lambda: query(db, f"SELECT count(*) FROM pg_locks WHERE classid={GATE_CLASS} AND objid={gate} AND NOT granted;") == "1",
-                     "low event did not allocate its ID before waiting")
-            committed = source.post(right, "/receipts", high_key, high)
-            query(db, "SELECT pg_switch_wal();")
+            wait_for(lambda: gate_waiting(db, gate), "low event did not allocate its ID before waiting")
+            committed = lost_ack(db, source, right, high_key, high, gate + 1)
+            query(db, "SELECT pg_create_restore_point('m6-wal-gap-a'); SELECT pg_switch_wal(); "
+                      "SELECT pg_create_restore_point('m6-wal-gap-b'); SELECT pg_switch_wal();")
             boundary = tasks.submit(run, backup + ["checkpoint"])
             wait_for(lambda: b'restore point "kufang-' in docker("logs", "--since", before, db).stderr,
                      "checkpoint never wrote its restore marker")
@@ -436,7 +461,8 @@ def main():
         run(backup + ["record-drill", restored["hold"]])
         print(json.dumps({"case": "decisive-release-transition-and-physical-restore", "physicalRecovery": "verified",
                           "rpoSeconds": round(rpo, 3), "rtoSeconds": round(rto, 3), "checkpoint": checkpoint,
-                          "retainedEvents": len(retained), "reissuedEvents": 1, "gapControls": 2}, sort_keys=True))
+                          "retainedEvents": len(retained), "reissuedEvents": 1, "lostAcknowledgements": 1,
+                          "gapControls": 2}, sort_keys=True))
     finally:
         cleanup(scratch)
         for mode in ("archive", "media"):

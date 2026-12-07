@@ -10,7 +10,7 @@ GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean), pg_backup_stop(boolean
     pg_switch_wal(), pg_create_restore_point(text), pg_control_system()
     TO kufang_physical;
 
-GRANT SELECT ON kufang.m6_media_requirement TO kufang_physical;
+GRANT SELECT, DELETE ON kufang.m6_media_requirement TO kufang_physical;
 GRANT SELECT, INSERT, DELETE ON kufang.m6_recovery_point, kufang.m6_recovery_root, kufang.m6_recovery_hold TO kufang_physical;
 GRANT UPDATE (created_at) ON kufang.m6_recovery_hold TO kufang_physical;
 GRANT SELECT, INSERT, UPDATE, DELETE ON kufang.m6_recovery_catalog TO kufang_physical;

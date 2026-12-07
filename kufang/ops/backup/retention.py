@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -57,7 +58,12 @@ def list_backups(config, expected):
 def roots_index(db, filename):
     db.execute("CREATE TABLE roots (kind TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (kind, key)) WITHOUT ROWID")
     with filename.open() as rows:
-        for kind, value in csv.reader(rows, strict=True):
+        for entry in csv.reader(rows, strict=True):
+            if not entry:
+                continue
+            if len(entry) != 2:
+                raise BackupError("invalid retention catalog row")
+            kind, value = entry
             if kind not in ("point", "blob", "oldest"):
                 raise BackupError("invalid retention catalog root type")
             pattern = DIGEST if kind == "blob" else UUID
@@ -130,4 +136,8 @@ def main():
 
 if __name__ == "__main__":
     os.umask(0o077)
-    main()
+    try:
+        main()
+    except (BackupError, OSError, subprocess.SubprocessError) as exc:
+        print(f"retention: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None

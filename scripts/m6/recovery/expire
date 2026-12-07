@@ -65,5 +65,5 @@ docker run --rm --name "$scratch" --network none --cpus .75 --memory 384m --memo
     --mount "type=bind,source=$private/point.json,target=/run/secrets/kufang-recovery-pin.json,readonly" \
     --entrypoint python3 "$image" /opt/kufang-backup/restore.py --pin /run/secrets/kufang-recovery-pin.json
 "${run[@]}" prune
-"${backup[@]}" release "$hold"
+"${backup[@]}" retention-finish "$hold"
 "${backup[@]}" checkpoint
