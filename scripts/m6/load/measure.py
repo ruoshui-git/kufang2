@@ -298,6 +298,7 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
                     if future.done() and not future.cancelled()}
         if backup_thread:
             backup_thread.join(timeout=1)
+        drained = run_counters(stack) if observer else None
         report = summarize(outcomes, plan, start, finish, snapshot, settled)
         report["clock"] = {"monotonicStart": start, "utcEpochStart": wall}
         if observer:
@@ -305,6 +306,7 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
                 "failedOutbox": max(timed_end["failed"], drained_failures or 0,
                                     *(s["db"]["failed"] for s in observer.samples)) - baseline["failed"],
                 "timedDeadlocks": timed_end["deadlocks"] - baseline["deadlocks"],
+                "runDeadlocks": max(timed_end["deadlocks"], drained["deadlocks"]) - baseline["deadlocks"],
             }
         if backup:
             add_overlap(report, backup_result, outcomes, wall, start, seconds)
@@ -404,8 +406,8 @@ def thresholds(report, primary, *, performance, per_run_percentiles):
     counters = report["counterDeltas"]
     if counters["failedOutbox"] > 0:
         failures.append("failed outbox jobs increased during the run")
-    if counters["timedDeadlocks"] > 0:
-        failures.append("PostgreSQL deadlocks increased during the timed window")
+    if max(counters["timedDeadlocks"], counters.get("runDeadlocks", 0)) > 0:
+        failures.append("PostgreSQL deadlocks increased during the timed window or drain")
     observations = report["observations"]
     db = observations["dbMax"]
     if (db["application_connections"] or 0) > 32 or (db["connections"] or 0) > 36:

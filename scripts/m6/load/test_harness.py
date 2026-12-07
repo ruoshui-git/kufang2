@@ -298,7 +298,11 @@ class GateTests(unittest.TestCase):
         report["counterDeltas"] = {"failedOutbox": 1, "timedDeadlocks": 1}
         self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
             "failed outbox jobs increased during the run",
-            "PostgreSQL deadlocks increased during the timed window",
+            "PostgreSQL deadlocks increased during the timed window or drain",
+        ])
+        report["counterDeltas"] = {"failedOutbox": 0, "timedDeadlocks": 0, "runDeadlocks": 1}
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
+            "PostgreSQL deadlocks increased during the timed window or drain",
         ])
 
     def test_timed_gate_uses_a_pre_window_baseline_and_drains_every_topic(self):
@@ -308,6 +312,7 @@ class GateTests(unittest.TestCase):
             [{"failed": 7, "deadlocks": 14}],
             [{"pending": 1, "failed": 7}],
             [{"pending": 0, "failed": 8}],
+            [{"failed": 8, "deadlocks": 15}],
         ]
         observer = Mock(samples=[])
         offer = Offer(1, 0, "holdings", "admin")
@@ -315,8 +320,8 @@ class GateTests(unittest.TestCase):
         with patch("measure.until"), patch("measure.time.sleep"):
             report = timed(stack, work, [offer], 3, observer=observer)
         self.assertTrue(report["queueDrained"])
-        self.assertEqual(report["counterDeltas"], {"failedOutbox": 1, "timedDeadlocks": 2})
-        self.assertEqual(stack.rows.call_count, 4)
+        self.assertEqual(report["counterDeltas"], {"failedOutbox": 1, "timedDeadlocks": 2, "runDeadlocks": 3})
+        self.assertEqual(stack.rows.call_count, 5)
         for call in stack.rows.call_args_list:
             self.assertNotIn("topic", call.args[0])
         observer.stop_sampling.assert_called_once_with()

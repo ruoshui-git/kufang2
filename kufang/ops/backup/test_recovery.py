@@ -87,7 +87,9 @@ class RecoveryTests(unittest.TestCase):
 
             def rclone(_config, action, *args, stdin=None):
                 if action == "lsjson":
-                    return CompletedProcess([], 0 if args[-1] in stored else 4)
+                    if args[-1] in stored:
+                        return CompletedProcess([], 0, stdout=b'{"Name": "manifest", "IsDir": false}')
+                    return CompletedProcess([], 3 if len(stored) % 2 else 0, stdout=b"" if len(stored) % 2 else b"null")
                 self.assertEqual(action, "rcat")
                 stored[args[0]] = stdin.read()
                 return CompletedProcess([], 0)

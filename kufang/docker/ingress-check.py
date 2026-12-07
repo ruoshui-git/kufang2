@@ -218,17 +218,19 @@ def check_public_ops_paths():
 
 
 def check_ready_budget():
-    time.sleep(6)
-    results = [get("/ready") for _ in range(40)]
-    statuses = [status for status, _ in results]
-    assert statuses[0] == 200 and 503 in statuses, statuses
-    for status, body in results:
-        expected = {"data": {"ready": True}} if status == 200 else {"error": {"code": "RETRYABLE", "field": None}}
-        assert json.loads(body) == expected, (status, body)
+    # Laravel serves /ready and /ready/ from the same route, so each spelling must be budgeted.
+    for path in ("/ready", "/ready/"):
+        time.sleep(6)
+        results = [get(path) for _ in range(40)]
+        statuses = [status for status, _ in results]
+        assert statuses[0] == 200 and 503 in statuses, (path, statuses)
+        for status, body in results:
+            expected = {"data": {"ready": True}} if status == 200 else {"error": {"code": "RETRYABLE", "field": None}}
+            assert json.loads(body) == expected, (path, status, body)
+        print(f"PASS external {path} probes share a bounded budget ({statuses.count(503)}/40 refused)")
     # Let the shared readiness budget refill for later probes.
     time.sleep(6)
     assert get("/ready")[0] == 200
-    print(f"PASS external readiness probes share a bounded budget ({statuses.count(503)}/40 refused)")
 
 
 if __name__ == "__main__":

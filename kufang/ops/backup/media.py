@@ -139,12 +139,14 @@ class MediaRepository:
             lock = directory_fd(REPOSITORY / "media", [])
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                existing = rclone(self.config, "lsjson", "--stat", remote).returncode
-                if existing == 0:
+                found = rclone(self.config, "lsjson", "--stat", remote)
+                existing = found.returncode
+                if existing == 0 and (found.stdout or b"").strip() not in (b"", b"null"):
                     raise BackupError("checkpoint manifest already exists")
-                # rclone distinguishes missing directories (3) and files (4)
-                # from other errors. A failed lookup must not permit a write.
-                if existing not in (3, 4):
+                # rclone 1.60.1 exits 3 for a missing local or crypt object and 4 for
+                # a missing file; a backend may instead print null with exit 0. Any
+                # other failed lookup must not permit a write.
+                if existing not in (0, 3, 4):
                     raise BackupError("could not check checkpoint manifest")
                 if rclone(self.config, "rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
                     raise BackupError("media write failed")
