@@ -544,6 +544,10 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Verified peak | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 1× mixed peak | 0.300 / 0.852 | 0.291 / 0.892 | 1.001 / 1.696 | 1.167 / 1.253 | 0.300 / 0.300 |
+| 10× mixed peak 1 | 1.160 / 1.482 | 1.236 / 1.566 | 1.978 / 2.460 | 2.394 / 3.308 | 0.311 / 0.311 |
+| 10× mixed peak 2 | 0.959 / 1.228 | 0.936 / 1.189 | 1.674 / 2.098 | 1.391 / 1.482 | 0.123 / 0.123 |
+| 10× mixed peak 3 | 0.974 / 1.279 | 1.007 / 1.321 | 1.690 / 2.233 | 1.427 / 1.427 | 0.188 / 0.188 |
+| **10× median** | 0.974 / 1.279 | 1.007 / 1.321 | 1.690 / 2.233 | 1.427 / 1.482 | 0.188 / 0.188 |
 | D-074 gating limits | 1 / 2 | 2 / 4 | 2 / 4 | 3 / 6 | 3 / 6 |
 
 **Verified evaluation.** The 1× and checkpoint-only peaks use their own percentiles. The three 10× mixed repetitions use the median of each class's p95 and p99. The differential pair and 100× peaks report latency as characterization. [D-074](../docs/project/contracts/M6.md)
@@ -551,11 +555,17 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Verified peak | Main offers in-window | Uploads / retries | Bulk max (s) | CSV durable max (s) | Image durable max (s) | Drain (s) | Result |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | 1× mixed peak | 2,160/2,160 (100.00%) | 20 / 0 | 5.748 | 6.259 | 35.202 | 53.771 | Pass |
+| 10× mixed peak 1 | 2,160/2,160 (100.00%) | 20 / 14 | 6.300 | 7.204 | 41.956 | 64.427 | Per-run checks passed |
+| 10× mixed peak 2 | 2,160/2,160 (100.00%) | 20 / 0 | 5.718 | 9.881 | 36.392 | 64.107 | Per-run checks passed |
+| 10× mixed peak 3 | 2,159/2,160 (99.95%) | 20 / 0 | 5.544 | 9.135 | 36.509 | 63.520 | Per-run checks passed |
 | D-074 gating limits | ≥95% | Every offer succeeds within budget | ≤20 | ≤120 | ≤120 | ≤120 | |
 
 | Verified peak | Holding keys | Receipts / durable intents | Cgroup memory peak (MiB) | DB app / total / lock waiters | DB CPU throttled / periods | Worker OOM events / kills | Wall (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1× mixed peak | 2749 | 849 / 805 | 549.45 | 18 / 19 / 4 | 440 / 2327 | 0 / 0 | 372.86 |
+| 10× mixed peak 1 | 9346 | 849 / 805 | 698.21 | 17 / 18 / 5 | 595 / 2420 | 0 / 0 | 455.82 |
+| 10× mixed peak 2 | 9346 | 849 / 805 | 692.73 | 18 / 19 / 4 | 616 / 2418 | 0 / 0 | 402.92 |
+| 10× mixed peak 3 | 9346 | 849 / 805 | 717.04 | 18 / 19 / 4 | 613 / 2414 | 0 / 0 | 404.89 |
 
 ## R4-1 query plans
 
