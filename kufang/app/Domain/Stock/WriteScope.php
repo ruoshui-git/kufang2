@@ -477,6 +477,11 @@ final class WriteScope
             }
             $ids = $this->masters[$table] ?? [];
             ksort($ids, SORT_STRING);
+            if ($table === 'item' && count($ids) > 1) {
+                $this->guardItems($ids);
+
+                continue;
+            }
             foreach ($ids as $id => $exclusive) {
                 $this->store->guard($table, (string) $id, ! $exclusive);
             }
@@ -491,6 +496,25 @@ final class WriteScope
         foreach ($loans as $id) {
             $this->store->guard('loan_allocation', $id);
             $this->store->table('loan_allocation')->where('id', $id)->lockForUpdate()->first();
+        }
+    }
+
+    /** @param array<array-key, bool> $ids Item IDs in guard order. */
+    private function guardItems(array $ids): void
+    {
+        foreach (array_chunk($ids, 250, true) as $batch) {
+            $guards = [];
+            foreach ($batch as $id => $exclusive) {
+                $guards[] = ['ordinal' => count($guards), 'key' => 'item:'.$id, 'write_lock' => $exclusive];
+            }
+            // PostgreSQL evaluates these volatile output expressions after sorting by the guard ordinal.
+            $this->store->db->select(
+                'SELECT CASE WHEN g.write_lock THEN pg_advisory_xact_lock(hashtextextended(g.key, 0))
+                             ELSE pg_advisory_xact_lock_shared(hashtextextended(g.key, 0)) END
+                FROM jsonb_to_recordset(?::jsonb) AS g(ordinal integer, key text, write_lock boolean)
+                ORDER BY g.ordinal',
+                [json_encode($guards, JSON_THROW_ON_ERROR)],
+            );
         }
     }
 
@@ -586,8 +610,8 @@ final class WriteScope
         foreach ($targets['placeIds'] as $id) {
             $access->visiblePlace($id);
         }
-        foreach ($targets['itemIds'] as $id) {
-            ApiError::require($store->table('item')->where('id', $id)->exists(), 'NOT_FOUND');
+        foreach (array_chunk(array_unique($targets['itemIds']), 250) as $ids) {
+            ApiError::require($store->table('item')->whereIn('id', $ids)->count() === count($ids), 'NOT_FOUND');
         }
         foreach ($targets['uploadIds'] as $id) {
             ApiError::require($store->table('staged_upload')->where('id', $id)->where('actor_id', $access->actor)->exists(), 'NOT_FOUND');

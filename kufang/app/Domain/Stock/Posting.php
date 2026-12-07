@@ -274,16 +274,17 @@ final class Posting
     private function operations(string $kind, string $purpose, array $input, ?callable $subset = null): array
     {
         $converted = [];
-        foreach ($input as $index => $line) {
-            $path = '/lines/'.$index;
-            $item = $this->item($line['itemId'], true);
-            $entryScale = $this->store->table('unit')->where('code', $line['entryUnit'])->value('quantity_scale');
-            $factor = $item->base_unit === $line['entryUnit'] ? '1' : $this->store->table('conversion')
-                ->where('item_id', $item->id)->where('entry_unit', $line['entryUnit'])->value('factor');
-            ApiError::require($factor !== null && $entryScale !== null, 'UNREPRESENTABLE_QTY', $path.'/entryUnit');
-            $entered = self::quantity($line['qty'], $entryScale, $path.'/qty');
-            $base = self::quantity($entered->multipliedBy($factor), $item->quantity_scale, $path.'/qty');
-            $converted[] = [$line, $path, $item, $entered, $factor, $base];
+        foreach (array_chunk($input, 250, true) as $batch) {
+            $items = $this->lineConversions($batch);
+            foreach ($batch as $index => $line) {
+                $path = '/lines/'.$index;
+                $item = $items[$index] ?? null;
+                ApiError::require($item !== null, 'NOT_FOUND');
+                ApiError::require($item->entry_factor !== null && $item->entry_scale !== null, 'UNREPRESENTABLE_QTY', $path.'/entryUnit');
+                $entered = self::quantity($line['qty'], $item->entry_scale, $path.'/qty');
+                $base = self::quantity($entered->multipliedBy($item->entry_factor), $item->quantity_scale, $path.'/qty');
+                $converted[] = [$line, $path, $item, $entered, $item->entry_factor, $base];
+            }
         }
         foreach ($converted as [, $path, $item]) {
             ApiError::require(! $item->retired, 'DEPENDENCY', $path.'/itemId');
@@ -340,6 +341,30 @@ final class Posting
         }
 
         return $lines;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $lines
+     * @return array<int, stdClass>
+     */
+    private function lineConversions(array $lines): array
+    {
+        $requested = [];
+        foreach ($lines as $index => $line) {
+            $requested[] = ['ordinal' => $index, 'item_id' => $line['itemId'], 'entry_unit' => $line['entryUnit']];
+        }
+        $rows = $this->store->db->select(
+            "SELECT r.ordinal, i.*, base.quantity_scale, entry.quantity_scale AS entry_scale,
+                   CASE WHEN i.base_unit = r.entry_unit THEN '1' ELSE c.factor::text END AS entry_factor
+            FROM jsonb_to_recordset(?::jsonb) AS r(ordinal integer, item_id uuid, entry_unit text)
+            JOIN item i ON i.id = r.item_id
+            JOIN unit base ON base.code = i.base_unit
+            LEFT JOIN unit entry ON entry.code = r.entry_unit
+            LEFT JOIN conversion c ON c.item_id = i.id AND c.entry_unit = r.entry_unit",
+            [json_encode($requested, JSON_THROW_ON_ERROR)],
+        );
+
+        return array_column($rows, null, 'ordinal');
     }
 
     /**

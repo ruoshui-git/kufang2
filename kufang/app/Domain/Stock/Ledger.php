@@ -13,6 +13,8 @@ use stdClass;
 
 final class Ledger
 {
+    private const BATCH_SIZE = 250;
+
     /** @param array<string, array<string, int>> $damageIndices */
     public function __construct(private readonly Store $store, private readonly Access $access, private readonly array $damageIndices = []) {}
 
@@ -58,42 +60,62 @@ final class Ledger
             $this->store->table('loan')->insert(['checkout_id' => $id, 'member_id' => $checkout['memberId'], 'due_on' => $checkout['dueOn']]);
         }
 
+        $lineRows = $allocations = $checkoutRows = $loanDeltas = [];
         foreach ($lines as $lineIndex => $line) {
             $lineNo = $lineIndex + 1;
-            $this->store->table('event_line')->insert([
+            $lineRows[] = [
                 'event_id' => $id, 'line_no' => $lineNo, 'item_id' => $line['itemId'],
                 'entry_unit' => $line['entryUnit'], 'entered_qty' => $line['entered'],
                 'factor' => $line['factor'], 'base_qty' => $line['base'],
                 'purpose' => $line['purpose'], 'expiry_confirmed' => $line['confirmExpired'],
-            ]);
+            ];
             foreach ($line['allocations'] as $allocationIndex => $allocation) {
                 $allocationNo = $allocationIndex + 1;
                 $coordinate = ['event_id' => $id, 'line_no' => $lineNo, 'allocation_no' => $allocationNo];
-                $this->store->table('allocation')->insert($coordinate + [
+                $allocations[] = $coordinate + [
                     'item_id' => $line['itemId'], 'lot_id' => $allocation['lotId'], 'lot_revision' => $allocation['lotRevision'],
                     'tracked_unit_id' => $allocation['unitId'], 'qty' => $allocation['qty'],
-                ]);
+                ];
                 $loan = $allocation['loan'];
                 if ($loan !== null) {
                     if ($loan['outcome'] === 'checkout') {
-                        $this->store->table('loan_allocation')->insert([
+                        $checkoutRows[] = [
                             'id' => $loan['id'], 'checkout_id' => $id, 'line_no' => $lineNo, 'allocation_no' => $allocationNo,
                             'source_place_id' => $loan['origin'], 'lent' => $loan['qty'], 'remaining' => 0,
-                        ]);
+                        ];
                     }
-                    $this->store->table('loan_delta')->insert($coordinate + [
+                    $loanDeltas[] = $coordinate + [
                         'loan_allocation_id' => $loan['id'], 'outcome' => $loan['outcome'], 'qty' => $loan['qty'],
-                    ]);
+                    ];
                 }
             }
         }
+        $this->insertRows('event_line', $lineRows);
+        $this->insertRows('allocation', $allocations);
+        $this->insertRows('loan_allocation', $checkoutRows);
+        $this->insertRows('loan_delta', $loanDeltas);
+
         $arrivals = [];
+        $deltas = [];
         foreach ($legs as $leg) {
             $holding = $holdings[Wire::canonical($leg['key'])]['id'];
-            $effect = $this->store->table('stock_delta')->insertGetId([
+            $row = [
                 'event_id' => $id, 'line_no' => $leg['line'], 'allocation_no' => $leg['allocation'],
                 'effective_at' => $event['effective_at'], 'holding_id' => $holding, 'qty' => $leg['qty'],
-            ]);
+            ];
+            if ($leg['damage'] === []) {
+                $deltas[] = $row;
+                if (count($deltas) === self::BATCH_SIZE) {
+                    $this->store->table('stock_delta')->insert($deltas);
+                    $deltas = [];
+                }
+
+                continue;
+            }
+            // Keep delta identity allocation in leg order, and obtain the exact ID for each damage use.
+            $this->insertRows('stock_delta', $deltas);
+            $deltas = [];
+            $effect = $this->store->table('stock_delta')->insertGetId($row);
             foreach ($leg['damage'] as $use) {
                 $this->store->table('damage_use')->insert([
                     'effect_id' => $effect, 'arrival_id' => $use['deltaId'], 'qty' => $use['qty'],
@@ -102,6 +124,7 @@ final class Ledger
                 $arrivals[$use['deltaId']] = true;
             }
         }
+        $this->insertRows('stock_delta', $deltas);
         if ($recovery !== null) {
             $this->store->table('custody_recovery')->insert(['event_id' => $id] + $recovery);
         }
@@ -130,6 +153,14 @@ final class Ledger
         Notifications::event($this->store, $id, $event['kind'], $this->access->actor, $event['recorded_at']);
 
         return $id;
+    }
+
+    /** @param list<array<string, mixed>> $rows */
+    private function insertRows(string $table, array $rows): void
+    {
+        foreach (array_chunk($rows, self::BATCH_SIZE) as $chunk) {
+            $this->store->table($table)->insert($chunk);
+        }
     }
 
     /**
@@ -170,19 +201,23 @@ final class Ledger
         }
         uasort($keys, static fn ($a, $b) => Wire::compareTuple(Wire::keyTuple($a), Wire::keyTuple($b)));
         $holdings = [];
-        foreach ($keys as $identity => $key) {
-            $query = $this->store->holding($key);
-            $holding = $query->lockForUpdate()->first();
-            if ($holding === null) {
-                $id = $this->store->table('holding')->insertGetId([
+        foreach (array_chunk($keys, self::BATCH_SIZE, true) as $batch) {
+            $rows = $this->lockHoldings($batch);
+            // The place guards serialize creation of keys with no holding row to lock.
+            $missing = array_diff_key($batch, $rows);
+            if ($missing !== []) {
+                $this->store->table('holding')->insert(array_values(array_map(static fn ($key) => [
                     'place_id' => $key['placeId'], 'item_id' => $key['itemId'], 'condition' => $key['condition'],
                     'lot_id' => $key['lotId'], 'tracked_unit_id' => $key['unitId'], 'qty' => 0,
-                ]);
-                $holding = (object) ['id' => $id, 'qty' => '0'];
+                ], $missing)));
+                $rows += $this->lockHoldings($missing);
             }
-            $holdings[$identity] = [
-                'id' => $holding->id, 'qty' => BigDecimal::of($holding->qty), 'withdrawn' => BigDecimal::zero(),
-            ];
+            foreach ($batch as $identity => $key) {
+                $holding = $rows[$identity];
+                $holdings[$identity] = [
+                    'id' => $holding->id, 'qty' => BigDecimal::of($holding->qty), 'withdrawn' => BigDecimal::zero(),
+                ];
+            }
         }
 
         $holdings = self::withdrawals($legs, $holdings, $kind);
@@ -196,6 +231,32 @@ final class Ledger
                         $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
                 }
             }
+        }
+
+        return $holdings;
+    }
+
+    /**
+     * @param  array<string, array<array-key, mixed>>  $keys
+     * @return array<string, stdClass>
+     */
+    private function lockHoldings(array $keys): array
+    {
+        $requested = [];
+        foreach ($keys as $key) {
+            $requested[] = $key + ['ordinal' => count($requested)];
+        }
+        $rows = $this->store->db->select(
+            'SELECT h.* FROM jsonb_to_recordset(?::jsonb) AS k(
+                "placeId" uuid, "itemId" uuid, "lotId" uuid, "unitId" uuid, condition text, ordinal integer
+            ) JOIN holding h ON h.item_id = k."itemId" AND h.place_id = k."placeId" AND h.condition = k.condition
+                AND h.lot_id IS NOT DISTINCT FROM k."lotId" AND h.tracked_unit_id IS NOT DISTINCT FROM k."unitId"
+            ORDER BY k.ordinal FOR UPDATE OF h',
+            [json_encode($requested, JSON_THROW_ON_ERROR)],
+        );
+        $holdings = [];
+        foreach ($rows as $row) {
+            $holdings[Wire::canonical(Store::key($row))] = $row;
         }
 
         return $holdings;
@@ -225,16 +286,22 @@ final class Ledger
     /** @param array<array-key, mixed> $holdings */
     private function projectHoldings(array $holdings, string $kind): void
     {
-        $totals = [];
-        foreach ($holdings as $holding) {
-            $totals[$holding['id']] = $this->stockPrefix($holding['id'], $kind);
+        $totals = [[], []];
+        foreach (array_chunk(array_column($holdings, 'id'), self::BATCH_SIZE) as $ids) {
+            $prefixes = array_column($this->stockPrefixes($ids), null, 'id');
+            foreach ($ids as $id) {
+                $total = self::checkedStockTotal($prefixes[$id], $kind);
+                $totals[(int) $total->isPositive()][] = ['id' => $id, 'qty' => Wire::decimal($total)];
+            }
         }
         // Clear outgoing physical serial keys before publishing their destination.
-        foreach ([false, true] as $positive) {
-            foreach ($totals as $id => $total) {
-                if ($total->isPositive() === $positive) {
-                    $this->store->table('holding')->where('id', $id)->update(['qty' => Wire::decimal($total)]);
-                }
+        foreach ($totals as $rows) {
+            foreach (array_chunk($rows, self::BATCH_SIZE) as $chunk) {
+                $this->store->db->update(
+                    'UPDATE holding h SET qty = p.qty
+                    FROM jsonb_to_recordset(?::jsonb) AS p(id bigint, qty numeric) WHERE h.id = p.id',
+                    [json_encode($chunk, JSON_THROW_ON_ERROR)],
+                );
             }
         }
     }
@@ -248,17 +315,35 @@ final class Ledger
     /** @param list<array{time:string,qty:BigDecimal}> $planned */
     public function stockPrefix(int|string|null $holding, string $kind, array $planned = []): BigDecimal
     {
-        $prefix = $this->store->db->selectOne(
-            'SELECT min(running) AS floor, sum(qty) AS total FROM (
-                SELECT qty, sum(qty) OVER (ORDER BY effective_at, hypothetical, ordinal) AS running FROM (
-                    SELECT effective_at, event_id AS ordinal, 0 AS hypothetical, sum(qty) AS qty
-                    FROM stock_delta WHERE holding_id = ? GROUP BY effective_at, event_id
-                    UNION ALL
-                    SELECT effective_at, ordinal, 1, qty
-                    FROM jsonb_to_recordset(?::jsonb) AS planned(effective_at timestamptz, ordinal bigint, qty numeric)
-                ) effects
-            ) prefix', [$holding, self::plannedRows($planned)],
+        return self::checkedStockTotal($this->stockPrefixes([$holding], $planned)[0], $kind);
+    }
+
+    /**
+     * @param  list<int|string|null>  $ids
+     * @param  list<array{time:string,qty:BigDecimal}>  $planned  Hypothetical effects for a single holding.
+     * @return list<stdClass>
+     */
+    private function stockPrefixes(array $ids, array $planned = []): array
+    {
+        return $this->store->db->select(
+            'SELECT k.id, p.floor, p.total FROM jsonb_array_elements_text(?::jsonb) AS k(id)
+            CROSS JOIN LATERAL (
+                SELECT min(running) AS floor, sum(qty) AS total FROM (
+                    SELECT qty, sum(qty) OVER (ORDER BY effective_at, hypothetical, ordinal) AS running FROM (
+                        SELECT effective_at, event_id AS ordinal, 0 AS hypothetical, sum(qty) AS qty
+                        FROM stock_delta WHERE holding_id = k.id::bigint GROUP BY effective_at, event_id
+                        UNION ALL
+                        SELECT effective_at, ordinal, 1, qty
+                        FROM jsonb_to_recordset(?::jsonb) AS planned(effective_at timestamptz, ordinal bigint, qty numeric)
+                    ) effects
+                ) prefix
+            ) p',
+            [json_encode($ids, JSON_THROW_ON_ERROR), self::plannedRows($planned)],
         );
+    }
+
+    private static function checkedStockTotal(stdClass $prefix, string $kind): BigDecimal
+    {
         ApiError::require(BigDecimal::of($prefix->floor)->isGreaterThanOrEqualTo(0),
             $kind === 'reverse' ? 'DEPENDENCY' : 'NEGATIVE_PREFIX');
         $total = BigDecimal::of($prefix->total);

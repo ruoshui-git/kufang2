@@ -2712,3 +2712,45 @@ test('TIME-01 keeps site dates stable across the daylight-saving gap and overlap
         ->and(Wire::siteDate('2026-11-01T05:30:00.000000Z'))->toBe('2026-11-01')
         ->and(Wire::siteDate('2026-11-01T06:30:00.000000Z'))->toBe('2026-11-01');
 });
+
+test('a receipt with distinct holdings rolls back on a later projection batch and replays once', function (): void {
+    $room = liveFixtureRoom(9000);
+    $db = fixtureDb();
+    $db->exec("WITH items AS (
+        INSERT INTO kufang.item (id,name,base_unit,tracking)
+        SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+               'Synthetic batch item ' || n, 'ea', 'none'
+        FROM generate_series(10000,10250) AS series(n) RETURNING id
+    )
+    INSERT INTO kufang.item_code (code,item_id,canonical)
+    SELECT 'BATCH-' || right(id::text, 12), id, true FROM items");
+    data(receive(9000, '999999999999998', 10250));
+    $input = ['lines' => array_map(static fn (int $item) => line(['to' => $room], item: $item), range(10000, 10250))];
+    $bad = $input;
+    $bad['lines'][250] = line(['to' => $room], '2', 10250);
+    $key = ['Idempotency-Key' => uid(9001)];
+    $projected = $db->prepare('SELECT qty::text FROM kufang.holding WHERE place_id = ? ORDER BY item_id');
+    $before = counts();
+    assertError(send('POST', '/receipts', $bad, headers: $key), 422, 'UNREPRESENTABLE_QTY');
+    $projected->execute([$room]);
+    expect(counts())->toBe($before)
+        ->and($projected->fetchAll(PDO::FETCH_COLUMN))->toBe(['999999999999998']);
+
+    $posted = data(send('POST', '/receipts', $input, headers: $key));
+    $legs = $db->prepare('SELECT l.item_id, h.item_id AS holding_item, d.qty::text
+        FROM kufang.event_line l JOIN kufang.stock_delta d USING (event_id, line_no)
+        JOIN kufang.holding h ON h.id = d.holding_id
+        WHERE l.event_id = ? ORDER BY l.line_no');
+    $legs->execute([$posted['eventId']]);
+    $expected = array_map(static fn (int $item) => [
+        'item_id' => uid($item), 'holding_item' => uid($item), 'qty' => '1',
+    ], range(10000, 10250));
+    $projected->execute([$room]);
+    $after = counts();
+    expect($posted['lineCount'])->toBe(251)
+        ->and($legs->fetchAll(PDO::FETCH_ASSOC))->toBe($expected)
+        ->and($projected->fetchAll(PDO::FETCH_COLUMN))->toBe([...array_fill(0, 250, '1'), '999999999999999'])
+        ->and($after)->toBe([$before[0] + 1, $before[1] + 251, $before[2] + 1, $before[3] + 1]);
+    expect(data(send('POST', '/receipts', $input, headers: $key)))->toBe($posted)
+        ->and(counts())->toBe($after);
+});
