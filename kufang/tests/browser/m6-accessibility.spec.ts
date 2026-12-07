@@ -244,9 +244,12 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   await focusedTarget(page.getByLabel('状态', { exact: true }))
   await page.keyboard.press('Shift+Tab')
   await focusedTarget(search)
-  await page.keyboard.insertText(lampName)
+  const lampCode = `SYN-LAMP-${seed.tag.toUpperCase()}`
+  await page.keyboard.insertText(lampCode)
   await activate(page, page.getByRole('button', { name: '筛选', exact: true }))
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await expect(page).toHaveURL(url => url.searchParams.get('q') === lampCode)
+  const lampRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: lampCode, exact: true }) })
+  await expect(lampRow.getByRole('rowheader', { name: lampName, exact: true })).toBeVisible()
 
   const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '作业', exact: true })
   await activate(page, operations)
@@ -329,7 +332,8 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await activate(page, page.locator('summary').filter({ hasText: '活动类型' }))
   await page.getByLabel('维护记录').selectOption(type)
   await audit(page, 'activity-type-expanded')
-  await dismissConfirm(page, page.getByRole('button', { name: '删除活动类型' }), /删除活动类型/)
+  const typeForm = page.getByRole('form', { name: '维护活动类型' })
+  await dismissConfirm(page, typeForm.getByRole('button', { name: '删除类型', exact: true }), /删除活动类型/)
   expect(writes).toEqual([])
 
   await page.goto(`/admin/places/rooms/${room}/go-live`)
