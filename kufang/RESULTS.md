@@ -400,6 +400,14 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified in S3.** Both maximum-note fixtures and the one-past row, cell and byte limits returned `LIMIT`. A stalled write, publication rehash and fsync each returned `LIMIT` with zero published artifacts, followed by a successful explicit retry. A targeted Pest run passed 109 cases and 1,963 assertions in 121.43 s. The PostgreSQL log regression passed one case and 29 assertions and observed operational WARNING and ERROR output with the private value suppressed. [Export work and budget](app/Domain/Exports/ExportWork.php) · [Feature tests](tests/Feature) · [Role log settings](docker/postgres/roles.sql)
 
+## Accessibility and CSP
+
+**Verified on WSL2.** `KUFANG_A11Y_REQUIRE_CSP=1 ./kufang/run browser tests/browser/m6-accessibility.spec.ts` ran against the production-test image at `d3129c5`. Chromium passed six desktop and six mobile cases in 167.43 s, with zero failures or skips and 16 attached screenshots. Normal navigation produced zero CSP violations. The separate denial probes blocked inline style, inline script and framing on both viewports. [Browser matrix and probes](tests/browser/m6-accessibility.spec.ts) · [Reproduction](../docs/ops/accessibility-validation.md)
+
+**Verified.** Axe reported zero violations. The mobile scans returned incomplete automatic contrast results for clipped table content in seven states. The delivered styles give report text 13.93:1 and link text 7.01:1 against the light report header. On white the ratios are 14.59:1 and 7.33:1. The test also checked keyboard focus, touch size, language and cancellation behavior on the exercised controls. [Table styles](resources/js/components/reports/ReportTable.vue) · [Colors and focus styles](resources/css/app.css) · [Static palette](resources/css/nuxt-palette.css)
+
+**Verified.** The first run caught style elements inserted by the Nuxt UI palette, VueUse color transition and Inertia progress indicator. The candidate delivers the palette and progress styles as same-origin CSS and applies the color preference without the transition stylesheet. The catalog unit conversion controls now use a grouped legend after axe flagged their heading order. [Vite integration](vite.config.ts) · [Application entry](resources/js/app.ts) · [Catalog form](resources/js/components/ItemForm.vue)
+
 ## Security self-review
 
 **Verified source checks.** The table covers the OWASP ASVS L2 areas selected by the brief. Worker and integration test results are recorded with their respective runs. Root owns the independent security review. [M6 brief](../docs/project/briefs/M6-orchestrator.md#scope)
