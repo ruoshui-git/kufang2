@@ -230,7 +230,10 @@ def worker(job, worker_config, network, media, name):
 
 def start_scratch(source_db, source_app, scratch, api):
     network = scratch + "-network"
-    docker("network", "create", "--internal", "--subnet", "10.234.131.0/24", network)
+    # Physical recovery runs with no network. The recovered test app needs its
+    # loopback-only verification port, which Docker suppresses on internal bridges.
+    docker("network", "create", "--subnet", "10.234.131.0/24", "--opt",
+           "com.docker.network.bridge.enable_ip_masquerade=false", network)
     postgres_dir = TOOLS.parents[2] / "kufang/docker/postgres"
     db_env = environment(source_db, ("POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_INITDB_ARGS",
                                       "POSTGRES_HOST_AUTH_METHOD", "KUFANG_DISPOSABLE"))
