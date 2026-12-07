@@ -184,6 +184,12 @@ class Observer:
             observed = [s["resources"][name] for s in self.samples if name in s["resources"]]
             item = json.loads(self.stack.docker("inspect", cid, capture_output=True).stdout)[0]
             state = item["State"]
+            cpu_delta = {}
+            if len(observed) > 1:
+                first, last = observed[0]["cpu"], observed[-1]["cpu"]
+                cpu_delta = {key: last[key] - first[key]
+                             for key in ("nr_periods", "nr_throttled", "throttled_usec")
+                             if key in first and key in last}
             resource[name] = {
                 "oomKilled": state["OOMKilled"], "running": state["Running"],
                 "restarted": self.states[name] != (state["StartedAt"], item["RestartCount"]),
@@ -195,6 +201,10 @@ class Observer:
                 "sampledSummedRssPeakBytes": max((r["summedRss"] for r in observed), default=None),
                 "cpuSeconds": ((observed[-1]["cpu"]["usage_usec"] - observed[0]["cpu"]["usage_usec"]) / 1e6
                                if len(observed) > 1 else None),
+                "cpuPeriods": cpu_delta.get("nr_periods"),
+                "cpuThrottledPeriods": cpu_delta.get("nr_throttled"),
+                "cpuThrottledSeconds": (cpu_delta["throttled_usec"] / 1e6
+                                        if "throttled_usec" in cpu_delta else None),
             }
         maxima = {k: max((sample["db"][k] for sample in self.samples), default=None)
                   for k in ("ready", "leased", "failed", "expired", "oldest_ready_s", "connections",
