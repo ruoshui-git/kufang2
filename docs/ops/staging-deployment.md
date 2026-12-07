@@ -31,12 +31,11 @@ docker network inspect "$KUFANG_EDGE_NETWORK"
    scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE" --image "$KUFANG_BACKUP_IMAGE"
    ```
 
-   **Assumption.** S1 supplied the following container-side integration commands. Here `compose` means the deploy wrapper's fully configured Compose command for the exact verified project, operated under its deployment lock. Root must use S4's finalized entry point and verify the first full set and archive check before accepting staging backups. Normal actions on the same `backup.py` command are `run --type full`, `run --type diff`, `checkpoint`, `status` and `schedule`. Recovery and expiry use separately provisioned identities and scratch volumes. Their exact staging invocation is pending.
+   **Verified source.** After root activates the images, `backup-pitr bootstrap` provisions the DB-side configuration under the deployment lock, creates the stanza, runs the pgBackRest archive check and takes the first full backup. It then reads back contiguous WAL and the encrypted media inventory for the first combined checkpoint. Accept the bootstrap when it returns a verified proof and `status` shows the combined watermark. Recovery and expiry use separate identities. [Deploy command](../../kufang/deploy/deploy.sh#L286) · [Bootstrap and checkpoint](../../kufang/ops/backup/backup.py#L318) · [Restore and expiry](backup-recovery.md)
 
    ```bash
-   compose exec -T db /opt/kufang-backup/provision-db
-   compose exec -T --user postgres db python3 /opt/kufang-backup/backup.py bootstrap
-   compose exec -T --user postgres db python3 /opt/kufang-backup/backup.py status
+   kufang/deploy/deploy.sh backup-pitr bootstrap
+   kufang/deploy/deploy.sh backup-pitr status
    ```
 
 5. **Recommendation.** Confirm the expected combined watermark and test the release's restore command into a scratch project. Record the catalog point, matching image, WAL and media proof and authorization checks. Keep `KUFANG_MEDIA_RETENTION_SECONDS` unset until root verifies the recovery catalog on this environment. Same-host POSIX supports logical recovery. Off-host coverage remains open under REQ-OPS-03. [D-072](../project/DECISIONS.md#L628) · [D-073](../project/DECISIONS.md#L645)
