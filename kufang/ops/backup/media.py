@@ -33,6 +33,8 @@ BATCH_OPTIONS = ("--transfers", "2", "--checkers", "2", "--buffer-size", "1Mi", 
                  "--s3-upload-concurrency", "1")
 PENDING = "media:pending"
 CRYPT_PATH = re.compile(r"[0-9a-v]{26}/[0-9a-v]{26}/[0-9a-v]{128}\Z")
+STAGED_CRYPT_PATH = re.compile(r"[0-9a-v]{26}/[0-9a-v]{77}/" + CRYPT_PATH.pattern)
+INDEX_NAME = "verified-objects.sqlite3"
 
 
 def canonical(data):
@@ -122,6 +124,21 @@ def sync_repository():
             raise BackupError("could not sync POSIX repository")
     finally:
         os.close(fd)
+
+
+def index_corruption(error):
+    return (getattr(error, "sqlite_errorcode", 0) & 0xff) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def quarantine_index(path):
+    quarantine = path.with_name(f"{path.name}.corrupt-{time.time_ns()}")
+    # A publisher may have stopped after moving the database and before its
+    # sidecars. A new index must never replay an old journal.
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        try:
+            path.with_name(path.name + suffix).rename(quarantine.with_name(quarantine.name + suffix))
+        except FileNotFoundError:
+            pass
 
 
 class MediaRepository:
@@ -253,11 +270,47 @@ class MediaRepository:
                     *BATCH_OPTIONS).returncode:
             raise BackupError("media write failed")
         if self.posix:
-            sync_repository()
-            if self.run("move", destination, "media:objects", "--ignore-times", "--no-traverse",
-                        *BATCH_OPTIONS).returncode:
-                raise BackupError("media publication failed")
-            sync_repository()
+            self.publish_posix_objects(entries)
+
+    def publish_posix_objects(self, entries):
+        pending = self.pending.removeprefix("media:")
+        paths = [f"{pending}/{object_key(digest)}" for digest in entries]
+        # Unlike cryptdecode --reverse, backend encode handles the whole batch
+        # on rclone 1.60.1. Standard crypt encrypts each path component separately.
+        result = self.run("backend", "encode", "media:", "--json", *paths)
+        if result.returncode:
+            raise BackupError("could not encode staged media paths")
+        encrypted = json.loads(result.stdout)
+        if (not isinstance(encrypted, list) or len(encrypted) != len(paths)
+                or any(not isinstance(path, str) or not STAGED_CRYPT_PATH.fullmatch(path) for path in encrypted)
+                or len(set(encrypted)) != len(paths)):
+            raise BackupError("unexpected encrypted staging paths")
+
+        by_directory = {}
+        for path in encrypted:
+            if self.object_stamp(path) is None:
+                raise BackupError("staged media object is missing or not a regular file")
+            *folders, name = path.split("/")
+            by_directory.setdefault(tuple(folders), []).append(name)
+
+        sync_repository()
+        root = REPOSITORY / "media"
+        for folders, names in by_directory.items():
+            staged = directory_fd(root, folders)
+            try:
+                # Drop the encrypted pending and attempt components. Rename
+                # over the old object in one syscall so existing readers can
+                # always open a complete file at the published path.
+                destination = directory_fd(root, folders[2:], create=True)
+                try:
+                    for name in names:
+                        os.rename(name, name, src_dir_fd=staged, dst_dir_fd=destination)
+                    os.fsync(destination)
+                finally:
+                    os.close(destination)
+            finally:
+                os.close(staged)
+        sync_repository()
 
     def verify_batch(self, index, entries):
         """Commit only completed readbacks, including before any manifest exists."""
@@ -319,7 +372,14 @@ class MediaRepository:
                 result = self.run("purge", PENDING, "--retries", "1")
                 if result.returncode not in (0, 3, 4):
                     raise BackupError("could not clear interrupted media staging")
-            return self.publish_locked(metadata, inventory)
+            try:
+                return self.publish_locked(metadata, inventory)
+            except sqlite3.DatabaseError as error:
+                if self.posix and index_corruption(error):
+                    # The connection has closed. Quarantine under the lock and
+                    # let the next checkpoint rebuild from a fresh inventory.
+                    quarantine_index(REPOSITORY / "media" / INDEX_NAME)
+                raise
         finally:
             self.publish_lock = None
             self.pending = None
@@ -405,28 +465,19 @@ class MediaRepository:
                 yield index
             return
 
-        path = REPOSITORY / "media" / "verified-objects.sqlite3"
-        quarantine = path.with_name(f"{path.name}.corrupt-{time.time_ns()}")
+        path = REPOSITORY / "media" / INDEX_NAME
         if path.exists():
             with closing(sqlite3.connect(path)) as index:
                 try:
-                    healthy = index.execute("PRAGMA quick_check(1)").fetchone() == ("ok",)
+                    healthy = index.execute("PRAGMA integrity_check(1)").fetchone() == ("ok",)
                 except sqlite3.DatabaseError as error:
-                    code = getattr(error, "sqlite_errorcode", 0) & 0xff
-                    if code not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                    if not index_corruption(error):
                         raise
                     healthy = False
                 if healthy:
                     yield index
                     return
-            path.rename(quarantine)
-        # Also handle a publisher killed after moving the database and before
-        # moving its sidecars. A new index must never replay an old journal.
-        for suffix in ("-journal", "-wal", "-shm"):
-            try:
-                path.with_name(path.name + suffix).rename(quarantine.with_name(quarantine.name + suffix))
-            except FileNotFoundError:
-                pass
+        quarantine_index(path)
         with closing(sqlite3.connect(path)) as index:
             yield index
 
