@@ -1,0 +1,273 @@
+"""Local, disposable Compose lifecycle for the S2 drills."""
+import base64
+import json
+import os
+from pathlib import Path
+import secrets
+import shlex
+import signal
+import subprocess
+import tarfile
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[3]
+DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+ROLES = ("BOOTSTRAP", "RUNTIME", "MIGRATION", "OPERATOR", "BACKUP", "WORKER",
+         "DRAFT_WORKER", "FIXTURE", "ORACLE")
+VOLUMES = {"postgres", "media", "backup-repository", "backup-control", "backup-status"}
+MIB = 1024**2
+
+
+def run(argv, *, env=None, timeout=120, **kwargs):
+    options = {"env": env, "check": True, "timeout": timeout}
+    options.update(kwargs)
+    return subprocess.run(argv, **options)
+
+
+def revision(ref):
+    return run(["git", "rev-parse", "--verify", ref + "^{commit}"], cwd=ROOT,
+               capture_output=True, text=True).stdout.strip()
+
+
+def limits(memory, backup):
+    if memory not in (1536, 3072):
+        raise ValueError("Unsupported S2 memory envelope")
+    if memory == 1536:
+        return {"db": (384, .75), "app": (640, .75), "worker": (320, .375),
+                "scheduler": (192, .125)}
+    return {"db": (384, .75), "app": (1312, .625 if backup else .875),
+            "worker": (992, .25), "scheduler": (256, .125),
+            **({"backup-repository": (128, .25)} if backup else {})}
+
+
+class Stack:
+    def __init__(self, temp, mode, memory=1536, backup=False):
+        self.path = Path(temp)
+        self.project = "kufang2-m6-s2-" + secrets.token_hex(5) + "-disposable"
+        port_block = os.environ.get("KUFANG_M6_PORT_BLOCK", "8310")
+        if port_block not in ("8310", "8340"):
+            raise ValueError("Use the M6 S2 or integration port block")
+        self.port_base = int(port_block)
+        self.port = self.port_base + (0 if mode == "load" else 4)
+        self.origin = f"http://127.0.0.1:{self.port}"
+        self.backup = backup
+        self.envelope = limits(memory, backup)
+        # Avoid inheriting any project's credentials, profiles, or remote Docker endpoint.
+        self.env = {k: v for k, v in os.environ.items() if k in
+                    {"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "XDG_RUNTIME_DIR"}}
+        self.env.update(
+            KUFANG_STACK=self.project, KUFANG_DISPOSABLE="1", P3B_PROFILE="production-test",
+            KUFANG_P3A_TEST_HOOKS="1", KUFANG_APP_ENV="production",
+            KUFANG_APP_KEY="base64:" + base64.b64encode(secrets.token_bytes(32)).decode(),
+            KUFANG_CURSOR_KEY_HEX=secrets.token_hex(32), KUFANG_PUBLIC_ORIGIN=self.origin,
+            KUFANG_NETWORK_PREFIX=f"10.234.{self.port % 256}", P3A_HTTP_PORT=str(self.port),
+            P3A_DB_PORT=str(self.port + 1), KUFANG_BACKUP_WRITER_FILE=str(self.path / "writer.json"),
+        )
+        for role in ROLES:
+            self.env[f"KUFANG_{role}_DB_PASSWORD"] = secrets.token_hex(32)
+        self.secrets = self.path / "compose.env"
+        self.secrets.write_text("".join(f"{k}={v}\n" for k, v in self.env.items()
+                                        if k.startswith(("KUFANG_", "P3"))))
+        self.secrets.chmod(0o600)
+        self.override = self.path / "s2-compose.json"
+        self.artifact = self.project + "-app"
+        self.images = set()
+        self.compose_files = None
+        self.mode = mode
+        self.docker_resources = False
+
+    def check_memory(self):
+        available = next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                         if line.startswith("MemAvailable:"))
+        if available < 1_048_576:
+            raise RuntimeError("S2 requires at least 1 GiB MemAvailable before starting a stack")
+
+    def docker(self, *args, **kwargs):
+        return run([*DOCKER, *args], env=self.env, **kwargs)
+
+    def build(self, ref, target):
+        self.check_memory()
+        ref = revision(ref)
+        image = f"{self.artifact}:{ref[:12]}-{target}"
+        if image in self.images:
+            return image
+        with tempfile.TemporaryDirectory(dir=self.path) as temp:
+            archive = Path(temp) / "source.tar"
+            with archive.open("wb") as stream:
+                run(["git", "archive", ref, "kufang"], cwd=ROOT, stdout=stream)
+            with tarfile.open(archive) as stream:
+                stream.extractall(temp, filter="data")
+            self.images.add(image)
+            run([*DOCKER, "build", "--force-rm", "--memory=768m", "--memory-swap=768m",
+                 "--cpu-quota=100000", "--target", target, "--tag", image, "--label",
+                        f"net.kufang.s2.revision={ref}", "-f", f"{temp}/kufang/docker/Dockerfile",
+                        f"{temp}/kufang"], env=self.env | {"DOCKER_BUILDKIT": "0"}, timeout=5400)
+        return image
+
+    def configure(self, image, overlay=None):
+        if self.docker_resources and self.backup:
+            raise RuntimeError("Backup lifecycle cannot switch release images")
+        self.compose_files = [ROOT / "kufang/compose.yml", ROOT / "kufang/compose.disposable.yml"]
+        if overlay:
+            self.compose_files.append(Path(overlay).resolve())
+        self.compose_files.append(self.override)
+        services = {}
+        for name, (memory, cpu) in self.envelope.items():
+            services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", "cpus": cpu}
+        for name in ("app", "worker", "scheduler", "migrate", "operator"):
+            services.setdefault(name, {}).update(image=image, pull_policy="never")
+        services["migrate"].update(mem_limit="384m", memswap_limit="384m", cpus=.5)
+        services["scheduler"]["environment"] = {"VAPID_PUBLIC_KEY": "", "VAPID_PRIVATE_KEY": ""}
+        if self.mode == "load":
+            services["worker"]["command"] = ["sh", "-ec", """
+                workers=''
+                for n in 1 2 3 4 5 6; do
+                    /usr/local/bin/worker &
+                    workers="$$workers $$!"
+                done
+                trap 'kill $$workers; wait' TERM INT
+                wait
+            """]
+        if self.mode == "release":
+            services["app"]["healthcheck"] = {"test": ["CMD", "php", "-r",
+                "exit(str_contains((@get_headers('http://127.0.0.1:8320/up')[0] ?? ''), ' 200 ') ? 0 : 1);"]}
+            # One-shot jobs get their own worker service container. A candidate has no host ingress.
+            services["candidate"] = {
+                "image": image, "profiles": ["candidate"], "pull_policy": "never",
+                "user": "www-data", "init": True, "mem_limit": "640m", "memswap_limit": "640m",
+                "cpus": .75, "volumes": ["media:/var/lib/kufang/private"],
+                "environment": {"P3B_PROFILE": "production-test", "KUFANG_P3A_TEST_HOOKS": "1",
+                                "KUFANG_DISPOSABLE": "1", "APP_ENV": "production",
+                                "APP_KEY": self.env["KUFANG_APP_KEY"], "DB_HOST": "db",
+                                "DB_USERNAME": "kufang_runtime",
+                                "DB_PASSWORD": self.env["KUFANG_RUNTIME_DB_PASSWORD"],
+                                "KUFANG_PUBLIC_ORIGIN": self.origin, "APP_URL": self.origin},
+            }
+        self.override.write_text(json.dumps({"services": services}))
+        self.override.chmod(0o600)
+        config = json.loads(self.compose("config", "--format", "json", capture_output=True).stdout)
+        allowed = {"postgres", "media"} | (VOLUMES if self.backup else set())
+        if not set(config["volumes"]).issubset(allowed):
+            raise RuntimeError("Unexpected Compose volume key")
+        if any(v.get("external") or v["name"] != f"{self.project}_{key}"
+               for key, v in config["volumes"].items()):
+            raise RuntimeError("S2 requires disposable project-scoped volumes")
+        if any(n.get("external") or not n["name"].startswith(self.project + "_")
+               for n in config.get("networks", {}).values()):
+            raise RuntimeError("Unexpected Compose network")
+        for service in config["services"].values():
+            for port in service.get("ports", []):
+                if (port.get("host_ip") != "127.0.0.1"
+                        or int(port["published"]) not in range(self.port_base, self.port_base + 10)):
+                    raise RuntimeError("Unexpected S2 port binding")
+        self.volume_names = {f"{self.project}_{key}" for key in config["volumes"]}
+
+    def compose_argv(self, *args):
+        spec = [part for path in self.compose_files for part in ("-f", str(path))]
+        return [*DOCKER, "compose", "--env-file", str(self.secrets), "-p", self.project, *spec, *args]
+
+    def compose(self, *args, **kwargs):
+        return run(self.compose_argv(*args), env=self.env, **kwargs)
+
+    def sql(self, sql, *, output=False, timeout=120):
+        result = self.compose("exec", "-T", "db", "sh", "-ec",
+                              'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"',
+                              input="SET search_path=kufang,public;\n" + sql,
+                              text=True, stdout=subprocess.PIPE if output else subprocess.DEVNULL,
+                              timeout=timeout)
+        return result.stdout.strip() if output else None
+
+    def rows(self, query, *, timeout=120):
+        result = self.sql("SELECT row_to_json(s) FROM (" + query + ") s;", output=True, timeout=timeout)
+        return [json.loads(line) for line in result.splitlines()]
+
+    def app_php(self, code, *args, service="app", input=None, timeout=120):
+        return self.compose("exec", "-T", service, "php", "-r", code, "--", *args,
+                            input=input, capture_output=True, timeout=timeout).stdout
+
+    def start_database(self):
+        self.check_memory()
+        self.docker_resources = True
+        self.compose("up", "-d", "--wait", "--no-build", "db", timeout=120)
+        self.compose("exec", "-T", "db", "/kufang-db/bootstrap", text=True,
+                     input="".join(self.env[f"KUFANG_{role}_DB_PASSWORD"] + "\n" for role in ROLES[1:]),
+                     stdout=subprocess.DEVNULL)
+        self.migrate()
+        self.sql("""
+            ALTER ROLE kufang_runtime CONNECTION LIMIT 16;
+            ALTER ROLE kufang_worker_runtime CONNECTION LIMIT 8;
+            ALTER ROLE kufang_draft_worker CONNECTION LIMIT 4;
+            ALTER ROLE kufang_operator CONNECTION LIMIT 2;
+            ALTER ROLE kufang_migration CONNECTION LIMIT 1;
+            ALTER ROLE kufang_backup CONNECTION LIMIT 1;
+            ALTER ROLE fixture_owner CONNECTION LIMIT 0;
+            ALTER ROLE oracle_reader CONNECTION LIMIT 0;
+        """)
+
+    def migrate(self):
+        self.compose("run", "--rm", "--no-deps", "-T", "migrate")
+
+    def start_app(self):
+        self.compose("up", "-d", "--wait", "--no-build", "app")
+
+    def start_jobs(self):
+        self.compose("up", "-d", "--no-build", "worker", "scheduler")
+
+    def command(self, command, **kwargs):
+        argv = [self.project if part == "{project}" else part for part in shlex.split(command)]
+        return run(argv, cwd=ROOT, env=self.env, **kwargs)
+
+    def down(self):
+        if not self.docker_resources:
+            return
+        listed = self.docker("volume", "ls", "-q", "--filter",
+                             f"label=com.docker.compose.project={self.project}",
+                             text=True, capture_output=True).stdout.split()
+        if not set(listed).issubset(self.volume_names):
+            raise RuntimeError("Refusing cleanup with unexpected project volume")
+        for name in listed:
+            volume = json.loads(self.docker("volume", "inspect", name, capture_output=True).stdout)[0]
+            labels = volume.get("Labels") or {}
+            key = name.removeprefix(self.project + "_")
+            if (labels.get("com.docker.compose.project") != self.project
+                    or labels.get("com.docker.compose.volume") != key
+                    or (key in {"postgres", "media"} and labels.get("net.kufang.disposable") != "1")):
+                raise RuntimeError("Refusing cleanup with unexpected volume labels")
+        self.compose("down", "--volumes", "--remove-orphans", "--timeout", "5")
+        self.docker_resources = False
+
+    def close(self):
+        self.down()
+        for tag in sorted(self.images | ({self.project + "-db:backup"} if self.backup else set())):
+            if self.docker("image", "inspect", tag, check=False, capture_output=True).returncode == 0:
+                self.docker("image", "rm", tag, stdout=subprocess.DEVNULL)
+
+    def container(self, service):
+        return self.compose("ps", "-q", service, capture_output=True, text=True).stdout.strip()
+
+
+class Deadline:
+    """Include fixture setup and reconciliation in the 100× per-run wall limit."""
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+    def __enter__(self):
+        self.started = time.monotonic()
+        if self.seconds:
+            self.previous = signal.signal(signal.SIGALRM, self.expired)
+            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+        return self
+
+    def __exit__(self, *_):
+        if self.seconds:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, self.previous)
+
+    @staticmethod
+    def expired(*_):
+        raise TimeoutError("100× run exceeded its 2-hour wall limit")
+
+
+def stop_signal(*_):
+    raise KeyboardInterrupt

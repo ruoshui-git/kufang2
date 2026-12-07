@@ -1,0 +1,113 @@
+<?php
+
+use App\Domain\Ops\OpsStatus;
+use Illuminate\Support\Facades\DB;
+use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
+
+uses(ProjectionTestCase::class);
+
+it('keeps liveness independent and exposes only a readiness verdict', function (): void {
+    $this->getJson('/ready')->assertOk()->assertExactJson(['data' => ['ready' => true]])
+        ->assertHeader('Cache-Control', 'no-store, private');
+    $this->get('/up')->assertOk();
+
+    $marker = tempnam(sys_get_temp_dir(), 'kufang-restore-');
+    config(['ops.restore_marker_file' => $marker]);
+    try {
+        $this->getJson('/ready')->assertStatus(503)->assertExactJson(['error' => ['code' => 'RETRYABLE', 'field' => null]]);
+        $this->get('/up')->assertOk();
+    } finally {
+        unlink($marker);
+    }
+
+    $fixture = fixtureDb();
+    $fixture->exec("INSERT INTO public.migrations (migration, batch) VALUES ('synthetic_unexpected_migration', 99)");
+    try {
+        $this->getJson('/ready')->assertStatus(503)->assertExactJson(['error' => ['code' => 'RETRYABLE', 'field' => null]]);
+    } finally {
+        $fixture->exec("DELETE FROM public.migrations WHERE migration = 'synthetic_unexpected_migration'");
+    }
+    try {
+        config(['database.connections.ops.port' => 1]);
+        DB::purge('ops');
+        $this->getJson('/ready')->assertStatus(503)->assertExactJson(['error' => ['code' => 'RETRYABLE', 'field' => null]]);
+        $this->get('/up')->assertOk();
+    } finally {
+        DB::purge('ops');
+    }
+});
+
+it('serves the same aggregate status through operator JSON and the authenticated internal listener', function (): void {
+    $dir = sys_get_temp_dir().'/kufang-ops-'.bin2hex(random_bytes(8));
+    mkdir($dir, 0700);
+    $key = bin2hex(random_bytes(32));
+    file_put_contents($dir.'/key', $key."\n");
+    $now = gmdate(DATE_ATOM, time() - 3);
+    $backup = array_fill_keys([
+        'lastFullAt', 'lastDifferentialAt', 'lastSuccessfulBackupAt', 'walVerifiedAt', 'mediaVerifiedAt',
+        'combinedAt', 'oldestRecoverableAt', 'lastDrillAt',
+    ], $now);
+    $backup['state'] = 'verified';
+    file_put_contents($dir.'/status', json_encode($backup + ['path' => 'synthetic private path'], JSON_THROW_ON_ERROR));
+
+    config([
+        'ops.release' => 'synthetic-m6', 'ops.token_file' => $dir.'/key', 'ops.backup_status_file' => $dir.'/status',
+    ]);
+    try {
+        $path = '/api/v1/ops/status';
+        $this->withServerVariables(['SERVER_PORT' => '8320', 'REMOTE_ADDR' => '127.0.0.1'])
+            ->withToken($key)->getJson($path)->assertNotFound()->assertExactJson(['error' => ['code' => 'NOT_FOUND', 'field' => null]]);
+        $path = 'http://127.0.0.1:8321'.$path;
+        $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+        $this->withoutToken()->getJson($path)->assertUnauthorized();
+        $this->withToken('synthetic-intake-token')->getJson($path)->assertUnauthorized();
+        $this->withToken($key)->getJson($path)->assertOk()->assertJsonPath('ready', true)
+            ->assertJsonPath('release', 'synthetic-m6')->assertJsonPath('backup', $backup)
+            ->assertJsonMissingPath('backup.path');
+        $status = OpsStatus::snapshot();
+        expect($status['backup'])->toBe($backup)
+            ->and($status['alerts'])->not->toContain('BACKUP_UNHEALTHY', 'WAL_STALE');
+        $this->artisan('kufang:ops-status', ['--json' => true])
+            ->expectsOutputToContain('"release":"synthetic-m6"')->assertSuccessful();
+
+        file_put_contents($dir.'/status', json_encode([
+            'state' => 'failed', 'walVerifiedAt' => gmdate(DATE_ATOM, time() - 901), 'mediaVerifiedAt' => 'invalid',
+        ], JSON_THROW_ON_ERROR));
+        $failed = OpsStatus::snapshot();
+        expect($failed['backup']['state'])->toBe('failed')
+            ->and($failed['backup']['mediaVerifiedAt'])->toBeNull()
+            ->and($failed['alerts'])->toContain('BACKUP_UNHEALTHY', 'WAL_STALE', 'MEDIA_STALE', 'COMBINED_STALE');
+        unlink($dir.'/status');
+        expect(OpsStatus::snapshot()['backup']['state'])->toBe('unknown');
+    } finally {
+        @unlink($dir.'/status');
+        unlink($dir.'/key');
+        rmdir($dir);
+    }
+});
+
+it('measures eligible queue lag and expired leases separately from future work', function (): void {
+    $fixture = new Fixture;
+    $fixture->reset();
+    $actor = uid(Fixture::ADMIN);
+    $fixture->sql(<<<'SQL'
+        INSERT INTO kufang.outbox (topic, schema_version, effect_key, actor_id, payload, state, run_after)
+        VALUES
+            ('synthetic-ops', 1, 'ready', ?, '{}', 'ready', now() - interval '3 min'),
+            ('synthetic-ops', 1, 'future', ?, '{}', 'ready', now() + interval '60 min'),
+            ('synthetic-ops', 1, 'leased', ?, '{}', 'ready', now() - interval '20 min'),
+            ('synthetic-ops', 1, 'expired', ?, '{}', 'ready', now() - interval '20 min'),
+            ('synthetic-ops', 1, 'failed', ?, '{}', 'ready', now() - interval '5 min')
+        SQL, array_fill(0, 5, $actor));
+    $fixture->sql(<<<'SQL'
+        UPDATE kufang.outbox SET state = 'leased', lease_token = gen_random_uuid(),
+            lease_until = now() + CASE effect_key WHEN 'leased' THEN interval '1 min' ELSE interval '-2 min' END
+        WHERE topic = 'synthetic-ops' AND effect_key IN ('leased', 'expired', 'failed')
+        SQL);
+    $fixture->sql("UPDATE kufang.outbox SET state = 'failed', error_code = 'LIMIT', lease_token = NULL, lease_until = NULL WHERE effect_key = 'failed' AND topic = 'synthetic-ops'");
+    $status = OpsStatus::snapshot();
+    expect($status['queue'])->toMatchArray(['ready' => 1, 'leased' => 2, 'failed' => 1, 'expiredLeases' => 1])
+        ->and($status['queue']['oldestEligibleAgeSeconds'])->toBeGreaterThanOrEqual(180)->toBeLessThan(190)
+        ->and($status['alerts'])->toContain('QUEUE_LAG_OR_UNKNOWN', 'QUEUE_FAILURES_PRESENT');
+});

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run after KUFANG_STACK=kufang2-m4-g2 P3A_HTTP_PORT=8320 ./kufang/run up
+# Run after starting a disposable kufang2-m4-g2 or kufang2-m6 stack.
+# Set KUFANG_EXPORT_CASE to short-grouped or short-ungrouped for cap success.
 # The disposable fixture database is reseeded for each format.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
@@ -7,7 +8,12 @@ stack=${KUFANG_STACK:-kufang2-m4-g2}
 project=$stack-disposable
 image=${KUFANG_M4_BENCH_IMAGE:-$stack-app:dev}
 port=${P3A_HTTP_PORT:-8320}
-[[ $stack == kufang2-m4-g2-* || $stack == kufang2-m4-g2 ]]
+fixture_case=${KUFANG_EXPORT_CASE:-maximum-notes}
+case "$fixture_case" in
+    maximum-notes|short-grouped|short-ungrouped) ;;
+    *) exit 2 ;;
+esac
+[[ $stack == kufang2-m4-g2-* || $stack == kufang2-m4-g2 || $stack == kufang2-m6-* ]]
 ((port >= 8320 && port <= 8329))
 awk '/MemAvailable/ { print; exit ($2 < 1048576) }' /proc/meminfo
 if (($# == 0)); then set -- csv xlsx; fi
@@ -35,10 +41,10 @@ fixture() {
 
 for format in "$@"; do
     case "$format" in csv) rows=50000 ;; xlsx) rows=5000 ;; *) exit 2 ;; esac
-    queued=$(fixture "queue-$format" tests/bench/m4-export-resources.php queue "$format")
+    queued=$(fixture "queue-$format" tests/bench/m4-export-resources.php queue "$format" "$fixture_case")
     read -r id job admission <<< "$queued"
     before=$(fixture "before-$format" -r 'echo hash("sha256", serialize(glob("/var/lib/kufang/private/.exports/staging/*")));')
-    printf '%s expected_rows=%s admission_seconds=%s\n' "$format" "$rows" "$admission"
+    printf '%s case=%s expected_rows=%s admission_seconds=%s\n' "$format" "$fixture_case" "$rows" "$admission"
 
     metrics=$(docker run --rm --name "$stack-bench-worker-$format" --network "$project"_default \
         --cpus=.25 --memory=160m --memory-swap=160m --read-only --cap-drop=ALL \
@@ -63,7 +69,7 @@ for format in "$@"; do
     peak=$(awk -F= '/^cgroup_peak_bytes=/ { print $2 }' <<< "$metrics")
     [[ $peak =~ ^[0-9]+$ ]]
 
-    outcome=$(fixture "verify-$format" tests/bench/m4-export-resources.php verify "$id" "$rows" "$before")
+    outcome=$(fixture "verify-$format" tests/bench/m4-export-resources.php verify "$id" "$rows" "$before" "$fixture_case")
     printf '%s\n' "$outcome"
     if [[ $outcome == status=ready* ]] && ((peak > 120 * 1024 * 1024)); then
         echo 'Ready export exceeded the D-071 cgroup peak budget' >&2

@@ -14,6 +14,7 @@ from .model import (
     MAX_ROWS,
     SYSTEM,
     InputError,
+    JsonBodyLimit,
     Object,
     array,
     base_unit,
@@ -1002,11 +1003,12 @@ def plan_batch(
         or len(declared) > 256
         or len(links) + len(media) > MAX_ROWS
         or sum(row["bytes"] for row in declared) > 256 * 1024 * 1024
-        or len(canonical(plan)) > MAX_BODY
     ):
         raise InputError(
             "plan exceeds the frozen M5 limit; review independent parts", "LIMIT"
         )
+    if len(canonical(plan)) > MAX_BODY:
+        raise JsonBodyLimit("plan JSON exceeds 16 MiB; review independent parts")
     return {
         "plan": plan,
         "reviewDigest": review_digest(plan),

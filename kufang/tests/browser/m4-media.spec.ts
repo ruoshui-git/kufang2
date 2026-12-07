@@ -3,7 +3,7 @@ import { crc32, deflateSync } from 'node:zlib'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
 import type { ItemMediaData } from '../../resources/js/media.ts'
-import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
+import { connectFixtureDb, fixtureOrigin, pdfFixture, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M4 media requires the native disposable application.')
 
@@ -25,26 +25,6 @@ function png(color: number) {
   for (let i = 0; i < 3; i++) rows[i * 25] = 0
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header),
     chunk('tEXt', Buffer.from(`Fixture\0${randomUUID()}`)), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
-}
-
-function pdf() {
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 80] /Resources << >> /Contents 4 0 R /Annots [5 0 R] >>',
-    '<< /Length 20 >>\nstream\n0 0 50 30 re 0.5 g f\nendstream',
-    '<< /Type /Annot /Subtype /Link /Rect [0 0 50 30] /A << /S /URI /URI (https://example.invalid/media-preview) >> >>',
-  ]
-  let bytes = '%PDF-1.7\n'
-  const offsets = [0]
-  for (const [i, object] of objects.entries()) {
-    offsets.push(bytes.length)
-    bytes += `${i + 1} 0 obj\n${object}\nendobj\n`
-  }
-  const xref = bytes.length
-  bytes += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`
-  for (const offset of offsets.slice(1)) bytes += `${String(offset).padStart(10, '0')} 00000 n \n`
-  return Buffer.from(bytes + `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`)
 }
 
 async function login(page: Page, actor: { login: string; password: string }) {
@@ -150,7 +130,7 @@ test('preview an operation PDF and literal text, then detach optional evidence',
     return route.abort()
   })
   await page.goto(`/events/${receipt.eventId}`)
-  await add(page, '添加补充附件', '合成说明.pdf', 'application/pdf', pdf())
+  await add(page, '添加补充附件', '合成说明.pdf', 'application/pdf', pdfFixture())
   const payload = '<b>合成文本</b>'
   await add(page, '添加补充附件', '合成记录.txt', 'text/plain', Buffer.from(payload))
   const document = page.getByRole('listitem').filter({ has: page.getByText('合成说明.pdf', { exact: true }) })

@@ -20,7 +20,8 @@ use function Tests\Feature\M2Blackbox\reverse;
 require_once __DIR__.'/../M2Blackbox/Requests.php';
 
 const ORPHAN = '2026-10-17T16:00:00.000000Z';
-const SWEEP = '2026-10-17T16:01:01.000000Z';
+const SWEEP = '2026-11-21T16:01:01.000000Z';
+const HORIZON = 3024000;
 
 function mediaFixture(): Fixture
 {
@@ -28,8 +29,22 @@ function mediaFixture(): Fixture
     $fixture->reset();
     $fixture->grant(Fixture::ADMIN, ['attach']);
     $fixture->sql('UPDATE m4_media_scan SET after_digest = NULL, horizon_seconds = NULL');
+    $fixture->sql('TRUNCATE m6_recovery_hold, m6_recovery_root, m6_recovery_point, m6_recovery_catalog');
 
     return $fixture;
+}
+
+function recoveryCatalog(Fixture $fixture): void
+{
+    $fixture->sql(<<<'SQL'
+        INSERT INTO m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
+        VALUES ('00000000-0000-4000-8000-000000000004', '2026-11-24Z', pg_current_snapshot(),
+                '00000000-0000-4000-8000-000000000006', '20261124-000000F', repeat('0', 64), 100);
+        SQL);
+    $fixture->sql(<<<'SQL'
+        INSERT INTO m6_recovery_catalog (verified_at, oldest_at)
+        SELECT clock_timestamp(), cutoff_at FROM m6_recovery_point;
+        SQL);
 }
 
 function imageAsset(int $color, string $type = 'image/png', int $width = 15, int $height = 8): string
@@ -88,7 +103,7 @@ function mediaWorker(string $job, string $now = Fixture::NOW, array $extra = [])
 function runWork(Fixture $fixture, string $topic, string $now, ?string $profile = null): void
 {
     foreach (jobs($fixture, $topic, $profile) as $job) {
-        $process = mediaWorker($job, $now, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60']);
+        $process = mediaWorker($job, $now, ['KUFANG_MEDIA_RETENTION_SECONDS' => (string) HORIZON]);
         $process->run();
         expect($process->isSuccessful())->toBeTrue($process->getErrorOutput().$process->getOutput());
     }
@@ -294,6 +309,7 @@ test('shared image jobs publish fenced derivative profiles and preserve oriented
 
 test('cleanup preserves shared derivatives, stages and archive pins, then restores a reclaimed digest', function (): void {
     $fixture = mediaFixture();
+    recoveryCatalog($fixture);
     $bytes = imageAsset(0x131623, width: 400, height: 80);
     $digest = hash('sha256', $bytes);
     $upload = ok(upload($bytes))['uploadId'];
@@ -305,30 +321,30 @@ test('cleanup preserves shared derivatives, stages and archive pins, then restor
     $variants = array_column($fixture->sql('SELECT DISTINCT digest FROM derivative WHERE original_digest = ?', [$digest]), 'digest');
     expect($variants)->not->toBe([]);
     ok(request('DELETE', $item.'/'.$first, ['expectedVersion' => 2]), 200);
-    expect(schedule($fixture, ORPHAN, 60))->toBe(0);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(0);
     expect(\sendRaw('GET', '/api/v1/attachments/'.$second.'/preview', actor: Fixture::WEST)[0])->toBe(200);
     ok(request('DELETE', $item.'/'.$second, ['expectedVersion' => 2]), 200);
-    expect(schedule($fixture, Fixture::NOW, 60))->toBe(0);
+    expect(schedule($fixture, Fixture::NOW, HORIZON))->toBe(0);
     $pin = \uid(5011);
     $fixture->sql('INSERT INTO m4_media_archive_pin VALUES (?,?)', [$pin, $digest]);
-    expect(schedule($fixture, ORPHAN, 60))->toBe(0);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(0);
     $fixture->sql('DELETE FROM m4_media_archive_pin WHERE export_id = ?', [$pin]);
     expect(schedule($fixture, ORPHAN, null))->toBe(0)->and(Media::read($digest))->toBe($bytes);
-    expect(schedule($fixture, ORPHAN, 60))->toBeGreaterThanOrEqual(1);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBeGreaterThanOrEqual(1);
     runWork($fixture, MediaWork::CLEANUP, ORPHAN);
     expect(Media::read($digest))->toBe($bytes);
 
     // The derivative's first marker is older than the restaged original's new
     // marker. An unobserved renewed pin must still delay derivative reclamation.
     ok(upload($bytes, headers: ['X-P3A-Clock' => SWEEP]));
-    $newMarker = '2026-10-19T16:00:00.000000Z';
-    expect(schedule($fixture, $newMarker, 60))->toBeGreaterThanOrEqual(1);
+    $newMarker = '2026-11-23T16:00:00.000000Z';
+    expect(schedule($fixture, $newMarker, HORIZON))->toBeGreaterThanOrEqual(1);
     runWork($fixture, MediaWork::CLEANUP, $newMarker);
     foreach ($variants as $variant) {
         expect(Media::read($variant))->not->toBeNull();
     }
-    $finalSweep = '2026-10-19T16:01:01.000000Z';
-    expect(schedule($fixture, $finalSweep, 60))->toBeGreaterThanOrEqual(1);
+    $finalSweep = '2026-12-28T16:01:01.000000Z';
+    expect(schedule($fixture, $finalSweep, HORIZON))->toBeGreaterThanOrEqual(1);
     runWork($fixture, MediaWork::CLEANUP, $finalSweep);
     expect(Media::read($digest))->toBeNull();
     foreach ($variants as $variant) {
@@ -347,38 +363,40 @@ test('cleanup preserves shared derivatives, stages and archive pins, then restor
 
 test('a queued cleanup cannot unlink bytes after worker retention config is dropped', function (): void {
     $fixture = mediaFixture();
+    recoveryCatalog($fixture);
     $bytes = 'synthetic prior retention setting';
     $digest = hash('sha256', $bytes);
     ok(upload($bytes, 'text/plain'));
-    expect(schedule($fixture, ORPHAN, 60))->toBe(1);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, ORPHAN);
     foreach (['', 'true', '120'] as $setting) {
-        expect(schedule($fixture, SWEEP, 60))->toBe(1);
+        expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
         $job = jobs($fixture, MediaWork::CLEANUP)[0];
         mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => $setting])->mustRun();
-        expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan')[0]['horizon_seconds'])->toBe(60)
+        expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan')[0]['horizon_seconds'])->toBe(HORIZON)
             ->and($fixture->sql('SELECT state FROM outbox WHERE id = ?', [$job])[0]['state'])->toBe('done')
             ->and(Media::read($digest))->toBe($bytes)
             ->and($fixture->sql('SELECT reclaimed FROM m4_media_orphan WHERE digest = ?', [$digest])[0]['reclaimed'])->toBeFalse();
     }
 
-    expect(schedule($fixture, SWEEP, 60))->toBe(1);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, SWEEP);
     expect(Media::read($digest))->toBeNull();
 });
 
 test('a newly published stage wins against a leased cleanup candidate', function (): void {
     $fixture = mediaFixture();
+    recoveryCatalog($fixture);
     $bytes = 'synthetic cleanup race';
     $digest = hash('sha256', $bytes);
     ok(upload($bytes, 'text/plain'));
-    expect(schedule($fixture, ORPHAN, 60))->toBe(1);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, ORPHAN);
-    expect(schedule($fixture, SWEEP, 60))->toBe(1);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     $job = jobs($fixture, MediaWork::CLEANUP)[0];
     $gate = 94701;
     $fixture->db->query("SELECT pg_advisory_lock(1345536257, $gate)");
-    $worker = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60', 'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]);
+    $worker = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => (string) HORIZON, 'P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]);
     $worker->start();
     try {
         $deadline = hrtime(true) + 5_000_000_000;
@@ -402,15 +420,16 @@ test('a newly published stage wins against a leased cleanup candidate', function
 
 test('archive capture and queued cleanup serialize original bytes by digest', function (bool $archiveFirst): void {
     $fixture = mediaFixture();
+    recoveryCatalog($fixture);
     $bytes = 'synthetic archive cleanup race';
     $digest = hash('sha256', $bytes);
     $export = \uid(5012);
     ok(upload($bytes, 'text/plain'));
-    expect(schedule($fixture, ORPHAN, 60))->toBe(1);
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, ORPHAN);
-    expect(schedule($fixture, SWEEP, 60))->toBe(1);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     $job = jobs($fixture, MediaWork::CLEANUP)[0];
-    $cleanup = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => '60']);
+    $cleanup = mediaWorker($job, SWEEP, ['KUFANG_MEDIA_RETENTION_SECONDS' => (string) HORIZON]);
     $capture = <<<'PHP'
         require 'vendor/autoload.php';
         $app = require 'bootstrap/app.php';
@@ -533,4 +552,43 @@ test('RN-STG-04 applies the same correlated timeout to intake without claiming i
     }
     $staged = ok($fixture->send('/evidence', $bytes, $headers, 5202));
     expect(ok($fixture->send('/evidence', $bytes, $headers, 5202)))->toEqual($staged);
+});
+
+
+test('physical cleanup requires a fresh complete recovery catalog without historical roots or holds', function (): void {
+    $fixture = mediaFixture();
+    $bytes = 'synthetic recovery catalog pin';
+    $digest = hash('sha256', $bytes);
+    ok(upload($bytes, 'text/plain'));
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, ORPHAN);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBe($bytes);
+
+    recoveryCatalog($fixture);
+    $fixture->sql('INSERT INTO m6_recovery_root SELECT id, ? FROM m6_recovery_point', [$digest]);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBe($bytes);
+
+    $fixture->sql('DELETE FROM m6_recovery_root');
+    $fixture->sql(<<<'SQL'
+        INSERT INTO m6_recovery_hold (id, kind, point_id)
+        SELECT '00000000-0000-4000-8000-000000000005', 'restore', id FROM m6_recovery_point;
+        SQL);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBe($bytes);
+
+    $fixture->sql('DELETE FROM m6_recovery_hold');
+    $fixture->sql("UPDATE m6_recovery_catalog SET verified_at = TIMESTAMPTZ '2026-11-24Z'");
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBe($bytes);
+
+    $fixture->sql('UPDATE m6_recovery_catalog SET verified_at = clock_timestamp()');
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBeNull();
 });

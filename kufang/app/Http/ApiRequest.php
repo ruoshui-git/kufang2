@@ -5,6 +5,7 @@ namespace App\Http;
 use App\Domain\Access\Access;
 use App\Domain\Access\Session;
 use App\Domain\Media\Media;
+use App\Domain\Notifications\PushDevices;
 use App\Domain\Print\PrintJobs;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\DatabaseFailure;
@@ -110,7 +111,12 @@ final class ApiRequest
                             $result = (new CommandBus)->executeM4($store, $access, $hooks, $endpoint, $command, $target, $input,
                                 $key, $attempt, $upload['bytes'] ?? null, Session::tokenDigest($request));
 
-                            return ApiResponse::data($result->data, $result->status, $result->replayed ? ['Idempotency-Replayed' => 'true'] : []);
+                            $response = ApiResponse::data($result->data, $result->status, $result->replayed ? ['Idempotency-Replayed' => 'true'] : []);
+                            if ($command === 'POST /push/devices' && ! $result->replayed) {
+                                $response->withCookie((new PushDevices($store, $access))->provisionProof((string) ((array) $result->data)['id']));
+                            }
+
+                            return $response;
                         }
                         $input = CommandInput::normalize($command, $body);
                         ApiError::require(! isset($target['code'], $input['code']) || $target['code'] === $input['code'], 'INVALID_FIELD', '/code');

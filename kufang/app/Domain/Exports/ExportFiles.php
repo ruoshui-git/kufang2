@@ -3,6 +3,7 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Shared\ApiError;
+use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -30,18 +31,20 @@ final class ExportFiles
 
     private readonly ExportDeadline $deadline;
 
-    public function __construct(private readonly string $id, ?ExportDeadline $deadline = null)
+    public function __construct(private readonly string $id, ?ExportDeadline $deadline = null, ?string $generation = null, bool $resume = false)
     {
         $this->deadline = $deadline ?? new ExportDeadline;
         Wire::normalize($id, 'uuid');
-        self::directory(self::ROOT);
-        self::directory(self::STAGING);
-        $this->removeAbandonedStages();
-        $this->stage = self::STAGING.'/'.Str::uuid();
-        self::directory($this->stage);
+        $this->stage = self::stage($id, $generation ?? (string) Str::uuid());
+        if (! $resume) {
+            self::directory(self::ROOT);
+            self::directory(self::STAGING);
+            $this->removeAbandonedStages();
+            self::directory($this->stage);
+        }
         $lock = null;
         try {
-            $lock = self::open($this->path('lock'), 'x+b');
+            $lock = self::open($this->path('lock'), $resume ? 'rb' : 'x+b');
             if (! flock($lock, LOCK_EX)) {
                 throw new RuntimeException('Cannot lock export workspace');
             }
@@ -50,8 +53,50 @@ final class ExportFiles
             if ($lock !== null) {
                 fclose($lock);
             }
-            self::removeStage($this->stage);
+            if (! $resume) {
+                self::removeStage($this->stage);
+            }
             throw $failure;
+        }
+    }
+
+    private static function stage(string $id, string $generation): string
+    {
+        return self::STAGING.'/'.Wire::normalize($id, 'uuid').'.'.Wire::normalize($generation, 'uuid');
+    }
+
+    public static function discard(string $id, string $generation, ExportDeadline $deadline, bool $published): null
+    {
+        $id = Wire::normalize($id, 'uuid');
+        $generation = Wire::normalize($generation, 'uuid');
+        if (! $published) {
+            self::removeUnreferencedGeneration($id, $generation, $deadline);
+        }
+        if (is_dir(self::stage($id, $generation))) {
+            (new self($id, $deadline, $generation, resume: true))->cleanup();
+        }
+
+        return null;
+    }
+
+    private static function removeUnreferencedGeneration(string $id, string $generation, ExportDeadline $deadline): void
+    {
+        $directory = self::ROOT.'/'.$id.'/'.$generation;
+        if (! is_dir($directory)) {
+            return;
+        }
+
+        // A lost commit acknowledgement may leave a valid generation.
+        $store = new Store;
+        $committed = $store->db->transaction(static function () use ($store, $id, $deadline): ?string {
+            $deadline->constrain($store);
+            $store->db->statement('SET LOCAL ROLE kufang_worker');
+
+            return $store->table('m4_export_job')->where('id', $id)->value('storage_generation');
+        });
+        if ($committed !== $generation) {
+            self::removeStage($directory);
+            @rmdir(dirname($directory));
         }
     }
 
@@ -129,41 +174,76 @@ final class ExportFiles
         ApiError::require($check !== false && hash_equals($digest, $check), 'FILE_REQUIRED');
     }
 
-    public static function publishedPath(string $id, string $digest): string
+    public static function publishedPath(string $id, string $digest, ?string $generation = null): string
     {
-        return self::ROOT.'/'.$id.'/'.$digest;
+        return self::ROOT.'/'.$id.($generation === null ? '' : '/'.$generation).'/'.$digest;
     }
 
-    /** @param array{path: string, digest:string, bytes:int} $artifact */
-    public function durable(array $artifact): void
+    /** @param array{path: string, digest:string, bytes:int} $primary
+     * @param  array{path: string, digest:string, bytes:int}|null  $summary
+     */
+    public function durable(array $primary, ?array $summary, ?callable $gate = null): void
     {
-        $path = self::publishedPath($this->id, $artifact['digest']);
-        self::directory(dirname($path));
-        self::sync($artifact['path']);
-        // A staged artifact and its destination share the private volume.
-        if (! rename($artifact['path'], $path)) {
-            throw new RuntimeException('Cannot publish export file');
+        $artifacts = [$primary];
+        if ($summary !== null && $summary['digest'] !== $primary['digest']) {
+            $artifacts[] = $summary;
         }
-        self::sync(dirname($path));
+        foreach ($artifacts as $artifact) {
+            if ($gate !== null) {
+                $gate('P3B_EXPORT_GATE_REHASH');
+            }
+            clearstatcache(true, $artifact['path']);
+            error_clear_last();
+            $bytes = @filesize($artifact['path']);
+            self::storageResult($bytes !== false);
+            ApiError::require($bytes === $artifact['bytes'], 'INTERNAL');
+            error_clear_last();
+            $digest = @hash_file('sha256', $artifact['path']);
+            self::storageResult($digest !== false);
+            ApiError::require($digest === $artifact['digest'], 'INTERNAL');
+            if ($gate !== null) {
+                $gate('P3B_EXPORT_GATE_FSYNC');
+            }
+            self::sync($artifact['path']);
+        }
+        $directory = dirname(self::publishedPath($this->id, $primary['digest'], explode('.', basename($this->stage), 2)[1]));
+        self::directory(dirname($directory));
+        self::directory($directory);
+        foreach ($artifacts as $artifact) {
+            // Only this attempt can ever use this new directory.
+            self::storageResult(@rename($artifact['path'], $directory.'/'.$artifact['digest']));
+        }
+        self::sync($directory);
+        self::sync(dirname($directory));
         self::sync(self::ROOT);
     }
 
-    /** @param list<string> $retain */
-    public static function removeUnpublished(string $id, array $retain = []): void
+    /** @param resource $handle */
+    public static function write($handle, string $bytes): void
     {
-        Wire::normalize($id, 'uuid');
-        $directory = self::ROOT.'/'.$id;
-        if (! is_dir($directory)) {
+        error_clear_last();
+        self::storageResult(@fwrite($handle, $bytes) === strlen($bytes));
+    }
+
+    public static function storageResult(bool $success): void
+    {
+        if ($success) {
             return;
         }
-        foreach (new \FilesystemIterator($directory) as $entry) {
-            if (! in_array($entry->getFilename(), $retain, true)) {
-                unlink($entry->getPathname());
+        self::storageFailure();
+    }
+
+    private static function storageFailure(): never
+    {
+        $error = error_get_last()['message'] ?? '';
+        ApiError::require(@disk_free_space(dirname(self::ROOT)) !== 0.0, 'LIMIT');
+        foreach (['No space left on device', 'Disk quota exceeded', 'File too large', 'errno=28', 'errno=122', 'errno=27'] as $capacity) {
+            if (str_contains($error, $capacity)) {
+                throw new ApiError('LIMIT');
             }
         }
-        if ($retain === []) {
-            rmdir($directory);
-        }
+
+        throw new ApiError('RETRYABLE');
     }
 
     public function cleanup(): void
@@ -187,10 +267,17 @@ final class ExportFiles
             $directory = $entry->getPathname();
             $handle = @fopen($directory.'/lock', 'rb');
             if ($handle !== false) {
-                if (flock($handle, LOCK_EX | LOCK_NB)) {
-                    self::removeStage($directory);
+                try {
+                    if (flock($handle, LOCK_EX | LOCK_NB)) {
+                        $parts = explode('.', $entry->getFilename(), 2);
+                        if (count($parts) === 2 && Str::isUuid($parts[0]) && Str::isUuid($parts[1])) {
+                            self::removeUnreferencedGeneration($parts[0], $parts[1], $this->deadline);
+                        }
+                        self::removeStage($directory);
+                    }
+                } finally {
+                    fclose($handle);
                 }
-                fclose($handle);
             }
         }
     }
@@ -205,29 +292,28 @@ final class ExportFiles
 
     private static function directory(string $path): void
     {
-        if (! is_dir($path) && ! @mkdir($path, 0700) && ! is_dir($path)) {
-            throw new RuntimeException('Cannot create private export directory');
-        }
+        error_clear_last();
+        self::storageResult(is_dir($path) || @mkdir($path, 0700) || is_dir($path));
     }
 
     /** @return resource */
     public static function open(string $path, string $mode)
     {
-        $handle = fopen($path, $mode);
-        if ($handle === false) {
-            throw new RuntimeException('Cannot open private export file');
+        error_clear_last();
+        $handle = @fopen($path, $mode);
+        if ($handle !== false) {
+            return $handle;
         }
 
-        return $handle;
+        self::storageFailure();
     }
 
     private static function sync(string $path): void
     {
         $handle = self::open($path, 'rb');
         try {
-            if (! fsync($handle)) {
-                throw new RuntimeException('Cannot sync private export file');
-            }
+            error_clear_last();
+            self::storageResult(@fsync($handle));
         } finally {
             fclose($handle);
         }

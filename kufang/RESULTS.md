@@ -334,3 +334,53 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 ## Outside this verification
 
 **Verified scope.** The skipped non-R1 rows are REP-07 (ERPNext reporting join keys) and NOT-02 (Frappe Notification Log and Desk). Both are Rejected. M4 reused the MED-03 intake associations from M5. The browser gate used Chromium emulation and the push tests used a local mock service. Physical iPhone photo picking, actual closed-app Web Push and the staging upgrade remain root staging checks. [Requirements](../docs/project/REQUIREMENTS.md), [M4 brief](../docs/project/briefs/M4-orchestrator.md), [M4 acceptance](../docs/project/contracts/M4.md#g--allowed-and-denied-cases).
+
+# M6 · Release readiness
+
+## D-056 Mago re-check
+
+**Verified in S4.** Mago 1.63.2 (Linux x86-64 asset SHA-256 `c02ea1e632cf77c6cd2eb46258b48a97dbf4f595d7a88c2d348a4a4d4fb55dc3`) scanned the 191 PHP files in `app/` and `tests/` at the S4 starting commit `2ab91da` with its locked development vendor dependencies. The offline Docker run used one CPU, 512 MiB, PHP 8.5 as the analysis target, one Mago thread, and the Laravel formatter and linter settings from the earlier experiment. These timings cover the starting tree. [D-056](../docs/project/DECISIONS.md#L416) · [Mago configuration and earlier benchmark](../docs/investigation/T-php-tooling.md#kufang-benchmark)
+
+| Command | First run | Immediate repeat | Result |
+| --- | ---: | ---: | --- |
+| `mago --config /bench/mago.toml --colors never fmt --check` | 0.222 s | 0.230 s | 178 files would reformat |
+| `mago --config /bench/mago.toml --colors never analyze --reporting-format=json` | 2.375 s | 1.942 s | 7,183 diagnostics |
+| `mago --config /bench/mago.toml --colors never lint --reporting-format=json` | 0.153 s | 0.164 s | 5,973 diagnostics |
+
+**Verified in S4.** Each command exited 1 in both runs. The check left source files untouched. D-056 retains Pint, Larastan and Pest in the production toolchain. [D-056](../docs/project/DECISIONS.md#L416)
+
+## Staging and uploads client
+
+**Verified.** On the integration branch, `KUFANG_UPLOADS_TEST_PORT=8349 uv run --offline --directory tools/uploads-v2 --locked pytest -q` passed 102 cases in 9.09 s. The tests cover exact-key evidence retry, room and shelf rollups, split basis reads, bounded BZIP2 extraction, iterative descriptor matching, and the serialized plan size bound. [Uploads client tests](../tools/uploads-v2/tests)
+
+**Verified in S4.** `bash kufang/deploy/verify-local.sh --ingress-only kufang-v2:76fb40e8df89` passed 15 local checks in 65.663 s against the starting app image. A synthetic sibling route stayed available while trusted HTTPS was exercised from two Traefik addresses. The native intake decoder returned `503 RETRYABLE` after 1.155 s with neither a staging record nor a receipt, then accepted one stage on exact retry. The export rollback guard refused a pre-M6 image with a generated export before stopping web. POSIX and S3 Compose topology checks passed and the local POSIX repository process started with its paired sockets and networking disabled. These results precede integrated M6 readiness and physical recovery verification. [Staging fixture](deploy/verify-local.sh) · [Export generation guard](deploy/m6-rollback.sql)
+
+**Verified in S4.** The locked audit covered 140 Composer packages, 460 pnpm package versions and seven Python versions, with zero reported advisories or disallowed licenses. The frontend lock has no PrimeVue or PrimeUIX. The lockfile digests on integration match the audited digests. [Support policy and audit evidence](../docs/ops/support-policy.md)
+
+## Drill harness checks
+
+**Verified.** The integration tree passed the three Python suites independently on WSL2.
+
+| Command | Passed |
+| --- | ---: |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 10 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/release` | 5 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s kufang/ops/backup` | 8 |
+
+**Verified in S2.** The focused fixture smoke on V1 `29e16b6` exercised 12 offer classes, seven controls and six query-plan classes in 24.49 s. The independent check reconciled 1,749 holding keys, 15 receipts, 11 events, 1,095 stock legs and 89 loan legs. Omitting a signed stock leg failed reconciliation. The smoke used one representative request per class. [Fixture smoke](../scripts/m6/load/check_fixture.py) · [Load and release commands](../scripts/m6/load/README.md)
+
+## Focused backup recovery
+
+**Verified in S1.** The local POSIX fixture used image `sha256:3d96318dd4c8228f920aab3a8c77957a07d28890cd4f73e36d3d1c9d3f322e69` with PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. It passed encrypted full and differential backup, contiguous WAL readback, encrypted media manifest readback, and a SHA-256 check on the original recovered at an explicit UTC target. [Backup image](ops/backup/Dockerfile) · [POSIX recovery commands](../docs/ops/backup-recovery.md)
+
+| S1 focused POSIX check | Result | Wall time |
+| --- | --- | ---: |
+| Named physical restore | Passed | 30.498 s |
+| Explicit UTC restore | Passed | 19.137 s |
+| Interior WAL segment removed | Recovery rejected at archive verification | 16.085 s |
+| Exact WAL segment restored in the same copy | Passed | 18.124 s |
+| Required original removed | Recovery rejected at media verification | 19.158 s |
+| Exact original restored in the same copy | Passed | 17.911 s |
+| Verify oldest retained point during expiry | Passed | 20.166 s |
+
+**Verified in S1.** An active restore hold blocked expiry admission. The fresh expiry fixture removed zero objects and the subsequent checkpoint verified six WAL segments and one original. These are focused smoke timings. The measured application RPO/RTO drill includes the recovery and authorization checks in the frozen contract. POSIX and S3 staging Compose both rendered with no host ports and separate backup state and repository mounts. The S3 reader and expiry recipe awaits an isolated endpoint exercise. [Recovery and expiry](../docs/ops/backup-recovery.md) · [Frozen measurement](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)

@@ -7,9 +7,14 @@ import io
 import re
 import stat
 import zipfile
+from bz2 import BZ2Decompressor
+from collections.abc import Iterator
+from copy import copy
 from dataclasses import dataclass, field
+from hashlib import file_digest, sha256
 from pathlib import Path, PurePosixPath
 from typing import Any
+from zlib import crc32
 from zoneinfo import ZoneInfo
 
 from .model import (
@@ -101,11 +106,49 @@ def zip_read(path: Path, member: str, limit: int = MAX_BODY) -> bytes:
             raise InputError(
                 "archive member exceeds the limit or is encrypted", "LIMIT"
             )
+        if entry.compress_type == zipfile.ZIP_BZIP2:
+            return b"".join(bzip2_member(archive, entry))
         with archive.open(entry) as handle:
             data = handle.read(limit + 1)
     if len(data) > limit:
         raise InputError("archive member exceeds the byte limit", "LIMIT")
     return data
+
+
+def bzip2_member(archive: zipfile.ZipFile, entry: zipfile.ZipInfo) -> Iterator[bytes]:
+    # Use ZipFile's local name and overlap checks while reading the compressed
+    # bytes. ZipExtFile's BZIP2 path does not bound the decompressor output.
+    raw = copy(entry)
+    raw.compress_type = zipfile.ZIP_STORED
+    raw.file_size = entry.compress_size
+    raw.CRC = None
+    decoder = BZ2Decompressor()
+    size = checksum = 0
+    chunk_limit = 64 * 1024
+    invalid = "invalid BZIP2 archive member"
+    try:
+        with archive.open(raw) as stream:
+            while not decoder.eof:
+                compressed = stream.read(chunk_limit) if decoder.needs_input else b""
+                if decoder.needs_input and not compressed:
+                    raise InputError(invalid, "INVALID_ARCHIVE")
+                data = decoder.decompress(
+                    compressed, max_length=min(chunk_limit, entry.file_size - size + 1)
+                )
+                size += len(data)
+                if size > entry.file_size:
+                    raise InputError(invalid, "INVALID_ARCHIVE")
+                checksum = crc32(data, checksum)
+                yield data
+            if (
+                size != entry.file_size
+                or checksum != entry.CRC
+                or decoder.unused_data
+                or stream.read(1)
+            ):
+                raise InputError(invalid, "INVALID_ARCHIVE")
+    except (OSError, zipfile.BadZipFile) as error:
+        raise InputError(invalid, "INVALID_ARCHIVE") from error
 
 
 @dataclass(frozen=True)
@@ -123,10 +166,15 @@ class Blob:
     def hash(self) -> str:
         if self.member is None:
             return file_sha(self.path)
-        with zipfile.ZipFile(self.path) as archive, archive.open(self.member) as handle:
-            from hashlib import file_digest
-
-            return file_digest(handle, "sha256").hexdigest()
+        with zipfile.ZipFile(self.path) as archive:
+            entry = archive.getinfo(self.member)
+            if entry.compress_type == zipfile.ZIP_BZIP2:
+                result = sha256()
+                for chunk in bzip2_member(archive, entry):
+                    result.update(chunk)
+                return result.hexdigest()
+            with archive.open(entry) as handle:
+                return file_digest(handle, "sha256").hexdigest()
 
     def descriptor(self) -> Object:
         return {"path": str(self.path.absolute()), "member": self.member}

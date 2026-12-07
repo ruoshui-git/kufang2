@@ -44,6 +44,8 @@ const kind = ref<PlaceKind>('temple')
 const parentId = ref<string | null>(null)
 const storable = ref(false)
 const confirmation = ref(false)
+const moveConfirmation = ref<HTMLElement>()
+const reviewMove = ref<{ $el: HTMLButtonElement }>()
 let id = ''
 const scope = computed(() => editing.value && options.value.get(editing.value.id))
 const children: Record<PlaceKind, PlaceKind[]> = { temple: ['area', 'room'], area: ['area', 'room'], room: ['shelf'], shelf: ['shelf'] }
@@ -93,12 +95,18 @@ function select(id: string) {
   const place = rows.value.get(id)
   if (place) open(place)
 }
+async function cancelMove() {
+  if (busy.value) return
+  confirmation.value = false
+  await nextTick()
+  reviewMove.value?.$el.focus()
+}
 async function save() {
   if (!editable.value) return
   if (moving.value && !confirmation.value) {
     confirmation.value = true
     await nextTick()
-    document.getElementById('confirm-place-move')?.focus()
+    moveConfirmation.value?.focus()
     return
   }
   const fields = { code: code.value, label: label.value, storable: storable.value }
@@ -150,14 +158,14 @@ async function lifecycle(action: 'retire' | 'delete') {
           </div>
           <label v-if="kind === 'room' || kind === 'shelf'" class="place-choice touch"><input v-model="storable" type="checkbox" /> 可直接存放库存</label>
         </fieldset>
-        <div v-if="confirmation" id="confirm-place-move" class="error stack" tabindex="-1" role="alert">
+        <div v-if="confirmation" ref="moveConfirmation" class="error stack" tabindex="-1" role="alert" @keydown.esc.prevent="cancelMove">
           <p>移动库位会按新位置重新计算历史记录的访问权限。跨寺院移动后，原寺院的人员可能失去访问权限，新寺院的人员可能获得访问权限。已入账凭证仍保留原路径。</p>
           <div class="actions">
             <UButton class="touch" type="submit" :disabled="busy">确认移动</UButton>
-            <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="busy" @click="confirmation = false">取消确认</UButton>
+            <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="busy" @click="cancelMove">取消确认</UButton>
           </div>
         </div>
-        <UButton v-else class="touch w-fit" type="submit" :disabled="busy">{{ moving ? '检查移动影响' : '保存库位' }}</UButton>
+        <UButton v-else ref="reviewMove" class="touch w-fit" type="submit" :disabled="busy">{{ moving ? '检查移动影响' : '保存库位' }}</UButton>
       </form>
       <p v-if="editing && scope?.manageable && scope.active && kind !== 'temple' && editing.parentId === null" class="muted">当前上级库位不可见。</p>
       <template v-if="editing">

@@ -22,6 +22,7 @@ COPY docker/fpm.ini /usr/local/etc/php/conf.d/zz-kufang.ini
 COPY docker/php-fpm.conf /usr/local/etc/kufang-fpm.conf
 COPY docker/nginx.conf /etc/nginx/nginx.conf
 COPY docker/fastcgi.conf /etc/nginx/kufang-fastcgi.conf
+COPY docker/security-headers.conf /etc/nginx/kufang-security-headers.conf
 COPY docker/start docker/web docker/operator docker/worker /usr/local/bin/
 RUN mkdir -p /var/lib/kufang/private \
     && touch /var/lib/kufang/private/.decode-lock \

@@ -1,0 +1,87 @@
+# Backup and recovery
+
+**Verified.** M6 requires one recoverable database and media checkpoint with a 15-minute RPO and a two-hour RTO. The local POSIX repository covers logical loss while the host and repository volumes survive. The off-host target remains an owner decision. [M6 §§A–B](../project/contracts/M6.md#a--backup-watermark-and-recovery) · [D-072](../project/DECISIONS.md#d-072-m6-scope-and-plan--root-decision-under-d-046-2026-12-06)
+
+## Provision and bootstrap
+
+**Verified.** The optional local Compose overlay adds the backup DB image, `backup-repository` service and `backup-control`, `backup-status` and `backup-repository` volumes. It reuses the live PostgreSQL and private media volumes. The app and operator mount only the backup status volume, read-only. They receive no repository credentials or PostgreSQL filesystem access. [Local Compose overlay](../../kufang/ops/backup/compose.yml)
+
+**Recommendation.** Build and record the DB and app image IDs with the release. Set `KUFANG_BACKUP_BUILD` to the immutable application build identity. Provision writer, expiry and reader configuration in private files outside the checkout. Synthetic POSIX setup uses this command. [Pinned Dockerfile](../../kufang/ops/backup/Dockerfile) · [Provisioning tool](../../scripts/m6/recovery/provision.py)
+
+```bash
+export KUFANG_STACK=kufang2-m6-example
+export KUFANG_BACKUP_WRITER_FILE=/absolute/private/writer.json
+export KUFANG_BACKUP_BUILD="$(git rev-parse HEAD)"
+docker compose -p "$KUFANG_STACK" -f kufang/compose.yml -f kufang/ops/backup/compose.yml build db
+scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE" --image "$KUFANG_STACK-db:backup"
+```
+
+**Recommendation.** Start the backup-enabled Compose project with the same DB and app credentials used for normal local startup. Run the existing role bootstrap and migrations before the first combined backup. The backup bootstrap creates and checks the stanza, takes a full backup and verifies the first combined checkpoint. Leave media reclamation unset until the verified catalog is reviewed. [Backup wrapper](../../scripts/m6/recovery/backup) · [Physical control SQL](../../kufang/ops/backup/control.sql)
+
+```bash
+scripts/m6/recovery/backup --project "$KUFANG_STACK" bootstrap
+scripts/m6/recovery/backup --project "$KUFANG_STACK" status
+```
+
+**Recommendation.** In an exact, verified Compose project use these service commands. Staging lifecycle and configuration are owned by deployment automation. [Backup wrapper](../../scripts/m6/recovery/backup)
+
+```bash
+compose exec -T db /opt/kufang-backup/provision-db
+compose exec -T --user postgres db python3 /opt/kufang-backup/backup.py bootstrap
+```
+
+## Roles and retention
+
+**Verified.** PostgreSQL synchronously archives WAL through pgBackRest with a 60-second switch timeout. Only the local PostgreSQL OS identity reaches the writer broker through its Unix sockets. The physical SQL login uses local peer authentication and explicitly granted backup controls. The existing SQL backup user remains read-only and can take logical dumps. Normal backup runs disable automatic expiry. [PostgreSQL entrypoint](../../kufang/ops/backup/db-start) · [Writer boundary](../../kufang/ops/backup/repository.py) · [Backup controls](../../kufang/ops/backup/control.sql) · [PostgreSQL 18 WAL configuration](https://www.postgresql.org/docs/18/runtime-config-wal.html)
+
+**Recommendation.** Run `backup.py schedule` under a supervisor that restarts it with the Compose project. It runs a checkpoint every five minutes, a full backup weekly and a differential daily when the last successful database backup is a day old. Anchor bootstrap to the intended nightly slot. For external scheduling, invoke `checkpoint`, `run --type full` and `run --type diff` explicitly. Do not run both schedulers. Command stdout is a single JSON proof with database, archive, media and checkpoint results. [Backup controller](../../kufang/ops/backup/backup.py) · [pgBackRest configuration](https://pgbackrest.org/configuration.html)
+
+**Recommendation.** Independently provision retention and recovery configuration with the matching `repositoryId`, pgBackRest cipher pass and rclone crypt material. Escrow recovery material separately. POSIX recovery mounts the raw repository read-only in the isolated runner. POSIX expiry executes with its separate filesystem identity under operator authorization. For S3 use `type: s3`, dedicated installation `prefix`, `bucket`, HTTPS `endpoint` host and optional port, `region`, and separate `accessKey` and `secretKey` per role. Scope the keys to that installation's `db` and `media` prefixes. Give archive/backup and copy writers the list, read and put operations they use, reserve expiry permissions for retention, and give the recovery reader list and get. Do not put key files in an image, environment or log. The S3 backend configuration is implemented and awaits a local endpoint exercise. [Role file parsing](../../kufang/ops/backup/settings.py) · [Expiry runner](../../kufang/ops/backup/retention.py) · [rclone crypt](https://rclone.org/crypt/)
+
+**Verified.** The recovery-point catalog carries roots from every registered checkpoint. Restore, release and checkpoint holds persist in PostgreSQL. The live worker rechecks the catalog, age of all applicable orphan markers and the source/digest guards before unlink. Missing, stale or contradictory catalog data and any unmatched hold defer deletion. The 35-day minimum applies even if only the old scheduler or old worker setting is shorter. [Reclamation guard](../../kufang/app/Domain/Media/MediaRetention.php) · [Catalog SQL](../../kufang/database/migrations/sql/000013_m6_recovery.sql)
+
+**Recommendation.** Run controlled repository expiry with the independent retention settings file after reviewing active restore and release pins. The process invalidates the current cleanup catalog before destructive work, processes the retained pgBackRest catalog and refreshes the verified checkpoint afterward. If expiry exits with an outstanding hold, investigate the physical manifests and retained roots before explicitly releasing it. [Expiry wrapper](../../scripts/m6/recovery/expire)
+
+```bash
+scripts/m6/recovery/expire --project "$KUFANG_STACK" --retention-file /absolute/private/retention.json \
+  --reader-file /absolute/private/reader.json
+```
+
+## Verify and restore
+
+**Recommendation.** Run the native application drill from the integrated tree in the orchestrator's exclusive drill slot. Its setup builds the selected app revision and the POSIX backup layer and removes its disposable resources after the run. Keep the resulting aggregate report outside the checkout. [Integrated drill driver](../../scripts/m6/recovery/run.py)
+
+```bash
+M6_OUTPUT=$(mktemp -d)
+python3 scripts/m6/recovery/run.py --revision "$(git rev-parse HEAD)" \
+  --output "$M6_OUTPUT/physical-recovery.json"
+```
+
+**Verified.** The checkpoint takes a consistent live inventory before the marker, drains the assigned top-level XIDs visible in the first post-marker snapshot, and then reads the committed media journal. The union includes requirements for commits around the marker and transient references between checkpoints. No writer lock is acquired, so `barrierHeldMs` is zero. A post-cutoff transaction provides a WAL time fence. The backup controller closes the cutoff segment, reads back every required segment and advances the status snapshot only after the encrypted completion manifest verifies. The published catalog offers individually verified checkpoints. [Checkpoint and archive proof](../../kufang/ops/backup/backup.py) · [Journal triggers](../../kufang/database/migrations/sql/000013_m6_recovery.sql) · [Media signature and storage](../../kufang/ops/backup/media.py)
+
+**Recommendation.** Read `status.json` through the operator status command or the private app mount. Check full and differential timestamps, WAL/media verification times, combined cutoff, oldest recoverable point and last drill. Compare the combined age to 15 minutes. Expiry and interrupted operations can leave a hold requiring operator review. A retained watermark gives a previous point to check during an incident. [Status publication](../../kufang/ops/backup/backup.py) · [M6 status contract](../project/contracts/M6.md#e--monitoring-and-authorization)
+
+**Recommendation.** Pin the desired checkpoint and preserve the matching build identity and its credentials. Run physical restore into a new scratch project with fresh volumes. Omit `--target-time` to recover to the named restore point. For PITR, use the exact UTC timestamp from the verified point. The runner checks that PostgreSQL paused at the expected target, recomputes the required inventory from the recovered DB, and SHA-256 verifies every restored file. Keep the restore marker, networks and ordinary deliveries blocked until DB, media, authorization and service checks finish. Retain a failed recovery pin while investigating. [Restore wrapper](../../scripts/m6/recovery/restore) · [Physical runner](../../kufang/ops/backup/restore.py)
+
+```bash
+scripts/m6/recovery/restore --project "$KUFANG_STACK" --scratch kufang2-m6-scratch \
+  --checkpoint "$CHECKPOINT_ID" --reader-file /absolute/private/reader.json \
+  --target-time "$CHECKPOINT_UTC"
+# After verification or explicit abandonment of the scratch recovery:
+scripts/m6/recovery/backup --project "$KUFANG_STACK" release "$RESTORE_HOLD_ID"
+```
+
+**Recommendation.** For the application drill, use a seeded-empty disposable project with the author's app build and its test hooks, an already bootstrapped local backup repository, an active app on the running slice's assigned loopback range, and a created stopped worker service. Stop the scheduler. The command exercises only synthetic access and material. Preserve the RPO/RTO JSON with the release gate. [Native recovery drill](../../scripts/m6/recovery/drill.py) · [M6 §G](../project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+
+```bash
+scripts/m6/recovery/drill --project "${KUFANG_STACK}-disposable" \
+  --origin http://127.0.0.1:8300 --reader-file /absolute/private/reader.json
+```
+
+**Verified.** The DB build inputs pin PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. PostgreSQL uses the PostgreSQL License and pgBackRest and rclone use MIT. The base supplies the operating system and resulting image package manifests are available under `/usr/share/doc`. [Dockerfile](../../kufang/ops/backup/Dockerfile) · [PostgreSQL license](https://www.postgresql.org/about/licence/) · [pgBackRest license at 2.60.1](https://github.com/pgbackrest/pgbackrest/blob/release/2.60.1/LICENSE) · [rclone license at 1.60.1](https://github.com/rclone/rclone/blob/v1.60.1/COPYING)
+
+## S3 operator configuration
+
+**Verified.** The checked-in local restore and expiry wrappers use a network-disabled container. Their underlying runners accept the same role-specific repository settings and can address an S3-compatible target over TLS when launched on a separately provisioned recovery network. There is no networked staging reader or expiry wrapper. [Restore wrapper](../../scripts/m6/recovery/restore) · [Expiry wrapper](../../scripts/m6/recovery/expire) · [S3 configuration](../../kufang/ops/backup/settings.py)
+
+**Recommendation.** Treat a networked invocation as operator configuration pending verification against an isolated endpoint. Keep the resource limits, fresh scratch volumes, read-only reader-key and pin mounts, and `restore.py --pin /run/secrets/kufang-recovery-pin.json` entrypoint from the local wrapper. Use the dedicated recovery network for endpoint access and no published ports. For expiry, use independent retention credentials with `retention.py expire` and `retention.py prune` under the durable source hold, and use the recovery reader for the oldest-point restore. Preserve the order and the source database commands in the local expiry wrapper. [Recovery runner](../../kufang/ops/backup/restore.py) · [Expiry order](../../scripts/m6/recovery/expire)

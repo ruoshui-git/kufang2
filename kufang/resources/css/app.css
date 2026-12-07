@@ -20,7 +20,7 @@
 }
 
 body { margin: 0; color: #172d26; background: var(--paper); font-size: var(--text-body); }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
 summary:focus-visible, [tabindex]:focus-visible {
   outline: 3px solid #126154;
   outline-offset: 2px;
@@ -96,7 +96,7 @@ td.identifier { min-width: 10rem; overflow-wrap: anywhere; }
 .holding-short { min-width: 5.5em; white-space: nowrap; }
 [data-density="compact"] :is(td, th) { padding-block: .4rem; }
 [data-text-size="large"] { font-size: 1.125rem; }
-.record-print .page-mark { display: none; }
+.record-print :is(.page-mark, .record-paper-rows) { display: none; }
 
 @media print {
   @page { size: Letter; margin: .55in; }
@@ -110,6 +110,9 @@ td.identifier { min-width: 10rem; overflow-wrap: anywhere; }
   .record-print .table-scroll { overflow: visible; }
   .record-print table { table-layout: fixed; width: 100%; min-width: 0; }
   .record-print thead { display: table-header-group; }
+  .record-print .record-screen-rows { display: none; }
+  .record-print .record-paper-rows { display: table-row-group; font-size: 9pt; line-height: 1.35; }
+  .record-print .record-paper-rows tr { break-inside: avoid; }
   .record-print :is(td, th, dd) { overflow-wrap: anywhere; white-space: pre-wrap; }
   .record-signature { break-inside: avoid; margin-top: .3in; }
 }
