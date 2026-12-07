@@ -118,6 +118,29 @@ class MediaRepository:
         self.config = config
         self.posix = "type = local\n" in config.read_text()
 
+    def stat(self, key, *, strict):
+        """Return the object's stat, or None when rclone reports it missing.
+
+        rclone 1.60.1 exits 3 for a missing local or crypt object and 4 for a
+        missing file; a backend may instead print null or nothing with exit 0.
+        With strict, any other failure raises instead of reading as missing.
+        """
+        found = rclone(self.config, "lsjson", "--stat", f"media:{key}")
+        output = (found.stdout or b"").strip()
+        if found.returncode in (3, 4) or (found.returncode == 0 and output in (b"", b"null")):
+            return None
+        try:
+            if found.returncode != 0:
+                raise ValueError(found.returncode)
+            stat = json.loads(output)
+            if not isinstance(stat, dict):
+                raise ValueError("stat is not an object")
+            return stat
+        except ValueError:
+            if strict:
+                raise BackupError("could not check repository object") from None
+            return None
+
     def upload(self, reader, key, size, *, immutable=False):
         remote = f"media:{key}"
         if self.posix:
@@ -139,15 +162,9 @@ class MediaRepository:
             lock = directory_fd(REPOSITORY / "media", [])
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                found = rclone(self.config, "lsjson", "--stat", remote)
-                existing = found.returncode
-                if existing == 0 and (found.stdout or b"").strip() not in (b"", b"null"):
+                # A failed lookup must not permit a write.
+                if self.stat(key, strict=True) is not None:
                     raise BackupError("checkpoint manifest already exists")
-                # rclone 1.60.1 exits 3 for a missing local or crypt object and 4 for
-                # a missing file; a backend may instead print null with exit 0. Any
-                # other failed lookup must not permit a write.
-                if existing not in (0, 3, 4):
-                    raise BackupError("could not check checkpoint manifest")
                 if rclone(self.config, "rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
                     raise BackupError("media write failed")
             finally:
@@ -173,8 +190,9 @@ class MediaRepository:
     def copy_from_live(self, path, digest, kind, size):
         parts = safe_entry(path, digest, kind, size)
         key = object_key(digest)
-        check = rclone(self.config, "lsjson", "--stat", f"media:{key}")
-        if check.returncode == 0 and json.loads(check.stdout)["Size"] == size:
+        # A missing or unreadable stat copies again; readback still verifies the bytes.
+        existing = self.stat(key, strict=False)
+        if existing is not None and existing.get("Size") == size:
             try:
                 self.copy_from_repo(key, digest, size)
                 return False

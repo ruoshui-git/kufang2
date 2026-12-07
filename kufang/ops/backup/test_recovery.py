@@ -76,38 +76,65 @@ class RecoveryTests(unittest.TestCase):
             with self.assertRaises(BackupError):
                 list(wal_range("000000010000000000000001", last, size))
 
-    def test_s3_broker_refuses_an_existing_manifest(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "media").mkdir()
-            config = root / "rclone.conf"
-            config.write_text("type = s3\n")
-            repository = MediaRepository(config)
-            stored = {}
+    MISSING = ((3, b""), (4, b""), (0, b"null"), (0, b""), (0, b"null\n"))
 
-            def rclone(_config, action, *args, stdin=None):
-                if action == "lsjson":
-                    if args[-1] in stored:
-                        return CompletedProcess([], 0, stdout=b'{"Name": "manifest", "IsDir": false}')
-                    return CompletedProcess([], 3 if len(stored) % 2 else 0, stdout=b"" if len(stored) % 2 else b"null")
-                self.assertEqual(action, "rcat")
-                stored[args[0]] = stdin.read()
-                return CompletedProcess([], 0)
+    def test_s3_broker_publishes_only_after_a_missing_manifest_stat(self):
+        for missing in self.MISSING:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "media").mkdir()
+                config = root / "rclone.conf"
+                config.write_text("type = s3\n")
+                repository = MediaRepository(config)
+                stored = {}
 
-            with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
-                    patch.object(repository, "copy_from_repo"):
-                repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
-                key = "media:" + manifest_key(JOB)
-                first = stored[key]
-                with self.assertRaisesRegex(BackupError, "manifest already exists"):
-                    repository.publish({"id": JOB, "repositoryId": JOB, "changed": True}, io.StringIO())
-                self.assertEqual(stored, {key: first})
+                def rclone(_config, action, *args, stdin=None):
+                    if action == "lsjson":
+                        if args[-1] in stored:
+                            return CompletedProcess([], 0, stdout=b'{"Name": "manifest", "IsDir": false}')
+                        return CompletedProcess([], missing[0], stdout=missing[1])
+                    self.assertEqual(action, "rcat")
+                    stored[args[0]] = stdin.read()
+                    return CompletedProcess([], 0)
 
-            with patch("media.REPOSITORY", root), \
-                    patch("media.rclone", return_value=CompletedProcess([], 5)) as lookup:
-                with self.assertRaisesRegex(BackupError, "could not check checkpoint manifest"):
+                with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
+                        patch.object(repository, "copy_from_repo"):
                     repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
-                lookup.assert_called_once_with(config, "lsjson", "--stat", key)
+                    key = "media:" + manifest_key(JOB)
+                    first = stored[key]
+                    with self.assertRaisesRegex(BackupError, "manifest already exists"):
+                        repository.publish({"id": JOB, "repositoryId": JOB, "changed": True}, io.StringIO())
+                    self.assertEqual(stored, {key: first})
+
+    def test_s3_broker_refuses_to_publish_after_a_failed_lookup(self):
+        for failure in ((5, b""), (1, b""), (0, b"not json"), (0, b"[]")):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "media").mkdir()
+                config = root / "rclone.conf"
+                config.write_text("type = s3\n")
+                repository = MediaRepository(config)
+                with patch("media.REPOSITORY", root), \
+                        patch("media.rclone", return_value=CompletedProcess([], *failure)) as lookup:
+                    with self.assertRaisesRegex(BackupError, "could not check repository object"):
+                        repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
+                    lookup.assert_called_once_with(config, "lsjson", "--stat", "media:" + manifest_key(JOB))
+
+    def test_live_copy_treats_a_missing_object_stat_as_absent(self):
+        payload = b"synthetic media"
+        digest = hashlib.sha256(payload).hexdigest()
+        for missing in self.MISSING:
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                config = Path(directory) / "rclone.conf"
+                config.write_text("type = s3\n")
+                repository = MediaRepository(config)
+                with patch("media.safe_entry", return_value=[digest]), \
+                        patch("media.rclone", return_value=CompletedProcess([], missing[0], stdout=missing[1])), \
+                        patch("media.source_file", return_value=io.BytesIO(payload)), \
+                        patch.object(repository, "upload") as upload, patch.object(repository, "copy_from_repo") as readback:
+                    self.assertTrue(repository.copy_from_live(digest, digest, "blob", len(payload)))
+                    upload.assert_called_once()
+                    readback.assert_called_once()
 
     def test_repository_broker_admits_only_expected_writer_commands(self):
         remote = ("pgbackrest --config=/run/kufang-backup/pgbackrest.conf --remote-type=repo --repo=1 "

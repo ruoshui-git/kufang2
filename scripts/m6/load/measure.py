@@ -23,6 +23,7 @@ THRESHOLDS = {"current": (1, 2), "historical": (2, 4), "ordinary": (2, 4),
               "upload": (3, 6), "csv_enqueue": (3, 6)}
 WARM_SECONDS, TIMED_SECONDS, DRAIN_SECONDS = 60, 180, 120
 SAMPLE_INTERVAL = 1
+STATS_SETTLE_SECONDS = 11
 
 
 def until(deadline):
@@ -298,6 +299,10 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
                     if future.done() and not future.cancelled()}
         if backup_thread:
             backup_thread.join(timeout=1)
+        # Backends publish pending statistics within about ten seconds of going
+        # idle; read the final counter after that, outside the measured drain.
+        if observer:
+            time.sleep(STATS_SETTLE_SECONDS)
         drained = run_counters(stack) if observer else None
         report = summarize(outcomes, plan, start, finish, snapshot, settled)
         report["clock"] = {"monotonicStart": start, "utcEpochStart": wall}
@@ -406,7 +411,9 @@ def thresholds(report, primary, *, performance, per_run_percentiles):
     counters = report["counterDeltas"]
     if counters["failedOutbox"] > 0:
         failures.append("failed outbox jobs increased during the run")
-    if max(counters["timedDeadlocks"], counters.get("runDeadlocks", 0)) > 0:
+    if "runDeadlocks" not in counters:
+        failures.append("post-drain deadlock measurement is missing")
+    elif max(counters["timedDeadlocks"], counters["runDeadlocks"]) > 0:
         failures.append("PostgreSQL deadlocks increased during the timed window or drain")
     observations = report["observations"]
     db = observations["dbMax"]

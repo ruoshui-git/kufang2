@@ -17,7 +17,7 @@ import zlib
 
 from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding, png
 from http_client import LOAD_ACTOR_HEADER, Response, Session, retry_delay
-from measure import Observer, THRESHOLDS, percentiles, summarize, thresholds, timed, validate_backup, verify_durable
+from measure import Observer, THRESHOLDS, percentiles, summarize, thresholds, timed, validate_backup, verify_durable, STATS_SETTLE_SECONDS
 from run import peak_medians
 from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits, CPUSET
 from workload import MIX, Expectation, Offer, Outcome, Workload, compare_counter, offers
@@ -285,7 +285,7 @@ def gate_report():
             "dbMax": {"connections": 1, "application_connections": 1, "failed": 7, "deadlocks": 12},
             "samples": 90, "expectedSamples": 100, "aliveAtStop": True, "errors": [], "services": {},
         },
-        "counterDeltas": {"failedOutbox": 0, "timedDeadlocks": 0},
+        "counterDeltas": {"failedOutbox": 0, "timedDeadlocks": 0, "runDeadlocks": 0},
         "budgetClasses": {kind: {"p95": 0, "p99": 0} for kind in THRESHOLDS},
         "completedFractionInWindow": 1, "drainSeconds": 0,
     }
@@ -295,7 +295,7 @@ class GateTests(unittest.TestCase):
     def test_only_counter_increases_fail_the_gate(self):
         report = gate_report()
         self.assertEqual(thresholds(report, True, performance=True, per_run_percentiles=True), [])
-        report["counterDeltas"] = {"failedOutbox": 1, "timedDeadlocks": 1}
+        report["counterDeltas"] = {"failedOutbox": 1, "timedDeadlocks": 1, "runDeadlocks": 1}
         self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
             "failed outbox jobs increased during the run",
             "PostgreSQL deadlocks increased during the timed window or drain",
@@ -303,6 +303,10 @@ class GateTests(unittest.TestCase):
         report["counterDeltas"] = {"failedOutbox": 0, "timedDeadlocks": 0, "runDeadlocks": 1}
         self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
             "PostgreSQL deadlocks increased during the timed window or drain",
+        ])
+        report["counterDeltas"] = {"failedOutbox": 0, "timedDeadlocks": 0}
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
+            "post-drain deadlock measurement is missing",
         ])
 
     def test_timed_gate_uses_a_pre_window_baseline_and_drains_every_topic(self):
@@ -317,8 +321,9 @@ class GateTests(unittest.TestCase):
         observer = Mock(samples=[])
         offer = Offer(1, 0, "holdings", "admin")
         work = Mock(run=lambda offer, start, submitted: Outcome(offer.operation, start, start + 1))
-        with patch("measure.until"), patch("measure.time.sleep"):
+        with patch("measure.until"), patch("measure.time.sleep") as sleep:
             report = timed(stack, work, [offer], 3, observer=observer)
+        sleep.assert_any_call(STATS_SETTLE_SECONDS)
         self.assertTrue(report["queueDrained"])
         self.assertEqual(report["counterDeltas"], {"failedOutbox": 1, "timedDeadlocks": 2, "runDeadlocks": 3})
         self.assertEqual(stack.rows.call_count, 5)
