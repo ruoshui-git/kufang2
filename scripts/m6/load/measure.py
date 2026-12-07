@@ -16,6 +16,7 @@ import time
 
 from fixture import text
 from http_client import check
+from stack import CPUSET
 from workload import BUDGET_CLASS, row_key
 
 THRESHOLDS = {"current": (1, 2), "historical": (2, 4), "ordinary": (2, 4),
@@ -113,8 +114,11 @@ class Observer:
             nanos = host["NanoCpus"] or int(1e9 * host["CpuQuota"] / (host["CpuPeriod"] or 100000))
             if (host["Memory"], host["MemorySwap"], nanos) != (memory * 1024**2, memory * 1024**2, int(cpu * 1e9)):
                 raise RuntimeError(f"Missing or wrong measured limit for {name}")
+            if host.get("CpusetCpus") != CPUSET:
+                raise RuntimeError(f"Missing shared 2 vCPU cpuset for {name}")
             self.actual_caps[name] = {"bytes": host["Memory"], "memoryPlusSwapBytes": host["MemorySwap"],
-                                      "nanoCpus": nanos}
+                                      "nanoCpus": nanos, "cpuset": host["CpusetCpus"],
+                                      "cpuShares": host.get("CpuShares")}
             self.states[name] = (state["StartedAt"], item["RestartCount"])
             try:
                 cgroup = next(line.split(":", 2)[2] for line in

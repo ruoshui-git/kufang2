@@ -18,7 +18,7 @@ from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding
 from http_client import LOAD_ACTOR_HEADER, Response, Session, retry_delay
 from measure import Observer, THRESHOLDS, percentiles, validate_backup
 from run import peak_medians
-from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits
+from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits, CPUSET
 from workload import MIX, Expectation, Workload, compare_counter, offers
 
 
@@ -53,7 +53,10 @@ class ScheduleTests(unittest.TestCase):
                 with self.subTest(cap=cap, backup=backup, load_ingress=ingress):
                     envelope = limits(cap, backup, load_ingress=ingress)
                     self.assertLessEqual(sum(ram for ram, _ in envelope.values()), cap)
-                    self.assertEqual(sum(cpu for _, cpu in envelope.values()), 2)
+                    measured = {k: v for k, v in envelope.items() if k != "backup-repository"}
+                    self.assertEqual(sum(cpu for _, cpu in measured.values()), 2)
+                    self.assertEqual(envelope.get("backup-repository", (128, .25)), (128, .25))
+                    self.assertEqual(len(CPUSET.split(",")), 2)
                     self.assertEqual("load-ingress" in envelope, ingress)
         with tempfile.TemporaryDirectory() as temp:
             self.assertTrue(Stack(temp, "release").project.startswith("kufang2-m6-s2-"))
@@ -192,7 +195,7 @@ class IngressTests(unittest.TestCase):
                 self.assertIn(HERE / "ingress.compose.yml", stack.compose_files)
                 overrides = json.loads(stack.override.read_text())["services"]
                 self.assertEqual(overrides["load-ingress"], {
-                    "mem_limit": "32m", "memswap_limit": "32m", "cpus": .0625,
+                    "mem_limit": "32m", "memswap_limit": "32m", "cpuset": CPUSET, "cpus": .0625,
                     "image": "fixture-image", "pull_policy": "never",
                 })
                 self.assertEqual(overrides["app"]["cpus"], 0)

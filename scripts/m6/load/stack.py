@@ -20,6 +20,9 @@ ROLES = ("BOOTSTRAP", "RUNTIME", "MIGRATION", "OPERATOR", "BACKUP", "WORKER",
 VOLUMES = {"postgres", "media", "backup-repository", "backup-control", "backup-status"}
 MIB = 1024**2
 LOAD_WORKERS = 4
+# Every measured service shares the same two host CPUs, so per-service quotas above 2 vCPU in total
+# (the low-weight backup repository) still compete inside a 2 vCPU host.
+CPUSET = os.environ.get("KUFANG_M6_CPUSET", "4,5")
 
 # Each production-test worker and its heartbeat can retain both marker
 # connections. schedule:work, schedule:run and the tick share the worker login.
@@ -67,7 +70,9 @@ def limits(memory, backup, *, load_ingress=False):
         envelope = {"db": (384, .75), "app": (640, .75), "worker": (320, .375),
                     "scheduler": (192, .125)}
     else:
-        envelope = {"db": (384, .75), "app": (1312, .625 if backup else .875),
+        # D-074: the backup repository is a low-weight extra service, as in the deployed overlay. It does
+        # not take a fixed CPU slice from the app; the shared cpuset bounds the whole stack at 2 vCPU.
+        envelope = {"db": (384, .75), "app": (1312, .875),
                     "worker": (992, .25), "scheduler": (256, .125),
                     **({"backup-repository": (128, .25)} if backup else {})}
     if load_ingress:
@@ -183,7 +188,8 @@ class Stack:
             if self.load_ingress and name == "app":
                 # Compose rounds fractional nanocpus such as 562500000. Set the exact CFS quota.
                 cpu_limit = {"cpus": 0, "cpu_period": 100_000, "cpu_quota": int(cpu * 100_000)}
-            services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", **cpu_limit}
+            services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", "cpuset": CPUSET,
+                              **cpu_limit}
         for name in ("app", "worker", "scheduler", "migrate", "operator"):
             services.setdefault(name, {}).update(image=image, pull_policy="never")
         if self.load_ingress:
