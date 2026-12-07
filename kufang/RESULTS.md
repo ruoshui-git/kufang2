@@ -334,3 +334,17 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 ## Outside this verification
 
 **Verified scope.** The skipped non-R1 rows are REP-07 (ERPNext reporting join keys) and NOT-02 (Frappe Notification Log and Desk). Both are Rejected. M4 reused the MED-03 intake associations from M5. The browser gate used Chromium emulation and the push tests used a local mock service. Physical iPhone photo picking, actual closed-app Web Push and the staging upgrade remain root staging checks. [Requirements](../docs/project/REQUIREMENTS.md), [M4 brief](../docs/project/briefs/M4-orchestrator.md), [M4 acceptance](../docs/project/contracts/M4.md#g--allowed-and-denied-cases).
+
+# M6 · Release readiness
+
+## D-056 Mago re-check
+
+**Verified in S4.** Mago 1.63.2 (Linux x86-64 asset SHA-256 `c02ea1e632cf77c6cd2eb46258b48a97dbf4f595d7a88c2d348a4a4d4fb55dc3`) scanned the 191 PHP files in `app/` and `tests/` at the S4 starting commit `2ab91da` with its locked development vendor dependencies. The offline Docker run used one CPU, 512 MiB, PHP 8.5 as the analysis target, one Mago thread, and the Laravel formatter and linter settings from the earlier experiment. These timings cover the starting tree. [D-056](../docs/project/DECISIONS.md#L416) · [Mago configuration and earlier benchmark](../docs/investigation/T-php-tooling.md#kufang-benchmark)
+
+| Command | First run | Immediate repeat | Result |
+| --- | ---: | ---: | --- |
+| `mago --config /bench/mago.toml --colors never fmt --check` | 0.222 s | 0.230 s | 178 files would reformat |
+| `mago --config /bench/mago.toml --colors never analyze --reporting-format=json` | 2.375 s | 1.942 s | 7,183 diagnostics |
+| `mago --config /bench/mago.toml --colors never lint --reporting-format=json` | 0.153 s | 0.164 s | 5,973 diagnostics |
+
+**Verified in S4.** Each command exited 1 in both runs. The check left source files untouched. D-056 retains Pint, Larastan and Pest in the production toolchain. [D-056](../docs/project/DECISIONS.md#L416)
