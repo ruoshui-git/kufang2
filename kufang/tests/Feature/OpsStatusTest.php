@@ -41,6 +41,31 @@ final class OpsStatusTest extends ProjectionTestCase
         }
     }
 
+    public function test_readiness_removes_only_stale_regular_probe_files(): void
+    {
+        $prefix = '/var/lib/kufang/private/.ready-'.bin2hex(random_bytes(15));
+        $stale = $prefix.'00';
+        $fresh = $prefix.'01';
+        $link = $prefix.'02';
+        $unrelated = $prefix.'-unrelated';
+        try {
+            touch($stale, time() - 61);
+            touch($fresh);
+            touch($unrelated, time() - 120);
+            symlink($unrelated, $link);
+            $this->getJson('/ready')->assertOk();
+            clearstatcache();
+            expect(file_exists($stale))->toBeFalse()
+                ->and(is_file($fresh))->toBeTrue()
+                ->and(is_file($unrelated))->toBeTrue()
+                ->and(is_link($link))->toBeTrue();
+        } finally {
+            foreach ([$stale, $fresh, $link, $unrelated] as $path) {
+                @unlink($path);
+            }
+        }
+    }
+
     public function test_serves_the_same_aggregate_status_through_operator_json_and_the_authenticated_internal_listener(): void
     {
         $dir = sys_get_temp_dir().'/kufang-ops-'.bin2hex(random_bytes(8));

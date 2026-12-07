@@ -35,7 +35,9 @@ final class OpsStatus
                     static fn (string $file): string => basename($file, '.php'),
                     glob(database_path('migrations/*.php')) ?: [],
                 );
-                $installed = $store->table('public.migrations')->orderBy('migration')->pluck('migration')->all();
+                $installed = $store->table('public.migrations')->pluck('migration')->all();
+                sort($expected, SORT_STRING);
+                sort($installed, SORT_STRING);
                 if ($expected === [] || $installed !== $expected) {
                     return 'mismatch';
                 }
