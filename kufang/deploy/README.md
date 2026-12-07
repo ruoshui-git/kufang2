@@ -1,35 +1,41 @@
 # Kufang staging runbook
 
-**Verified.** The [M2 brief](../../docs/project/briefs/M2-orchestrator.md#staging-deploy-profile) assigns the staging deployment to root. The [staging profile](compose.staging.yml) uses the Laravel production image for FPM and Nginx, the worker, the scheduler and one-shot tools. PostgreSQL 18.7 is digest-pinned. Only web joins the existing external `kufang-edge` network. The database and tools use the project's internal network. The profile publishes no ports. The six service caps total 1,280 MiB and 2 vCPUs. [D-055 and D-056](../../docs/project/DECISIONS.md#d-055-stagingsample-server-authority-v2-runs-in-parallel-with-erpnext-2026-12-04)
+**Verified.** Root owns the staging deployment. The staging profile uses the Laravel production image for FPM and Nginx, the worker, the scheduler and one-shot tools. PostgreSQL 18.7 is digest-pinned. Only web joins the dedicated external `kufang-v2-edge` network. The database and tools use the project's internal backend. The profile publishes zero host ports. The six service caps total 1,280 MiB and 2 vCPUs. [D-055](../../docs/project/DECISIONS.md#d-055-stagingsample-server-authority-v2-runs-in-parallel-with-erpnext-2026-12-04) · [D-073](../../docs/project/contracts/M6.md#f--hardening-and-app-regression-acceptance) · [Staging Compose](compose.staging.yml)
 
 ## Prepare the release
 
 **Recommendation.** Use the same integrated commit for the production image and the checkout containing the Compose and PostgreSQL support files on the staging host. Choose a unique tag for each image. Keep the current and preceding images on the host for rollback. Build and transfer the release with the following commands from the build checkout. Supply the authorized SSH target in `STAGING_SSH_TARGET`. [Production build target](../docker/Dockerfile), [release image check](deploy.sh)
 
 ```bash
-export KUFANG_STACK=kufang2-m2-release
+export KUFANG_STACK=kufang2-m6-release
 image_tag=$(git rev-parse --short=12 HEAD)
 P3B_PROFILE=production kufang/run build
-docker tag "$KUFANG_STACK-app:production" "kufang-staging:$image_tag"
-docker save "kufang-staging:$image_tag" | ssh "$STAGING_SSH_TARGET" docker load
+docker tag "$KUFANG_STACK-app:production" "kufang-v2:$image_tag"
+docker save "kufang-v2:$image_tag" | ssh "$STAGING_SSH_TARGET" docker load
 printf 'Release tag %s\n' "$image_tag"
 ```
 
 ## Initialize the host once
 
-**Recommendation.** From the staging checkout, identify the Traefik container's address on `kufang-edge` and provision a stable assignment for it. Use a single IP address and update the private deployment file and recreate web if that address changes. Keep Traefik's `websecure` entrypoint and `le` resolver in service. At the public edge, leave insecure forwarded-header trust disabled. If there is an upstream proxy, configure forwarding trust only for that proxy. Nginx checks the TCP peer before using forwarded IP or scheme. It passes only the resolved values to PHP. [M1 ingress contract](../../docs/project/contracts/M1.md#profiles-and-upload-admission), [Nginx peer check](../docker/web), [FastCGI parameters](../docker/fastcgi.conf)
+**Recommendation.** Root supplies the current shared Traefik container name and an unused RFC 1918 subnet. Run the commands below on the staging host. They add one internal bridge and one attachment to the existing Traefik. The ERPNext router, service, labels, containers and existing network attachments continue on their current configuration, and the dedicated bridge has lower gateway priority. Keep the public `websecure` entrypoint and `le` resolver in service with insecure forwarded-header trust disabled. Configure exact trusted forwarding sources if an authorized upstream proxy is present. Keep the added external network in Traefik's persistent container definition with gateway priority `-1` so it survives recreation, or reattach the replacement before activating Kufang. [Staging Compose](compose.staging.yml) · [Docker network create](https://docs.docker.com/reference/cli/docker/network/create/) · [Docker network connect](https://docs.docker.com/reference/cli/docker/network/connect/)
 
 ```bash
-docker network inspect kufang-edge \
-  --format '{{range .Containers}}{{println .Name .IPv4Address .IPv6Address}}{{end}}'
+export KUFANG_PROJECT=kufang-v2 KUFANG_EDGE_NETWORK=kufang-v2-edge
+read -r -p 'Shared Traefik container name: ' KUFANG_EDGE_TRAEFIK
+read -r -p 'Unused edge IPv4 CIDR: ' KUFANG_EDGE_CIDR
 read -r -p 'Public DNS name: ' KUFANG_PUBLIC_HOST
-read -r -p 'Exact Traefik IP on kufang-edge, without a CIDR suffix: ' KUFANG_EDGE_PEER
-read -r -p 'Unused private IPv4 subnet in CIDR notation: ' KUFANG_DB_SUBNET
-export KUFANG_PUBLIC_HOST KUFANG_EDGE_PEER KUFANG_DB_SUBNET
+read -r -p 'Unused or existing Kufang backend IPv4 CIDR: ' KUFANG_DB_SUBNET
+export KUFANG_PUBLIC_HOST KUFANG_EDGE_TRAEFIK KUFANG_EDGE_CIDR KUFANG_DB_SUBNET
+docker network create --driver bridge --internal --ipv6=false \
+  --subnet "$KUFANG_EDGE_CIDR" --label "net.kufang.edge-project=$KUFANG_PROJECT" "$KUFANG_EDGE_NETWORK"
+docker network connect --gw-priority=-1 "$KUFANG_EDGE_NETWORK" "$KUFANG_EDGE_TRAEFIK"
+# Fresh deployment only. For an existing state directory, edit its private settings as below.
 kufang/deploy/deploy.sh init
 ```
 
-**Verified.** Initialization writes a mode-600 `.env` to `${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}` and refuses to overwrite it. The defaults are project `kufang-staging`, image repository `kufang-staging`, router and service name `kufang-staging` and network `kufang-edge`. Set `KUFANG_PROJECT`, `KUFANG_IMAGE_REPOSITORY` or `KUFANG_ROUTER_NAME` before initialization if an existing project, repository or router uses that name. Keep the state directory private and outside the checkout. Keep its `.env` with the recovery material. [Initialization](deploy.sh), [Compose labels and secrets](compose.staging.yml)
+**Verified.** Initialization writes an owner-only mode-600 `.env` to `${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}` and refuses to overwrite it. The project, image repository, router and service default to `kufang-v2`. The dedicated bridge defaults to `kufang-v2-edge`. Upgrading existing staging uses the current project, repository, router, DB subnet, state directory and credentials. Set `KUFANG_EDGE_NETWORK`, `KUFANG_EDGE_CIDR` and `KUFANG_EDGE_TRAEFIK` in that private file and remove the obsolete `KUFANG_EDGE_PEER` assignment. Verify the existing ERPNext URL and the Kufang HTTPS login from authorized clients after activation. [Initialization](deploy.sh) · [Network checks](validate-edge.py)
+
+**Verified.** Activation requires the named internal bridge, the matching owner label and the exact configured subnet. It checks other Docker networks for overlap and requires the authorized running Traefik as the only peer alongside any existing Kufang web container. Nginx uses the original TCP peer to decide whether to accept forwarded address and scheme. It passes the resolved values to PHP. [Network checks](validate-edge.py) · [Nginx peer check](../docker/web) · [FastCGI parameters](../docker/fastcgi.conf)
 
 ## Deploy and create the first administrator
 

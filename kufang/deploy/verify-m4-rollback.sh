@@ -19,7 +19,7 @@ export FIXTURE_CONTAINER=${source_db%-disposable-db-1}-rollback-db
 export FIXTURE_CALLS=$scratch/calls
 export KUFANG_DEPLOY_DIR=$scratch/deploy
 export KUFANG_PROJECT=kufang2-m4-rollback-fixture KUFANG_PUBLIC_HOST=rollback.kufang.test
-export KUFANG_EDGE_PEER=192.0.2.2 KUFANG_DB_SUBNET=192.0.2.0/24
+export KUFANG_EDGE_TRAEFIK=synthetic-traefik KUFANG_EDGE_CIDR=10.235.95.0/24 KUFANG_DB_SUBNET=10.235.96.0/24
 
 cleanup() {
     local result=$?
@@ -55,7 +55,15 @@ cat > "$scratch/bin/docker" <<'DOCKER'
 set -euo pipefail
 case "$1 $2" in
     'image inspect') printf 'P3B_PROFILE=production\n' ;;
-    'network inspect') ;;
+    'network ls') printf 'edge-id\n' ;;
+    'network inspect')
+        cat <<'JSON'
+[{"Id":"edge-id","Name":"kufang-v2-edge","Driver":"bridge","Scope":"local","Internal":true,"EnableIPv6":false,"Labels":{"net.kufang.edge-project":"kufang2-m4-rollback-fixture"},"IPAM":{"Config":[{"Subnet":"10.235.95.0/24"}]},"Containers":{"traefik-id":{"IPv4Address":"10.235.95.2/24","IPv6Address":""}}}]
+JSON
+        ;;
+    'container inspect')
+        printf '%s\n' '[{"Id":"traefik-id","Name":"/synthetic-traefik","State":{"Running":true},"Config":{}}]'
+        ;;
     'run --rm')
         case " $* " in
             *:m3\ *) printf 'legacy\n' ;;

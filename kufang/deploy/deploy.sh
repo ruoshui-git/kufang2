@@ -25,6 +25,11 @@ refuse_hooks() {
     fi
 }
 
+validate_edge() {
+    python3 "$deploy_dir/validate-edge.py" "$1" "$KUFANG_PROJECT" "$KUFANG_EDGE_NETWORK" \
+        "${KUFANG_EDGE_TRAEFIK:-}" "${KUFANG_EDGE_CIDR:-}" "${KUFANG_DB_SUBNET:-}"
+}
+
 validate_settings() {
     [[ ${KUFANG_PUBLIC_HOST:-} =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && $KUFANG_PUBLIC_HOST == *.* ]] ||
         fail 'Set KUFANG_PUBLIC_HOST to the public DNS name without a scheme or port'
@@ -32,12 +37,11 @@ validate_settings() {
         fail 'Set KUFANG_ROUTER_NAME to a lowercase Traefik router and service name'
     [[ $KUFANG_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ && $KUFANG_EDGE_NETWORK =~ ^[a-z0-9][a-z0-9_.-]*$ ]] ||
         fail 'Set valid Docker project and edge network names'
-    [[ ${KUFANG_EDGE_PEER:-} =~ ^[0-9a-fA-F.:]+$ && $KUFANG_EDGE_PEER == *[.:]* ]] ||
-        fail 'Set KUFANG_EDGE_PEER to the exact Traefik IP on the edge network'
-    [[ ${KUFANG_DB_SUBNET:-} =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] ||
-        fail 'Set KUFANG_DB_SUBNET to an unused private IPv4 subnet in CIDR notation'
+    [[ ${KUFANG_EDGE_TRAEFIK:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+        fail 'Set KUFANG_EDGE_TRAEFIK to the authorized Traefik container name'
     [[ $KUFANG_IMAGE_REPOSITORY =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]] ||
         fail 'Set KUFANG_IMAGE_REPOSITORY to a local image repository without a tag'
+    validate_edge settings
 }
 
 case "$action" in
@@ -62,15 +66,15 @@ db_passwords=(
 
 if [[ $action == init ]]; then
     [[ ! -e $env_file && ! -L $env_file ]] || fail 'Deployment .env already exists'
-    KUFANG_PROJECT=${KUFANG_PROJECT:-kufang-staging}
-    KUFANG_EDGE_NETWORK=${KUFANG_EDGE_NETWORK:-kufang-edge}
-    KUFANG_IMAGE_REPOSITORY=${KUFANG_IMAGE_REPOSITORY:-kufang-staging}
-    KUFANG_ROUTER_NAME=${KUFANG_ROUTER_NAME:-kufang-staging}
+    KUFANG_PROJECT=${KUFANG_PROJECT:-kufang-v2}
+    KUFANG_EDGE_NETWORK=${KUFANG_EDGE_NETWORK:-kufang-v2-edge}
+    KUFANG_IMAGE_REPOSITORY=${KUFANG_IMAGE_REPOSITORY:-kufang-v2}
+    KUFANG_ROUTER_NAME=${KUFANG_ROUTER_NAME:-kufang-v2}
     validate_settings
     temp=$(mktemp -- "$state/.env.XXXXXXXX")
     trap 'rm -f -- "$temp"' EXIT
     {
-        for name in KUFANG_PROJECT KUFANG_PUBLIC_HOST KUFANG_EDGE_NETWORK KUFANG_EDGE_PEER \
+        for name in KUFANG_PROJECT KUFANG_PUBLIC_HOST KUFANG_EDGE_NETWORK KUFANG_EDGE_TRAEFIK KUFANG_EDGE_CIDR \
             KUFANG_DB_SUBNET KUFANG_IMAGE_REPOSITORY KUFANG_ROUTER_NAME; do
             printf '%s=%s\n' "$name" "${!name}"
         done
@@ -181,8 +185,8 @@ guard_pre_m4_image() {
 
 activate() {
     local mode=$1 tag=$2
+    validate_edge network
     select_image "$tag"
-    docker network inspect "$KUFANG_EDGE_NETWORK" >/dev/null
     start_database
     local pre_m4=0
     if ! image_understands_m4; then
