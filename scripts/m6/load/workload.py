@@ -172,8 +172,9 @@ class Workload:
                          [(i, 1, a, "checkout", Decimal(1)) for i, a in enumerate(ids, 1)])
         self.initial_loan_checkout = str(post.data()["eventId"])
 
-    def run(self, offer, start, submitted):
-        result = Outcome(offer.operation, start + offer.offset, queue_seconds=time.monotonic() - submitted)
+    def run(self, offer, start, submitted=None):
+        queue_seconds = time.monotonic() - submitted if submitted is not None else None
+        result = Outcome(offer.operation, start + offer.offset, queue_seconds=queue_seconds)
         login, index, operation = offer.login, offer.index, offer.operation
         key = arena("idempotency", index)
         try:

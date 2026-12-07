@@ -167,6 +167,14 @@ class UploadRetryTests(unittest.TestCase):
 
 
 class UploadMeasurementTests(unittest.TestCase):
+    def test_direct_fixture_offer_has_no_pool_queue_time(self):
+        work = Workload(Fixture(1), {})
+        offer = Offer(1, 0, "holdings", "admin")
+        with patch.object(work, "read") as read, patch("workload.time.monotonic", return_value=12):
+            outcome = work.run(offer, 10)
+        read.assert_called_once_with(outcome, offer)
+        self.assertEqual((outcome.offered, outcome.completed, outcome.queue_seconds), (10, 12, None))
+
     def test_gates_upload_from_scheduled_offer_and_reports_pool_queue_time(self):
         session = Mock()
         work = Workload(Fixture(1), {"admin": session})
