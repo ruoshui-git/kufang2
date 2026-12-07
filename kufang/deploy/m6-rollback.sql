@@ -1,4 +1,5 @@
 -- Resolve the column without requiring it to exist on a fresh or pre-M6 database.
+\set QUIET 1
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '15s';
 

@@ -115,6 +115,13 @@ fi
 
 "${stage[@]}" init
 [[ $(stat -c %a "$KUFANG_DEPLOY_DIR/.env") == 600 ]]
+for invalid in '' 0.0.0.0/0 10.235.85.2/24 "$KUFANG_DB_SUBNET"; do
+    status=0
+    KUFANG_DEPLOY_DIR=$scratch/invalid KUFANG_EDGE_CIDR=$invalid "${stage[@]}" init \
+        >"$scratch/refusal" 2>&1 || status=$?
+    [[ $status == 2 && ! -e $scratch/invalid/.env ]]
+done
+pass 'Missing, wildcard, noncanonical and backend-overlapping CIDRs refuse initialization'
 refuses_edge() {
     local expected=$1 status=0
     "${stage[@]}" up previous >"$scratch/refusal" 2>&1 || status=$?
@@ -122,18 +129,21 @@ refuses_edge() {
     grep -Fq "$expected" "$scratch/refusal"
     [[ ! -e $KUFANG_DEPLOY_DIR/image-tag ]]
 }
+create_edge() {
+    docker network create --driver bridge --internal --ipv6=false --subnet "$1" \
+        --label "net.kufang.edge-project=$2" "$3" >/dev/null
+}
 
 refuses_edge 'Create the dedicated Kufang edge network'
 docker network create --internal --subnet "$KUFANG_EDGE_CIDR" "$edge" >/dev/null
 refuses_edge 'configured owner and CIDR'
 docker network rm "$edge" >/dev/null
-create_edge() {
-    docker network create --driver bridge --internal --ipv6=false --subnet "$1" \
-        --label "net.kufang.edge-project=$2" "$3" >/dev/null
-}
+create_edge 10.235.84.0/24 "$project" "$edge"
+refuses_edge 'configured owner and CIDR'
+docker network rm "$edge" >/dev/null
 create_edge "$KUFANG_EDGE_CIDR" "$project" "$edge"
 refuses_edge 'may contain only the authorized Traefik'
-pass 'An absent, unlabelled or empty dedicated edge refuses activation'
+pass 'An absent, unlabelled, mismatched or empty dedicated edge refuses activation'
 
 KUFANG_IMAGE_TAG=previous "${compose[@]}" --profile tools config --format json |
     python3 verify-compose.py "$host" "$KUFANG_ROUTER_NAME" "$edge" "$sibling_host" "$scratch/dynamic.yml"
@@ -158,7 +168,8 @@ sibling_route() {
     curl --noproxy '*' --silent --show-error --fail --connect-timeout 2 --max-time 5 \
         --retry 4 --retry-all-errors --retry-delay 1 \
         --cacert "$scratch/edge/edge.crt" --connect-to "$sibling_host:443:127.0.0.1:$port" \
-        "https://$sibling_host/" | grep -Fxq "Host: $sibling_host"
+        --output "$scratch/sibling-body" "https://$sibling_host/"
+    grep -Fq "Host: $sibling_host" "$scratch/sibling-body"
 }
 
 sibling_route
@@ -250,7 +261,7 @@ db_sql() {
     if [[ $target == recovered ]]; then target_project=$restore_project; fi
     docker compose --env-file "$scratch/$target/.env" -p "$target_project" -f compose.staging.yml exec -T db sh -ec '
         export PGPASSWORD=$POSTGRES_PASSWORD
-        exec psql -Xw -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"
+        exec psql -Xqw -v ON_ERROR_STOP=1 -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"
     ' psql "$@"
 }
 
@@ -282,7 +293,103 @@ docker run --rm -i --name "$prefix-peer" --network "${project}_default" \
     --cpus=0.15 --memory=64m --memory-swap=64m --env "KUFANG_FIXTURE_HOST=$host" \
     --entrypoint php "$image" < verify-non-edge.php
 pass 'A private-network peer cannot forge HTTPS or acquire another upload slot with a forged IP'
-if ((ingress_only)); then exit 0; fi
+
+verify_intake_decoder() {
+    local credential token digest key holder elapsed status
+    credential=$("${stage[@]}" operator intake-token-create --account="$admin" --reason='Local decoder fixture')
+    token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<< "$credential")
+    KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
+        $image = imagecreatetruecolor(8, 8);
+        imagefill($image, 0, 0, 0x336699);
+        imagepng($image);
+    ' > "$scratch/decoder.png"
+    digest=$(sha256sum "$scratch/decoder.png" | cut -d' ' -f1)
+    key=00000000-0000-4000-8000-000000000042
+
+    KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
+        $file = fopen("/var/lib/kufang/private/.decode-lock", "c");
+        if (!flock($file, LOCK_EX | LOCK_NB)) exit(1);
+        echo "locked\n";
+        usleep(5_000_000);
+    ' > "$scratch/permit" &
+    holder=$!
+    for _ in {1..30}; do
+        if grep -Fxq locked "$scratch/permit"; then break; fi
+        sleep 0.1
+    done
+    grep -Fxq locked "$scratch/permit"
+
+    local args=(
+        --header "Authorization: Bearer $token" --header "X-Content-Sha256: $digest"
+        --header 'Content-Type: image/png' --header "Idempotency-Key: $key"
+        --data-binary "@$scratch/decoder.png" "$origin/api/v1/intake/evidence"
+    )
+    read -r status elapsed < <(edge_curl "${args[@]}" --output "$scratch/decoder-error" \
+        --dump-header "$scratch/decoder-headers" --write-out '%{http_code} %{time_total}\n')
+    [[ $status == 503 ]]
+    python3 - "$scratch/decoder-error" "$scratch/decoder-headers" "$elapsed" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+assert 0.9 <= float(sys.argv[3]) < 2.5
+assert json.loads(Path(sys.argv[1]).read_text())["error"]["code"] == "RETRYABLE"
+headers = Path(sys.argv[2]).read_text().lower()
+assert re.search(r"(?m)^retry-after: 1$", headers)
+assert re.search(r"(?m)^x-request-id: [0-9a-f-]{36}$", headers)
+PY
+    [[ $(db_sql stage -c "SELECT count(*) FROM kufang.request_receipt WHERE request_key = '$key'") == 0 ]]
+    [[ $(db_sql stage -c "SELECT count(*) FROM kufang.staged_upload WHERE digest = '$digest'") == 0 ]]
+    wait "$holder"
+    [[ $(edge_curl "${args[@]}" --output "$scratch/evidence" --write-out '%{http_code}') == 201 ]]
+    [[ $(edge_curl "${args[@]}" --output "$scratch/evidence-replay" \
+        --dump-header "$scratch/evidence-headers" --write-out '%{http_code}') == 201 ]]
+    python3 - "$scratch/evidence" "$scratch/evidence-replay" "$digest" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+first, replay = (json.loads(Path(path).read_text()) for path in sys.argv[1:3])
+assert first == replay
+assert first["data"]["digest"] == sys.argv[3]
+PY
+    grep -iq '^idempotency-replayed: true' "$scratch/evidence-headers"
+    [[ $(db_sql stage -c "SELECT count(*) FROM kufang.staged_upload WHERE digest = '$digest'") == 1 ]]
+    "${stage[@]}" logs web > "$scratch/decoder-log"
+    grep -Fq 'Image decoder permit exhausted' "$scratch/decoder-log"
+    pass "Native intake decoder returned RETRYABLE in ${elapsed}s, logged the wait and accepted one exact-key stage"
+}
+
+if ((ingress_only)); then
+    verify_intake_decoder
+    [[ $(db_sql stage < m6-rollback.sql) == f ]]
+    db_sql stage <<'SQL'
+ALTER TABLE kufang.m4_export_job ADD COLUMN storage_generation uuid;
+WITH actor AS (SELECT id FROM kufang.account WHERE login = 'stage-admin'),
+     job AS (
+         INSERT INTO kufang.outbox (topic, schema_version, effect_key, actor_id, payload, state, run_after)
+         SELECT 'm4_export', 1, 'synthetic-rollback-generation', id, '{}', 'done', now() FROM actor
+         RETURNING id, actor_id
+     )
+INSERT INTO kufang.m4_export_job (id, owner_id, requested_at, request, scope, admission, outbox_id)
+SELECT '00000000-0000-4000-8000-000000000043', actor_id, now(), '{}', '{}', '{}', id FROM job;
+SQL
+    [[ $(db_sql stage < m6-rollback.sql) == f ]]
+    db_sql stage -c "UPDATE kufang.m4_export_job SET progress=100, snapshot='synthetic',
+        published_dependencies='{}', manifest='{}', totals='{}', primary_size=1,
+        storage_generation='00000000-0000-4000-8000-000000000044'"
+    [[ $(db_sql stage < m6-rollback.sql) == t ]]
+    web_id=$("${compose[@]}" ps -q web)
+    started=$(docker inspect -f '{{.State.StartedAt}}' "$web_id")
+    status=0
+    "${stage[@]}" rollback previous >"$scratch/refusal" 2>&1 || status=$?
+    [[ $status == 2 ]]
+    grep -Fq 'M6 export generations exist. Use a matched restore or forward repair.' "$scratch/refusal"
+    [[ $(docker inspect -f '{{.State.StartedAt}}:{{.State.Running}}' "$web_id") == "$started:true" ]]
+    pass 'Export-generation preflight allows absent and null markers and blocks an old image before stopping web'
+    exit 0
+fi
 
 backup=$("${stage[@]}" backup)
 [[ $(stat -c %a "$backup") == 600 && $(head -c 5 "$backup") == PGDMP ]]
