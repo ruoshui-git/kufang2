@@ -37,7 +37,7 @@ if [[ $staging == true ]]; then
     scratch_prefix=kufang2-m6
 else
     db=$(docker ps -q --filter "label=com.docker.compose.project=$project" \
-        --filter 'label=com.docker.compose.service=db')
+        --filter 'label=com.docker.compose.service=db' --filter 'label=com.docker.compose.oneoff=False')
     [[ -n $db && $db != *$'\n'* ]] || recovery_fail 'Expiry requires the exact source Compose project'
     docker volume inspect "$volume" >/dev/null
     image=$(docker inspect --format '{{.Image}}' "$db")

@@ -123,7 +123,8 @@ class Api:
 
 def service(project, name):
     ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
-                 "--filter", f"label=com.docker.compose.service={name}").stdout.decode().splitlines()
+                 "--filter", f"label=com.docker.compose.service={name}",
+                 "--filter", "label=com.docker.compose.oneoff=False").stdout.decode().splitlines()
     require(len(ids) == 1, f"expected exactly one synthetic {name} service")
     return json.loads(docker("inspect", ids[0]).stdout)[0]
 

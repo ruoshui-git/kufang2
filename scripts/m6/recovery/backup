@@ -16,7 +16,7 @@ if [[ ! $project =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,51}$ ]]; then exit 2; fi
 db=
 for name in "$project" "$project-disposable" "$project-disposable-prod"; do
     mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$name" \
-        --filter 'label=com.docker.compose.service=db')
+        --filter 'label=com.docker.compose.service=db' --filter 'label=com.docker.compose.oneoff=False')
     if (( ${#ids[@]} > 1 )) || [[ -n $db && ${#ids[@]} == 1 ]]; then
         printf 'Ambiguous backup project: %s\n' "$project" >&2
         exit 2
