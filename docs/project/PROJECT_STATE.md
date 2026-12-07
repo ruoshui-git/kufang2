@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-06. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
+Updated 2026-12-07. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
@@ -36,6 +36,16 @@ Updated 2026-12-06. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
   - production refuses hooks.
 - Contract `contracts/M4.md` (D-069, D-070). Reviews M4R (8 findings), M4R2 (3 blockers), M4R3 (1 blocker, fixed by root). The D-071 loop bound sent M4R2-03/04 and M4R3-02 to M6.
 - Skipped non-R1 rows: REP-07, NOT-02. Media reclamation stays off until M6 sets a retention horizon.
+**M6 release readiness: done** (rows 10.0–10.19). Merged to main as `4ba5380` (app identical to `integration/m6` `4dbcebb`).
+- Root fresh-clone gate at `4dbcebb` green in dev / production-test / production:
+  - runner 84/0/3 exact;
+  - probes 87/87;
+  - Pest 471 (15,808);
+  - Playwright 150 + 4 skipped at both viewports with axe;
+  - production refuses hooks; dependency audit clean.
+- Load per D-074/D-075 (`kufang/RESULTS.md`): 1× and 10× pass on the medians of three (10× current p95 0.127 s); the checkpoint-only 10× peak passes (0.167 s, 0 ms hold); 100× and the 1.5 GiB stress are characterization. Recovery drill: RPO 16.08 s, RTO 20.47 s.
+- Contract `contracts/M6.md` (D-072, D-073); rulings D-074..D-076. Reviews M6R, M6R2, M6R3 and the gate-fix review (M6G).
+- **Before production cutover:** M6S-01 (repository server reachable from the DB container) and M6S-05 (expiry/restore capabilities) must close; ≥ 3 vCPU recommended; an off-host backup target is still needed.
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
@@ -55,6 +65,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Staging is on M4** (`kufang-v2:76fb40e8df89`, main 76fb40e, data unchanged) with the RN-STG-05 scheduler fix and Web Push configured. Waiting on the owner: real closed-app Web Push and the iPhone photo picker need a phone. **M6 started** (D-072, ledger 10.0): addendum frozen at 5bdc85f (D-073); slices delivered; slices integrated; recovery and release drills recorded. Load measured; D-074 rules on the misses. The orchestrator on the personal codex account applies D-074 and re-measures (ledger 10.7). All workspace accounts are out of credits; reviews go to a Claude reviewer. Waiting on the owner (not blocking): an off-host backup target and its credentials.
+**Staging is on M4** (`kufang-v2:76fb40e8df89`, main 76fb40e, data unchanged) with the RN-STG-05 scheduler fix and Web Push configured. Waiting on the owner: real closed-app Web Push and the iPhone photo picker need a phone. **M6 is done and merged** (rows 10.0–10.19). Next: release M6 to staging per the M6 runbooks (dedicated edge network and Traefik, backup bootstrap, a matched pre-upgrade set, retention left unset until the catalog verifies), then the hand-off. Waiting on the owner (not blocking): an off-host backup target and its credentials, and the phone checks.
 **Staging:** v2 at `kufang-v2:76fb40e8df89` (M4 + RN-STG-05). Matched pre-M4 recovery set kept on the host (D-070). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**
