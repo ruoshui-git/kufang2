@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 
 from fixture import ACTORS, Fixture, instant
 from http_client import LOAD_ACTOR_HEADER, Session, check
-from run import capture_plans
+from run import capture_plans, revocation_control
 from stack import Stack, revision
 from workload import Offer, Workload
 
@@ -109,6 +109,7 @@ def main():
                     raise
             else:
                 raise AssertionError("Omitting a real stock leg did not falsify the oracle")
+            workload.cases.append(revocation_control(stack, workload))
             print(f"fixture passed: {len(SCOPED_CLASSES)} offer classes, {len(workload.cases)} controls, "
                   f"{plan_count} query plan classes, {result} ({time.monotonic() - start:.2f}s)")
         finally:

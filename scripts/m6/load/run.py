@@ -111,40 +111,68 @@ def capture_plans(stack, work):
 
 
 def revocation_control(stack, work):
-    # Use the legacy job's real claim/publication path. Freeze a visible scope, revoke
-    # that scope before the worker runs, then verify both the status and byte surfaces.
+    # Establish authorized status and byte access before revoking a frozen scope.
     stack.compose("stop", "--timeout", "5", "worker")
     owner = work.sessions["west"]
     hidden = arena("room", 8)
-    result = check(owner.request("POST", "/reports", {"filters": {"placeId": hidden}},
-                                 key=arena("revocation", "report")), 202).data()
-    rid = result["id"]
+
+    def enqueue(key):
+        result = check(owner.request("POST", "/reports", {"filters": {"placeId": hidden}},
+                                     key=arena("revocation", key)), 202).data()
+        report_id = result["id"]
+        row = stack.rows(f"SELECT id FROM outbox WHERE topic='holdings_csv' AND report_id={text(report_id)}")[0]
+        return report_id, row["id"]
+
+    def run_job(job):
+        # An explicit job ID enables the production-test hooks. Default to the
+        # real clock here because these jobs were enqueued by live-clock requests.
+        stack.compose("run", "--rm", "--no-deps", "-T", "-e", "P3B_WORKER_CLOCK=real", "worker",
+                      "php", "artisan", "kufang:worker-once", str(job), timeout=30)
+
+    ready_id, ready_job = enqueue("ready")
+    run_job(ready_job)
+    ready = check(owner.request("GET", f"/reports/{ready_id}"), 200).data()
+    if ready["status"] != "ready" or ready["attachmentId"] is None:
+        raise AssertionError("Authorized control report was not published")
+    attachment = f"/attachments/{ready['attachmentId']}/original"
+    artifact = check(owner.request("GET", attachment), 200)
+    if sha256(artifact.body).hexdigest() != ready["manifest"]["digest"]:
+        raise AssertionError("Authorized control report digest differs from its manifest")
+
+    rid, job = enqueue("queued")
     stack.sql(f"""BEGIN;
         INSERT INTO capability(account_id,name,place_id,mode)
         VALUES ({text(actor('west'))},'report',{text(hidden)},'deny');
         UPDATE account SET auth_rev=auth_rev+1 WHERE id={text(actor('west'))};
         COMMIT;
     """)
-    row = stack.rows(f"SELECT id FROM outbox WHERE topic='holdings_csv' AND report_id={text(rid)}")[0]
-    stack.compose("run", "--rm", "--no-deps", "-T", "worker",
-                  "php", "artisan", "kufang:worker-once", str(row["id"]), timeout=30)
+    run_job(job)
     actual = stack.rows(f"""
       SELECT r.state,(r.result_digest IS NULL) AS no_digest,
              (SELECT count(*) FROM attachment WHERE report_id=r.id) AS attachments,
-             o.error_code,e.outbox_id IS NULL AS no_effect
+             o.state AS job_state,o.tries,o.error_code,e.outbox_id IS NULL AS no_effect
       FROM report r JOIN outbox o ON o.report_id=r.id LEFT JOIN outbox_effect e ON e.outbox_id=o.id
       WHERE r.id={text(rid)}
     """)
-    if actual != [{"state": "failed", "no_digest": True, "attachments": 0,
-                   "error_code": "FORBIDDEN", "no_effect": True}]:
-        raise AssertionError("Revoked report produced a partial or narrowed artifact")
+    if actual != [{"state": "failed", "no_digest": True, "attachments": 0, "job_state": "failed",
+                   "tries": 1, "error_code": "FORBIDDEN", "no_effect": True}]:
+        raise AssertionError(f"Revoked report did not fail with no publication: {actual}")
     check(owner.request("GET", f"/reports/{rid}"), 404, "NOT_FOUND")
-    # Regrant makes the failed record visible with no attachment identity to use.
-    stack.sql(f"DELETE FROM capability WHERE account_id={text(actor('west'))} "
-              f"AND name='report' AND place_id={text(hidden)} AND mode='deny';")
+    check(owner.request("GET", f"/reports/{ready_id}"), 404, "NOT_FOUND")
+    check(owner.request("GET", attachment), 404, "NOT_FOUND")
+
+    # Regrant restores access to the original bytes and exposes only the failed status of the queued report.
+    stack.sql(f"""BEGIN;
+        DELETE FROM capability WHERE account_id={text(actor('west'))}
+          AND name='report' AND place_id={text(hidden)} AND mode='deny';
+        UPDATE account SET auth_rev=auth_rev+1 WHERE id={text(actor('west'))};
+        COMMIT;
+    """)
     failed = check(owner.request("GET", f"/reports/{rid}"), 200).data()
     if failed["status"] != "failed" or failed["attachmentId"] is not None or failed["manifest"] is not None:
         raise AssertionError("Report after regrant disclosed a failed publication")
+    if check(owner.request("GET", attachment), 200).body != artifact.body:
+        raise AssertionError("Regranted report bytes changed")
     return "revoked frozen report scope blocked publication and download"
 
 
@@ -189,10 +217,13 @@ def single(stack, image, args, spec):
             try:
                 sample["reconciliation"], events = work.reconcile(stack)
                 sample["durable"], sample["workerEffects"] = verify_durable(stack, work, events, sample)
-                if rate == 12:
-                    sample["controls"].append(revocation_control(stack, work))
             except (AssertionError, KeyError, ValueError, subprocess.SubprocessError) as error:
                 verification_errors.append(str(error))
+            if rate == 12:
+                try:
+                    sample["controls"].append(revocation_control(stack, work))
+                except (AssertionError, KeyError, ValueError, subprocess.SubprocessError) as error:
+                    verification_errors.append(str(error))
             sample["verificationFailures"] = verification_errors
             if "failure" in sample["warmup"]:
                 verification_errors.append(sample["warmup"]["failure"])
