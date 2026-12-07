@@ -694,3 +694,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   4. **Sizing for the owner.** The hand-off records the measured headroom and recommends at least 3 vCPU for the production host before cutover. Cutover stays paused, and the owner decides.
   5. **Gate networking.** The brief's "no external services" covers the application, tests and drills. It does not cover image builds and dependency audits. The fresh-clone gate may reach the package registries and pinned downloads its Dockerfiles and audits already use, as in M1–M4.
 - **Approved by:** root under D-046.
+
+## D-075: M6 load — CPU-set method and refused uploads at saturation (CONTRACT ISSUE M6-01, third ruling) — root decision under D-046 (2026-12-07)
+- **Evidence** (`kufang/RESULTS.md` M6, "Root reruns on a shared CPU set"):
+  - Quota-only caps throttled PostgreSQL in bursts while other services idled. On one shared 2-CPU set, the gating 10× checkpoint-only peak had current p95 0.160 s and the differential pair passed with the backup verified in the window.
+  - The 100× peak at 3 GiB refused 11 uploads with `RETRYABLE` after the four-attempt budget. There was no partial effect: 11 receipts absent, none extra. The browser tells the user to retry with the same content.
+- **Rulings:**
+  1. Load samples run on one shared CPU set sized to the vCPU budget, with the per-service quotas kept. The D-074 10× medians from the quota-only method stand. They are the more pessimistic measurement and already pass.
+  2. In D-074 ruling 1, "no work is lost after the client's retry budget" means no request that was accepted or reported as successful goes missing. A request refused with an explicit retryable error, with no partial effect and the failure shown to the client, is an overload refusal. It counts toward the saturation characterization, not as lost work.
+  3. The ≥ 3 vCPU production recommendation from D-074 stands.
+

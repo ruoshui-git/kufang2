@@ -567,6 +567,24 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | 10× mixed peak 2 | 9346 | 849 / 805 | 692.73 | 18 / 19 / 4 | 616 / 2418 | 0 / 0 | 402.92 |
 | 10× mixed peak 3 | 9346 | 849 / 805 | 717.04 | 18 / 19 / 4 | 613 / 2414 | 0 / 0 | 404.89 |
 
+## Root reruns on a shared CPU set
+
+**Verified on WSL2 · method change.** Per-service CPU quotas without a shared CPU set throttled PostgreSQL in short bursts while other services sat idle, which a 2 vCPU host does not do. From `c441b3e` every measured service, the backup repository and the load ingress share one 2-CPU set (`KUFANG_M6_CPUSET`, default `4,5`). The hard quotas and the 3,072 MiB envelope stay in place: database 384 MiB / 0.75, app 1,312 MiB / 0.875, worker 992 MiB / 0.25, scheduler 256 MiB / 0.125 and backup repository 128 MiB / 0.25. The observer fails a sample whose inspected CPU set differs. Results from this method are not directly comparable with the quota-only rows above, which remain the gating 10× medians. [Caps and CPU set](../scripts/m6/load/stack.py) · [Observer check](../scripts/m6/load/measure.py)
+
+| Verified root peak at `c441b3e` | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10× checkpoint-only peak (gating) | 0.160 / 0.312 | 0.161 / 0.225 | 0.368 / 0.946 | 0.451 / 0.451 | 0.151 / 0.151 |
+| 10× differential pair, control | 0.114 / 0.181 | 0.115 / 0.165 | 0.166 / 0.280 | 0.320 / 0.321 | 0.235 / 0.235 |
+| 10× differential pair, with backup | 0.141 / 0.195 | 0.116 / 0.252 | 0.199 / 0.390 | 0.336 / 0.405 | 0.554 / 0.554 |
+
+**Verified correctness and recovery proof.** Each of the three samples completed 2,160/2,160 main offers in the window with zero upload retries, zero machine or unplanned errors and a drained queue (51.1–53.6 s). Each reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents, and passed the revoked-scope challenge. Bulk maxima were 4.045, 2.267 and 3.609 s. CSV durable maxima were 7.99, 12.01 and 7.20 s, and image maxima 33.31, 34.89 and 28.42 s. The checkpoint held writers for 0 ms and verified three WAL segments and 14 encrypted media entries. The differential `20261207-065239F_20261207-065323D` verified inside the peak with two WAL segments and 29 media entries and a 0 ms writer hold. Memory peaked at 808.29, 794.51 and 822.82 MiB with zero OOM events, deadlocks or observation errors. [Backup proof check](../scripts/m6/load/measure.py)
+
+**Verified worker OOM proof at `45eff9d`.** The release drill killed the worker under a 320 MiB limit with zero swap after the derivative became durable and before the first blob write. The worker exited with signal 9 and one OOM kill. The lease expired, a replacement token claimed the job on try 2, and exactly one durable effect and one published derivative resulted. The drill took 78.00 s. [Release drill](../scripts/m6/release/run.py)
+
+**Verified 100× characterization at `45eff9d` (quota-only method, 3,072 MiB).** The mixed peak completed 1,585/2,160 main offers in the window. Current p95/p99 was 58.389/60.056 s, historical 58.614/59.429 s and ordinary 60.396/111.413 s. PostgreSQL throttled in 2,173/2,996 CPU periods and the worker in 2,561/2,951. Uploads made 44 retries after 55 `RETRYABLE` responses. Eleven uploads exhausted the four-attempt budget and were refused with no partial effect: eleven receipt identities were absent and none extra. The queue still held work at the 120.196 s drain. Memory peaked at 1,224.21 MiB with zero OOM events. D-075 classifies these refusals. [D-075](../docs/project/DECISIONS.md) · [Upload retry](resources/js/upload.ts)
+
+**Verified focused checks.** At `c441b3e` the production-test browser run of `m4-media.spec.ts` passed 12 cases. Static analysis then found 14 errors in two files. After the fix, Pint passed 240 files, Larastan level 6 reported no errors in two runs, and the ops status and worker loop tests passed 5 cases with 99 assertions. [Worker command](app/Console/Commands/WorkerOnceCommand.php) · [Ops status tests](tests/Feature/OpsStatusTest.php)
+
 ## R4-1 query plans
 
 **Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)

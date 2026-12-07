@@ -63,6 +63,8 @@ final class WorkerOnceCommand extends Command
         // The supervisor starts a fresh process after a bounded number of polls.
         for ($poll = 1; $poll <= self::POLLS_PER_BOOT && ! $stopping; $poll++) {
             $worker->poll();
+            // The signal handler sets $stopping asynchronously during poll().
+            // @phpstan-ignore booleanNot.alwaysTrue
             if ($poll < self::POLLS_PER_BOOT && ! $stopping) {
                 sleep(1);
             }
