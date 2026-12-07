@@ -12,12 +12,18 @@
 | Keyboard paths | Tab/Shift+Tab focus and 44 CSS pixel control checks on exercised controls, Enter/Space activation, receipt picker Escape, stock selection and posting, distinct approval, settlement and count posting, correction reason, report result focus, saved view creation/cancellation and inbox preference change. |
 | Negative checks | Wrong password exposes a focused alert. Closed picker options are absent from the interactive flow. The proposing account has no approval action. Cancelled confirmations preserve fixture state. A denied resource exposes no download link. Text and PDF previews use inert text or canvas with no embedded document nodes. |
 
-**Recommendation.** Run the prepared matrix after the orchestrator supplies the disposable stack and browser slot. Use the matching project, fixture credentials and port from that stack. Here `8350` is S5's assigned HTTP port and the corresponding fixture DB port is `8351`. The launcher installs pinned browser dependencies and starts no web server for the native profile. [Browser launcher](../../kufang/run#L594) · [Port allocation](../project/briefs/M6-orchestrator.md#L168)
+**Recommendation.** Run the native matrix from the repository root in the assigned browser slot. This example uses S5's HTTP and fixture DB ports. The production-test launcher generates disposable credentials at startup and reuses them for the browser run. [Browser launcher](../../kufang/run#L594) · [Port allocation](../project/briefs/M6-orchestrator.md#L168)
 
 ```bash
-KUFANG_STACK=kufang2-m6-s5 P3A_HTTP_PORT=8350 P3A_DB_PORT=8351 \
-  KUFANG_SECRETS_FILE="$M6_FIXTURE_SECRETS" P3B_PROFILE=production-test \
+(
+  set -e
+  unset KUFANG_SECRETS_FILE BASE_URL SEED_DSN READ_DSN KUFANG_PUBLIC_ORIGIN BROWSER_SYNTHETIC
+  export KUFANG_STACK=kufang2-m6-s5 P3A_HTTP_PORT=8350 P3A_DB_PORT=8351
+  export P3B_PROFILE=production-test KUFANG_DISPOSABLE=1
+  trap './kufang/run down' EXIT
+  ./kufang/run up
   KUFANG_A11Y_REQUIRE_CSP=1 ./kufang/run browser tests/browser/m6-accessibility.spec.ts
+)
 ```
 
 **Recommendation.** Supply the integrated Nginx CSP for the enforced run. The matrix records CSP console errors and can require the enforced header on audited responses. Use the release security/ingress probes for hostile resources, framing and forwarding. Read `playwright-report/results.json` and its attachments (or the configured `BROWSER_REPORT_DIR`). Fix serious/critical axe results and retain any moderate findings with their rule, affected state and rationale. Review incomplete contrast checks manually. Inspect focus order, clipping, mobile hit targets and screenshots, particularly for the updated place picker, move confirmation, correction input, report/exports and saved-view confirmation. [Frozen gate](../project/contracts/M6.md#g--test-list-and-frozen-contract-self-check) · [Playwright config](../../kufang/playwright.config.ts)
