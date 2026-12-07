@@ -4,7 +4,9 @@ from decimal import Decimal
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
+import stat
 import struct
 import tarfile
 import tempfile
@@ -107,6 +109,9 @@ class IngressTests(unittest.TestCase):
             with self.subTest(block=block), patch.dict(os.environ, {"KUFANG_M6_PORT_BLOCK": block}), \
                     tempfile.TemporaryDirectory() as temp:
                 stack = Stack(temp, "load", load_ingress=True)
+                ingress_config = Path(stack.env["KUFANG_M6_INGRESS_CONF"])
+                self.assertEqual(ingress_config.read_bytes(), (HERE / "ingress.conf").read_bytes())
+                self.assertEqual(stat.S_IMODE(ingress_config.stat().st_mode), 0o644)
                 peer = stack.env["KUFANG_NETWORK_PREFIX"] + ".4"
                 http_port = {"host_ip": "127.0.0.1", "published": block, "target": 8320, "protocol": "tcp"}
                 app = {"environment": {"KUFANG_TRUSTED_PROXIES": peer}}

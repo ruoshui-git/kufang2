@@ -105,7 +105,11 @@ class Stack:
             KUFANG_TLS_PROXY_PORT=str(self.port + 3), KUFANG_BACKUP_WRITER_FILE=str(self.path / "writer.json"),
         )
         if self.load_ingress:
-            self.env["KUFANG_M6_INGRESS_CONF"] = str(LOAD_DIR / "ingress.conf")
+            ingress_config = self.path / "ingress.conf"
+            ingress_config.write_bytes((LOAD_DIR / "ingress.conf").read_bytes())
+            # The container runs as www-data even when the caller uses umask 077.
+            ingress_config.chmod(0o644)
+            self.env["KUFANG_M6_INGRESS_CONF"] = str(ingress_config.resolve())
         for role in ROLES:
             self.env[f"KUFANG_{role}_DB_PASSWORD"] = secrets.token_hex(32)
         self.secrets = self.path / "compose.env"
