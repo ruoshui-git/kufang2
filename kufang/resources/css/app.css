@@ -1,5 +1,7 @@
 @import 'tailwindcss';
 @import '@nuxt/ui';
+@import './nuxt-palette.css';
+@import './navigation-progress.css';
 
 @theme {
   --font-sans: system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
