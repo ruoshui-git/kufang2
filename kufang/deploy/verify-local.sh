@@ -298,6 +298,7 @@ verify_intake_decoder() {
     local credential token digest key holder elapsed status
     credential=$("${stage[@]}" operator intake-token-create --account="$admin" --reason='Local decoder fixture')
     token=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<< "$credential")
+    # shellcheck disable=SC2016
     KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
         $image = imagecreatetruecolor(8, 8);
         imagefill($image, 0, 0, 0x336699);
@@ -306,6 +307,7 @@ verify_intake_decoder() {
     digest=$(sha256sum "$scratch/decoder.png" | cut -d' ' -f1)
     key=00000000-0000-4000-8000-000000000042
 
+    # shellcheck disable=SC2016
     KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
         $file = fopen("/var/lib/kufang/private/.decode-lock", "c");
         if (!flock($file, LOCK_EX | LOCK_NB)) exit(1);
@@ -369,7 +371,8 @@ ALTER TABLE kufang.m4_export_job ADD COLUMN storage_generation uuid;
 WITH actor AS (SELECT id FROM kufang.account WHERE login = 'stage-admin'),
      job AS (
          INSERT INTO kufang.outbox (topic, schema_version, effect_key, actor_id, payload, state, run_after)
-         SELECT 'm4_export', 1, 'synthetic-rollback-generation', id, '{}', 'done', now() FROM actor
+         SELECT 'm4_export', 1, 'synthetic-rollback-generation', id, '{}',
+             'ready', now() + interval '1 day' FROM actor
          RETURNING id, actor_id
      )
 INSERT INTO kufang.m4_export_job (id, owner_id, requested_at, request, scope, admission, outbox_id)
@@ -444,6 +447,7 @@ if ((m4_media)); then
     # Upload genuine image bytes through M3, then reproduce the legacy intake
     # association writes while the M4 migration is still recorded.
     for color in 1 2; do
+        # shellcheck disable=SC2016
         KUFANG_IMAGE_TAG=previous "${compose[@]}" exec -T web php -r '
             $image = imagecreatetruecolor(8, 8);
             imagefill($image, 0, 0, (int) $argv[1]);
