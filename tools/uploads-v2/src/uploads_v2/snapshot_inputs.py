@@ -480,7 +480,7 @@ class SnapshotInputs:
     def check_register(
         self, register: dict[str, Object], supplements: set[str]
     ) -> dict:
-        stock = {}
+        reported = defaultdict(dict)
         for entry, row in register.items():
             src = self.sources[entry]
             key = row["Item 编号"]
@@ -502,11 +502,31 @@ class SnapshotInputs:
                 "register and reconciliation balance, unit or room differs",
             )
             require(
-                self.stock.get((room, key), 0) == qty,
+                reported[room, key].setdefault(self.location(src["warehouse"]), qty)
+                == qty,
+                "register reports conflicting balances for one stock position",
+            )
+
+        stock = {}
+        for (room, item), positions in reported.items():
+            total = self.stock.get((room, item), 0)
+            if len(positions) == 1 and next(iter(positions.values())) == total:
+                # The original register also reports room totals on its single
+                # warehouse row, including when stock lives on shelves.
+                if total:
+                    stock[room, item] = total
+                continue
+            require(
+                None not in positions
+                and all(
+                    self.stock_by_place.get((place, item), 0) == qty
+                    for place, qty in positions.items()
+                )
+                and exact_sum(positions.values()) == total,
                 "register and catalog balances differ",
             )
-            if qty:
-                stock[room, key] = qty
+            if total:
+                stock[room, item] = total
         for room, item in sorted(self.stock.keys() - stock.keys()):
             require(
                 item in supplements,

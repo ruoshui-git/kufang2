@@ -38,6 +38,7 @@ ENV_URL = "KUFANG_V2_BASE_URL"
 ENV_TOKEN = "KUFANG_V2_TOKEN"
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{43}")
 ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+EVIDENCE_RETRY_MAX_SECONDS = 4
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,10 @@ class APIError(Exception):
 
 class TransportError(Exception):
     """The request may have reached the server."""
+
+
+class BasisResponseTooLarge(TransportError):
+    """The successful read-only basis response exceeded the client byte cap."""
 
 
 class UnknownOutcome(Exception):
@@ -131,9 +136,24 @@ class IntakeClient:
                     method, route, status, payload=payload, headers=headers
                 )
             except APIError as exc:
-                if exc.status != 429 or exc.retry_after is None or attempt == 2:
+                if attempt == 2:
                     raise
-                sleep(exc.retry_after)
+                if exc.status == 429 and exc.retry_after:
+                    sleep(exc.retry_after)
+                elif (method, route, exc.status, exc.code) == (
+                    "POST",
+                    "/evidence",
+                    503,
+                    "RETRYABLE",
+                ):
+                    delay = exc.retry_after
+                    sleep(
+                        min(delay, EVIDENCE_RETRY_MAX_SECONDS)
+                        if delay is not None
+                        else 0.5 * 2**attempt
+                    )
+                else:
+                    raise
         raise AssertionError("throttle retry loop did not terminate")
 
     def _send(
@@ -158,6 +178,12 @@ class IntakeClient:
         try:
             with self._opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_BODY + 1)
+                if (
+                    response.status == status
+                    and len(raw) > MAX_BODY
+                    and route == "/basis"
+                ):
+                    raise BasisResponseTooLarge("basis response exceeds 16 MiB")
                 success = response.status == status and len(raw) <= MAX_BODY
                 replayed = (
                     response.headers.get("Idempotency-Replayed", "").lower() == "true"
@@ -194,7 +220,9 @@ class IntakeClient:
                 except (InputError, OSError, http.client.HTTPException):
                     cat, field = "HTTP_ERROR", None
             raw_retry = error.headers.get("Retry-After", "")
-            retry = int(raw_retry) if re.fullmatch(r"[1-9][0-9]?", raw_retry) else None
+            retry = (
+                int(raw_retry) if re.fullmatch(r"0|[1-9][0-9]?", raw_retry) else None
+            )
             raise APIError(
                 error.code,
                 cat,

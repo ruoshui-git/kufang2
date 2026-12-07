@@ -4,6 +4,7 @@ namespace Tests\Feature\M4Notifications;
 
 use App\Domain\Exports\ExportWork;
 use App\Domain\Reports\ReportBrowse;
+use App\Domain\Shared\Wire;
 use Symfony\Component\Process\Process;
 use Tests\Feature\M2Blackbox\Fixture;
 
@@ -27,7 +28,7 @@ test('the scheduler enqueues maintenance and digest work for the dedicated worke
     $schedule = new Process([PHP_BINARY, 'artisan', 'schedule:list', '--json'], env: ['CACHE_STORE' => 'array']);
     $schedule->mustRun();
     $commands = array_column(json_decode($schedule->getOutput(), true, 512, JSON_THROW_ON_ERROR), 'command');
-    expect($commands)->toContain('php artisan kufang:media-maintenance', 'php artisan kufang:expiry-digest');
+    expect($commands)->toContain('php artisan kufang:scheduler-tick');
     expect(in_array('php artisan kufang:worker-once', $commands, true))->toBeFalse();
 });
 
@@ -52,39 +53,101 @@ test('the scheduler runs both commands under the worker role with the database c
         expect($run->getExitCode())->toBe(0, $output);
         expect($output)->not->toContain('SQLSTATE');
         expect($output)->not->toMatch('/failed with exit code|Skipping/i');
-        expect($output)->toMatch('/kufang:media-maintenance.*DONE/')->toMatch('/kufang:expiry-digest.*DONE/');
+        expect($output)->toMatch('/kufang:scheduler-tick.*DONE/');
+        $status = new Process([PHP_BINARY, 'artisan', 'kufang:ops-status', '--json']);
+        $status->mustRun();
+        $heartbeat = json_decode($status->getOutput(), true, flags: JSON_THROW_ON_ERROR)['scheduler'];
+        expect($heartbeat['lastSuccessAt'])->not->toBeNull()
+            ->and($heartbeat['ageSeconds'])->toBeLessThan(10);
         expect($fixture->sql('SELECT horizon_seconds FROM m4_media_scan'))->toBe([['horizon_seconds' => 31536000]]);
         expect($fixture->sql('SELECT account_id, site_day FROM expiry_digest'))
             ->toBe([['account_id' => uid(Fixture::WEST), 'site_day' => '2026-10-15']]);
+        $lastTick = $fixture->sql('SELECT succeeded_at FROM scheduler_heartbeat');
+        $fixture->sql('REVOKE UPDATE (after_digest, horizon_seconds) ON m4_media_scan FROM kufang_worker');
+        try {
+            $failed = new Process([PHP_BINARY, 'artisan', 'kufang:scheduler-tick'], env: $run->getEnv());
+            expect($failed->run())->toBe(1);
+            expect($fixture->sql('SELECT succeeded_at FROM scheduler_heartbeat'))->toBe($lastTick);
+        } finally {
+            $fixture->sql('GRANT UPDATE (after_digest, horizon_seconds) ON m4_media_scan TO kufang_worker');
+        }
     } finally {
         $fixture->sql('UPDATE m4_media_scan SET horizon_seconds = NULL, after_digest = NULL');
     }
 });
 
-test('authenticated logout retires only the submitted device owned by that account', function (): void {
+/** @param list<string> $headers */
+function enrollmentCookie(array $headers): string
+{
+    $cookies = array_values(array_filter($headers,
+        static fn (string $line): bool => str_starts_with($line, 'Set-Cookie: kufang_push_enrollment=')));
+    expect($cookies)->toHaveCount(1);
+    expect(strtolower($cookies[0]))->toContain('secure', 'httponly', 'samesite=lax');
+    $cookie = explode(';', substr($cookies[0], strlen('Set-Cookie: ')), 2)[0];
+
+    return substr($cookie, strlen('kufang_push_enrollment='));
+}
+
+function browserCookies(int $actor, string $proof): string
+{
+    return 'kufang_session='.Wire::base64url(\tokens($actor)[0]).'; kufang_push_enrollment='.$proof;
+}
+
+test('logout requires proof bound to this enrolled device and account', function (string $case, bool $retired): void {
     $fixture = new Fixture;
     $fixture->reset();
-    $first = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-first'))->input(), Fixture::WEST));
+    $subscription = (new BrowserSubscription('/push/logout-first'))->input();
+    $enrolled = request('POST', '/push/devices', $subscription, Fixture::WEST);
+    $first = ok($enrolled);
+    $proof = enrollmentCookie($enrolled[2]);
     $second = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-second'))->input(), Fixture::WEST));
     $foreign = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/logout-foreign'))->input(), Fixture::EAST));
-    $header = 'X-Kufang-Push-Device';
-    $logout = static fn (int $actor, string $device, array $extra = []) => request('DELETE', '/session', actor: $actor,
-        headers: $extra + [$header => $device]);
-
-    error($logout(Fixture::WEST, $first['id'], ['X-CSRF-Token' => 'invalid']), 403, 'CSRF');
-    expect(ok($logout(Fixture::OTHER_ADMIN, $foreign['id']), 200))->toBe(['signedOut' => true]);
-    expect($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$first['id']])[0]['enabled'])->toBeTrue();
-    expect(ok($logout(Fixture::WEST, $first['id']), 200))->toBe(['signedOut' => true]);
-    error(request('GET', '/push/devices', actor: Fixture::WEST), 401, 'UNAUTHENTICATED');
-    expect($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$first['id']])[0]['enabled'])->toBeFalse()
-        ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$second['id']])[0]['enabled'])->toBeTrue()
-        ->and($fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$foreign['id']])[0]['enabled'])->toBeTrue();
-})->skip(noMock(), 'Requires the disposable push mock.');
+    $id = match ($case) {
+        'different device' => $second['id'],
+        'other account' => $foreign['id'],
+        default => $first['id'],
+    };
+    $actor = $case === 'other account' ? Fixture::EAST : Fixture::WEST;
+    $headers = ['X-Kufang-Push-Device' => $id];
+    if ($case !== 'missing proof') {
+        $headers['Cookie'] = browserCookies($actor, $case === 'invalid proof' ? 'invalid' : $proof);
+    }
+    if ($case === 'stale proof') {
+        $reenrolled = request('POST', '/push/devices', $subscription, Fixture::WEST);
+        expect(ok($reenrolled)['id'])->toBe($id);
+        expect(enrollmentCookie($reenrolled[2]))->not->toBe($proof);
+    }
+    if ($case === 'legacy reenrollment') {
+        $fixture->sql('UPDATE push_device SET enrollment_digest = NULL WHERE id = ?', [$id]);
+        $again = request('POST', '/push/devices', $subscription, Fixture::WEST);
+        expect(ok($again)['id'])->toBe($id);
+        $headers['Cookie'] = browserCookies($actor, enrollmentCookie($again[2]));
+    }
+    error(request('DELETE', '/session', actor: $actor, headers: ['X-CSRF-Token' => 'invalid'] + $headers), 403, 'CSRF');
+    error(request('DELETE', '/session', actor: $actor, headers: ['Cookie' => 'kufang_push_enrollment='.$proof] + $headers), 401, 'UNAUTHENTICATED');
+    $enabled = static fn (string $device): bool => $fixture->sql('SELECT enabled FROM push_device WHERE id = ?', [$device])[0]['enabled'];
+    expect($enabled($first['id']))->toBeTrue();
+    expect(ok(request('DELETE', '/session', actor: $actor, headers: $headers), 200))->toBe(['signedOut' => true]);
+    error(request('GET', '/push/devices', actor: $actor), 401, 'UNAUTHENTICATED');
+    expect($enabled($first['id']))->toBe(! $retired)
+        ->and($enabled($second['id']))->toBeTrue()
+        ->and($enabled($foreign['id']))->toBeTrue();
+})->with([
+    'matching browser' => ['matching proof', true],
+    'different UUID on this account' => ['different device', false],
+    'different account' => ['other account', false],
+    'missing proof' => ['missing proof', false],
+    'invalid proof' => ['invalid proof', false],
+    'stale proof' => ['stale proof', false],
+    'legacy enrollment' => ['legacy reenrollment', true],
+])->skip(noMock(), 'Requires the disposable push mock.');
 
 test('a same-origin fresh tab can recover a token scoped to logout', function (): void {
     $fixture = new Fixture;
     $fixture->reset();
-    $first = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/recovery-first'))->input(), Fixture::WEST));
+    $enrolled = request('POST', '/push/devices', (new BrowserSubscription('/push/recovery-first'))->input(), Fixture::WEST);
+    $first = ok($enrolled);
+    $enrollment = browserCookies(Fixture::WEST, enrollmentCookie($enrolled[2]));
     $second = ok(request('POST', '/push/devices', (new BrowserSubscription('/push/recovery-second'))->input(), Fixture::WEST));
     $path = '/session/logout-token';
     $origin = ['Origin' => \testOrigin()];
@@ -105,7 +168,7 @@ test('a same-origin fresh tab can recover a token scoped to logout', function ()
     error($logout(Fixture::EAST, $logoutHeaders), 403, 'CSRF');
     error(request('PUT', '/preferences/display', ['density' => 'compact', 'textSize' => 'normal'], Fixture::WEST, $logoutHeaders), 403, 'CSRF');
 
-    $response = $logout(Fixture::WEST, $logoutHeaders + ['X-Kufang-Push-Device' => $first['id']]);
+    $response = $logout(Fixture::WEST, $logoutHeaders + ['Cookie' => $enrollment]);
     expect(ok($response, 200))->toBe(['signedOut' => true]);
     expect(implode("\n", $response[2]))->toContain('Set-Cookie: kufang_session=;', 'Max-Age=0');
     error(request('GET', '/push/devices', actor: Fixture::WEST), 401, 'UNAUTHENTICATED');

@@ -6,7 +6,7 @@ use Tests\Feature\M2Blackbox\Fixture;
 
 final class ResourceFixture
 {
-    public static function seed(int $rows, bool $longestRequestNote = false): Fixture
+    public static function seed(int $rows, bool $longestRequestNote = false, bool $shortNotes = false): Fixture
     {
         $fixture = new Fixture;
         $fixture->reset();
@@ -22,8 +22,9 @@ final class ResourceFixture
             SELECT ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid AS item_id,
                 i, 'EXPORT-RESOURCE-' || lpad(i::text, 6, '0') AS code
             FROM generate_series(100001, 100000 + ?::int) AS seeded(i)", [$rows]);
+        $noteLength = $shortNotes ? 8 : 32767;
         $db->exec("INSERT INTO item (id,name,description,base_unit,tracking)
-            SELECT item_id, '合成物品 ' || i, repeat('库',32767), 'm2ea', 'none' FROM export_resource_rows");
+            SELECT item_id, '合成物品 ' || i, repeat('库',{$noteLength}), 'm2ea', 'none' FROM export_resource_rows");
         if ($longestRequestNote) {
             // Wire text has no independent length cap. Leave room for the
             // other fields of a catalog command in the 16 MiB JSON body.
@@ -45,14 +46,14 @@ final class ResourceFixture
     }
 
     /** @return array{0:string,1:string,2:float} */
-    public static function queue(Fixture $fixture, string $format, bool $notes = true, string $view = 'stock'): array
+    public static function queue(Fixture $fixture, string $format, bool $notes = true, string $view = 'stock', bool $grouped = true): array
     {
         $start = hrtime(true);
         [$status, $json] = \send('POST', '/exports', [
             'view' => $view, 'format' => $format, 'paper' => null, 'archive' => null,
             'query' => (object) ($view === 'stock' ? [
                 'placeId' => \uid(Fixture::ROOM), 'columns' => $notes ? ['itemCode', 'note', 'available'] : ['itemCode', 'available'],
-                'groupBy' => ['itemCode'],
+                'groupBy' => $grouped ? ['itemCode'] : [],
             ] : ['placeId' => \uid(Fixture::ROOM), 'columns' => ['recordId', 'note']]),
         ], Fixture::WEST, ['X-P3A-Clock' => Fixture::NOW]);
         if ($status !== 202) {

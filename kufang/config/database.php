@@ -22,6 +22,9 @@ return [
     'default' => 'pgsql',
     'connections' => [
         'pgsql' => $runtime,
+        'ops' => array_replace($runtime, [
+            'options' => $runtime['options'] + [PDO::ATTR_TIMEOUT => 2],
+        ]),
         'export_snapshot' => $runtime,
         'draft_worker' => $postgres + [
             'username' => env('KUFANG_DRAFT_WORKER_DB_USERNAME'),

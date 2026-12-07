@@ -10,12 +10,12 @@ from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
-from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from zlib import error as DeflateError
 
 from .model import MAX_BODY, InputError, Object, boolean, object_, records, sha
 from .snapshot_inputs import SnapshotInputs, local_input, require, text_fields
-from .source import MEDIA, Blob, child, relative
+from .source import MEDIA, Blob, bzip2_member, child, relative
 
 MEDIA_SUFFIXES = MEDIA.keys() | {
     ".heic",
@@ -130,7 +130,8 @@ class ArchiveBudget:
                     relative(info.filename)
                     if (
                         info.flag_bits & 1
-                        or info.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
+                        or info.compress_type
+                        not in (ZIP_STORED, ZIP_DEFLATED, ZIP_BZIP2)
                         or info.filename in selected
                     ):
                         raise InputError(
@@ -175,6 +176,22 @@ class ArchiveBudget:
                         )
                     selected[info.filename] = (info, suffix)
                 for info, suffix in selected.values():
+                    if info.compress_type == ZIP_BZIP2:
+                        legacy = hashlib.md5(usedforsecurity=False)
+                        current = hashlib.sha256()
+                        for chunk in bzip2_member(archive, info):
+                            legacy.update(chunk)
+                            current.update(chunk)
+                        yield (
+                            Blob(path, info.filename),
+                            suffix,
+                            (
+                                legacy.hexdigest(),
+                                current.hexdigest(),
+                                info.file_size,
+                            ),
+                        )
+                        continue
                     # ZipExtFile ordinarily truncates to the declared size. Let
                     # it read one extra byte to detect a falsely small header.
                     checked = copy(info)
@@ -385,23 +402,36 @@ def compare_attachments(
 
 def compare_candidates(choices: list[list[int]]) -> None:
     """Require a one-to-one assignment for every supplied File descriptor."""
-    assigned = {}
-
-    def match(index: int, seen: set[int]) -> bool:
-        for candidate in choices[index]:
-            if candidate in seen:
-                continue
-            seen.add(candidate)
-            if candidate not in assigned or match(assigned[candidate], seen):
-                assigned[candidate] = index
-                return True
-        return False
+    assigned: dict[int, int] = {}
+    matched: dict[int, int] = {}
 
     for index in sorted(range(len(choices)), key=lambda i: len(choices[i])):
-        require(
-            match(index, set()),
-            "projected attachment identities differ from the current catalog",
-        )
+        # Follow alternating edges to an unused candidate, then update the
+        # assignments along that path. Each candidate is explored once.
+        parent: dict[int, int] = {}
+        stack = [(index, iter(choices[index]))]
+        while stack:
+            descriptor, options = stack[-1]
+            candidate = next(options, None)
+            if candidate is None:
+                stack.pop()
+            elif candidate not in parent:
+                parent[candidate] = descriptor
+                if candidate in assigned:
+                    owner = assigned[candidate]
+                    stack.append((owner, iter(choices[owner])))
+                else:
+                    while candidate is not None:
+                        descriptor = parent[candidate]
+                        assigned[candidate] = descriptor
+                        previous = matched.get(descriptor)
+                        matched[descriptor] = candidate
+                        candidate = previous
+                    break
+        else:
+            require(
+                False, "projected attachment identities differ from the current catalog"
+            )
 
 
 class SnapshotMedia:

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
+if [[ ${1:-} == provision ]]; then
+    shift
+    exec python3 "$repo/scripts/m6/recovery/provision.py" "$@"
+fi
+if [[ ${1:-} != --project || ${2:-} != kufang2-m6-* || ${3:-} == "" ]]; then
+    printf 'Usage: %s --project PROJECT {bootstrap|run --type full|diff|checkpoint|status|schedule|hold|release}\n' "$0" >&2
+    exit 2
+fi
+project=$2
+shift 2
+if [[ ! $project =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,51}$ ]]; then exit 2; fi
+db=
+for name in "$project" "$project-disposable" "$project-disposable-prod"; do
+    mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$name" \
+        --filter 'label=com.docker.compose.service=db' --filter 'label=com.docker.compose.oneoff=False')
+    if (( ${#ids[@]} > 1 )) || [[ -n $db && ${#ids[@]} == 1 ]]; then
+        printf 'Ambiguous backup project: %s\n' "$project" >&2
+        exit 2
+    fi
+    if (( ${#ids[@]} == 1 )); then db=${ids[0]}; fi
+done
+if [[ -z $db ]]; then
+    printf 'No running backup-enabled DB for %s\n' "$project" >&2
+    exit 2
+fi
+if [[ $1 == bootstrap ]]; then
+    docker exec "$db" /opt/kufang-backup/provision-db
+fi
+exec docker exec --user postgres "$db" python3 /opt/kufang-backup/backup.py "$@"

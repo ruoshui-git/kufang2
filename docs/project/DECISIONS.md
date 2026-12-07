@@ -641,3 +641,75 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   - the hand-off package from the implementation plan;
   - `HANDOFF.md`, listing every root decision under D-046 for the owner.
 - **Approved by:** root under D-046, with the owner's go-ahead to plan and start M6.
+
+## D-073: M6 freeze rulings (CONTRACT ISSUES M6-01, M6-02) — root decision under D-046 (2026-12-06)
+- **M6-01 (the REQ-OPS-01 DECISION NEEDED).**
+  - The primary-cap service budgets in `contracts/M6.md` §D are adopted as initial release thresholds:
+    - current reads: p95 1 s / p99 2 s;
+    - historical reads and ordinary mutations: 2 s / 4 s;
+    - evidence upload and CSV enqueue: 3 s / 6 s;
+    - 1,000-line posts: ≤ 20 s each;
+    - CSV and image derivative work: ≤ 120 s each;
+    - throughput: ≥ 95% of offers completed in the window, with a drain of at most 120 s.
+  - These numbers are uncalibrated. A miss is reported with its measurement and cause, and the threshold is never relaxed silently.
+  - Lost work, a scope leak, an unplanned error or a primary-cap OOM always fails the gate.
+- **M6-02 (media retention horizon, M4-01).**
+  - Physical reclamation needs both a 35-day minimum orphan age and proof from a verified combined recovery catalog that no retained restorable point, in-flight checkpoint, release hold or active restore references the bytes.
+  - A missing or stale catalog disables destructive cleanup.
+  - The setting stays unset by default. Root turns it on per environment only after that environment has a verified catalog.
+- **Release-transition drill.**
+  - V1 is the milestone's starting `main` image and V2 is the M6 build.
+  - No job-payload version change is added to production code just for the drill. A test-only variant may live only in the drill harness.
+- **Bounds:**
+  - the checkpoint writer barrier holds writers for at most 2 s, and the load drills measure it;
+  - a 100× load run stops after 2 hours of wall time and is reported;
+  - the ops status endpoint is internal only, and the CLI is the primary interface;
+  - deploy refuses activation without the dedicated edge network (RN-STG-01).
+- **Approved by:** root under D-046.
+
+## D-074: M6 load results — scope of the M6-01 thresholds, upload retry and gate networking (CONTRACT ISSUE M6-01, second ruling) — root decision under D-046 (2026-12-07)
+- **Evidence** (`kufang/RESULTS.md` M6, runtime 61fbe28, exact caps):
+  - **1×:** steady and mixed peak pass. Mixed peak current p95 0.326 s, all holdings reconciled.
+  - **10× steady:** passes.
+  - **10× mixed peak, three repetitions:** current p95 0.917 / 0.876 / 1.004 s. #2 had two upload 503 `RETRYABLE`, each offered while the same client's previous upload was still in flight.
+  - **10× peak with a differential backup:** the backup verified in the window with a 0 ms writer hold. Current p95 was 3.41 s and ordinary p95 4.74 s.
+  - **100× primary peak:** saturates. 75% of offers completed in the window, p95 about 51 s, and PostgreSQL was throttled in 81% of CPU periods. Holdings reconciled.
+  - **100× stress at 1.5 GiB:** the worker cgroup recorded 12 OOM kills. Holdings reconciled.
+  - Real staging data is at the 1× scale: 655 holdings, against 748 in the 1× fixture.
+- **Rulings:**
+  1. **Where the thresholds gate.** The M6-01 thresholds gate the 1× and 10× scales at 2 vCPU / 3 GiB. At 10× each class is judged on the **median of the three repetitions'** p95 and p99. The 100× primary peak and the 1.5 GiB stress run are **capacity characterization**: report the saturation point, CPU throttling and memory. Their correctness requirements still gate, at every scale:
+     - every final holding reconciles;
+     - no scope leak;
+     - no work is lost after the client's retry budget;
+     - a worker OOM kill loses no job: its lease expires and is re-claimed with one effect.
+  2. **Upload `RETRYABLE` is retried by clients, as the contract intends.**
+     - The browser upload path retries a `RETRYABLE` upload automatically, with the same bytes, a bounded backoff honouring `Retry-After`, and at most 4 attempts within 10 s. It shows the error only after that.
+     - The load harness models the same client.
+     - An offer that succeeds within the budget is a success, with latency measured from the first attempt.
+     - The nginx one-upload-per-client rule stays unchanged.
+  3. **Backups during the day:**
+     - Full and differential backups run off-hours by schedule, and every backup and checkpoint process runs at the lowest CPU and I/O priority available (cgroup CPU weight or nice/ionice).
+     - The daytime operation is the 5-minute media checkpoint. A 10× mixed peak with checkpoints only (no full or differential backup) must meet the ruling-1 thresholds.
+     - `timed-peak-with-backup` with a differential keeps its correctness gates: backup verified in the window, barrier ≤ 2 s, every holding reconciled, no unplanned errors. Its latency is reported against the thresholds but doesn't gate.
+  4. **Sizing for the owner.** The hand-off records the measured headroom and recommends at least 3 vCPU for the production host before cutover. Cutover stays paused, and the owner decides.
+  5. **Gate networking.** The brief's "no external services" covers the application, tests and drills. It does not cover image builds and dependency audits. The fresh-clone gate may reach the package registries and pinned downloads its Dockerfiles and audits already use, as in M1–M4.
+- **Approved by:** root under D-046.
+
+## D-075: M6 load — CPU-set method and refused uploads at saturation (CONTRACT ISSUE M6-01, third ruling) — root decision under D-046 (2026-12-07)
+- **Evidence** (`kufang/RESULTS.md` M6, "Root reruns on a shared CPU set"):
+  - Quota-only caps throttled PostgreSQL in bursts while other services idled. On one shared 2-CPU set, the gating 10× checkpoint-only peak had current p95 0.160 s and the differential pair passed with the backup verified in the window.
+  - The 100× peak at 3 GiB refused 11 uploads with `RETRYABLE` after the four-attempt budget. There was no partial effect: 11 receipts absent, none extra. The browser tells the user to retry with the same content.
+- **Rulings:**
+  1. Load samples run on one shared CPU set sized to the vCPU budget, with the per-service quotas kept. The D-074 10× medians from the quota-only method stand. They are the more pessimistic measurement and already pass.
+  2. In D-074 ruling 1, "no work is lost after the client's retry budget" means no request that was accepted or reported as successful goes missing. A request refused with an explicit retryable error, with no partial effect and the failure shown to the client, is an overload refusal. It counts toward the saturation characterization, not as lost work.
+  3. The ≥ 3 vCPU production recommendation from D-074 stands.
+
+## D-076: M6 review dispositions — steady-run coverage and backup isolation — root decision under D-046 (2026-12-07)
+- **Evidence:** the independent milestone and security reviews (REVIEW_FINDINGS "Review M6R") and the fix confirmation (M6R2).
+- **Rulings:**
+  1. **Steady runs cover every M6-01 class.** Gated 1× and 10× steady runs add two all-authorized CSV requests (at 25% and 75% of the window) and 20 image uploads spread evenly across it. These are non-main offers, so the 4/s main stream and its throughput floor are unchanged. This is stricter than the frozen schedule in contracts/M6.md §D, which put CSV and images only in the peak. It amends that schedule, and each gated run must report every class.
+  2. **S-F1 (Medium) is accepted for staging and must close before production cutover.** Exploiting it needs code execution as `postgres` inside the DB container. Tracked as M6S-01: move archive-push and backup execution to the repository side behind a narrow request protocol, so the DB side can no longer reach a full pgBackRest repository server. On S3, also enforce immutability on the server side (versioning plus object lock, or a policy denying delete and overwrite to the writer key).
+  3. **S-F5 (Low) must also close before production.** Tracked as M6S-05: run the expiry and restore runners with `--cap-drop ALL`, only the capabilities they need and `no-new-privileges`, and run expiry under the broker's lock.
+  4. **S-F6 is accepted as documented.** The ops bearer is not a boundary against code running inside the web container.
+  5. **N7 is accepted.** The load drain waits on every outbox topic. The load workload must not create jobs that the load stack's worker cannot claim.
+

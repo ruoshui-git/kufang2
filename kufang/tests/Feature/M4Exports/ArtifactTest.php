@@ -195,3 +195,57 @@ it('writes site time with its actual offset for both sides of a fall-back overla
         $files->cleanup();
     }
 });
+
+it('includes exactly 100000 XLSX cells and refuses the next cell', function () {
+    $columns = [];
+    $cells = [];
+    for ($column = 0; $column < 20; $column++) {
+        $key = 'synthetic'.$column;
+        $columns[] = ['key' => $key, 'label' => $key, 'type' => 'text'];
+        $cells[$key] = 'text';
+    }
+    $result = m4ExportFixture()->result;
+    $result['query']['groupBy'] = [];
+    $result['groups'] = [];
+    $result['columns'] = $columns;
+    $result['rows'] = array_fill(0, 4998, ['cells' => $cells]);
+    $result['restrictions'][] = ['label' => '合成限制', 'value' => '最后一格'];
+    $table = new ExportTable($result, 'xlsx');
+    expect((count($result['rows']) + 1) * count($columns) + count($table->summaryHeadings())
+        + array_sum(array_map(count(...), iterator_to_array($table->summaryRows()))) + count($table->restrictions()))->toBe(100000);
+
+    $request = ['view' => 'reconciliation', 'query' => ['groupBy' => []], 'format' => 'xlsx', 'archive' => null];
+    $exact = new ExportFiles(uid(89_100));
+    $over = new ExportFiles(uid(89_101));
+    try {
+        expect(ExportRenderer::render($exact, $table, $request, [])['primary']['bytes'])->toBeGreaterThan(0);
+        $result['restrictions'][] = ['label' => '合成限制', 'value' => '多一格'];
+        expect(fn () => ExportRenderer::render($over, new ExportTable($result, 'xlsx'), $request, []))->toThrow(ApiError::class, 'LIMIT')
+            ->and(is_file($over->path('report.xlsx')))->toBeFalse();
+    } finally {
+        $exact->cleanup();
+        $over->cleanup();
+    }
+});
+
+it('includes exactly 32 MiB of CSV data and refuses the next byte', function () {
+    $result = m4ExportFixture()->result;
+    $result['query']['groupBy'] = [];
+    $result['groups'] = [];
+    $result['columns'] = [['key' => 'note', 'label' => 'note', 'type' => 'text']];
+    $result['rows'] = array_fill(0, 511, ['cells' => ['note' => str_repeat('a', 65536)]]);
+    $remaining = ExportFiles::TABLE_BYTES - strlen("\"note\"\n") - 511 * (65536 + 3) - 3;
+    $result['rows'][] = ['cells' => ['note' => str_repeat('a', $remaining)]];
+    $table = new ExportTable($result, 'csv');
+    $request = ['view' => 'reconciliation', 'query' => ['groupBy' => []], 'format' => 'csv', 'archive' => null];
+    $exact = new ExportFiles(uid(89_102));
+    $over = new ExportFiles(uid(89_103));
+    try {
+        expect(ExportRenderer::render($exact, $table, $request, [])['primary']['bytes'])->toBe(ExportFiles::TABLE_BYTES);
+        $result['rows'][511]['cells']['note'] .= 'a';
+        expect(fn () => ExportRenderer::render($over, new ExportTable($result, 'csv'), $request, []))->toThrow(ApiError::class, 'LIMIT');
+    } finally {
+        $exact->cleanup();
+        $over->cleanup();
+    }
+});

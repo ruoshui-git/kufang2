@@ -50,6 +50,35 @@ final class Worker
         return $this->explicit ? ExecutionContext::for($store) : new ExecutionContext($store);
     }
 
+    public function usesExplicitHooks(): bool
+    {
+        return $this->explicit;
+    }
+
+    public function exportTestDeadline(): ?float
+    {
+        $seconds = $this->context->option('P3B_EXPORT_DEADLINE_SECONDS');
+
+        return $seconds === null ? null : max(0.1, min(120.0, (float) $seconds));
+    }
+
+    /** @param callable(callable(): void): mixed $work */
+    public function prepareExport(stdClass $job, callable $work): mixed
+    {
+        if ($this->context->option('P3B_WORKER_GATE_DURING_PREPARE') !== null) {
+            return $this->prepare($job, static fn (): mixed => $work(static fn () => null));
+        }
+        $interval = intdiv($this->leaseSeconds * 1_000_000_000, 3);
+        $next = hrtime(true) + $interval;
+
+        return $work(function () use ($job, $interval, &$next): void {
+            if (hrtime(true) >= $next) {
+                ApiError::require($this->renew((string) $job->id, $job->lease_token), 'STALE_VERSION');
+                $next = hrtime(true) + $interval;
+            }
+        });
+    }
+
     public function store(): Store
     {
         return $this->store;
@@ -275,8 +304,13 @@ final class Worker
         } while ($ready === 0 && $this->renew($id, $token));
     }
 
-    public function prepare(stdClass $job, callable $work): mixed
+    public function prepare(stdClass $job, callable $work, bool $heartbeat = true): mixed
     {
+        if (! $heartbeat && $this->context->option('P3B_WORKER_GATE_DURING_PREPARE') === null
+            && $this->context->option('P3B_WORKER_GATE_BEFORE_PUBLISH') === null) {
+            return $work();
+        }
+
         // A child process has its own PostgreSQL connection and can renew
         // while this worker is in a snapshot transaction or blocked in GD.
         $process = proc_open(

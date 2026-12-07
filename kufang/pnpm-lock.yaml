@@ -172,6 +172,9 @@ importers:
       '@nuxt/ui':
         specifier: 4.13.1
         version: 4.13.1(b758e8fe980fc32c42be87105b52469e)
+      '@vueuse/core':
+        specifier: 14.4.0
+        version: 14.4.0(vue@3.5.47(typescript@6.0.3))
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438

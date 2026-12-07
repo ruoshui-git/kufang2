@@ -75,14 +75,16 @@ final class ExportQuery
      * @param  array<string, mixed>  $scope
      * @return array<string, mixed>
      */
-    public static function result(Store $store, Access $access, array $input, array $scope, string $now, bool $all, bool $admission = false): array
+    public static function result(Store $store, Access $access, array $input, array $scope, string $now, bool $all, bool $admission = false, ?string $spillPath = null): array
     {
         self::linked();
         if ($all) {
             $scope['maxRows'] = $admission ? self::maxRows('csv') : self::maxRows($input['format']);
             $scope['rowMode'] = $admission ? 'sources' : 'export';
+            $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
+            $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
         }
-        $result = ReportBrowse::result($store, $access, $input['view'], $input['query'], $now, $scope, $all);
+        $result = ReportBrowse::result($store, $access, $input['view'], $input['query'], $now, $scope, $all, $spillPath);
         if ($admission) {
             return $result;
         }

@@ -1,13 +1,19 @@
 <?php
 
+use App\Domain\Access\Access;
 use App\Domain\Access\Session;
 use App\Domain\Media\Media;
+use App\Domain\Shared\ApiError;
+use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
+use App\Domain\Stock\Posting;
 use App\Testing\TestExecutionContext as Harness;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use PHPUnit\Framework\Assert;
+use Tests\Feature\M5Backend\Fixture as IntakeFixture;
 
 /** @return array{placeId: string, itemId: string, lotId: ?string, unitId: ?string, condition: string} */
 function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
@@ -2711,4 +2717,194 @@ test('TIME-01 keeps site dates stable across the daylight-saving gap and overlap
         ->and(Wire::instant('2026-11-01T01:30:00-05:00'))->toBe('2026-11-01T06:30:00.000000Z')
         ->and(Wire::siteDate('2026-11-01T05:30:00.000000Z'))->toBe('2026-11-01')
         ->and(Wire::siteDate('2026-11-01T06:30:00.000000Z'))->toBe('2026-11-01');
+});
+
+test('a receipt with distinct holdings rolls back on a later projection batch and replays once', function (): void {
+    $room = liveFixtureRoom(9000);
+    $db = fixtureDb();
+    $db->exec("WITH items AS (
+        INSERT INTO kufang.item (id,name,base_unit,tracking)
+        SELECT ('00000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid,
+               'Synthetic batch item ' || n, 'ea', 'none'
+        FROM generate_series(10000,10250) AS series(n) RETURNING id
+    )
+    INSERT INTO kufang.item_code (code,item_id,canonical)
+    SELECT 'BATCH-' || right(id::text, 12), id, true FROM items");
+    data(receive(9000, '999999999999998', 10250));
+    $input = ['lines' => array_map(static fn (int $item) => line(['to' => $room], item: $item), range(10000, 10250))];
+    $bad = $input;
+    $bad['lines'][250] = line(['to' => $room], '2', 10250);
+    $key = ['Idempotency-Key' => uid(9001)];
+    $projected = $db->prepare('SELECT qty::text FROM kufang.holding WHERE place_id = ? ORDER BY item_id');
+    $before = counts();
+    assertError(send('POST', '/receipts', $bad, headers: $key), 422, 'UNREPRESENTABLE_QTY');
+    $projected->execute([$room]);
+    expect(counts())->toBe($before)
+        ->and($projected->fetchAll(PDO::FETCH_COLUMN))->toBe(['999999999999998']);
+
+    $posted = data(send('POST', '/receipts', $input, headers: $key));
+    $legs = $db->prepare('SELECT l.item_id, h.item_id AS holding_item, d.qty::text
+        FROM kufang.event_line l JOIN kufang.stock_delta d USING (event_id, line_no)
+        JOIN kufang.holding h ON h.id = d.holding_id
+        WHERE l.event_id = ? ORDER BY l.line_no');
+    $legs->execute([$posted['eventId']]);
+    $expected = array_map(static fn (int $item) => [
+        'item_id' => uid($item), 'holding_item' => uid($item), 'qty' => '1',
+    ], range(10000, 10250));
+    $projected->execute([$room]);
+    $after = counts();
+    expect($posted['lineCount'])->toBe(251)
+        ->and($legs->fetchAll(PDO::FETCH_ASSOC))->toBe($expected)
+        ->and($projected->fetchAll(PDO::FETCH_COLUMN))->toBe([...array_fill(0, 250, '1'), '999999999999999'])
+        ->and($after)->toBe([$before[0] + 1, $before[1] + 251, $before[2] + 1, $before[3] + 1]);
+    $replay = send('POST', '/receipts', $input, headers: $key);
+    expect(Wire::canonical(data($replay)))->toBe(Wire::canonical($posted))
+        ->and($replay[2])->toContain('Idempotency-Replayed: true')
+        ->and(counts())->toBe($after);
+});
+
+test('a second conversion chunk reports missing items and units in input order', function (): void {
+    $room = liveFixtureRoom(9002);
+    $valid = line(['to' => $room]);
+    $missingItem = line(['to' => $room], item: 9002);
+    $missingConversion = line(['to' => $room], entry: 'bag');
+    $prefix = array_fill(0, 250, $valid);
+    assertError(send('POST', '/receipts', ['lines' => [...$prefix, $missingConversion]]), 422, 'UNREPRESENTABLE_QTY', '/lines/250/entryUnit');
+    assertError(send('POST', '/receipts', ['lines' => [...$prefix, $missingItem]]), 404, 'NOT_FOUND');
+
+    // The API checks item visibility first. Exercise the posting conversion path directly for error ordering.
+    $app = require __DIR__.'/../../bootstrap/app.php';
+    $app->useEnvironmentPath('/dev')->loadEnvironmentFrom('null');
+    $app->make(Kernel::class)->bootstrap();
+    restore_error_handler();
+    restore_exception_handler();
+    $store = new Store;
+    $store->db->transaction(function () use ($store, $prefix, $valid, $missingItem, $missingConversion): void {
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $now = '2026-10-15T16:00:00.000000Z';
+        $posting = new Posting($store, Access::principal($store, uid(80)), [], $now);
+        foreach ([
+            [[$missingConversion, $missingItem], 'UNREPRESENTABLE_QTY', '/lines/250/entryUnit'],
+            [[$missingItem, $missingConversion], 'NOT_FOUND', null],
+            [[$valid, $missingConversion], 'UNREPRESENTABLE_QTY', '/lines/251/entryUnit'],
+        ] as [$suffix, $code, $field]) {
+            expect(fn () => $posting->basicLines('receipt', ['lines' => [...$prefix, ...$suffix]], $now))
+                ->toThrow(fn (ApiError $error) => expect([$error->error, $error->field])->toBe([$code, $field]));
+        }
+    });
+});
+
+test('one holding chunk updates existing rows and inserts missing rows', function (): void {
+    $room = liveFixtureRoom(9003);
+    data(receive(9003, '4', 8));
+    $posted = data(send('POST', '/receipts', ['lines' => [
+        line(['to' => $room], '2', 8),
+        line(['to' => $room], '3', 3),
+    ]]));
+    $rows = fixtureDb()->prepare('SELECT d.line_no, h.item_id, d.qty::text AS leg, h.qty::text AS balance
+        FROM kufang.stock_delta d JOIN kufang.holding h ON h.id = d.holding_id
+        WHERE d.event_id = ? ORDER BY d.line_no');
+    $rows->execute([$posted['eventId']]);
+    expect($rows->fetchAll(PDO::FETCH_ASSOC))->toBe([
+        ['line_no' => 1, 'item_id' => uid(8), 'leg' => '2', 'balance' => '6'],
+        ['line_no' => 2, 'item_id' => uid(3), 'leg' => '3', 'balance' => '3'],
+    ]);
+});
+
+test('oppositely ordered overlapping multi-item posts both commit without 40P01 (3 repetitions)', function (): void {
+    $west = liveFixtureRoom(9004);
+    $east = liveFixtureRoom(9005);
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    $deadlocks = 'SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()';
+    $baseline = $reader->query($deadlocks)->fetchColumn();
+    $before = counts();
+    foreach (range(1, 3) as $repeat) {
+        $westGate = 9700 + $repeat * 2;
+        $eastGate = $westGate + 1;
+        $ctl->exec("SELECT pg_advisory_lock(1345536257, $westGate), pg_advisory_lock(1345536257, $eastGate)");
+        try {
+            $first = sendPending('/receipts', ['lines' => [line(['to' => $west], item: 3), line(['to' => $west], item: 8)]],
+                ['X-P3A-Gate-Before-Commit' => (string) $westGate]);
+            $second = sendPending('/receipts', ['lines' => [line(['to' => $east], item: 8), line(['to' => $east], item: 3)]],
+                ['X-P3A-Gate-Before-Commit' => (string) $eastGate]);
+            expect(gatePid($reader, $westGate))->not->toBe(gatePid($reader, $eastGate));
+        } finally {
+            $ctl->exec("SELECT pg_advisory_unlock(1345536257, $westGate), pg_advisory_unlock(1345536257, $eastGate)");
+        }
+        expect(data(pendingResponse($first))['lineCount'])->toBe(2)
+            ->and(data(pendingResponse($second))['lineCount'])->toBe(2);
+    }
+    expect($reader->query($deadlocks)->fetchColumn())->toBe($baseline)
+        ->and(counts())->toBe([$before[0] + 6, $before[1] + 12, $before[2] + 6, $before[3] + 6]);
+    $holdings = $reader->prepare('SELECT qty::text FROM kufang.holding WHERE place_id IN (?, ?) ORDER BY place_id, item_id');
+    $holdings->execute([$west, $east]);
+    expect($holdings->fetchAll(PDO::FETCH_COLUMN))->toBe(['3', '3', '3', '3']);
+});
+
+test('oppositely ordered intake catalog updates take exclusive item locks without 40P01 (3 repetitions)', function (): void {
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    [$low, $high] = [uid(9006), uid(9007)];
+    $insert = $ctl->prepare("INSERT INTO kufang.item (id, name, base_unit, tracking) VALUES (?, ?, 'ea', 'none')");
+    $code = $ctl->prepare('INSERT INTO kufang.item_code (item_id, code, canonical) VALUES (?, ?, true)');
+    foreach ([$low => 'LOCK-LOW', $high => 'LOCK-HIGH'] as $id => $label) {
+        $insert->execute([$id, $label]);
+        $code->execute([$id, $label]);
+    }
+    $secret = random_bytes(32);
+    $ctl->prepare("INSERT INTO kufang.intake_token (id, account_id, digest, issued_at, expires_at) VALUES (?, ?, ?, '2026-10-14Z', '2026-10-16Z')")
+        ->execute([(string) Str::uuid(), uid(80), hash('sha256', $secret)]);
+    // A fresh token and source network keep repeated runs out of earlier admission buckets.
+    $headers = ['Authorization' => 'Bearer '.Wire::base64url($secret), 'Cookie' => '',
+        'X-P3A-Source-IP' => sprintf('10.%d.%d.1', random_int(0, 255), random_int(0, 255))];
+    $holdLow = $ctl->prepare('SELECT pg_advisory_lock_shared(hashtextextended(?, 0))');
+    $releaseLow = $ctl->prepare('SELECT pg_advisory_unlock_shared(hashtextextended(?, 0))');
+    $tryHigh = $reader->prepare('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))');
+    $ctlPid = $ctl->query('SELECT pg_backend_pid()')->fetchColumn();
+    $deadlocks = 'SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()';
+    $baseline = $reader->query($deadlocks)->fetchColumn();
+    $items = $reader->prepare('SELECT name, revision FROM kufang.item WHERE id IN (?, ?) ORDER BY id');
+
+    foreach (range(1, 3) as $version) {
+        $ascendingId = 9010 + 2 * $version;
+        $approved = [];
+        foreach ([[$low, $high], [$high, $low]] as $direction => $order) {
+            $planId = $ascendingId + $direction;
+            $plan = IntakeFixture::plan($planId);
+            // Intake normalizes catalog rows by changeId. Keep each plan's item order through normalization.
+            foreach ($order as $index => $item) {
+                $plan['catalog'][] = ['changeId' => uid(9030 + $index), 'entity' => 'item', 'id' => $item,
+                    'operation' => 'update', 'expected' => $version, 'values' => (object) ['name' => "Synthetic update $planId"]];
+            }
+            $preview = data(send('POST', '/intake/preview', $plan, headers: $headers), 200);
+            expect($preview['findings'])->toBe([]);
+            $approved[] = ['plan' => $plan, 'approval' => ['reviewDigest' => $preview['reviewDigest'],
+                'approvedAt' => Harness::CLOCK, 'reference' => 'Synthetic approval', 'artifactDigest' => str_repeat('b', 64)]];
+        }
+
+        // The shared barrier blocks the first writer only if it needs an exclusive lock.
+        // Queue it first so a second writer that already holds the higher lock creates a cycle on release.
+        $holdLow->execute(['item:'.$low]);
+        try {
+            $first = sendPending('/intake/apply', $approved[0], $headers);
+            $firstPid = writerBlockedBy($reader, $ctlPid);
+            $second = sendPending('/intake/apply', $approved[1], $headers);
+            expect(writerBlockedBy($reader, $firstPid))->not->toBe($firstPid);
+            $tryHigh->execute(['item:'.$high]);
+            $higherLockAvailable = $tryHigh->fetchColumn();
+        } finally {
+            $releaseLow->execute(['item:'.$low]);
+        }
+
+        $firstResult = pendingResponse($first);
+        $secondResult = pendingResponse($second);
+        expect($higherLockAvailable)->toBeTrue('A writer locked the higher item before the lower item')
+            ->and($reader->query($deadlocks)->fetchColumn())->toBe($baseline, 'PostgreSQL detected a deadlock during catalog updates');
+        $accepted = data($firstResult);
+        assertError($secondResult, 409, 'STALE_VERSION');
+        $items->execute([$low, $high]);
+        expect($accepted['planId'])->toBe(uid($ascendingId))
+            ->and($items->fetchAll(PDO::FETCH_ASSOC))->toBe(array_fill(0, 2, ['name' => "Synthetic update $ascendingId", 'revision' => $version + 1]));
+    }
 });

@@ -1,0 +1,7 @@
+services:
+  backup-repository:
+    network_mode: !reset null
+    networks: [backup-egress]
+
+networks:
+  backup-egress:

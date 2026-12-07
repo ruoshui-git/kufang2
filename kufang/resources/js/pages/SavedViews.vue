@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { ref, shallowRef } from 'vue'
+import { nextTick, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, useCommand } from '../api'
 import ReportFilters from '../components/reports/ReportFilters.vue'
@@ -19,6 +19,23 @@ const relative = ref(false)
 const days = ref(30)
 const notice = ref('')
 const error = ref<ApiError>()
+let deleteTrigger: HTMLElement | null = null
+
+async function beginDelete(id: string, event: MouseEvent) {
+  deleteTrigger = event.currentTarget as HTMLElement
+  confirmId.value = id
+  edit.value = null
+  await nextTick()
+  document.getElementById(`delete-view-${id}`)?.focus()
+}
+
+async function cancelDelete() {
+  if (command.busy.value) return
+  confirmId.value = undefined
+  await nextTick()
+  deleteTrigger?.focus()
+  deleteTrigger = null
+}
 
 function beginEdit(row: SavedView) {
   notice.value = ''
@@ -116,12 +133,14 @@ async function remove(row: SavedView) {
         <div class="actions">
           <UButton class="touch" type="button" :disabled="reading" @click="run(row)">运行视图</UButton>
           <UButton class="touch" type="button" color="neutral" variant="outline" @click="beginEdit(row)">编辑</UButton>
-          <UButton class="touch" type="button" color="neutral" variant="outline" @click="confirmId = row.id; edit = null">删除</UButton>
+          <UButton class="touch" type="button" color="neutral" variant="outline" :aria-expanded="confirmId === row.id"
+            @click="beginDelete(row.id, $event)">删除</UButton>
         </div>
-        <div v-if="confirmId === row.id" class="actions">
+        <div v-if="confirmId === row.id" :id="`delete-view-${row.id}`" class="actions" tabindex="-1" role="alert"
+          @keydown.esc.prevent="cancelDelete">
           <p>删除「{{ row.name }}」？</p>
           <UButton class="touch" type="button" color="error" :disabled="command.busy.value" @click="remove(row)">确认删除</UButton>
-          <UButton class="touch" type="button" color="neutral" variant="outline" @click="confirmId = undefined">取消</UButton>
+          <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="command.busy.value" @click="cancelDelete">取消</UButton>
         </div>
         <form v-if="edit?.id === row.id" class="stack" aria-label="编辑已保存视图" @submit.prevent="save">
           <label class="field">

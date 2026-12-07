@@ -1,0 +1,11 @@
+services:
+  web:
+    environment:
+      KUFANG_OPS_STATUS_TOKEN_FILE: /run/secrets/kufang-ops-status
+    volumes:
+      - type: bind
+        source: ${KUFANG_OPS_STATUS_TOKEN_HOST_FILE:?Set the private ops bearer file}
+        target: /run/secrets/kufang-ops-status
+        read_only: true
+        bind:
+          create_host_path: false

@@ -334,3 +334,315 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 ## Outside this verification
 
 **Verified scope.** The skipped non-R1 rows are REP-07 (ERPNext reporting join keys) and NOT-02 (Frappe Notification Log and Desk). Both are Rejected. M4 reused the MED-03 intake associations from M5. The browser gate used Chromium emulation and the push tests used a local mock service. Physical iPhone photo picking, actual closed-app Web Push and the staging upgrade remain root staging checks. [Requirements](../docs/project/REQUIREMENTS.md), [M4 brief](../docs/project/briefs/M4-orchestrator.md), [M4 acceptance](../docs/project/contracts/M4.md#g--allowed-and-denied-cases).
+
+# M6 · Release readiness
+
+## D-056 Mago re-check
+
+**Verified in S4.** Mago 1.63.2 (Linux x86-64 asset SHA-256 `c02ea1e632cf77c6cd2eb46258b48a97dbf4f595d7a88c2d348a4a4d4fb55dc3`) scanned the 191 PHP files in `app/` and `tests/` at the S4 starting commit `2ab91da` with its locked development vendor dependencies. The offline Docker run used one CPU, 512 MiB, PHP 8.5 as the analysis target, one Mago thread, and the Laravel formatter and linter settings from the earlier experiment. These timings cover the starting tree. [D-056](../docs/project/DECISIONS.md#L416) · [Mago configuration and earlier benchmark](../docs/investigation/T-php-tooling.md#kufang-benchmark)
+
+| Command | First run | Immediate repeat | Result |
+| --- | ---: | ---: | --- |
+| `mago --config /bench/mago.toml --colors never fmt --check` | 0.222 s | 0.230 s | 178 files would reformat |
+| `mago --config /bench/mago.toml --colors never analyze --reporting-format=json` | 2.375 s | 1.942 s | 7,183 diagnostics |
+| `mago --config /bench/mago.toml --colors never lint --reporting-format=json` | 0.153 s | 0.164 s | 5,973 diagnostics |
+
+**Verified in S4.** Each command exited 1 in both runs. The check left source files untouched. D-056 retains Pint, Larastan and Pest in the production toolchain. [D-056](../docs/project/DECISIONS.md#L416)
+
+## Staging and uploads client
+
+**Verified.** On the integration branch, `KUFANG_UPLOADS_TEST_PORT=8349 uv run --offline --directory tools/uploads-v2 --locked pytest -q` passed 102 cases. The latest run took 6.64 s. The tests cover exact-key evidence retry, room and shelf rollups, split basis reads, bounded BZIP2 extraction, iterative descriptor matching, and the serialized plan size bound. [Uploads client tests](../tools/uploads-v2/tests)
+
+**Verified in S4.** `bash kufang/deploy/verify-local.sh --ingress-only kufang-v2:76fb40e8df89` passed 15 local checks in 65.663 s against the starting app image. A synthetic sibling route stayed available while trusted HTTPS was exercised from two Traefik addresses. The native intake decoder returned `503 RETRYABLE` after 1.155 s with neither a staging record nor a receipt, then accepted one stage on exact retry. The export rollback guard refused a pre-M6 image with a generated export before stopping web. POSIX and S3 Compose topology checks passed and the local POSIX repository process started with its paired sockets and networking disabled. These results precede integrated M6 readiness and physical recovery verification. [Staging fixture](deploy/verify-local.sh) · [Export generation guard](deploy/m6-rollback.sql)
+
+**Verified in S4.** The locked audit covered 140 Composer packages, 460 pnpm package versions and seven Python versions, with zero reported advisories or disallowed licenses. The frontend lock has no PrimeVue or PrimeUIX. The CSP fix adds a direct dependency on the existing `@vueuse/core` 14.4.0 resolution. The package version inventory is unchanged. [Support policy and audit evidence](../docs/ops/support-policy.md) · [Frontend lock](pnpm-lock.yaml)
+
+**Verified in the staging recovery follow-up.** The deployment CLI exposes POSIX scratch restore, expiry and recovery holds against the configured repository. The worker's Docker command fixture passed 40 cases and 166 assertions, including 31 denial cases. Shell syntax checks passed for five scripts. Scratch verification uses fresh volumes and a read-only repository mount with networking disabled. Staging acceptance remains root's run. [Staging recovery commands](../docs/ops/backup-recovery.md#verify-and-restore) · [Launcher](deploy/deploy.sh)
+
+## Drill harness checks
+
+**Verified.** The integration tree passed the three Python suites independently on WSL2.
+
+| Command | Passed |
+| --- | ---: |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 12 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/release` | 5 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s kufang/ops/backup` | 8 |
+
+**Verified in S2.** The focused fixture smoke on V1 `29e16b6` exercised 12 offer classes, seven controls and six query-plan classes in 24.49 s. The independent check reconciled 1,749 holding keys, 15 receipts, 11 events, 1,095 stock legs and 89 loan legs. Omitting a signed stock leg failed reconciliation. The smoke used one representative request per class. [Fixture smoke](../scripts/m6/load/check_fixture.py) · [Load and release commands](../scripts/m6/load/README.md)
+
+**Verified on M6 at `d3129c5`.** The same fixture smoke passed all 12 offer classes, seven controls and six plan classes in 26.87 s. It reconciled 1,749 holding keys including 78 retained zeros, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open allocations. The deliberately missing signed leg made the oracle fail on the M6 build. [Candidate fixture command](../scripts/m6/load/README.md) · [Oracle](../scripts/m6/load/workload.py)
+
+**Verified in the connection-budget follow-up.** The original polling fixture reproduced 10 worker-role and two draft-worker connection refusals in a 57.51 s control. Four native one-second pollers and role limits totaling 32 application slots covered the worker, heartbeat and scheduler sessions. The fixed fixture peaked at 19 application and 21 total connections at both memory caps, published six synthetic CSVs on their first attempt in each check and recorded the scheduler heartbeat. The 3 GiB check took 47.65 s and the 1.5 GiB check took 49.11 s. The timed offer schedule and acceptance bounds stayed fixed. [Connection budget and verification](../scripts/m6/load/README.md)
+
+## Focused backup recovery
+
+**Verified in S1.** The local POSIX fixture used image `sha256:3d96318dd4c8228f920aab3a8c77957a07d28890cd4f73e36d3d1c9d3f322e69` with PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. It passed encrypted full and differential backup, contiguous WAL readback, encrypted media manifest readback, and a SHA-256 check on the original recovered at an explicit UTC target. [Backup image](ops/backup/Dockerfile) · [POSIX recovery commands](../docs/ops/backup-recovery.md)
+
+| S1 focused POSIX check | Result | Wall time |
+| --- | --- | ---: |
+| Named physical restore | Passed | 30.498 s |
+| Explicit UTC restore | Passed | 19.137 s |
+| Interior WAL segment removed | Recovery rejected at archive verification | 16.085 s |
+| Exact WAL segment restored in the same copy | Passed | 18.124 s |
+| Required original removed | Recovery rejected at media verification | 19.158 s |
+| Exact original restored in the same copy | Passed | 17.911 s |
+| Verify oldest retained point during expiry | Passed | 20.166 s |
+
+**Verified in S1.** An active restore hold blocked expiry admission. The fresh expiry fixture removed zero objects and the subsequent checkpoint verified six WAL segments and one original. These are focused smoke timings. The measured application RPO/RTO drill includes the recovery and authorization checks in the frozen contract. POSIX and S3 staging Compose both rendered with no host ports and separate backup state and repository mounts. The S3 reader and expiry recipe awaits an isolated endpoint exercise. [Recovery and expiry](../docs/ops/backup-recovery.md) · [Frozen measurement](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+
+## Decisive release transition and physical restore
+
+**Verified on WSL2 · INV-18, ADV-17, ADV-02, ADV-15, ADV-16.** `python3 scripts/m6/recovery/run.py --revision d3129c5 --output "$M6_OUTPUT/physical-recovery.json"` passed on the isolated production-test app and a local POSIX repository with no other drill or browser suite running. RPO was **21.094 s** against 900 s. RTO was **26.168 s** against 7,200 s, including application readiness, reconciliation, authorization, replay and reissue. The whole command took 350.93 s including builds, fixture setup, the two faults and repairs, and cleanup. The backup DB image config digest was `sha256:630d48eb021e7c2b99a7bb0d4582a07b7dc1f52b9fe2b6e507bd616e4ffbc97b`. [Recovery driver](../scripts/m6/recovery/run.py) · [Contract](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+
+| Verified fault in a disposable repository copy | Phase that rejected recovery | Rejection time | Verified after repair |
+| --- | --- | ---: | ---: |
+| Interior WAL segment omitted | Archive | 15.214 s | 18.877 s |
+| Required original omitted | Media | 18.185 s | 18.582 s |
+
+**Verified.** The equivalent checkpoint capture held writers for 0 ms. The higher event ID committed before the cutoff and survived. The lower ID committed after the cutoff and was absent until it was explicitly reissued. Three retained events, one lost acknowledgement and one reissued event reconciled. The app verified authorized SHA-256 downloads of an original, a thumbnail, an archived export and its summary, with denied requests for the same four resources. [Application drill and oracles](../scripts/m6/recovery/drill.py) · [Checkpoint capture](ops/backup/backup.py)
+
+**Verified on WSL2.** `KUFANG_M6_PORT_BLOCK=8340 python3 scripts/m6/release/run.py --revision d3129c5 --slot orchestrator --output "$M6_OUTPUT/release-transition.json"` passed in 113.69 s using revision-checked local images. V1 `29e16b6` has the same application tree as `3cd6210`. The V2 readiness checks returned 503 before migration and 200 after migration, and forward repair returned 200. Both HTTP acknowledgement-loss controls passed. The worker faults exercised death after durable derivative bytes but before DB publication, and death after PostgreSQL committed but before the worker saw the acknowledgement. The native schema-version-one payload survived activation and V2 reclaimed the expired lease. The stale V1 publisher was blocked, and the isolated fence mutation made the stale-publication assertion fail. The oracle verified 6 receipts, 6 signed legs, 15 holding keys, 12 durable effects across 13 intents and one retained unsupported intent. The shipping image refused test hooks. [Release driver](../scripts/m6/release/run.py) · [PostgreSQL fault relay](../scripts/m6/release/pg_fault.py)
+
+| Verified release image | Image ID |
+| --- | --- |
+| V1 production | `sha256:1e322e28b6d48640fd4fa9a869cf75045e99fb482419ccc036a317fc2afa06de` |
+| V2 production | `sha256:b46b2fb20600486acd97b0ea713afd46e9e66ff185523e67c6fcc6df5e21d0b6` |
+| V1 production-test | `sha256:f131fc73f2a7a46e9fe70112264aeff5dc0340adbfca279fa4131a07874696c9` |
+| V2 production-test | `sha256:c72978018cf117f755703221d6c73e192adecbf54f93151a2fbbcd69e81333a4` |
+
+## Export capacity and hardening
+
+**Verified in S3 at `bef9bba`.** The short-note worker runs used the 160 MiB container cap. Each completed at the frozen row ceiling with no OOM and a cgroup peak below 120 MiB. [Capacity fixture](tests/bench/m4-export-resources.sh) · [Frozen criteria](../docs/project/contracts/M6.md#f--hardening-and-app-regression-acceptance)
+
+| Format | Rows | Worker wall time | Cgroup peak |
+| --- | ---: | ---: | ---: |
+| Grouped CSV | 50,000 | 34.73 s | 116.71 MiB |
+| Ungrouped CSV | 50,000 | 19.10 s | 94.26 MiB |
+| Grouped XLSX | 5,000 | 9.82 s | 90.91 MiB |
+| Ungrouped XLSX | 5,000 | 5.30 s | 81.48 MiB |
+
+**Verified in S3.** Both maximum-note fixtures and the one-past row, cell and byte limits returned `LIMIT`. A stalled write, publication rehash and fsync each returned `LIMIT` with zero published artifacts, followed by a successful explicit retry. A targeted Pest run passed 109 cases and 1,963 assertions in 121.43 s. The PostgreSQL log regression passed one case and 29 assertions and observed operational WARNING and ERROR output with the private value suppressed. [Export work and budget](app/Domain/Exports/ExportWork.php) · [Feature tests](tests/Feature) · [Role log settings](docker/postgres/roles.sql)
+
+## Accessibility and CSP
+
+**Verified on WSL2.** `KUFANG_A11Y_REQUIRE_CSP=1 ./kufang/run browser tests/browser/m6-accessibility.spec.ts` ran against the production-test image at `d3129c5`. Chromium passed six desktop and six mobile cases in 167.43 s, with zero failures or skips and 16 attached screenshots. Normal navigation produced zero CSP violations. The separate denial probes blocked inline style, inline script and framing on both viewports. [Browser matrix and probes](tests/browser/m6-accessibility.spec.ts) · [Reproduction](../docs/ops/accessibility-validation.md)
+
+**Verified.** Axe reported zero violations. The mobile scans returned incomplete automatic contrast results for clipped table content in seven states. The delivered styles give report text 13.93:1 and link text 7.01:1 against the light report header. On white the ratios are 14.59:1 and 7.33:1. The test also checked keyboard focus, touch size, language and cancellation behavior on the exercised controls. [Table styles](resources/js/components/reports/ReportTable.vue) · [Colors and focus styles](resources/css/app.css) · [Static palette](resources/css/nuxt-palette.css)
+
+**Verified.** The first run caught style elements inserted by the Nuxt UI palette, VueUse color transition and Inertia progress indicator. The candidate delivers the palette and progress styles as same-origin CSS and applies the color preference without the transition stylesheet. The catalog unit conversion controls now use a grouped legend after axe flagged their heading order. [Vite integration](vite.config.ts) · [Application entry](resources/js/app.ts) · [Catalog form](resources/js/components/ItemForm.vue)
+
+## Security self-review
+
+**Verified source checks.** The table covers the OWASP ASVS L2 areas selected by the brief. Worker and integration test results are recorded with their respective runs. Root owns the independent security review. [M6 brief](../docs/project/briefs/M6-orchestrator.md#scope)
+
+| Area | Evidence checked |
+| --- | --- |
+| Authentication and sessions | Argon2id uses a matching dummy hash for absent logins. Login and network throttles use distinct guarded buckets. Session tokens are random and stored by digest, login retires the prior session, and cookie settings include `Secure`, `HttpOnly` and `SameSite=Lax`. Browser device retirement requires enrollment proof. [Sessions](app/Domain/Access/Session.php) · [Device enrollment](app/Domain/Notifications/PushDevices.php) |
+| CSRF | Login checks the configured origin and request scheme/host. API writes verify the session-bound CSRF digest. Logout token recovery and use require the same origin. [Login and logout](app/Domain/Access/Session.php) · [Write authorization](app/Domain/Access/Access.php) |
+| Access control | Reads require the current principal's scope. Media downloads check the associated record before returning bytes. The detailed ops route is denied at the public listener and requires the internal listener and a file-provisioned bearer. [Scope resolution](app/Domain/Access/Access.php) · [Media authorization](app/Domain/Media/Media.php) · [Ops controller](app/Http/Controllers/OpsController.php) · [Listener](docker/nginx.conf) |
+| File handling | Nginx bounds request bodies and slow upload admission. The app checks media signatures, sizes and decoded dimensions. Native original and preview responses use private, non-cacheable delivery. [Ingress limits](docker/nginx.conf) · [Upload deadline](docker/upload-deadline.lua) · [Media validation and delivery](app/Domain/Media/Media.php) |
+| Headers and edge | HSTS depends on the resolved HTTPS scheme. Nginx emits CSP for production HTML and worker scripts, refuses framing and omits its version. Only the validated edge subnet can supply forwarded scheme and client address. [Header configuration](docker/security-headers.conf) · [Forwarded trust](docker/nginx.conf) · [Edge validation](deploy/validate-edge.py) |
+| Secrets and test hooks | Staging requires owner-only deployment configuration. The pgBackRest repository server reachable from the DB container can return any repository option, including the cipher pass and, with an S3 target, the S3 access key and secret, and permits repository writes and removals. The optional ops bearer mounts inside web, where application code can read it. The production entrypoint rejects the test-hook variable and the production image check requires test sources and build tools to be absent. [Deployment launcher](deploy/deploy.sh) · [Backup mounts](deploy/compose.backup.yml) · [Repository broker](ops/backup/repository.py) · [pgBackRest 2.60.1 option protocol](https://github.com/pgbackrest/pgbackrest/blob/release/2.60.1/src/config/protocol.c) · [Ops bearer mount](deploy/compose.ops-token.yml) · [Production entrypoint](docker/start) · [Production files check](docker/verify-production-files) |
+| Logging | API failures emit a route template and correlation ID. Database failures add a validated SQLSTATE. The login-role settings and regression test cover PostgreSQL statement and diagnostic redaction. [API error logging](app/Http/ApiFailure.php) · [DB error logging](app/Domain/Shared/DatabaseFailure.php) · [Database roles](docker/postgres/roles.sql) |
+| Dependencies | The locked Composer, pnpm and Python inventories, advisories and licenses appear in the support policy. The production build verifies the delivered frontend file hashes. [Support and audit evidence](../docs/ops/support-policy.md) · [Production files check](docker/verify-production-files) |
+
+**Verified.** The integrated license check processed 140 Composer and 398 installed pnpm versions plus the platform-specific lock entries, with zero disallowed or unknown licenses. The V2 shipping image passed the frontend file hash and build/test artifact check. The archived integration tree at `c9b515d` passed the Gitleaks publication scan with zero findings. [License checker](docker/licenses.py) · [Production files check](docker/verify-production-files) · [Publication gate](../scripts/m-gate.sh)
+
+## Load measurements
+
+**Verified baseline · CONTRACT ISSUE M6-01.** On WSL2, the `b7c6f61` 10× no-backup control for `timed-peak-with-backup` (ADV-14/20/30) ran with the backup services provisioned in the 2 vCPU / 3 GiB envelope. It completed 2,160/2,160 main offers in the 180 s window at 12.000/s, above the 11.4/s floor. The warmup and timed drain both left queued work. The timed drain reached 120.061 s. Both 1,000-line posts timed out at 30 s against the 20 s limit. Ten image uploads received HTTP 503 `RETRYABLE` in 1–2 ms. The receipt identity check found ten expected keys absent and the separate full-key holding comparison matched. Durable publication checks could not complete after the receipt mismatch. Peak sampled aggregate memory was 793.81 MiB, maximum database usage was 21 application and 22 total connections, and at most three locks waited concurrently. The observer recorded zero service OOM events, restarts, swap use, database deadlocks or sampling errors. The sample took 663.52 s including setup, both offer windows, drains, and teardown. No other gate or browser suite ran during the measurement. [Method and reproduction](../scripts/m6/load/README.md) · [Frozen thresholds](../docs/project/contracts/M6.md#d--load-method-and-contract-issue-m6-01)
+
+| Verified no-backup control class | Completed samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.034 / **1.031** / 1.295 | 1 / 2 |
+| Historical reads | 214 | 0.035 / 1.046 / 1.238 | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 768 | 0.063 / 1.596 / 1.985 | 2 / 4 |
+| Successful evidence uploads | 10 | 0.720 / 1.523 / 1.523 | 3 / 6 |
+| CSV enqueue | 2 | 0.234 / 0.239 / 0.239 | 3 / 6 |
+
+**Verified baseline · CONTRACT ISSUE M6-01.** The matched `b7c6f61` peak with backup also completed 2,160/2,160 main offers at 12.000/s. Both 1,000-line posts timed out after 30 s, 13 image uploads returned 503 `RETRYABLE`, and queued work persisted at the 120.379 s drain. The receipt check found 13 expected identities absent and the separate full-key holding comparison matched. The differential completed in 19.896 s. The overall backup command ran for 54.307 s in the peak and the combined checkpoint failed before WAL and media verification. It reported the equivalent capture method and a 0 ms writer hold. Peak combined memory was 803.38 MiB, maximum database usage was 21 application and 23 total connections, and up to six locks waited. The observer recorded zero OOM events, restarts, swap use, database deadlocks or sampling errors. The sample took 652.25 s and the full pair took 1,793.81 s including app and database image builds. [Measurement driver](../scripts/m6/load/run.py) · [Backup proof check](../scripts/m6/load/measure.py)
+
+| Verified backup-overlap class | Completed samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.035 / **5.666** / **6.269** | 1 / 2 |
+| Historical reads | 214 | 0.036 / **5.725** / **6.181** | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 765 | 0.080 / **6.408** / **12.584** | 2 / 4 |
+| Successful evidence uploads | 7 | 1.110 / 2.442 / 2.442 | 3 / 6 |
+| CSV enqueue | 2 | 0.229 / 0.233 / 0.233 | 3 / 6 |
+
+**Verified source.** The original worker starts a fresh Laravel process for each poll and notification preparation also launches a PHP heartbeat process. The load generator sends its four authorized sessions through one Docker ingress identity, and nginx allows one concurrent upload per client address. A timed-run reconciliation diagnostic compared DB receipt rows with oracle expectation objects when reporting the missing identities. That difference count cannot establish a payload mismatch. [Worker entry point](docker/worker) · [Notification preparation](app/Domain/Notifications/NotificationWork.php) · [Upload admission](docker/nginx.conf) · [Receipt reconciliation](../scripts/m6/load/workload.py)
+
+**Verified follow-up checks.** On `b32aef7`, the capped fixture passed 12 offer classes, seven controls, six query-plan classes and the signed-leg mutation. It reconciled 1,749 holdings, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open allocations. The four synthetic ingress identities held concurrent upload slots. Each same-identity overlap was denied even with a different submitted forwarding header. The command took 201.07 s including the app build. The focused Pest rerun at `5518766` passed eight cases and 181 assertions in 30.55 s. It covered a 251-line batch rollback, all successful signed legs, idempotent replay, two native worker loop cases and earlier lease and attempt-budget tests. [Focused fixture](../scripts/m6/load/check_fixture.py) · [Ingress configuration](../scripts/m6/load/ingress.conf) · [Worker loop tests](tests/Feature/M4Notifications/WorkerLoopTest.php) · [Posting tests](tests/Feature/InventoryTest.php)
+
+## Exact-cap rerun
+
+**Verified · CONTRACT ISSUE M6-01.** The `61fbe28` 10× no-backup control ran on WSL2 with the S1 overlay provisioned and exact CPU quotas totaling 2 vCPU. All 2,160 main offers completed during the peak at 12/s, and the two 1,000-line posts committed in 6.59 s and 6.77 s. The timed queue drained in 59.98 s and the warmup queue in 17.99 s. The combined memory peak was 774.63 MiB. The observer recorded at most 20 application and 21 total DB connections, five lock waiters and zero OOMs, restarts, deadlocks or observation errors. Six uploads received 503 `RETRYABLE` while a preceding request from the same synthetic identity was still in flight. Five of these failures took 1–2 ms. The independent full-key holding comparison matched. The oracle found six expected receipt identities absent and stopped before verifying the remaining terminal effects. The run took 493.57 s including setup and teardown. [Measurement driver](../scripts/m6/load/run.py) · [Native upload admission](docker/nginx.conf) · [D-073 thresholds](../docs/project/contracts/M6.md)
+
+| Verified no-backup class | Successful samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.035 / **2.064** / **3.378** | 1 / 2 |
+| Historical reads | 214 | 0.034 / **2.112** / 3.573 | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 772 | 0.069 / **3.243** / **4.540** | 2 / 4 |
+| Successful evidence uploads | 14 | 1.961 / **3.781** / 3.781 | 3 / 6 |
+| CSV enqueue | 2 | 0.352 / 0.352 / 0.352 | 3 / 6 |
+
+**Verified prior control.** The interrupted exact-cap rerun used the same runtime source at `b32aef7` with the `61fbe28` harness. Its no-backup sample had current p95/p99 of 0.814/1.514 s and a maximum bulk post time of 5.600 s. It reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents. CSV and derivative maxima were 11.924 s and 37.682 s. It recorded zero unplanned HTTP responses. The report revocation control did fail because the explicit test worker used its fixed clock, earlier than the newly enqueued job's run time. The follow-up sets the real clock for these explicit claims and tests the successful download, the denied publication and download, and access after regrant. [Revocation control](../scripts/m6/load/run.py) · [Test clock](app/Testing/TestExecutionContext.php)
+
+**Verified backup overlap · CONTRACT ISSUE M6-01.** The matched sample completed all 2,160 main offers at 12/s. The two bulk posts completed in 8.23 s and 8.74 s. Warmup and timed queues drained in 15.88 s and 66.90 s. Eight image uploads received 503 `RETRYABLE` and eight expected receipt identities were absent. The independent holding comparison matched. The observer recorded a combined memory peak of 855.26 MiB, at most 20 application and 22 total database connections, five lock waiters and zero OOMs, restarts, deadlocks or observation errors. The sample took 493.88 s. The full pair took 1,022.41 s including the app and backup image builds. No other gate, browser suite or drill ran during either sample. [Timing and reconciliation](../scripts/m6/load/run.py) · [Observer](../scripts/m6/load/measure.py)
+
+| Verified backup-overlap class | Successful samples | p50 / p95 / p99 offer-to-response (s) | M6-01 p95 / p99 (s) |
+| --- | ---: | ---: | ---: |
+| Current holdings and balances | 1,188 | 0.037 / **3.406** / **3.804** | 1 / 2 |
+| Historical reads | 214 | 0.038 / **3.470** / 3.739 | 2 / 4 |
+| Ordinary mutations, count pairs and successful evidence posts | 770 | 0.089 / **4.744** / **6.857** | 2 / 4 |
+| Successful evidence uploads | 12 | 1.330 / **3.830** / 3.830 | 3 / 6 |
+| CSV enqueue | 2 | 0.932 / 0.939 / 0.939 | 3 / 6 |
+
+**Verified recovery proof.** The differential took 20.40 s. The combined command took 127.73 s and finished at second 132.73 of the 180 s peak. The equivalent capture took 19.20 s and held writers for 0 ms. It verified three contiguous 16 MiB WAL segments and a 31-entry encrypted media inventory with 25 copied objects. The matched sample's current, historical and ordinary p95 rose by 1.342 s, 1.358 s and 1.501 s respectively. The writer-hold latency recorded by the barrier comparison is zero. [Capture and readback](ops/backup/backup.py) · [Overlap checks](../scripts/m6/load/measure.py)
+
+**Verified contention.** An additional host cgroup sample from seconds 5–40 of the backup peak measured 25.52 CPU-seconds for PostgreSQL over 34.02 s, with quota throttling in all 340 reported CPU periods. PHP/nginx used 12.62 CPU-seconds with throttling in 45 of 340 periods. PostgreSQL accumulated 124.45 CPU-seconds during the run versus 114.48 in the control. The backup repository accumulated 22.79 versus 3.18 CPU-seconds. Both samples reached five concurrent lock waiters and four leased jobs. They drained within the frozen bound. No-backup reads above 1 s clustered from seconds 5–30, during and after the bulk and image offers. [Service limits](../scripts/m6/load/stack.py) · [Offer schedule](../scripts/m6/load/workload.py)
+
+**Verified focused revocation check.** On the same `61fbe28` runtime with the follow-up harness, the fixture passed 12 offer classes, eight controls, six plan classes and the signed-leg mutation in 34.95 s. The worker claimed a queued report once and denied publication after the grant was revoked. An existing report's original bytes were available before revocation, denied while revoked, and identical after regrant. The oracle reconciled 1,749 holdings, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open loan allocations. The load harness unit suite passed 15 cases. [Focused fixture](../scripts/m6/load/check_fixture.py) · [Revocation control](../scripts/m6/load/run.py) · [Harness tests](../scripts/m6/load/test_harness.py)
+
+**Recommendation · CONTRACT ISSUE M6-01.** Keep the D-073 limits pending root review. The 2 vCPU / 3 GiB run remains blocked on unplanned upload denials as well as latency. Test 3 vCPU / 3 GiB with 1.25 vCPU for PostgreSQL, 0.875 for app and ingress together, 0.375 each for the worker and backup repository, and 0.125 for the scheduler. Retain the same timed schedule, role budgets, ingress limits and reconciliation checks. [D-073 ruling](../docs/project/contracts/M6.md) · [Current caps and connection limits](../scripts/m6/load/stack.py)
+
+## Paired capped load
+
+**Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** `paired-capped-load` used the `61fbe28` app and `d4e19f5` harness. Each of the three 10× primary mixed peaks completed 2,160/2,160 main offers during the window at 12.000/s. No other gate, browser suite or drill ran during the measurements. [Paired matrix](../scripts/m6/load/run.py) · [Frozen thresholds](../docs/project/contracts/M6.md)
+
+| Verified 10× mixed peak | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Bulk max (s) | Drain (s) | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 0.917 / 1.351 | 0.757 / 1.324 | 1.607 / 2.424 | 5.489 | 62.475 | Pass |
+| 2 | 0.876 / 1.406 | 0.989 / 1.424 | 1.762 / 2.317 | 5.977 | 58.214 | Two unplanned upload 503s |
+| 3 | **1.004** / 1.310 | 1.051 / 1.298 | 1.666 / 2.335 | 5.183 | 62.066 | Current-read p95 miss |
+
+**Verified correctness evidence.** Runs 1 and 3 independently reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents each. Their CSV maxima were 17.958 s and 9.295 s, and image derivative maxima were 40.795 s and 40.199 s. Run 2 matched the full-key holding projection and found two expected upload receipt identities absent. All three passed the separate scope revocation challenge. Peak aggregate memory across the three was 707.79 MiB, total DB sessions peaked at 20 and lock waiters at six. The samples recorded zero OOMs, restarts or observation errors. [Reconciliation](../scripts/m6/load/workload.py) · [Durable worker verification](../scripts/m6/load/measure.py)
+
+**Verified 1× observer repeat.** The original 1× mixed sample passed the application, latency and reconciliation checks. Its resource check failed when a process exited during a procfs status read. The regression test covers both exit exceptions and verifies that permission errors still fail sampling. With the corrected observer, the repeated steady and mixed samples both passed and recorded no observer or HTTP errors. The steady sample completed 720/720 offers at 4/s and reconciled 748 holdings. The mixed sample completed 2,160/2,160 offers at 12/s, reconciled 2,749 holdings and 805 worker intents, and drained in 55.437 s. Current-read p95/p99 was 0.326/0.752 s. Bulk, CSV and derivative maxima were 6.654 s, 7.040 s and 36.898 s. Both runs together took 683.55 s. [Observer fix](../scripts/m6/load/measure.py) · [Regression test](../scripts/m6/load/test_harness.py)
+
+**Verified 10× steady.** The sample completed 720/720 main offers in-window at 4/s and reconciled 7,345 holdings. Current-read p95/p99 was 0.049/0.107 s and drain 0.135 s. It recorded zero lock waiters, OOMs, observation errors or unplanned outcomes. [Paired matrix](../scripts/m6/load/run.py)
+
+**Verified 100× primary · CONTRACT ISSUE M6-01.** The steady sample completed 720/720 main offers at 4/s and reconciled 73,315 holdings. Its current-read p95/p99 was 0.126/0.192 s, drain 0.899 s and aggregate memory peak 870.54 MiB. The mixed peak completed 1,626/2,160 main offers in-window (75.28%, 9.033/s) against the 95% floor. All main offers eventually returned. Twelve image uploads received 503 `RETRYABLE` and their expected receipts were absent. The independent holding comparison matched and the separate report scope challenge passed. The queue still held work at the 120.078 s drain. Both 1,000-line requests committed, with a maximum of 11.371 s. The mixed sample took 769.22 s and recorded no OOMs or observer errors. [Timing driver](../scripts/m6/load/run.py) · [Outcome and durability checks](../scripts/m6/load/measure.py)
+
+| Verified 100× primary peak class | Successful samples | p50 / p95 / p99 offer-to-response (s) |
+| --- | ---: | ---: |
+| Current holdings and balances | 1,188 | 32.200 / 50.982 / 53.552 |
+| Historical reads | 214 | 32.245 / 51.008 / 53.406 |
+| Ordinary mutations, count pairs and successful evidence posts | 766 | 33.356 / 54.324 / 106.333 |
+| Successful evidence uploads | 8 | 8.308 / 11.254 / 11.254 |
+| CSV enqueue | 2 | 4.461 / 5.764 / 5.764 |
+
+**Verified 100× primary contention.** Holdings p95 was 50.992 s from planned offer and 5.950 s for the HTTP exchange. PostgreSQL throttled in 2,422/2,994 observed CPU periods, app/nginx in 1,390/2,461, and the worker in 2,466/2,958. The sample reached 467 eligible jobs, four leased jobs, 21 app/23 total database connections and four concurrent lock waiters. Peak aggregate memory was 1,222.09 MiB. The app container became unhealthy during the timed window when repeated local `/up` probes exceeded their two-second timeout. DB and ingress health probes stayed healthy at that observation. [Observer](../scripts/m6/load/measure.py) · [Local health probes](compose.yml)
+
+**Verified 100× stress · CONTRACT ISSUE M6-01.** At 2 vCPU / 1.5 GiB the mixed peak completed 1,335/2,160 main offers in-window (61.81%, 7.417/s). Current-read p50/p95/p99 was 56.394/95.941/99.360 s, historical 56.615/95.901/98.483 s and ordinary mutations 58.660/99.393/149.380 s. Both bulk posts committed, with a maximum of 13.415 s. The independent holding comparison matched and the scope challenge passed. Twelve unplanned upload 503s left twelve receipt identities absent and the queue still held work at the 120.004 s drain. The worker's cgroup recorded 79 OOM events and 12 kills under its 320 MiB limit. Other services recorded zero OOM kills. The observer recorded up to 235 ready jobs, eight leases, four expired leases, four lock waiters and 25 app/26 total DB connections. Aggregate memory peaked at 1,099.96 MiB. The sample took 734.13 s and the full matrix took 4,403.04 s. The stress run records a correctness failure. [Stress caps](../scripts/m6/load/stack.py) · [Observed resource fields](../scripts/m6/load/measure.py)
+
+## D-074 capped reruns
+
+**Verified on WSL2.** The runtime for the mixed-peak reruns is `cbdd1ea`. Docker inspection verified the hard quotas for every measured service, including ingress. All samples used exactly 2 vCPU and zero configured swap. The 3,072 MiB envelope permits the existing 2,944 MiB no-backup allocation with 128 MiB reserved for the repository. The configured checkpoint and differential allocation is 3,072 MiB with the repository. The configured stress allocation is 1,536 MiB. The timed window remained 180 s after a separate 60 s warmup and reset. The harness counts upload retries separately and measures the logical upload from its first attempt. [D-074](../docs/project/contracts/M6.md) · [Commands and cases](../scripts/m6/load/README.md) · [Caps and observer](../scripts/m6/load/stack.py)
+
+| Verified peak | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1× mixed peak | 0.300 / 0.852 | 0.291 / 0.892 | 1.001 / 1.696 | 1.167 / 1.253 | 0.300 / 0.300 |
+| 10× mixed peak 1 | 1.160 / 1.482 | 1.236 / 1.566 | 1.978 / 2.460 | 2.394 / 3.308 | 0.311 / 0.311 |
+| 10× mixed peak 2 | 0.959 / 1.228 | 0.936 / 1.189 | 1.674 / 2.098 | 1.391 / 1.482 | 0.123 / 0.123 |
+| 10× mixed peak 3 | 0.974 / 1.279 | 1.007 / 1.321 | 1.690 / 2.233 | 1.427 / 1.427 | 0.188 / 0.188 |
+| **10× median** | 0.974 / 1.279 | 1.007 / 1.321 | 1.690 / 2.233 | 1.427 / 1.482 | 0.188 / 0.188 |
+| D-074 gating limits | 1 / 2 | 2 / 4 | 2 / 4 | 3 / 6 | 3 / 6 |
+
+**Verified evaluation.** The 1× and checkpoint-only peaks use their own percentiles. The three 10× mixed repetitions use the median of each class's p95 and p99. The differential pair and 100× peaks report latency as characterization. [D-074](../docs/project/contracts/M6.md)
+
+| Verified peak | Main offers in-window | Uploads / retries | Bulk max (s) | CSV durable max (s) | Image durable max (s) | Drain (s) | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1× mixed peak | 2,160/2,160 (100.00%) | 20 / 0 | 5.748 | 6.259 | 35.202 | 53.771 | Pass |
+| 10× mixed peak 1 | 2,160/2,160 (100.00%) | 20 / 14 | 6.300 | 7.204 | 41.956 | 64.427 | Per-run checks passed |
+| 10× mixed peak 2 | 2,160/2,160 (100.00%) | 20 / 0 | 5.718 | 9.881 | 36.392 | 64.107 | Per-run checks passed |
+| 10× mixed peak 3 | 2,159/2,160 (99.95%) | 20 / 0 | 5.544 | 9.135 | 36.509 | 63.520 | Per-run checks passed |
+| D-074 gating limits | ≥95% | Every offer succeeds within budget | ≤20 | ≤120 | ≤120 | ≤120 | |
+
+| Verified peak | Holding keys | Receipts / durable intents | Cgroup memory peak (MiB) | DB app / total / lock waiters | DB CPU throttled / periods | Worker OOM events / kills | Wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× mixed peak | 2749 | 849 / 805 | 549.45 | 18 / 19 / 4 | 440 / 2327 | 0 / 0 | 372.86 |
+| 10× mixed peak 1 | 9346 | 849 / 805 | 698.21 | 17 / 18 / 5 | 595 / 2420 | 0 / 0 | 455.82 |
+| 10× mixed peak 2 | 9346 | 849 / 805 | 692.73 | 18 / 19 / 4 | 616 / 2418 | 0 / 0 | 402.92 |
+| 10× mixed peak 3 | 9346 | 849 / 805 | 717.04 | 18 / 19 / 4 | 613 / 2414 | 0 / 0 | 404.89 |
+
+## Root reruns on a shared CPU set
+
+**Verified on WSL2 · method change.** Per-service CPU quotas without a shared CPU set throttled PostgreSQL in short bursts while other services sat idle, which a 2 vCPU host does not do. From `c441b3e` every measured service, the backup repository and the load ingress share one 2-CPU set (`KUFANG_M6_CPUSET`, default `4,5`). The hard quotas and the 3,072 MiB envelope stay in place: database 384 MiB / 0.75, app 1,312 MiB / 0.875, worker 992 MiB / 0.25, scheduler 256 MiB / 0.125 and backup repository 128 MiB / 0.25. The observer fails a sample whose inspected CPU set differs. Results from this method are not directly comparable with the quota-only rows above, which remain the gating 10× medians. [Caps and CPU set](../scripts/m6/load/stack.py) · [Observer check](../scripts/m6/load/measure.py)
+
+| Verified root peak at `c441b3e` | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10× checkpoint-only peak (gating) | 0.160 / 0.312 | 0.161 / 0.225 | 0.368 / 0.946 | 0.451 / 0.451 | 0.151 / 0.151 |
+| 10× differential pair, control | 0.114 / 0.181 | 0.115 / 0.165 | 0.166 / 0.280 | 0.320 / 0.321 | 0.235 / 0.235 |
+| 10× differential pair, with backup | 0.141 / 0.195 | 0.116 / 0.252 | 0.199 / 0.390 | 0.336 / 0.405 | 0.554 / 0.554 |
+
+**Verified correctness and recovery proof.** Each of the three samples completed 2,160/2,160 main offers in the window with zero upload retries, zero machine or unplanned errors and a drained queue (51.1–53.6 s). Each reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents, and passed the revoked-scope challenge. Bulk maxima were 4.045, 2.267 and 3.609 s. CSV durable maxima were 7.99, 12.01 and 7.20 s, and image maxima 33.31, 34.89 and 28.42 s. The checkpoint held writers for 0 ms and verified three WAL segments and 14 encrypted media entries. The differential `20261207-065239F_20261207-065323D` verified inside the peak with two WAL segments and 29 media entries and a 0 ms writer hold. Memory peaked at 808.29, 794.51 and 822.82 MiB with zero OOM events, deadlocks or observation errors. [Backup proof check](../scripts/m6/load/measure.py)
+
+**Verified worker OOM proof at `45eff9d`.** The release drill killed the worker under a 320 MiB limit with zero swap after the derivative became durable and before the first blob write. The worker exited with signal 9 and one OOM kill. The lease expired, a replacement token claimed the job on try 2, and exactly one durable effect and one published derivative resulted. The drill took 78.00 s. [Release drill](../scripts/m6/release/run.py)
+
+**Verified 100× characterization at `45eff9d` (quota-only method, 3,072 MiB).** The mixed peak completed 1,585/2,160 main offers in the window. Current p95/p99 was 58.389/60.056 s, historical 58.614/59.429 s and ordinary 60.396/111.413 s. PostgreSQL throttled in 2,173/2,996 CPU periods and the worker in 2,561/2,951. Uploads made 44 retries after 55 `RETRYABLE` responses. Eleven uploads exhausted the four-attempt budget and were refused with no partial effect: eleven receipt identities were absent and none extra. The queue still held work at the 120.196 s drain. Memory peaked at 1,224.21 MiB with zero OOM events. D-075 classifies these refusals. [D-075](../docs/project/DECISIONS.md) · [Upload retry](resources/js/upload.ts)
+
+**Verified focused checks.** At `c441b3e` the production-test browser run of `m4-media.spec.ts` passed 12 cases. Static analysis then found 14 errors in two files. After the fix, Pint passed 240 files, Larastan level 6 reported no errors in two runs, and the ops status and worker loop tests passed 5 cases with 99 assertions. With an empty analysis cache, Larastan crashed at its 512 MiB PHP limit in two of two runs and passed at 640 MiB and 1 GiB. `kufang/run check` now uses a 1 GiB limit in a 1,280 MiB tool container and passed from an empty cache and again warm. [Worker command](app/Console/Commands/WorkerOnceCommand.php) · [Ops status tests](tests/Feature/OpsStatusTest.php)
+
+## Final root measurements after the reviews
+
+**Verified on WSL2 at `30536a1`.** Root ran these samples after the review fixes, with nothing else running. All load samples shared one 2-CPU set with the per-service quotas (D-075). The paired samples ran without the backup repository, so their service memory caps summed to 2,944 MiB. The checkpoint sample added the 128 MiB repository to reach 3,072 MiB. The paired samples used the `30536a1` harness, which gated deadlocks over the timed window only. The checkpoint sample used the `62494e3` harness, which also gated the post-drain delta. Both deltas were zero. The harness timed uploads from the scheduled offer (M6R-02) and gated on observer coverage, failed jobs in every topic, deadlock deltas and every latency class (M6R-06/07). Steady runs carried the D-076 CSV and image offers. `paired-capped-load --scale 1 --scale 10` took 2,381.80 s, `checkpoint-only-peak` 502.18 s and the recovery drill 179.41 s. [Commands](../scripts/m6/load/README.md) · [D-076](../docs/project/DECISIONS.md)
+
+| Verified sample | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) | Main offers in window | Drain (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× steady | 0.426 / 0.894 | 0.293 / 0.665 | 0.597 / 0.966 | 0.950 / 1.244 | 0.068 / 0.068 | 720/720 | 0.317 |
+| 1× mixed peak | 0.114 / 0.177 | 0.121 / 0.192 | 0.160 / 0.277 | 0.204 / 0.315 | 0.197 / 0.197 | 2,160/2,160 | 46.580 |
+| 10× steady | 0.115 / 0.188 | 0.073 / 0.188 | 0.137 / 0.237 | 0.086 / 0.164 | 0.139 / 0.139 | 720/720 | 0.279 |
+| 10× mixed peak 1 | 0.118 / 0.183 | 0.165 / 0.242 | 0.182 / 0.485 | 0.290 / 0.449 | 0.181 / 0.181 | 2,160/2,160 | 51.356 |
+| 10× mixed peak 2 | 0.215 / **2.136** | 0.234 / 1.972 | 0.454 / 3.109 | 0.389 / 0.389 | 0.224 / 0.224 | 2,158/2,160 | 57.413 |
+| 10× mixed peak 3 | 0.127 / 0.184 | 0.149 / 0.223 | 0.183 / 0.359 | 0.368 / 0.552 | 0.237 / 0.237 | 2,159/2,160 | 53.798 |
+| **10× median (gating)** | 0.127 / 0.184 | 0.165 / 0.242 | 0.183 / 0.485 | 0.368 / 0.449 | 0.224 / 0.224 | | |
+| 10× checkpoint-only peak (gating) | 0.167 / 0.394 | 0.164 / 0.303 | 0.508 / 0.890 | 0.574 / 0.667 | 0.232 / 0.232 | 2,160/2,160 | 52.769 |
+| D-073 limits | 1 / 2 | 2 / 4 | 2 / 4 | 3 / 6 | 3 / 6 | ≥95% | ≤120 |
+
+**Verified evaluation.** Every sample passed its gate. 10× peak 2 had a current-read p99 of 2.136 s, above the 2 s single-run limit. D-074 judges 10× on the median of three, which is 0.184 s. Every sample had zero upload retries, zero machine or unplanned errors, zero failed jobs, zero deadlocks and zero OOM events, and every sample met the 90% observer coverage gate. The 1× steady sample recorded 175 of 181 expected samples and 10× peak 2 recorded 236 of 238. Bulk maxima at the peaks were 1.98–3.96 s, against the 20 s limit. CSV and image durable maxima were at most 10.23 s and 33.06 s, against 120 s. [Gate rules](../scripts/m6/load/measure.py)
+
+**Verified correctness.** The 1× steady sample reconciled 749 holdings and 306 worker intents. The 10× steady sample reconciled 7,346 holdings and 306 intents. Each mixed and checkpoint peak reconciled 2,749 (1×) or 9,346 (10×) holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 811 worker intents, and passed the revoked-scope challenge. The checkpoint held writers for 0 ms and verified three contiguous WAL segments and 12 encrypted media entries inside the peak. Memory peaked at 798.27 MiB, in the checkpoint run. [Reconciliation](../scripts/m6/load/workload.py)
+
+**Verified recovery drill.** `decisive-release-transition-and-physical-restore` passed with the exact-tuple reconciliation (M6R-05). The checkpoint used equivalent capture with a 0 ms barrier. The archive and media gap controls each failed and then recovered after repair: archive at 14.31 s and 20.26 s, media at 17.25 s and 17.80 s. The physical restore reconciled three retained events, one lost acknowledgement and one reissued event, and verified four private downloads. Measured RPO was 16.08 s and RTO 20.47 s, against 15 min and 2 h. [Drill](../scripts/m6/recovery/drill.py)
+
+## R4-1 query plans
+
+**Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
+
+| Verified plan | Actual root rows | Execution (ms) | Shared buffers hit / read |
+| --- | ---: | ---: | ---: |
+| Later-event existence check | 1 | 0.014 | 3 / 0 |
+| Current holdings page | 51 | 0.366 | 369 / 0 |
+| Selective lot expiry | 1 | 0.093 | 9 / 0 |
+| Selective text mid-page | 51 | 0.548 | 423 / 0 |
+| Scoped historical | 14 | 4.247 | 542 / 0 |
+| Full-area historical | 51 | 0.655 | 657 / 0 |
+| Loan allocation delta sums | 87 | 1.424 | 968 / 0 |
+
+## Fresh-clone exit gate
+
+**Verified on WSL2.** The exact `scripts/m-gate.sh all` invocation at `da09a8b`, with registry access disabled for this local exercise, exited 1. All three cold builds stopped at Debian package resolution. The offline layer-cache repeat at `6aa001c` reached the same missing dependency layer and also exited 1. The strict run completed offline shared-test discovery with 45 tests and ten database-only skips. Full cold-build and live advisory evidence remain open. [Gate script](../scripts/m-gate.sh)
+
+## Source size
+
+**Verified.** The starting integration candidate changed 158 files from the M4 staging baseline. Line deltas come from `git diff --numstat 76fb40e..b7c6f61`. The application tree at `d3129c5`, used for the physical restore, release transition and CSP runs, matches this candidate apart from `RESULTS.md`. The main contract, canonical schema and probes, and the prototypes have no diff against the M4 baseline. [M6 freeze](../docs/project/contracts/M6.md)
+
+| Area | Changed files | Added lines | Removed lines |
+| --- | ---: | ---: | ---: |
+| Backend, schema and configuration | 35 | 1,507 | 347 |
+| Frontend | 13 | 270 | 36 |
+| Feature tests, fixtures and export benchmark | 12 | 485 | 55 |
+| Browser specs and fixtures | 8 | 618 | 35 |
+| Recovery tooling and release drills | 40 | 5,793 | 0 |
+| Uploads client and tests | 11 | 548 | 64 |
+| Runtime, deployment and dependency locks | 23 | 699 | 98 |
+| Documentation and milestone records | 16 | 932 | 6 |
+| Total | 158 | 10,852 | 641 |
+
+## Outside this verification
+
+**Verified scope.** Recovery used synthetic data and a local POSIX repository. The S3-compatible configuration was checked through Compose, with no endpoint exercise. The owner-selected off-host repository and host-loss recovery under REQ-OPS-03 remain open. The M6 upgrade, backup bootstrap, scratch restore and shared ingress routing on staging belong to root. The one-day cutover runbook is a draft with no live rehearsal in this milestone. [D-072](../docs/project/DECISIONS.md#L610) · [Staging deployment](../docs/ops/staging-deployment.md) · [Cutover draft](../docs/ops/cutover-runbook.md)
+
+**Verified scope.** The accessibility run used Chromium with desktop and mobile viewports. The iPhone photo picker and closed-app Web Push on a physical phone remain outside the local run. Root owns the independent milestone and security reviews. [Accessibility procedure](../docs/ops/accessibility-validation.md) · [Project state](../docs/project/PROJECT_STATE.md) · [M6 brief](../docs/project/briefs/M6-orchestrator.md)

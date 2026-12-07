@@ -17,7 +17,8 @@ final class NotificationWork
     public static function run(Worker $worker, stdClass $job): bool
     {
         $store = $worker->store();
-        if (! $worker->prepare($job, fn (): bool => $worker->beforePublish($store))) {
+        // Notifications have no work to prepare before the fenced transaction.
+        if (! $worker->prepare($job, fn (): bool => $worker->beforePublish($store), heartbeat: false)) {
             return false;
         }
 

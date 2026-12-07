@@ -4,11 +4,13 @@ set -euo pipefail
 umask 077
 
 deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+recovery_dir=$deploy_dir/../../scripts/m6/recovery
 state=${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}
 env_file=$state/.env
 release_file=$state/image-tag
 action=${1:-}
 if (($#)); then shift; fi
+local_recovery=false
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -16,13 +18,18 @@ fail() {
 }
 
 usage() {
-    fail "Usage: $0 {init|up IMAGE_TAG|migrate|status|logs [SERVICE...]|backup|restore FILE|rollback IMAGE_TAG|operator COMMAND ...|down [--volumes]}"
+    fail "Usage: $0 {init|up IMAGE_TAG|migrate|status|logs [SERVICE...]|backup|backup-pitr COMMAND ...|restore FILE|rollback IMAGE_TAG|operator COMMAND ...|down [--volumes]}"
 }
 
 refuse_hooks() {
     if [[ -v KUFANG_P3A_TEST_HOOKS ]]; then
         fail 'production refuses KUFANG_P3A_TEST_HOOKS'
     fi
+}
+
+validate_edge() {
+    python3 "$deploy_dir/validate-edge.py" "$1" "$KUFANG_PROJECT" "$KUFANG_EDGE_NETWORK" \
+        "${KUFANG_EDGE_TRAEFIK:-}" "${KUFANG_EDGE_CIDR:-}" "${KUFANG_DB_SUBNET:-}"
 }
 
 validate_settings() {
@@ -32,12 +39,11 @@ validate_settings() {
         fail 'Set KUFANG_ROUTER_NAME to a lowercase Traefik router and service name'
     [[ $KUFANG_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ && $KUFANG_EDGE_NETWORK =~ ^[a-z0-9][a-z0-9_.-]*$ ]] ||
         fail 'Set valid Docker project and edge network names'
-    [[ ${KUFANG_EDGE_PEER:-} =~ ^[0-9a-fA-F.:]+$ && $KUFANG_EDGE_PEER == *[.:]* ]] ||
-        fail 'Set KUFANG_EDGE_PEER to the exact Traefik IP on the edge network'
-    [[ ${KUFANG_DB_SUBNET:-} =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$ ]] ||
-        fail 'Set KUFANG_DB_SUBNET to an unused private IPv4 subnet in CIDR notation'
+    [[ ${KUFANG_EDGE_TRAEFIK:-} =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] ||
+        fail 'Set KUFANG_EDGE_TRAEFIK to the authorized Traefik container name'
     [[ $KUFANG_IMAGE_REPOSITORY =~ ^[a-z0-9]+([._/-][a-z0-9]+)*$ ]] ||
         fail 'Set KUFANG_IMAGE_REPOSITORY to a local image repository without a tag'
+    validate_edge settings
 }
 
 case "$action" in
@@ -45,6 +51,19 @@ case "$action" in
     up|rollback|restore) (($# == 1)) || usage ;;
     logs) ;;
     operator) (($# >= 1)) || usage ;;
+    backup-pitr)
+        case "${1:-}" in
+            bootstrap|checkpoint|status) (($# == 1)) || usage ;;
+            run) [[ $# == 3 && $2 == --type && ( $3 == full || $3 == diff ) ]] || usage ;;
+            restore|expire) local_recovery=true ;;
+            hold)
+                [[ ( $# == 2 || ( $# == 4 && $3 == --point ) ) && ( $2 == restore || $2 == release ) ]] || usage
+                local_recovery=true
+                ;;
+            holds) (($# == 1)) || usage; local_recovery=true ;;
+            release) (($# == 2)) || usage; local_recovery=true ;;
+            *) fail 'Use backup-pitr {bootstrap|checkpoint|status|run|restore|expire|hold|holds|release}' ;;
+        esac ;;
     down) [[ $# == 0 || ( $# == 1 && $1 == --volumes ) ]] || usage ;;
     *) usage ;;
 esac
@@ -62,15 +81,15 @@ db_passwords=(
 
 if [[ $action == init ]]; then
     [[ ! -e $env_file && ! -L $env_file ]] || fail 'Deployment .env already exists'
-    KUFANG_PROJECT=${KUFANG_PROJECT:-kufang-staging}
-    KUFANG_EDGE_NETWORK=${KUFANG_EDGE_NETWORK:-kufang-edge}
-    KUFANG_IMAGE_REPOSITORY=${KUFANG_IMAGE_REPOSITORY:-kufang-staging}
-    KUFANG_ROUTER_NAME=${KUFANG_ROUTER_NAME:-kufang-staging}
+    KUFANG_PROJECT=${KUFANG_PROJECT:-kufang-v2}
+    KUFANG_EDGE_NETWORK=${KUFANG_EDGE_NETWORK:-kufang-v2-edge}
+    KUFANG_IMAGE_REPOSITORY=${KUFANG_IMAGE_REPOSITORY:-kufang-v2}
+    KUFANG_ROUTER_NAME=${KUFANG_ROUTER_NAME:-kufang-v2}
     validate_settings
     temp=$(mktemp -- "$state/.env.XXXXXXXX")
     trap 'rm -f -- "$temp"' EXIT
     {
-        for name in KUFANG_PROJECT KUFANG_PUBLIC_HOST KUFANG_EDGE_NETWORK KUFANG_EDGE_PEER \
+        for name in KUFANG_PROJECT KUFANG_PUBLIC_HOST KUFANG_EDGE_NETWORK KUFANG_EDGE_TRAEFIK KUFANG_EDGE_CIDR \
             KUFANG_DB_SUBNET KUFANG_IMAGE_REPOSITORY KUFANG_ROUTER_NAME; do
             printf '%s=%s\n' "$name" "${!name}"
         done
@@ -89,11 +108,17 @@ fi
 [[ -f $env_file && ! -L $env_file && -O $env_file && $(stat -c %a -- "$env_file") == 600 ]] ||
     fail 'Run deploy.sh init or supply an owner-only mode-600 deployment .env'
 # The operator owns this assignment file. Source it so its settings win over ambient values.
+if [[ $local_recovery == true ]]; then
+    unset KUFANG_PROJECT KUFANG_BACKUP_VOLUME KUFANG_BACKUP_WRITER_FILE
+fi
 set -a
 # shellcheck source=/dev/null
 source "$env_file"
 set +a
 refuse_hooks
+if [[ $local_recovery == true && -z ${KUFANG_PROJECT:-} ]]; then
+    fail 'Set KUFANG_PROJECT in the deployment .env'
+fi
 validate_settings
 
 export KUFANG_IMAGE_TAG=unselected
@@ -101,6 +126,31 @@ if [[ -s $release_file ]]; then
     read -r KUFANG_IMAGE_TAG < "$release_file"
 fi
 compose=(docker compose --env-file "$env_file" --project-name "$KUFANG_PROJECT" -f "$deploy_dir/compose.staging.yml")
+if [[ -n ${KUFANG_BACKUP_WRITER_FILE:-} ]]; then
+    file=$KUFANG_BACKUP_WRITER_FILE
+    [[ $file == /* && -f $file && ! -L $file && -O $file && $(stat -c %a -- "$file") == 600 ]] ||
+        fail 'Set KUFANG_BACKUP_WRITER_FILE to an owner-only mode-600 regular file'
+    target=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["type"])' "$file" 2>/dev/null) ||
+        fail 'Invalid backup writer settings'
+    if [[ $local_recovery == true && ( $1 == restore || $1 == expire ) ]]; then
+        [[ $target == posix && -n ${KUFANG_BACKUP_VOLUME:-} ]] ||
+            fail 'Local scratch restore and expiry require a POSIX writer and explicit KUFANG_BACKUP_VOLUME in the deployment .env'
+    fi
+    export KUFANG_BACKUP_IMAGE=${KUFANG_BACKUP_IMAGE:-$KUFANG_PROJECT-db:backup}
+    export KUFANG_BACKUP_VOLUME=${KUFANG_BACKUP_VOLUME:-${KUFANG_PROJECT}_backup-repository}
+    compose+=(-f "$deploy_dir/compose.backup.yml")
+    case "$target" in
+        posix) ;;
+        s3) compose+=(-f "$deploy_dir/compose.backup-s3.yml") ;;
+        *) fail 'Select a POSIX or S3 backup writer target' ;;
+    esac
+fi
+if [[ -n ${KUFANG_OPS_STATUS_TOKEN_HOST_FILE:-} ]]; then
+    token_file=$KUFANG_OPS_STATUS_TOKEN_HOST_FILE
+    [[ $token_file == /* && -f $token_file && ! -L $token_file && $(stat -c %a -- "$token_file") =~ ^6[04]0$ ]] ||
+        fail 'Set KUFANG_OPS_STATUS_TOKEN_HOST_FILE to a private mode-600 or mode-640 regular file'
+    compose+=(-f "$deploy_dir/compose.ops-token.yml")
+fi
 if [[ -n ${KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE:-} ]]; then
     push_key=$KUFANG_PUSH_VAPID_PRIVATE_KEY_HOST_FILE
     [[ $push_key == /* && -f $push_key && ! -L $push_key && $(stat -c %a -- "$push_key") =~ ^6[04]0$ ]] ||
@@ -146,25 +196,22 @@ db_admin() {
 }
 
 start_application() {
-    "${compose[@]}" up -d --no-deps --wait --wait-timeout 75 web
+    if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 75 web; then
+        "${compose[@]}" stop web
+        fail 'Web failed readiness and application services remain stopped'
+    fi
     "${compose[@]}" up -d --no-deps --wait --wait-timeout 45 worker scheduler
 }
 
-image_understands_m4() {
-    local support
-    support=$(docker run --rm --pull=never --name "$KUFANG_PROJECT-m4-compatibility" --network none --read-only \
+image_features() {
+    docker run --rm --pull=never --name "$KUFANG_PROJECT-compatibility" --network none --read-only \
         --memory=64m --cpus=0.15 --entrypoint /bin/sh "$KUFANG_IMAGE_REPOSITORY:$KUFANG_IMAGE_TAG" -ec '
-            if [ -f /app/database/migrations/0001_01_01_000010_m4_media.php ]; then
-                printf "m4\n"
-            else
-                printf "legacy\n"
-            fi
-        ') || fail 'Cannot verify target image compatibility'
-    case "$support" in
-        m4) return 0 ;;
-        legacy) return 1 ;;
-        *) fail 'Cannot verify target image compatibility' ;;
-    esac
+            media=0 generation=0 readiness=0
+            if [ -f /app/database/migrations/0001_01_01_000010_m4_media.php ]; then media=1; fi
+            if [ -f /app/database/migrations/0001_01_01_000015_export_generation.php ]; then generation=1; fi
+            if [ -f /app/app/Http/Controllers/OpsController.php ]; then readiness=1; fi
+            printf "%s %s %s\n" "$media" "$generation" "$readiness"
+        ' || fail 'Cannot verify target image compatibility'
 }
 
 guard_pre_m4_image() {
@@ -179,28 +226,52 @@ guard_pre_m4_image() {
     esac
 }
 
+guard_pre_m6_exports() {
+    local has_m6_exports
+    has_m6_exports=$(db_admin psql -XqAt -v ON_ERROR_STOP=1 < "$deploy_dir/m6-rollback.sql") ||
+        fail 'Cannot verify export layout compatibility. Use a matched restore or forward repair.'
+    case "$has_m6_exports" in
+        f) ;;
+        t) fail 'M6 export generations exist. Use a matched restore or forward repair.' ;;
+        *) fail 'Cannot verify export layout compatibility. Use a matched restore or forward repair.' ;;
+    esac
+}
+
+guard_target_image() {
+    if (( ! supports_media )); then guard_pre_m4_image; fi
+    if (( ! supports_generation )); then guard_pre_m6_exports; fi
+}
+
 activate() {
     local mode=$1 tag=$2
+    local features supports_media supports_generation supports_ready
+    validate_edge network
     select_image "$tag"
-    docker network inspect "$KUFANG_EDGE_NETWORK" >/dev/null
-    start_database
-    local pre_m4=0
-    if ! image_understands_m4; then
-        pre_m4=1
-        guard_pre_m4_image
+    features=$(image_features)
+    [[ $features =~ ^[01]\ [01]\ [01]$ ]] || fail 'Cannot verify target image compatibility'
+    read -r supports_media supports_generation supports_ready <<< "$features"
+    export KUFANG_WEB_HEALTH_PATH=/ready
+    if (( ! supports_ready )); then KUFANG_WEB_HEALTH_PATH=/up; fi
+    if (( ! supports_media || ! supports_generation )) &&
+        [[ -n $("${compose[@]}" ps -q --status running db) ]]; then
+        guard_target_image
     fi
+
+    # Drain application logins before PostgreSQL can start with the new logging policy.
     "${compose[@]}" stop web worker scheduler
+    start_database
     # Writers can commit between the preflight and shutdown. Check the quiesced database.
-    if ((pre_m4)); then guard_pre_m4_image; fi
+    guard_target_image
     if [[ $mode != rollback ]]; then
         bootstrap_roles
         "${compose[@]}" run --rm --no-deps -T migrate
     fi
-    if ((! pre_m4)); then
+    if ((supports_media)); then
         # A recorded M4 migration cannot backfill writes made by an intervening M3 image.
         db_admin psql -Xq -v ON_ERROR_STOP=1 < "$deploy_dir/m4-media-reconcile.sql" ||
             fail 'Cannot reconcile M4 media metadata. The application services remain stopped.'
     fi
+    validate_edge network
     start_application
     temp=$(mktemp -- "$state/image-tag.XXXXXXXX")
     printf '%s\n' "$KUFANG_IMAGE_TAG" > "$temp"
@@ -231,6 +302,34 @@ case "$action" in
         "${compose[@]}" exec -T db pg_restore --list < "$temp" >/dev/null
         mv -- "$temp" "$archive"
         printf '%s\n' "$archive"
+        ;;
+    backup-pitr)
+        [[ -n ${KUFANG_BACKUP_WRITER_FILE:-} ]] || fail 'Configure a backup writer before running physical backup commands'
+        if [[ $local_recovery == true ]]; then
+            # This process keeps the deployment state lock while the wrapper runs.
+            case "$1" in
+                restore|expire)
+                    "$recovery_dir/$1" --staging "$KUFANG_PROJECT" "$KUFANG_BACKUP_VOLUME" \
+                        "$KUFANG_BACKUP_WRITER_FILE" "${@:2}"
+                    ;;
+                hold|holds|release)
+                    # shellcheck source=scripts/m6/recovery/staging.sh
+                    source "$recovery_dir/staging.sh"
+                    db=$(staging_service "$KUFANG_PROJECT" db)
+                    if [[ $1 == holds ]]; then
+                        docker exec --user postgres "$db" psql -Xw -v ON_ERROR_STOP=1 -U kufang_physical -d kufang \
+                            -c 'SELECT id, kind, point_id, created_at FROM kufang.m6_recovery_hold ORDER BY created_at, id;'
+                    else
+                        staging_backup "$@"
+                    fi
+                    ;;
+            esac
+        else
+            if [[ $1 == bootstrap ]]; then
+                "${compose[@]}" exec -T db /opt/kufang-backup/provision-db
+            fi
+            "${compose[@]}" exec -T --user postgres db python3 /opt/kufang-backup/backup.py "$@"
+        fi
         ;;
     restore)
         [[ -f $1 && -r $1 ]] || fail 'Provide a readable PostgreSQL custom-format backup'

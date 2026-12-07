@@ -2,7 +2,9 @@ import json
 import os
 from collections import deque
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from threading import Thread
+from urllib.error import HTTPError
 
 import pytest
 from conftest import basis, place, put, uid
@@ -211,7 +213,8 @@ def test_loopback_transport_headers_evidence_and_no_redirect():
             self.end_headers()
             self.wfile.write(canonical({"data": response}))
 
-    with HTTPServer(("127.0.0.1", 8320), Server) as endpoint:
+    port = int(os.getenv("KUFANG_UPLOADS_TEST_PORT", "8320"))
+    with HTTPServer(("127.0.0.1", port), Server) as endpoint:
         worker = Thread(target=endpoint.serve_forever)
         worker.start()
         try:
@@ -235,6 +238,79 @@ def test_loopback_transport_headers_evidence_and_no_redirect():
     assert calls[1][3]["Content-Type"] == "image/png"
     assert calls[2][3]["Idempotency-Key"] == request["idempotencyKey"]
     assert calls[2][2] == canonical(request["apply"])
+
+
+@pytest.mark.parametrize(
+    "failures, waits, succeeded",
+    [
+        ([(503, "RETRYABLE", "1")], [1], True),
+        ([(503, "RETRYABLE", "60"), (503, "RETRYABLE", "invalid")], [4, 1], True),
+        ([(503, "RETRYABLE", None)] * 3, [0.5, 1], False),
+        ([(503, "HTTP_ERROR", "1")], [], False),
+        ([(502, "RETRYABLE", "1")], [], False),
+        ([(415, "UNSUPPORTED_MEDIA", None)], [], False),
+        ([(429, "THROTTLED", "12")], [12], True),
+        ([(429, "THROTTLED", "0")], [], False),
+    ],
+)
+def test_evidence_retry_is_bounded_and_reuses_exact_request(
+    monkeypatch, failures, waits, succeeded
+):
+    body = b"synthetic original"
+    declaration = {"digest": sha(body), "mediaType": "image/png", "bytes": len(body)}
+    calls = []
+    sleeps = []
+
+    class Response(BytesIO):
+        status = 201
+        headers = {}
+
+    def open_(request, **_):
+        calls.append((request.data, request.headers))
+        if len(calls) <= len(failures):
+            status, code, retry = failures[len(calls) - 1]
+            raw = (
+                canonical({"error": {"code": code}})
+                if code != "HTTP_ERROR"
+                else b"invalid"
+            )
+            raise HTTPError(
+                request.full_url, status, "", {"Retry-After": retry or ""}, BytesIO(raw)
+            )
+        return Response(canonical({"data": declaration}))
+
+    client = IntakeClient("http://127.0.0.1", TOKEN)
+    monkeypatch.setattr(client._opener, "open", open_)
+    monkeypatch.setattr("uploads_v2.client.sleep", sleeps.append)
+    if succeeded:
+        assert client.upload(body, declaration) == declaration
+    else:
+        with pytest.raises(APIError) as exc:
+            client.upload(body, declaration)
+        assert (exc.value.status, exc.value.code) == failures[-1][:2]
+    assert sleeps == waits
+    assert len(calls) == len(waits) + 1
+    assert calls[0][1]["X-content-sha256"] == declaration["digest"]
+    assert calls[0][1]["Idempotency-key"]
+    assert all(call == calls[0] for call in calls)
+
+
+def test_non_evidence_requests_do_not_use_evidence_retry(monkeypatch):
+    calls = []
+
+    def open_(request, **_):
+        calls.append(request.full_url)
+        response = BytesIO(canonical({"error": {"code": "RETRYABLE"}}))
+        raise HTTPError(request.full_url, 503, "", {"Retry-After": "1"}, response)
+
+    client = IntakeClient("http://127.0.0.1", TOKEN)
+    monkeypatch.setattr(client._opener, "open", open_)
+    monkeypatch.setattr(
+        "uploads_v2.client.sleep", lambda delay: pytest.fail(f"slept {delay}")
+    )
+    with pytest.raises(APIError, match="RETRYABLE"):
+        client.preview(make_bundle()["plan"])
+    assert len(calls) == 1
 
 
 def test_cli_refuses_to_overwrite_recovery_request(monkeypatch, tmp_path, capsys):

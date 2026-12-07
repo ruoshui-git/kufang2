@@ -1,6 +1,7 @@
 import { ApiError, errorMessage } from './api'
 import { csrfToken, requireLogin } from './privacy'
 import { stagedImage } from './recordEvidence'
+import { uploadFile } from './upload'
 import type { Session } from './wire'
 
 export type MediaFile = {
@@ -52,13 +53,9 @@ export async function stageMedia(file: File, session: Session, key: string) {
   if (file.size > (type === 'text/plain' ? 1 : 16) * 1024 * 1024) throw new ApiError(413, 'LIMIT')
   const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
   const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
-  const response = await fetch('/api/v1/media/uploads', {
-    method: 'POST', body: file, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
-    headers: { 'Content-Type': type, 'X-Content-Sha256': digest, 'X-CSRF-Token': csrf,
-      'Idempotency-Key': key, Accept: 'application/json' },
+  const uploadId = await uploadFile('/api/v1/media/uploads', file, {
+    'Content-Type': type, 'X-Content-Sha256': digest, 'X-CSRF-Token': csrf,
+    'Idempotency-Key': key, Accept: 'application/json',
   })
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) throw new ApiError(response.status, payload?.error?.code ?? 'REQUEST_FAILED', payload?.error?.field ?? null)
-  if (typeof payload?.data?.uploadId !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
-  return { uploadId: payload.data.uploadId as string, filename: file.name, role: type === 'application/pdf' ? 'manual' : 'document' }
+  return { uploadId, filename: file.name, role: type === 'application/pdf' ? 'manual' : 'document' }
 }

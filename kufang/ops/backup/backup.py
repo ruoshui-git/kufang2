@@ -1,0 +1,589 @@
+"""Coordinate physical backup and conservative PostgreSQL/media checkpoints."""
+
+import argparse
+import csv
+import fcntl
+import heapq
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from media import canonical
+from settings import LABEL, BackupError
+
+STATUS = Path("/var/lib/kufang-backup-status/status.json")
+STATE = Path("/run/kufang-backup-db")
+PG = "/opt/kufang-backup/pgbackup"
+PSQL = ["psql", "-XwqAt", "-v", "ON_ERROR_STOP=1", "-U", "kufang_physical", "-d", "kufang"]
+LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('recovery:admission', 0));"
+STATUS_FIELDS = (
+    "lastFullAt", "lastDifferentialAt", "lastSuccessfulBackupAt", "walVerifiedAt", "mediaVerifiedAt",
+    "combinedAt", "oldestRecoverableAt", "lastDrillAt",
+)
+UTC_SQL = "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+TS_FORMAT = "YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\""
+WAL_NAME = re.compile(r"[0-9A-F]{24}\Z")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300):
+    result = subprocess.run(argv, input=sql, stdout=output, stderr=subprocess.PIPE, text=True, timeout=timeout)
+    if result.returncode:
+        # Logs are private and SQL input, credentials, and row-level media paths
+        # are excluded. pgBackRest redacts its own configured secrets.
+        subject = Path(argv[0]).name
+        if subject in ("psql", "pgbackup"):
+            diagnostic = (result.stderr or result.stdout or "").splitlines()
+            if diagnostic:
+                print(f"{subject}: {diagnostic[0]}", file=sys.stderr)
+        raise BackupError(f"{subject} failed")
+    return result.stdout.strip() if isinstance(result.stdout, str) else None
+
+
+def db(sql, output=subprocess.PIPE, **variables):
+    options = [part for key, value in variables.items() for part in ("-v", f"{key}={value}")]
+    return run(PSQL + options, sql=sql, output=output, timeout=35)
+
+
+def pg(action, *args):
+    return run([PG, action, *args], timeout=900 if action == "backup" else 120)
+
+
+def read_status():
+    status = dict.fromkeys(STATUS_FIELDS)
+    status["state"] = "unknown"
+    try:
+        stored = json.loads(STATUS.read_bytes())
+        if set(stored) == set(status) and stored["state"] in ("verified", "failed", "unknown"):
+            status.update(stored)
+    except (OSError, ValueError, TypeError):
+        pass
+    return status
+
+
+def atomic_status(status):
+    fd, path = tempfile.mkstemp(prefix=".status-", dir=STATUS.parent)
+    try:
+        os.fchmod(fd, 0o640)
+        with os.fdopen(fd, "wb") as output:
+            output.write(canonical(status))
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(path, STATUS)
+        directory = os.open(STATUS.parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+def physical_status():
+    stanzas = json.loads(pg("info", "--output=json"))
+    if len(stanzas) != 1 or stanzas[0]["name"] != "kufang" or stanzas[0]["status"]["code"]:
+        raise BackupError("no valid physical backup")
+    return stanzas[0]
+
+
+def base_for(stanza, system, wal):
+    for backup in reversed(stanza["backup"]):
+        database = backup.get("database", {})
+        matching = [row for row in stanza["db"] if row["id"] == database.get("id")
+                    and row["repo-key"] == database.get("repo-key")]
+        if (LABEL.fullmatch(backup["label"]) and not backup.get("error") and matching
+                and str(matching[0]["system-id"]) == system and matching[0]["version"] == "18"
+                and backup["archive"]["start"][:8] == wal[:8] and backup["archive"]["stop"] <= wal):
+            return backup
+    raise BackupError("no compatible preceding physical backup on checkpoint timeline")
+
+
+def wal_range(first, last, segment_size):
+    if not WAL_NAME.fullmatch(first) or not WAL_NAME.fullmatch(last) or first[:8] != last[:8]:
+        raise BackupError("invalid or unsupported WAL timeline range")
+    if segment_size < 1024 * 1024 or segment_size > 1024 ** 3 or segment_size & (segment_size - 1):
+        raise BackupError("invalid WAL segment size")
+    segments_per_log = (1 << 32) // segment_size
+
+    def ordinal(segment):
+        sequence = int(segment[16:], 16)
+        if sequence >= segments_per_log:
+            raise BackupError("invalid segment number")
+        return int(segment[8:16], 16) * segments_per_log + sequence
+
+    begin, end = ordinal(first), ordinal(last)
+    if begin > end or end - begin >= 4096:
+        raise BackupError("WAL proof range exceeds configured bound")
+    for position in range(begin, end + 1):
+        yield f"{first[:8]}{position // segments_per_log:08X}{position % segments_per_log:08X}"
+
+
+def verify_wal(first, last, segment_size, spool, command=pg):
+    segments = 0
+    started = time.monotonic()
+    output = spool / "archive-segment"
+    for segment in wal_range(first, last, segment_size):
+        if time.monotonic() - started > 240:
+            raise BackupError("WAL proof exceeded its deadline")
+        output.unlink(missing_ok=True)
+        command("archive-get", segment, str(output))
+        if not output.is_file() or output.stat().st_size != segment_size:
+            raise BackupError(f"missing or invalid required WAL segment {segment}")
+        segments += 1
+    output.unlink()
+    return {"start": first, "end": last, "segmentBytes": segment_size, "segments": segments}
+
+
+def acquire_hold(hold, kind, point=""):
+    active = db(f"""
+        BEGIN;
+        {LOCK}
+        INSERT INTO kufang.m6_recovery_hold (id, kind, point_id)
+        SELECT :'hold'::uuid, :'kind', nullif(:'point','')::uuid
+        WHERE NOT EXISTS (
+            SELECT 1 FROM kufang.m6_recovery_hold
+            WHERE kind = 'retention' OR :'kind' = 'retention'
+        )
+        RETURNING id;
+        COMMIT;
+        """, hold=hold, kind=kind, point=point)
+    if active != hold:
+        raise BackupError("an existing recovery hold prevents admission")
+
+
+def release_hold(hold):
+    db(f"""
+        BEGIN;
+        {LOCK}
+        DELETE FROM kufang.m6_recovery_hold WHERE id = :'hold'::uuid;
+        COMMIT;
+        """, hold=hold)
+
+
+def capture(spool, proof, checkpoint_id, hold):
+    proof["startedAt"] = now()
+    previous = db("SELECT before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at DESC LIMIT 1;")
+    live = spool / "live.csv"
+    with live.open("w") as output:
+        db(f"""
+            BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+            SELECT pg_current_snapshot();
+            COPY (
+                SELECT * FROM kufang.m6_control_inventory(clock_timestamp())
+                ORDER BY path COLLATE "C", digest, kind, bytes
+            ) TO STDOUT (FORMAT csv);
+            COMMIT;
+            """, output=output)
+    with live.open() as input_rows:
+        before = input_rows.readline().strip()
+        if not before:
+            raise BackupError("failed to seed checkpoint snapshot")
+    marker = f"kufang-{checkpoint_id}"
+    cutoff, lsn, segment, system, segment_size = db(f"""
+        SELECT {UTC_SQL}, x.lsn, pg_walfile_name(x.lsn),
+            (pg_control_system()).system_identifier, pg_size_bytes(current_setting('wal_segment_size'))
+        FROM (SELECT pg_create_restore_point(:'marker') AS lsn OFFSET 0) x;
+        """, marker=marker).split("|")
+    proof.update({"cutoffAt": cutoff, "lsn": lsn})
+
+    # A commit record can precede the marker while ProcArray still lists its
+    # top-level XID. Repeatedly observe a fresh snapshot until all XIDs from
+    # the first post-marker snapshot are visible as ended. pg_xact_status alone
+    # cannot establish visibility, since CLOG can advance before ProcArray.
+    boundary = db("SELECT pg_current_snapshot();")
+    # Writers continue during this wait. A concurrent large receipt may
+    # legitimately run longer than the frozen two-second writer-hold budget.
+    deadline = time.monotonic() + 30
+    while db("""
+        SELECT NOT EXISTS (
+            SELECT 1 FROM pg_snapshot_xip(:'boundary'::pg_snapshot) x
+            WHERE NOT pg_visible_in_snapshot(x, pg_current_snapshot())
+        );
+        """, boundary=boundary) != "t":
+        if time.monotonic() >= deadline:
+            raise BackupError("post-marker transaction drain timed out")
+        time.sleep(0.025)
+    proof["finishedAt"] = now()
+
+    journal = spool / "journal.csv"
+    with journal.open("w") as output:
+        db("""
+            COPY (
+                SELECT DISTINCT path COLLATE "C", digest, kind, bytes FROM kufang.m6_media_requirement
+                WHERE nullif(:'floor', '') IS NULL
+                   OR (xact >= pg_snapshot_xmin(nullif(:'floor', '')::pg_snapshot)
+                       AND NOT pg_visible_in_snapshot(xact, nullif(:'floor', '')::pg_snapshot))
+                ORDER BY 1, 2, 3, 4
+            ) TO STDOUT (FORMAT csv);
+            """, output=output, floor=previous)
+    inventory = spool / "inventory.csv"
+    with live.open() as first, journal.open() as second, inventory.open("w") as output:
+        first.readline()
+        writer = csv.writer(output, lineterminator="\n")
+        previous_row = None
+        for row in heapq.merge(csv.reader(first), csv.reader(second), key=lambda item: item[0]):
+            if row != previous_row:
+                if previous_row is not None and previous_row[0] == row[0]:
+                    raise BackupError("conflicting media paths at checkpoint")
+                writer.writerow(row)
+                previous_row = row
+    # A commit after the UTC cutoff lets time-target recovery prove it reached
+    # the target, even on an otherwise idle database.
+    db("UPDATE kufang.m6_recovery_hold SET created_at = created_at WHERE id = :'id';", id=hold)
+    db("SELECT pg_switch_wal();")
+    return inventory, before, marker, segment, system, int(segment_size)
+
+
+def publish_media(metadata, inventory):
+    with socket.socket(socket.AF_UNIX) as sock, inventory.open("rb") as source:
+        sock.settimeout(250)
+        sock.connect("/run/kufang-backup-control/media.sock")
+        sock.sendall(canonical(metadata))
+        while block := source.read(1024 * 1024):
+            sock.sendall(block)
+        sock.shutdown(socket.SHUT_WR)
+        with sock.makefile("rb") as reply:
+            result = json.loads(reply.readline(4096))
+    if result.get("status") != "verified":
+        raise BackupError("media inventory publication failed")
+    return result
+
+
+def publish_catalog(metadata, inventory, before, manifest, hold):
+    fd, path = tempfile.mkstemp(prefix="catalog-", dir=inventory.parent)
+    with os.fdopen(fd, "w") as sql:
+        sql.write(f"""
+            BEGIN;
+            {LOCK}
+            CREATE TEMP TABLE checkpoint_roots (digest text);
+            COPY checkpoint_roots FROM STDIN;
+            """.rstrip() + "\n")
+        with inventory.open() as rows:
+            for entry in csv.reader(rows):
+                sql.write(entry[1] + "\n")
+        sql.write(r"""\.
+            INSERT INTO kufang.m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
+            VALUES (:'id', :'cutoff', :'before', :'repository_id', :'base_label', :'digest', :'bytes');
+            INSERT INTO kufang.m6_recovery_root
+            SELECT :'id'::uuid, digest::kufang.sha256 FROM checkpoint_roots GROUP BY digest;
+            INSERT INTO kufang.m6_recovery_catalog (verified_at, oldest_at)
+            SELECT clock_timestamp(), min(cutoff_at) FROM kufang.m6_recovery_point
+            ON CONFLICT (singleton) DO UPDATE
+                SET verified_at = EXCLUDED.verified_at, oldest_at = EXCLUDED.oldest_at;
+            DELETE FROM kufang.m6_recovery_hold WHERE id = :'hold'::uuid;
+            COMMIT;
+            """)
+    # Stream the potentially large catalog transaction into psql, with no
+    # application password or data rows in the process arguments.
+    values = {"id": metadata["id"], "cutoff": metadata["cutoffAt"], "before": before,
+              "base_label": metadata["baseLabel"], "repository_id": manifest["repositoryId"], "digest": manifest["digest"], "bytes": manifest["bytes"], "hold": hold}
+    options = [part for key, value in values.items() for part in ("-v", f"{key}={value}")]
+    with open(path) as source:
+        result = subprocess.run(PSQL + ["-v", "VERBOSITY=sqlstate"] + options, stdin=source,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                check=False, timeout=120, text=True)
+    if result.returncode:
+        code = re.search(r"ERROR:\s+([0-9A-Z]{5})", result.stderr)
+        raise BackupError(f"could not publish recovery catalog ({code[1] if code else 'unknown error'})")
+
+
+def proof_for(backup_type):
+    return {
+        "state": "failed",
+        "backup": {"status": "skipped" if backup_type is None else "pending", "type": backup_type,
+                   "startedAt": None, "finishedAt": None, "label": None},
+        "archive": {"status": "pending", "verifiedAt": None},
+        "media": {"status": "pending", "verifiedAt": None},
+        "checkpoint": {"status": "pending", "method": "equivalent-capture", "startedAt": None, "finishedAt": None,
+                       "barrierHeldMs": 0, "cutoffAt": None, "lsn": None},
+    }
+
+
+def backup_and_checkpoint(backup_type, bootstrap=False):
+    proof = proof_for(backup_type)
+    stage = "backup" if backup_type else "archive"
+    hold = str(uuid.uuid4())
+    lock = None
+    admitted = False
+    try:
+        lock = (STATE / "checkpoint.lock").open("a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BackupError("another backup or checkpoint is active") from exc
+        status = read_status()
+        acquire_hold(hold, "checkpoint")
+        admitted = True
+        retain_hold = False
+        try:
+            if bootstrap:
+                pg("stanza-create")
+                pg("check")
+            if backup_type:
+                proof["backup"]["startedAt"] = now()
+                pg("backup", f"--type={backup_type}", "--no-expire-auto")
+                proof["backup"]["finishedAt"] = now()
+                latest = physical_status()["backup"][-1]
+                if latest["type"] != backup_type or latest.get("error"):
+                    raise BackupError("requested backup did not complete")
+                proof["backup"].update({"status": "verified", "label": latest["label"]})
+                status["lastSuccessfulBackupAt"] = proof["backup"]["finishedAt"]
+                key = "lastFullAt" if backup_type == "full" else "lastDifferentialAt"
+                status[key] = status["lastSuccessfulBackupAt"]
+            stage = "checkpoint"
+            point_id = str(uuid.uuid4())
+            checkpoint = proof["checkpoint"]
+            with tempfile.TemporaryDirectory(prefix="checkpoint-") as directory:
+                spool = Path(directory)
+                inventory, before, marker, segment, system, segment_size = capture(spool, checkpoint, point_id, hold)
+                stage = "archive"
+                base = base_for(physical_status(), system, segment)
+                wal = verify_wal(base["archive"]["start"], segment, segment_size, spool)
+                status["walVerifiedAt"] = now()
+                proof["archive"].update({"status": "verified", "verifiedAt": status["walVerifiedAt"], **wal})
+                stage = "media"
+                metadata = {
+                    "version": 1, "id": point_id, "build": os.environ["KUFANG_BACKUP_BUILD"],
+                    "systemIdentifier": system, "timeline": int(segment[:8], 16),
+                    "baseLabel": base["label"], "cutoffAt": checkpoint["cutoffAt"], "lsn": checkpoint["lsn"],
+                    "marker": marker, "wal": wal,
+                }
+                manifest = publish_media(metadata, inventory)
+                status["mediaVerifiedAt"] = now()
+                proof["media"].update(manifest, verifiedAt=status["mediaVerifiedAt"])
+                stage = "checkpoint"
+                publish_catalog(metadata, inventory, before, manifest, hold)
+                checkpoint.update({"status": "verified", "id": point_id})
+            status["oldestRecoverableAt"] = db(f"""
+                SELECT to_char(oldest_at AT TIME ZONE 'UTC','{TS_FORMAT}') FROM kufang.m6_recovery_catalog;
+                """)
+            status["combinedAt"] = checkpoint["cutoffAt"]
+            status["state"] = "verified"
+            proof["state"] = "verified"
+        except (BackupError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            if stage in ("archive", "media"):
+                # A repository fault can invalidate an older proof as well.
+                # Disable destructive cleanup before releasing its admission hold.
+                retain_hold = True
+                db(f"BEGIN; {LOCK} DELETE FROM kufang.m6_recovery_catalog; COMMIT;")
+                retain_hold = False
+                status.update({"combinedAt": None, "oldestRecoverableAt": None})
+            raise
+        finally:
+            # A crash leaves an explicit durable checkpoint hold. Ordinary
+            # observed failures may release their unregistered attempt.
+            if not retain_hold:
+                release_hold(hold)
+    except (BackupError, OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        print(f"backup {stage}: {exc}", file=sys.stderr)
+        proof[stage]["status"] = "failed"
+        if admitted:
+            status["state"] = "failed" if status["combinedAt"] else "unknown"
+    finally:
+        try:
+            if admitted:
+                atomic_status(status)
+        except OSError:
+            print("backup status: could not publish the private snapshot", file=sys.stderr)
+            proof["state"] = "failed"
+            proof["checkpoint"]["status"] = "failed"
+        finally:
+            if lock is not None:
+                lock.close()
+    print(canonical(proof).decode(), end="", flush=True)
+    return 0 if proof["state"] == "verified" else 1
+
+
+def scheduled_backup(status, utc):
+    if not 2 <= utc.hour < 4:
+        return None
+    last_backup = status["lastSuccessfulBackupAt"]
+    if last_backup and datetime.fromisoformat(last_backup).date() == utc.date():
+        return None
+    return "full" if utc.weekday() == 6 else "diff"
+
+
+def schedule():
+    while True:
+        started = time.monotonic()
+        backup_and_checkpoint(scheduled_backup(read_status(), datetime.now(timezone.utc)))
+        time.sleep(max(1, 300 - (time.monotonic() - started)))
+
+
+
+def retention_begin():
+    hold = str(uuid.uuid4())
+    acquire_hold(hold, "retention")
+    row = db(f"""
+        BEGIN;
+        {LOCK}
+        SELECT json_build_object('hold', :'hold', 'repositoryId', min(repository_id::text),
+            'systemIdentifier', (pg_control_system()).system_identifier::text)
+        FROM kufang.m6_recovery_point HAVING count(DISTINCT repository_id) = 1;
+        DELETE FROM kufang.m6_recovery_catalog;
+        COMMIT;
+        """, hold=hold)
+    if not row:
+        raise BackupError("expiry requires a single verified recovery repository")
+    status = read_status()
+    status.update({"state": "unknown", "oldestRecoverableAt": None, "combinedAt": None})
+    atomic_status(status)
+    print(row)
+
+
+def retention_roots(hold):
+    raw = sys.stdin.buffer.read(128 * 1024 + 1)
+    if len(raw) > 128 * 1024:
+        raise BackupError("backup catalog exceeds expiry input bound")
+    labels = json.loads(raw)
+    if not isinstance(labels, list) or not labels or not all(LABEL.fullmatch(label) for label in labels):
+        raise BackupError("expiry requires a valid remaining physical catalog")
+    verify_hold = db("""
+        SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'hold';
+        """, hold=hold)
+    if verify_hold != "retention":
+        raise BackupError("expiry requires the active retention hold")
+    # Before pruning in the repository, preserve every registered point with
+    # a retained base and every dependency that can appear in the next point.
+    db(f"""
+        BEGIN;
+        {LOCK}
+        DELETE FROM kufang.m6_recovery_root r
+            USING kufang.m6_recovery_point p
+            WHERE r.point_id = p.id
+              AND p.base_label <> ALL(string_to_array(:'labels', ','));
+        DELETE FROM kufang.m6_recovery_point
+            WHERE base_label <> ALL(string_to_array(:'labels', ','));
+        COPY (
+            SELECT 'point', id::text FROM kufang.m6_recovery_point
+            UNION ALL
+            SELECT 'blob', digest FROM (
+                SELECT digest FROM kufang.m6_recovery_root
+                UNION
+                SELECT digest FROM kufang.m6_control_inventory(clock_timestamp())
+                UNION
+                SELECT j.digest FROM kufang.m6_media_requirement j
+                WHERE NOT pg_visible_in_snapshot(j.xact,
+                    (SELECT before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at DESC LIMIT 1))
+            ) protected
+            UNION ALL
+            SELECT 'oldest', id::text FROM (
+                SELECT id FROM kufang.m6_recovery_point ORDER BY cutoff_at LIMIT 1
+            ) oldest
+        ) TO STDOUT (FORMAT csv);
+        COMMIT;
+        """, output=sys.stdout, labels=",".join(labels))
+
+
+def retention_finish(hold):
+    if db("SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'id';", id=hold) != "retention":
+        raise BackupError("expiry completion requires the active retention hold")
+    db(f"""
+        BEGIN;
+        {LOCK}
+        DELETE FROM kufang.m6_media_requirement
+        WHERE ctid IN (
+            SELECT j.ctid FROM kufang.m6_media_requirement j
+            CROSS JOIN LATERAL (
+                SELECT cutoff_at, before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at LIMIT 1
+            ) oldest
+            WHERE oldest.cutoff_at < clock_timestamp() - interval '35 days'
+              AND j.xact < pg_snapshot_xmin(oldest.before_snapshot)
+            LIMIT 50000
+        );
+        DELETE FROM kufang.m6_recovery_hold WHERE id = :'hold'::uuid;
+        COMMIT;
+        """, hold=hold)
+
+def main():
+    parser = argparse.ArgumentParser()
+    command = parser.add_subparsers(dest="action", required=True)
+    command.add_parser("bootstrap")
+    backup = command.add_parser("run")
+    backup.add_argument("--type", choices=("full", "diff"), default="diff")
+    command.add_parser("checkpoint")
+    command.add_parser("status")
+    command.add_parser("schedule")
+    command.add_parser("retention-begin")
+    finish = command.add_parser("retention-finish")
+    finish.add_argument("hold", type=uuid.UUID)
+    drill = command.add_parser("record-drill")
+    drill.add_argument("hold", type=uuid.UUID)
+    roots = command.add_parser("retention-roots")
+    roots.add_argument("hold", type=uuid.UUID)
+    hold = command.add_parser("hold")
+    hold.add_argument("kind", choices=("restore", "release"))
+    hold.add_argument("--point", type=uuid.UUID)
+    point = command.add_parser("point")
+    point.add_argument("id", type=uuid.UUID)
+    point.add_argument("--retention-hold", type=uuid.UUID)
+    release = command.add_parser("release")
+    release.add_argument("id", type=uuid.UUID)
+    args = parser.parse_args()
+    if args.action in ("bootstrap", "run", "checkpoint", "schedule"):
+        os.nice(19)
+        subprocess.run(["ionice", "-c", "3", "-p", str(os.getpid())], check=True)
+    if args.action == "status":
+        print(canonical(read_status()).decode(), end="")
+    elif args.action == "hold":
+        hold_id = str(uuid.uuid4())
+        acquire_hold(hold_id, args.kind, str(args.point or ""))
+        print(hold_id)
+    elif args.action == "point":
+        hold_id, point_id = str(uuid.uuid4()), str(args.id)
+        if args.retention_hold is None:
+            acquire_hold(hold_id, "restore", point_id)
+        else:
+            hold_id = str(args.retention_hold)
+            if db("SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'id';", id=hold_id) != "retention":
+                raise BackupError("expiry proof requires the active retention hold")
+        point = db(f"""
+            SELECT json_build_object('id', id, 'hold', :'hold', 'baseLabel', base_label,
+                'manifestSha256', manifest_digest, 'manifestBytes', manifest_bytes, 'repositoryId', repository_id,
+                'cutoffAt', to_char(cutoff_at AT TIME ZONE 'UTC','{TS_FORMAT}'))
+            FROM kufang.m6_recovery_point WHERE id = :'id';
+            """, id=point_id, hold=hold_id)
+        print(point)
+    elif args.action == "release":
+        release_hold(str(args.id))
+    elif args.action == "schedule":
+        schedule()
+    elif args.action == "record-drill":
+        if db("SELECT kind FROM kufang.m6_recovery_hold WHERE id = :'id';", id=str(args.hold)) != "restore":
+            raise BackupError("recording a drill requires an active restore pin")
+        with (STATE / "checkpoint.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            status = read_status()
+            status["lastDrillAt"] = now()
+            atomic_status(status)
+    elif args.action == "retention-begin":
+        with (STATE / "checkpoint.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            retention_begin()
+    elif args.action == "retention-finish":
+        retention_finish(str(args.hold))
+    elif args.action == "retention-roots":
+        retention_roots(str(args.hold))
+    else:
+        raise SystemExit(backup_and_checkpoint(
+            "full" if args.action == "bootstrap" else getattr(args, "type", None), args.action == "bootstrap",
+        ))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (BackupError, OSError, subprocess.SubprocessError) as exc:
+        print(f"backup control: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None

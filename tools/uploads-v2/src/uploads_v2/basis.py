@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Protocol
 
-from .client import APIError
+from .client import APIError, BasisResponseTooLarge
 from .model import (
     MAX_ROWS,
     InputError,
@@ -280,23 +280,79 @@ class Basis:
 
 
 def read_basis(selection: Selection, client: BasisClient) -> Object:
-    room_ids = sorted(selection.rooms)
-    if len(room_ids) <= MAX_BASIS_ROOMS:
-        try:
-            return client.basis(selection.body())
-        except APIError as error:
-            if error.status != 413 or len(room_ids) < 2:
-                raise
-    # A response can also exceed the target-row limit. Bisect room-only data
-    # while keeping the other pinned references together in the first read.
-    middle = len(room_ids) // 2
-    left = read_basis(replace(selection, rooms=set(room_ids[:middle])), client)
-    right = read_basis(Selection(rooms=set(room_ids[middle:])), client)
-    return {
-        name: records(left.get(name), f"basis {name}")
-        + records(right.get(name), f"basis {name}")
+    body = selection.body()
+    result = {
+        name: []
         for name in ("rooms", "catalog", "observations", "collections", "covers")
     }
+    response_names = {
+        "roomIds": "rooms",
+        "catalog": "catalog",
+        "observationIds": "observations",
+        "collectionIds": "collections",
+        "covers": "covers",
+    }
+    # Start with the standard request. Split contiguous selector ranges so both
+    # per-list ordering and the room-only server target limit are preserved.
+    selectors = [
+        (name, value) for name, values in reversed(body.items()) for value in values
+    ]
+
+    def read(chunk: list) -> None:
+        request = {name: [] for name in body}
+        for name, value in chunk:
+            request[name].append(value)
+        rooms = len(request["roomIds"])
+        split_at = len(chunk) // 2
+        if rooms > MAX_BASIS_ROOMS:
+            split_at = len(chunk) - rooms + rooms // 2
+        else:
+            try:
+                response = client.basis(request)
+            except BasisResponseTooLarge as error:
+                if len(chunk) < 2:
+                    raise InputError(
+                        "one basis selection exceeds 16 MiB", "LIMIT"
+                    ) from error
+            except APIError as error:
+                if error.status != 413 or error.code != "LIMIT" or len(chunk) < 2:
+                    raise
+                if rooms > 1:
+                    split_at = len(chunk) - rooms + rooms // 2
+            else:
+                assert_basis_chunk(request, response)
+                for name in result:
+                    result[name].extend(response[name])
+                return
+        read(chunk[:split_at])
+        read(chunk[split_at:])
+
+    def assert_basis_chunk(request: Object, response: Object) -> None:
+        part = Basis(response)
+        part.assert_selection(
+            Selection(
+                rooms=set(request["roomIds"]),
+                catalog={
+                    (row["entity"], "id", row["id"])
+                    if "id" in row
+                    else (row["entity"], "code", row["code"])
+                    for row in request["catalog"]
+                },
+                observations=set(request["observationIds"]),
+                collections=set(request["collectionIds"]),
+                covers={(row["itemId"], row["placeId"]) for row in request["covers"]},
+            )
+        )
+        if any(
+            len(request[key]) != len(response[name])
+            for key, name in response_names.items()
+        ):
+            raise InputError(
+                "basis does not match the requested selection", "MISSING_BASIS"
+            )
+
+    read(selectors)
+    return result
 
 
 def fetch_basis(

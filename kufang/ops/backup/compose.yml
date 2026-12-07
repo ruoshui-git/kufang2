@@ -1,0 +1,64 @@
+# Optional provisioned local backup overlay. Use after compose.yml (and the
+# disposable override, where applicable). The default stack keeps its own profile.
+x-backup-image: &backup-image
+  image: ${KUFANG_BACKUP_IMAGE:-${KUFANG_STACK:-kufang2-m6-local}-db:backup}
+
+services:
+  db:
+    <<: *backup-image
+    build:
+      context: .
+      dockerfile: ops/backup/Dockerfile
+    entrypoint: [/opt/kufang-backup/db-start]
+    environment:
+      KUFANG_BACKUP_BUILD: ${KUFANG_BACKUP_BUILD:-local}
+    depends_on:
+      backup-repository:
+        condition: service_healthy
+    volumes:
+      - backup-control:/run/kufang-backup-control:ro
+      - backup-status:/var/lib/kufang-backup-status
+
+  backup-repository:
+    <<: *backup-image
+    entrypoint: [/opt/kufang-backup/repository-start]
+    init: true
+    cpus: 0.25
+    cpu_shares: 2
+    mem_limit: 128m
+    memswap_limit: 128m
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - backup-control:/run/kufang-backup-control
+      - backup-repository:/var/lib/kufang-backup-repository
+      - media:/var/lib/kufang/private:ro
+      - type: bind
+        source: ${KUFANG_BACKUP_WRITER_FILE:?provision a private backup writer file}
+        target: /run/secrets/kufang-backup-writer.json
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /run/kufang-backup
+    healthcheck:
+      test: [CMD-SHELL, "test -S /run/kufang-backup-control/pg.sock && test -S /run/kufang-backup-control/media.sock"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  app:
+    environment: &backup-status-env
+      KUFANG_OPS_BACKUP_STATUS_FILE: /var/lib/kufang-backup-status/status.json
+      KUFANG_OPS_RESTORE_MARKER_FILE: /var/lib/kufang-backup-status/restore.pending
+    volumes:
+      - backup-status:/var/lib/kufang-backup-status:ro
+
+  operator:
+    environment: *backup-status-env
+    volumes:
+      - backup-status:/var/lib/kufang-backup-status:ro
+
+volumes:
+  backup-control:
+  backup-repository:
+  backup-status:

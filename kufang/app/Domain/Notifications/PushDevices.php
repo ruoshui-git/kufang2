@@ -5,11 +5,15 @@ namespace App\Domain\Notifications;
 use App\Domain\Access\Access;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
 use Illuminate\Support\Str;
 use stdClass;
+use Symfony\Component\HttpFoundation\Cookie;
 
 final class PushDevices
 {
+    public const PROOF_COOKIE = 'kufang_push_enrollment';
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     /** @return array{rows: list<array{id: string, label: string, enabled: bool}>} */
@@ -79,10 +83,38 @@ final class PushDevices
         return ['id' => $id, 'removed' => true];
     }
 
-    public function retireOnLogout(string $id): void
+    public function provisionProof(string $id): Cookie
     {
+        $proof = Wire::base64url(random_bytes(32));
+        $this->store->table('push_device')->where(['id' => $id, 'account_id' => $this->access->actor])
+            ->update(['enrollment_digest' => hash('sha256', $proof)]);
+
+        return Cookie::create(self::PROOF_COOKIE, $proof, time() + 365 * 86400, '/api/v1/session',
+            secure: true, httpOnly: true, sameSite: Cookie::SAMESITE_LAX);
+    }
+
+    public function retireOnLogout(?string $id, ?string $proof): void
+    {
+        if ($proof === null || ! preg_match('/\A[A-Za-z0-9_-]{43}\z/', $proof)) {
+            return;
+        }
         $this->store->guard('notification-account', $this->access->actor);
-        $this->disable($id);
+        $device = $this->store->table('push_device')->where([
+            'account_id' => $this->access->actor, 'enrollment_digest' => hash('sha256', $proof),
+        ]);
+        if ($id !== null) {
+            if (! Str::isUuid($id)) {
+                return;
+            }
+            $device->where('id', $id);
+        }
+        $device->update(['enabled' => false, 'enrollment_digest' => null]);
+    }
+
+    public static function clearProof(): Cookie
+    {
+        return Cookie::create(self::PROOF_COOKIE, '', 1, '/api/v1/session',
+            secure: true, httpOnly: true, sameSite: Cookie::SAMESITE_LAX);
     }
 
     private function disable(string $id): void

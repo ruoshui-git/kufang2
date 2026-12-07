@@ -53,7 +53,7 @@ final class ReportBrowse
      * @param  array<array-key,mixed>|null  $scope  Export leaf intersection and optional frozen document envelope
      * @return array<string,mixed>
      */
-    public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false): array
+    public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false, ?string $spillPath = null): array
     {
         $query = self::normalize($view, $query);
         $historical = $query['asOf'] !== null || $query['asOfDay'] !== null;
@@ -74,9 +74,12 @@ final class ReportBrowse
 
         $rowMode = $scope['rowMode'] ?? null;
         $budget = $rowMode === null ? null : new ReportExportBudget;
+        $spill = $spillPath === null ? null : new ReportSpill($spillPath,
+            static fn (array $a, array $b): int => self::compare($a, $b, $query, $sortType), $scope['textLimit']);
         $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical, $budget, $rowMode === 'sources');
         $rollup = new ReportTotals($view);
         $groupTotals = $rows = $sources = [];
+        $sourceFields = ($scope['collectItems'] ?? true) ? self::SOURCE_FIELDS : ['placeIds', 'eventIds', 'activityIds'];
         $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
         $pageSize = $paging['limit'] + 1;
         $order = static fn ($a, $b) => self::compare($a['_position'], $b['_position'], $query, $sortType);
@@ -85,7 +88,7 @@ final class ReportBrowse
             $count++;
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
             if ($all) {
-                foreach (self::SOURCE_FIELDS as $field) {
+                foreach ($sourceFields as $field) {
                     foreach ($row[$field] ?? [] as $id => $present) {
                         if (! isset($sources[$field][$id])) {
                             $budget?->charge(96 + strlen((string) $id));
@@ -97,7 +100,11 @@ final class ReportBrowse
             if ($rowMode === 'sources') {
                 continue;
             }
-            $budget?->project($row, $query['columns'], $query['sort'], $query['groupBy']);
+            if ($spill === null) {
+                $budget?->project($row, $query['columns'], $query['sort'], $query['groupBy']);
+            } else {
+                ApiError::require(! ($row['_oversizedText'] ?? false), 'LIMIT');
+            }
             $rollup->add($row);
             $sort = $row['cells'][$query['sort']] ?? null;
             if ($sortType === 'quantity') {
@@ -110,23 +117,30 @@ final class ReportBrowse
             $row['_position'] = [...$group, $sort, ...$row['orderId']];
             if ($query['groupBy'] !== []) {
                 $groupKey = Wire::canonical($group);
-                if (! isset($groupTotals[$groupKey])) {
-                    $labels = array_map(static fn ($key) => match ($row['cells'][$key] ?? null) {
-                        true => '是',
-                        false => '否',
-                        null => '未指定',
-                        default => $row['cells'][$key],
-                    }, $query['groupBy']);
-                    $groupTotals[$groupKey] = [
+                $labels = array_map(static fn ($key) => match ($row['cells'][$key] ?? null) {
+                    true => '是',
+                    false => '否',
+                    null => '未指定',
+                    default => $row['cells'][$key],
+                }, $query['groupBy']);
+                if ($spill !== null) {
+                    $row['_groupLabels'] = $labels;
+                } else {
+                    $groupTotals[$groupKey] ??= [
                         'key' => $group, 'labels' => $labels, 'label' => implode(' / ', $labels),
                         'totals' => new ReportTotals($view),
                     ];
+                    $groupTotals[$groupKey]['totals']->add($row);
                 }
-                $groupTotals[$groupKey]['totals']->add($row);
                 $row['_group'] = $groupKey;
             }
             if ($cursor === null || self::compare($row['_position'], $cursor, $query, $sortType) > 0) {
                 $projected = self::project($row, $query['columns'], $view, $all || $scope !== null, $rowMode === 'export');
+                if ($spill !== null) {
+                    $spill->add($projected, $row);
+
+                    continue;
+                }
                 $projected['_position'] = $row['_position'];
                 if (isset($row['_group'])) {
                     $projected['_group'] = $row['_group'];
@@ -141,6 +155,10 @@ final class ReportBrowse
         if ($rowMode === 'sources') {
             return ['query' => $query, 'sources' => self::sources($sources)];
         }
+        $totals = $rollup->result();
+        $sourceIds = $all ? self::sources($sources) : [];
+        unset($rollup, $sources);
+        $spill?->finish($view, count($query['groupBy']));
         usort($rows, $order);
         $next = null;
         if (! $all && count($rows) > $paging['limit']) {
@@ -163,10 +181,13 @@ final class ReportBrowse
             'columns' => array_map(static fn ($key) => ReportColumns::column($view, $key), $query['columns']),
             'restrictions' => ReportRestrictions::list($store, $access, $view, $query, $cutoff, $historical, $scope !== null),
             'rows' => $rows,
-            'totals' => $rollup->result(), 'groups' => array_values($groups), 'nextCursor' => $next,
+            'totals' => $totals, 'groups' => array_values($groups), 'nextCursor' => $next,
         ];
+        if ($spill !== null) {
+            $result['spill'] = $spill;
+        }
         if ($all) {
-            $result['sources'] = self::sources($sources);
+            $result['sources'] = $sourceIds;
         }
 
         return $result;
