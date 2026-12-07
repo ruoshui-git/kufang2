@@ -4,11 +4,13 @@ set -euo pipefail
 umask 077
 
 deploy_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+recovery_dir=$deploy_dir/../../scripts/m6/recovery
 state=${KUFANG_DEPLOY_DIR:-$HOME/.config/kufang/staging}
 env_file=$state/.env
 release_file=$state/image-tag
 action=${1:-}
 if (($#)); then shift; fi
+local_recovery=false
 
 fail() {
     printf '%s\n' "$*" >&2
@@ -53,7 +55,14 @@ case "$action" in
         case "${1:-}" in
             bootstrap|checkpoint|status) (($# == 1)) || usage ;;
             run) [[ $# == 3 && $2 == --type && ( $3 == full || $3 == diff ) ]] || usage ;;
-            *) usage ;;
+            restore|expire) local_recovery=true ;;
+            hold)
+                [[ ( $# == 2 || ( $# == 4 && $3 == --point ) ) && ( $2 == restore || $2 == release ) ]] || usage
+                local_recovery=true
+                ;;
+            holds) (($# == 1)) || usage; local_recovery=true ;;
+            release) (($# == 2)) || usage; local_recovery=true ;;
+            *) fail 'Use backup-pitr {bootstrap|checkpoint|status|run|restore|expire|hold|holds|release}' ;;
         esac ;;
     down) [[ $# == 0 || ( $# == 1 && $1 == --volumes ) ]] || usage ;;
     *) usage ;;
@@ -99,11 +108,17 @@ fi
 [[ -f $env_file && ! -L $env_file && -O $env_file && $(stat -c %a -- "$env_file") == 600 ]] ||
     fail 'Run deploy.sh init or supply an owner-only mode-600 deployment .env'
 # The operator owns this assignment file. Source it so its settings win over ambient values.
+if [[ $local_recovery == true ]]; then
+    unset KUFANG_PROJECT KUFANG_BACKUP_VOLUME KUFANG_BACKUP_WRITER_FILE
+fi
 set -a
 # shellcheck source=/dev/null
 source "$env_file"
 set +a
 refuse_hooks
+if [[ $local_recovery == true && -z ${KUFANG_PROJECT:-} ]]; then
+    fail 'Set KUFANG_PROJECT in the deployment .env'
+fi
 validate_settings
 
 export KUFANG_IMAGE_TAG=unselected
@@ -117,6 +132,10 @@ if [[ -n ${KUFANG_BACKUP_WRITER_FILE:-} ]]; then
         fail 'Set KUFANG_BACKUP_WRITER_FILE to an owner-only mode-600 regular file'
     target=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["type"])' "$file" 2>/dev/null) ||
         fail 'Invalid backup writer settings'
+    if [[ $local_recovery == true && ( $1 == restore || $1 == expire ) ]]; then
+        [[ $target == posix && -n ${KUFANG_BACKUP_VOLUME:-} ]] ||
+            fail 'Local scratch restore and expiry require a POSIX writer and explicit KUFANG_BACKUP_VOLUME in the deployment .env'
+    fi
     export KUFANG_BACKUP_IMAGE=${KUFANG_BACKUP_IMAGE:-$KUFANG_PROJECT-db:backup}
     export KUFANG_BACKUP_VOLUME=${KUFANG_BACKUP_VOLUME:-${KUFANG_PROJECT}_backup-repository}
     compose+=(-f "$deploy_dir/compose.backup.yml")
@@ -286,10 +305,31 @@ case "$action" in
         ;;
     backup-pitr)
         [[ -n ${KUFANG_BACKUP_WRITER_FILE:-} ]] || fail 'Configure a backup writer before running physical backup commands'
-        if [[ $1 == bootstrap ]]; then
-            "${compose[@]}" exec -T db /opt/kufang-backup/provision-db
+        if [[ $local_recovery == true ]]; then
+            # This process keeps the deployment state lock while the wrapper runs.
+            case "$1" in
+                restore|expire)
+                    "$recovery_dir/$1" --staging "$KUFANG_PROJECT" "$KUFANG_BACKUP_VOLUME" \
+                        "$KUFANG_BACKUP_WRITER_FILE" "${@:2}"
+                    ;;
+                hold|holds|release)
+                    # shellcheck source=scripts/m6/recovery/staging.sh
+                    source "$recovery_dir/staging.sh"
+                    db=$(staging_service "$KUFANG_PROJECT" db)
+                    if [[ $1 == holds ]]; then
+                        docker exec --user postgres "$db" psql -Xw -v ON_ERROR_STOP=1 -U kufang_physical -d kufang \
+                            -c 'SELECT id, kind, point_id, created_at FROM kufang.m6_recovery_hold ORDER BY created_at, id;'
+                    else
+                        staging_backup "$@"
+                    fi
+                    ;;
+            esac
+        else
+            if [[ $1 == bootstrap ]]; then
+                "${compose[@]}" exec -T db /opt/kufang-backup/provision-db
+            fi
+            "${compose[@]}" exec -T --user postgres db python3 /opt/kufang-backup/backup.py "$@"
         fi
-        "${compose[@]}" exec -T --user postgres db python3 /opt/kufang-backup/backup.py "$@"
         ;;
     restore)
         [[ -f $1 && -r $1 ]] || fail 'Provide a readable PostgreSQL custom-format backup'

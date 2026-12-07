@@ -2,71 +2,92 @@
 set -euo pipefail
 umask 077
 root=$(cd "$(dirname "$0")/../../.." && pwd)
+# shellcheck source=scripts/m6/recovery/staging.sh
+source "$root/scripts/m6/recovery/staging.sh"
 
-if [[ $# -lt 8 || $# -gt 11 ]] || [[ $1 != --project || $3 != --scratch || $5 != --checkpoint || $7 != --reader-file ]]; then
-    printf 'Usage: %s --project PROJECT --scratch SCRATCH --checkpoint UUID --reader-file PATH [--target-time UTC]\n' "$0" >&2
-    exit 2
+staging=false
+if [[ ${1:-} == --staging && $# -ge 4 ]]; then
+    staging=true
+    source_project=$2
+    repo_volume=$3
+    writer=$4
+    shift 4
+elif [[ ${1:-} == --project && ${2:-} =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,45}$ ]]; then
+    source_project=$2
+    shift 2
+else
+    recovery_fail "Usage: $0 --project PROJECT --scratch SCRATCH --checkpoint UUID --reader-file PATH [--target-time UTC]"
 fi
-source_project=$2
-scratch=$4
-checkpoint=$6
-reader=$8
-shift 8
-if [[ ! $source_project =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,45}$ ||
-      ! $scratch =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,43}$ ||
-      $scratch == "$source_project" || ! $checkpoint =~ ^[a-f0-9-]{36}$ ||
+if [[ $# -lt 6 || $1 != --scratch || $3 != --checkpoint || $5 != --reader-file ]]; then
+    recovery_fail 'Supply --scratch SCRATCH --checkpoint UUID --reader-file PATH [--target-time UTC]'
+fi
+scratch=$2
+checkpoint=$4
+reader=$6
+shift 6
+if [[ ! $scratch =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,43}$ ||
+      $scratch == "$source_project" || ! $checkpoint =~ $recovery_uuid ||
       $reader != /* || ! -f $reader || -L $reader || $reader == *','* ]]; then
-    printf 'Invalid isolated restore parameters\n' >&2
-    exit 2
+    recovery_fail 'Invalid isolated restore parameters'
 fi
 options=()
 if [[ ${1:-} == --target-time && $# -ge 2 ]]; then
     options+=("$1" "$2")
     shift 2
 fi
-if [[ $# == 1 && $1 == --synthetic-promote && $source_project == *-disposable* ]]; then
+if [[ $staging == false && $# == 1 && $1 == --synthetic-promote && $source_project == *-disposable* ]]; then
     options+=("$1")
     shift
 fi
-if (( $# )); then exit 2; fi
+if (( $# )); then recovery_fail 'Unsupported isolated restore options'; fi
 available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 if (( available < 1048576 )); then
     printf 'Restore requires at least 1 GiB available before starting its container\n' >&2
     exit 2
 fi
-mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$source_project" \
-    --filter 'label=com.docker.compose.service=db')
-if (( ${#ids[@]} != 1 )); then
-    printf 'Restore requires the exact source Compose project\n' >&2
-    exit 2
-fi
-repo_volume=${KUFANG_DRILL_REPOSITORY_VOLUME:-${source_project}_backup-repository}
-if [[ $repo_volume != "${source_project}_backup-repository" ]]; then
-    if [[ ! $repo_volume =~ ^kufang2-m6-[a-z0-9_-]+$ ||
-          $(docker volume inspect --format '{{index .Labels "net.kufang.recovery-fixture"}}' "$repo_volume") != "$source_project" ]]; then
-        printf 'Fault repository override requires a disposable, source-labeled clone\n' >&2
-        exit 2
+if [[ $staging == true ]]; then
+    repository_id=$(staging_settings "$writer" "$reader")
+    staging_source "$source_project" "$repo_volume" "$writer"
+    existing=$(docker ps -aq --filter "label=com.docker.compose.project=$scratch" --filter 'label=com.docker.compose.oneoff=False')
+    named=$(docker ps -aq --filter "name=^/$scratch$")
+    [[ -z $existing && -z $named ]] || recovery_fail 'Use a fresh scratch project and container name'
+else
+    ids=$(docker ps -q --filter "label=com.docker.compose.project=$source_project" \
+        --filter 'label=com.docker.compose.service=db')
+    [[ -n $ids && $ids != *$'\n'* ]] || recovery_fail 'Restore requires the exact source Compose project'
+    repo_volume=${KUFANG_DRILL_REPOSITORY_VOLUME:-${source_project}_backup-repository}
+    if [[ $repo_volume != "${source_project}_backup-repository" ]]; then
+        [[ $repo_volume =~ ^kufang2-m6-[a-z0-9_-]+$ &&
+           $(docker volume inspect --format '{{index .Labels "net.kufang.recovery-fixture"}}' "$repo_volume") == "$source_project" ]] ||
+            recovery_fail 'Fault repository override requires a disposable, source-labeled clone'
     fi
+    docker volume inspect "$repo_volume" >/dev/null
+    image=$(docker inspect --format '{{.Image}}' "$ids")
 fi
-docker volume inspect "$repo_volume" >/dev/null
-image=$(docker inspect --format '{{.Image}}' "${ids[0]}")
+volumes=$(docker volume ls -q)
 for volume in postgres media status; do
-    if docker volume inspect "$scratch-$volume" >/dev/null 2>&1; then
-        printf 'Scratch volume already exists: %s\n' "$scratch-$volume" >&2
-        exit 2
-    fi
+    [[ $'\n'$volumes$'\n' != *$'\n'"$scratch-$volume"$'\n'* ]] ||
+        recovery_fail "Scratch volume already exists: $scratch-$volume"
 done
 
 pin_dir=$(mktemp -d)
 trap 'rm -rf -- "$pin_dir"' EXIT
-"$root/scripts/m6/recovery/backup" --project "$source_project" point "$checkpoint" >"$pin_dir/pin.json"
+if [[ $staging == true ]]; then
+    staging_backup point "$checkpoint" >"$pin_dir/pin.json" ||
+        recovery_fail 'The source DB could not supply a live restore pin. Check backup-pitr holds before retrying.'
+    python3 -c 'import json, sys; p = json.load(sys.stdin); sys.exit(0 if (p["id"], p["repositoryId"]) == tuple(sys.argv[1:]) else 1)' \
+        "$checkpoint" "$repository_id" <"$pin_dir/pin.json" ||
+        recovery_fail 'The live restore pin does not match this repository and checkpoint. Review backup-pitr holds.'
+else
+    "$root/scripts/m6/recovery/backup" --project "$source_project" point "$checkpoint" >"$pin_dir/pin.json"
+fi
 printf 'Retain this source pin until recovery or abandonment is reviewed.\n' >&2
 cat "$pin_dir/pin.json" >&2
 for volume in postgres media status; do
     docker volume create --label net.kufang.recovery-scratch="$scratch" "$scratch-$volume" >/dev/null
 done
-docker run --rm --name "$scratch" --network none --cpus .75 --memory 384m --memory-swap 384m \
-    --mount "type=volume,source=$repo_volume,target=/var/lib/kufang-backup-repository,readonly" \
+docker run --rm --pull=never --name "$scratch" --network none --cpus .75 --memory 384m --memory-swap 384m \
+    --mount "type=volume,source=$repo_volume,target=/var/lib/kufang-backup-repository,volume-nocopy,readonly" \
     --mount "type=volume,source=$scratch-postgres,target=/var/lib/postgresql,volume-nocopy" \
     --mount "type=volume,source=$scratch-media,target=/var/lib/kufang/private,volume-nocopy" \
     --mount "type=volume,source=$scratch-status,target=/var/lib/kufang-backup-status,volume-nocopy" \

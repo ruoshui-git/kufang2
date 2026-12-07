@@ -49,6 +49,52 @@ scripts/m6/recovery/expire --project "$KUFANG_STACK" --retention-file /absolute/
 
 ## Verify and restore
 
+### Staging POSIX scratch verification and expiry
+
+**Recommendation.** Run these commands as the deployment user on the staging host from the deployed checkout, with the same `KUFANG_DEPLOY_DIR` used for bootstrap. Set `KUFANG_PROJECT`, `KUFANG_BACKUP_VOLUME` and `KUFANG_BACKUP_WRITER_FILE` in that state's private `.env`. The volume must be a dedicated local Docker volume. Provision separate owner-only mode-600 reader and retention files outside the checkout. For POSIX all three files use `type: posix` and the same `repositoryId`, `dbCipherPass`, `mediaCryptPass` and `mediaCryptSalt` values. [Staging launcher](../../kufang/deploy/deploy.sh) · [POSIX source and role validation](../../scripts/m6/recovery/staging.sh)
+
+**Recommendation.** After bootstrap, use the verified bootstrap proof or take a new checkpoint as below. Run the check with at least 1 GiB available and a fresh scratch name starting with `kufang2-m6-`. Omit `--target-time` for the named restore point. For timestamp recovery, append `--target-time "$checkpoint_utc"` with the exact `checkpoint.cutoffAt` from the same proof. [Backup proof](../../kufang/ops/backup/backup.py) · [Restore command](../../scripts/m6/recovery/restore)
+
+```bash
+umask 077
+evidence=$(mktemp -d)
+reader=/absolute/private/reader.json
+retention=/absolute/private/retention.json
+scratch=kufang2-m6-staging-scratch
+kufang/deploy/deploy.sh backup-pitr checkpoint > "$evidence/checkpoint.json"
+# After confirming state=verified, use checkpoint.id from that proof.
+checkpoint=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["checkpoint"]["id"])' < "$evidence/checkpoint.json")
+checkpoint_utc=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["checkpoint"]["cutoffAt"])' < "$evidence/checkpoint.json")
+kufang/deploy/deploy.sh backup-pitr restore --scratch "$scratch" --checkpoint "$checkpoint" \
+  --reader-file "$reader" > "$evidence/restore.json" 2> "$evidence/restore.log"
+kufang/deploy/deploy.sh backup-pitr holds
+```
+
+**Verified.** The restore acquires a durable pin in the source database. The scratch container runs the source DB's local image with no network and a read-only repository mount. PostgreSQL pauses at the selected target and the runner verifies WAL and required media bytes. The command leaves the scratch volumes and the hold for review. This verifies the physical DB and media set. Application authorization, replay, readiness and promotion of a matched release require separate review and procedures. [Restore wrapper](../../scripts/m6/recovery/restore) · [Physical runner](../../kufang/ops/backup/restore.py) · [M6 §§A–C](../project/contracts/M6.md#a--backup-watermark-and-recovery)
+
+**Recommendation.** Review the private proof and the hold ID printed in the log. Preserve them on failure and keep the hold until repair or explicit abandonment. After review, use `release` with the matching hold ID. For a separate matched release set, create a release hold against its verified checkpoint and retain the returned ID until the set is retired. Remove a reviewed scratch set only when its volumes are no longer needed. Each `hold` is a separate operation that blocks expiry until released. [Hold commands](../../kufang/deploy/deploy.sh) · [Recovery admission](../../kufang/ops/backup/backup.py)
+
+```bash
+# Release the reviewed scratch restore hold.
+kufang/deploy/deploy.sh backup-pitr release "$restore_hold_id"
+docker volume rm "$scratch-postgres" "$scratch-media" "$scratch-status"
+# Create and later release a matched-release hold when applicable.
+kufang/deploy/deploy.sh backup-pitr hold release --point "$checkpoint"
+kufang/deploy/deploy.sh backup-pitr release "$release_hold_id"
+```
+
+**Recommendation.** Schedule expiry in a window that allows for an oldest-point scratch restore. It serializes with deployment and the host backup timer. Review `holds` first. Expiry acquires its own durable retention hold, invalidates the cleanup catalog, expires pgBackRest, verifies the oldest surviving combined point in fresh scratch volumes, prunes unreferenced media and publishes a fresh checkpoint. If the command fails, inspect `holds`, the retained catalog, and the private logs before resolving any remaining hold. After a reviewed abandonment, explicitly release the matching retention hold and reverify the catalog before relying on the cleanup horizon. [Expiry wrapper](../../scripts/m6/recovery/expire) · [Catalog update and holds](../../kufang/ops/backup/backup.py)
+
+```bash
+kufang/deploy/deploy.sh backup-pitr holds
+kufang/deploy/deploy.sh backup-pitr expire --retention-file "$retention" --reader-file "$reader"
+kufang/deploy/deploy.sh backup-pitr status
+```
+
+**Verified.** Scratch verification and expiry require the exact running source DB and repository service. If the DB cannot supply a live pin or retention hold, the command stops before starting a scratch or expiry container. Preserve the repository, inhibit expiry and escalate for incident recovery of the source catalog or a separately verified matched set. This path covers locally available POSIX repositories and individually verified checkpoints. [Source checks](../../scripts/m6/recovery/staging.sh) · [Restore admission](../../scripts/m6/recovery/restore) · [Expiry admission](../../scripts/m6/recovery/expire) · [M6 recovery contract](../project/contracts/M6.md#a--backup-watermark-and-recovery)
+
+### Disposable drill
+
 **Recommendation.** Run the native application drill from the integrated tree in the orchestrator's exclusive drill slot. Its setup builds the selected app revision and the POSIX backup layer and removes its disposable resources after the run. Keep the resulting aggregate report outside the checkout. [Integrated drill driver](../../scripts/m6/recovery/run.py)
 
 ```bash
