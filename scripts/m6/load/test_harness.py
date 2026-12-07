@@ -120,10 +120,14 @@ class IngressTests(unittest.TestCase):
                 stack.compose = Mock(return_value=Mock(stdout=json.dumps({"services": services, "volumes": {}})))
                 stack.configure("fixture-image")
                 self.assertIn(HERE / "ingress.compose.yml", stack.compose_files)
-                self.assertEqual(json.loads(stack.override.read_text())["services"]["load-ingress"], {
+                overrides = json.loads(stack.override.read_text())["services"]
+                self.assertEqual(overrides["load-ingress"], {
                     "mem_limit": "32m", "memswap_limit": "32m", "cpus": .0625,
                     "image": "fixture-image", "pull_policy": "never",
                 })
+                self.assertEqual(overrides["app"]["cpus"], 0)
+                self.assertEqual(overrides["app"]["cpu_period"], 100_000)
+                self.assertEqual(overrides["app"]["cpu_quota"], 68_750)
                 stack.start_app()
                 stack.compose.assert_called_with("up", "-d", "--wait", "--no-build", "app", "load-ingress")
                 app["environment"]["KUFANG_TRUSTED_PROXIES"] = peer + "/24"

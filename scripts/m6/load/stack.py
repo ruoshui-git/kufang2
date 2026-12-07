@@ -179,7 +179,11 @@ class Stack:
         self.compose_files.append(self.override)
         services = {}
         for name, (memory, cpu) in self.envelope.items():
-            services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", "cpus": cpu}
+            cpu_limit = {"cpus": cpu}
+            if self.load_ingress and name == "app":
+                # Compose rounds fractional nanocpus such as 562500000. Set the exact CFS quota.
+                cpu_limit = {"cpus": 0, "cpu_period": 100_000, "cpu_quota": int(cpu * 100_000)}
+            services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", **cpu_limit}
         for name in ("app", "worker", "scheduler", "migrate", "operator"):
             services.setdefault(name, {}).update(image=image, pull_policy="never")
         if self.load_ingress:
