@@ -87,16 +87,15 @@ async function activate(page: Page, target: Locator, key: 'Enter' | 'Space' = 'E
   await page.keyboard.press(key)
 }
 
-test('production CSP rejects inline resources and framing', async ({ browser, baseURL }) => {
+test('production CSP rejects inline resources and framing', async ({ page }) => {
   test.skip(process.env.KUFANG_A11Y_REQUIRE_CSP !== '1', 'The dev profile serves assets without CSP enforcement.')
-  const isolated = await browser.newContext({ baseURL })
+  const isolated = await page.context().newPage()
   try {
-    const page = await isolated.newPage()
-    const response = await page.goto('/login')
+    const response = await isolated.goto('/login')
     expect(response?.status()).toBe(200)
     expect(await response?.headerValue('x-frame-options')).toBe('DENY')
     expect(await response?.headerValue('x-content-type-options')).toBe('nosniff')
-    const directives = await page.evaluate(async () => {
+    const directives = await isolated.evaluate(async () => {
       const seen = new Set<string>()
       const blocked = await new Promise<string[]>(resolve => {
         const timer = window.setTimeout(() => resolve([...seen]), 2_000)
