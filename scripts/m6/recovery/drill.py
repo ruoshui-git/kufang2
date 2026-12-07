@@ -193,7 +193,7 @@ def seed(db, left, right, denied, rooms, item, member):
         sql.append(f"""
             INSERT INTO kufang.place (id,code,label,kind,storable) VALUES ('{temple}','{code}','Synthetic','temple',false);
             INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase,live_at)
-              VALUES ('{room}','{temple}','{room}','R','Synthetic','room',true,'live','2026-09-01Z');
+              VALUES ('{room}','{temple}','{room}','R','Synthetic','room',true,'live','2026-09-01T00:00:00Z');
             INSERT INTO kufang.capability
               SELECT '{actor.id}', name, NULL, 'direct' FROM unnest(ARRAY['catalog_read','read','receipt','attach','lend','settle','report']) name;
         """)

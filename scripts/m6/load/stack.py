@@ -69,7 +69,8 @@ class Stack:
             KUFANG_APP_KEY="base64:" + base64.b64encode(secrets.token_bytes(32)).decode(),
             KUFANG_CURSOR_KEY_HEX=secrets.token_hex(32), KUFANG_PUBLIC_ORIGIN=self.origin,
             KUFANG_NETWORK_PREFIX=f"10.234.{self.port % 256}", P3A_HTTP_PORT=str(self.port),
-            P3A_DB_PORT=str(self.port + 1), KUFANG_BACKUP_WRITER_FILE=str(self.path / "writer.json"),
+            P3A_DB_PORT=str(self.port + 1), KUFANG_PROXY_PORT=str(self.port + 2),
+            KUFANG_TLS_PROXY_PORT=str(self.port + 3), KUFANG_BACKUP_WRITER_FILE=str(self.path / "writer.json"),
         )
         for role in ROLES:
             self.env[f"KUFANG_{role}_DB_PASSWORD"] = secrets.token_hex(32)
