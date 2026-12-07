@@ -152,6 +152,9 @@ def http_fault(stack, session, viewer, number, phase):
             pass
         else:
             raise AssertionError("HTTP client saw a response after handler was killed at the gate")
+        # The blocked advisory-lock query needs to return before PostgreSQL can
+        # observe that the killed PHP process closed its connection.
+        gate.release()
         poll(lambda: stack.sql(f"SELECT NOT EXISTS (SELECT FROM pg_stat_activity WHERE pid={backend});",
                                output=True) == "t", 5, "Killed HTTP handler's transaction remained open")
     stack.start_app()
