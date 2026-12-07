@@ -585,6 +585,28 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified focused checks.** At `c441b3e` the production-test browser run of `m4-media.spec.ts` passed 12 cases. Static analysis then found 14 errors in two files. After the fix, Pint passed 240 files, Larastan level 6 reported no errors in two runs, and the ops status and worker loop tests passed 5 cases with 99 assertions. With an empty analysis cache, Larastan crashed at its 512 MiB PHP limit in two of two runs and passed at 640 MiB and 1 GiB. `kufang/run check` now uses a 1 GiB limit in a 1,280 MiB tool container and passed from an empty cache and again warm. [Worker command](app/Console/Commands/WorkerOnceCommand.php) · [Ops status tests](tests/Feature/OpsStatusTest.php)
 
+## Final root measurements after the reviews
+
+**Verified on WSL2 at `30536a1`.** Root ran these samples after the review fixes, with nothing else running. All services shared one 2-CPU set, with the same per-service quotas and the 3,072 MiB envelope (D-075). The harness timed uploads from the scheduled offer (M6R-02) and gated on observer coverage, failed jobs in every topic, deadlock deltas and every latency class (M6R-06/07). Steady runs carried the D-076 CSV and image offers. `paired-capped-load --scale 1 --scale 10` took 2,381.80 s, `checkpoint-only-peak` 502.18 s and the recovery drill 179.41 s. [Commands](../scripts/m6/load/README.md) · [D-076](../docs/project/DECISIONS.md)
+
+| Verified sample | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) | Main offers in window | Drain (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× steady | 0.426 / 0.894 | 0.293 / 0.665 | 0.597 / 0.966 | 0.950 / 1.244 | 0.068 / 0.068 | 720/720 | 0.317 |
+| 1× mixed peak | 0.114 / 0.177 | 0.121 / 0.192 | 0.160 / 0.277 | 0.204 / 0.315 | 0.197 / 0.197 | 2,160/2,160 | 46.580 |
+| 10× steady | 0.115 / 0.188 | 0.073 / 0.188 | 0.137 / 0.237 | 0.086 / 0.164 | 0.139 / 0.139 | 720/720 | 0.279 |
+| 10× mixed peak 1 | 0.118 / 0.183 | 0.165 / 0.242 | 0.182 / 0.485 | 0.290 / 0.449 | 0.181 / 0.181 | 2,160/2,160 | 51.356 |
+| 10× mixed peak 2 | 0.215 / **2.136** | 0.234 / 1.972 | 0.454 / 3.109 | 0.389 / 0.389 | 0.224 / 0.224 | 2,158/2,160 | 57.413 |
+| 10× mixed peak 3 | 0.127 / 0.184 | 0.149 / 0.223 | 0.183 / 0.359 | 0.368 / 0.552 | 0.237 / 0.237 | 2,159/2,160 | 53.798 |
+| **10× median (gating)** | 0.127 / 0.184 | 0.165 / 0.242 | 0.183 / 0.485 | 0.368 / 0.449 | 0.224 / 0.224 | | |
+| 10× checkpoint-only peak (gating) | 0.167 / 0.394 | 0.164 / 0.303 | 0.508 / 0.890 | 0.574 / 0.667 | 0.232 / 0.232 | 2,160/2,160 | 52.769 |
+| D-073 limits | 1 / 2 | 2 / 4 | 2 / 4 | 3 / 6 | 3 / 6 | ≥95% | ≤120 |
+
+**Verified evaluation.** Every sample passed its gate. 10× peak 2 had a current-read p99 of 2.136 s, above the 2 s single-run limit. D-074 judges 10× on the median of three, which is 0.184 s. Every sample had zero upload retries, zero machine or unplanned errors, zero failed jobs, zero deadlocks, zero OOM events and full observer coverage. Bulk maxima at the peaks were 1.98–3.96 s, against the 20 s limit. CSV and image durable maxima were at most 10.23 s and 33.06 s, against 120 s. [Gate rules](../scripts/m6/load/measure.py)
+
+**Verified correctness.** The 1× steady sample reconciled 749 holdings and 306 worker intents. The 10× steady sample reconciled 7,346 holdings and 306 intents. Each mixed and checkpoint peak reconciled 2,749 (1×) or 9,346 (10×) holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 811 worker intents, and passed the revoked-scope challenge. The checkpoint held writers for 0 ms and verified three contiguous WAL segments and 12 encrypted media entries inside the peak. Memory peaked at 798.27 MiB, in the checkpoint run. [Reconciliation](../scripts/m6/load/workload.py)
+
+**Verified recovery drill.** `decisive-release-transition-and-physical-restore` passed with the exact-tuple reconciliation (M6R-05). The checkpoint used equivalent capture with a 0 ms barrier. The archive and media gap controls each failed and then recovered after repair: archive at 14.31 s and 20.26 s, media at 17.25 s and 17.80 s. The physical restore reconciled three retained events, one lost acknowledgement and one reissued event, and verified four private downloads. Measured RPO was 16.08 s and RTO 20.47 s, against 15 min and 2 h. [Drill](../scripts/m6/recovery/drill.py)
+
 ## R4-1 query plans
 
 **Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
