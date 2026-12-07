@@ -277,11 +277,16 @@ def private_read(api, permitted, denied, route, resource_id, digest):
             "restored private download authorization or digest differs")
 
 
-def reconcile(db, expected_events, item, allocation, initial_stock, expected_jobs):
+def reconcile(db, expected_events, item, allocation, expected_stock, expected_jobs):
     sql = f"""
         SELECT json_build_object(
-            'stock', (SELECT coalesce(jsonb_object_agg(place_id, qty), '{{}}') FROM kufang.holding WHERE item_id='{item}'),
-            'legs', (SELECT coalesce(jsonb_object_agg(event_id, qty), '{{}}') FROM kufang.stock_delta),
+            'stock', (SELECT coalesce(jsonb_agg(jsonb_build_array(place_id, condition, lot_id, tracked_unit_id, qty)
+                                        ORDER BY place_id, condition, lot_id, tracked_unit_id), '[]')
+                    FROM kufang.holding WHERE item_id='{item}'),
+            'legs', (SELECT coalesce(jsonb_agg(jsonb_build_array(d.event_id::text, d.line_no, d.allocation_no,
+                                        h.place_id, h.item_id, h.condition, h.lot_id, h.tracked_unit_id, d.qty)
+                                        ORDER BY d.event_id, d.line_no, d.allocation_no, d.holding_id), '[]')
+                    FROM kufang.stock_delta d JOIN kufang.holding h ON h.id=d.holding_id),
             'prefixes', (SELECT coalesce(min(balance),0) >= 0 FROM
                 (SELECT sum(qty) OVER (PARTITION BY holding_id ORDER BY effective_at,event_id) balance FROM kufang.stock_delta) e),
             'loan', (SELECT remaining FROM kufang.loan_allocation WHERE id='{allocation}'),
@@ -294,7 +299,10 @@ def reconcile(db, expected_events, item, allocation, initial_stock, expected_job
         );
     """
     state = json.loads(query(db, sql))
-    require(state["legs"] == expected_events and state["stock"] == initial_stock and state["prefixes"],
+    legs = [[str(event), 1, 1, place, item, "fit", None, None, qty]
+            for event, (place, qty) in sorted(expected_events.items(), key=lambda entry: int(entry[0]))]
+    stock = [[place, "fit", None, None, qty] for place, qty in sorted(expected_stock.items())]
+    require(state["legs"] == legs and state["stock"] == stock and state["prefixes"],
             "restored ledger, holding, or prefix differs from the offered effect manifest")
     require(state["loan"] == 1 and state["loanLegs"] == 1, "restored open loan or custody effect differs")
     require(state["receipts"] == state["events"] == state["audits"] == len(expected_events), "durable effect count differs")
@@ -454,7 +462,7 @@ def main():
         restored = restore(args, scratch, checkpoint, promote=True)
         pins.append(restored["hold"])
         start_scratch(source_db, source_app, scratch, recovered)
-        retained = {accepted["eventId"]: 3, checkout["eventId"]: -1, committed["eventId"]: 2}
+        retained = {accepted["eventId"]: (west, 3), checkout["eventId"]: (west, -1), committed["eventId"]: (east, 2)}
         reconcile(scratch + "-db", retained, item, allocation, {west: 2, east: 2}, {"done": 1, "ready": 1})
         for rendition, digest in (("original", sha(initial_png)), ("thumbnail", thumbnail_hash)):
             private_read(recovered, left, denied, f"/attachments/{attachment}/{rendition}", attachment, digest)
@@ -464,7 +472,7 @@ def main():
         reviewed = receipt(item, 4, west, recovered.upload(left, low_png))
         reissued = recovered.post(left, "/receipts", low_key, reviewed)
         recovered.post(left, "/receipts", low_key, reviewed, replay=True)
-        reconcile(scratch + "-db", retained | {reissued["eventId"]: 4}, item, allocation,
+        reconcile(scratch + "-db", retained | {reissued["eventId"]: (west, 4)}, item, allocation,
                   {west: 6, east: 2}, {"done": 1, "ready": 2})
         rto = time.monotonic() - started
         rpo = (incident - datetime.fromisoformat(checkpoint["cutoffAt"])).total_seconds()
