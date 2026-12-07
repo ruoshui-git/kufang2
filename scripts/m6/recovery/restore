@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+root=$(cd "$(dirname "$0")/../../.." && pwd)
+
+if [[ $# -lt 8 || $# -gt 11 ]] || [[ $1 != --project || $3 != --scratch || $5 != --checkpoint || $7 != --reader-file ]]; then
+    printf 'Usage: %s --project PROJECT --scratch SCRATCH --checkpoint UUID --reader-file PATH [--target-time UTC]\n' "$0" >&2
+    exit 2
+fi
+source_project=$2
+scratch=$4
+checkpoint=$6
+reader=$8
+shift 8
+if [[ ! $source_project =~ ^kufang2-[a-z0-9][a-z0-9_-]{0,48}$ ||
+      ! $scratch =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,43}$ ||
+      $scratch == "$source_project" || ! $checkpoint =~ ^[a-f0-9-]{36}$ ||
+      $reader != /* || ! -f $reader || -L $reader || $reader == *','* ]]; then
+    printf 'Invalid isolated restore parameters\n' >&2
+    exit 2
+fi
+options=()
+if [[ ${1:-} == --target-time && $# -ge 2 ]]; then
+    options+=("$1" "$2")
+    shift 2
+fi
+if [[ $# == 1 && $1 == --synthetic-promote && $source_project == *-disposable* ]]; then
+    options+=("$1")
+    shift
+fi
+if (( $# )); then exit 2; fi
+available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+if (( available < 1048576 )); then
+    printf 'Restore requires at least 1 GiB available before starting its container\n' >&2
+    exit 2
+fi
+mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$source_project" \
+    --filter 'label=com.docker.compose.service=db')
+if (( ${#ids[@]} != 1 )); then
+    printf 'Restore requires the exact source Compose project\n' >&2
+    exit 2
+fi
+repo_volume=${KUFANG_DRILL_REPOSITORY_VOLUME:-${source_project}_backup-repository}
+if [[ $repo_volume != "${source_project}_backup-repository" ]]; then
+    if [[ ! $repo_volume =~ ^kufang2-m6-[a-z0-9_-]+$ ||
+          $(docker volume inspect --format '{{index .Labels "net.kufang.recovery-fixture"}}' "$repo_volume") != "$source_project" ]]; then
+        printf 'Fault repository override requires a disposable, source-labeled clone\n' >&2
+        exit 2
+    fi
+fi
+docker volume inspect "$repo_volume" >/dev/null
+image=$(docker inspect --format '{{.Image}}' "${ids[0]}")
+for volume in postgres media status; do
+    if docker volume inspect "$scratch-$volume" >/dev/null 2>&1; then
+        printf 'Scratch volume already exists: %s\n' "$scratch-$volume" >&2
+        exit 2
+    fi
+done
+
+pin_dir=$(mktemp -d)
+trap 'rm -rf -- "$pin_dir"' EXIT
+"$root/scripts/m6/recovery/backup" --project "$source_project" point "$checkpoint" >"$pin_dir/pin.json"
+printf 'Retain this source pin until recovery or abandonment is reviewed.\n' >&2
+cat "$pin_dir/pin.json" >&2
+for volume in postgres media status; do
+    docker volume create --label net.kufang.recovery-scratch="$scratch" "$scratch-$volume" >/dev/null
+done
+docker run --rm --name "$scratch" --network none --cpus .75 --memory 384m --memory-swap 384m \
+    --mount "type=volume,source=$repo_volume,target=/var/lib/kufang-backup-repository,readonly" \
+    --mount "type=volume,source=$scratch-postgres,target=/var/lib/postgresql,volume-nocopy" \
+    --mount "type=volume,source=$scratch-media,target=/var/lib/kufang/private,volume-nocopy" \
+    --mount "type=volume,source=$scratch-status,target=/var/lib/kufang-backup-status,volume-nocopy" \
+    --mount "type=bind,source=$reader,target=/run/secrets/kufang-backup-reader.json,readonly" \
+    --mount "type=bind,source=$pin_dir/pin.json,target=/run/secrets/kufang-recovery-pin.json,readonly" \
+    --entrypoint python3 "$image" /opt/kufang-backup/restore.py --pin /run/secrets/kufang-recovery-pin.json "${options[@]}"
