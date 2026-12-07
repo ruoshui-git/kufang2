@@ -200,6 +200,37 @@ def check_https_urls():
     print("PASS the stored previous URL includes the public origin and port")
 
 
+
+def get(path):
+    with closing(http.client.HTTPConnection("127.0.0.1", APP, timeout=8)) as connection:
+        connection.request("GET", path)
+        with connection.getresponse() as response:
+            return response.status, response.read()
+
+
+def check_public_ops_paths():
+    for path in ("/api/v1/ops/status", "/index.php/api/v1/ops/status", "/INDEX.PHP/api/v1/ops/status",
+                 "/index.php", "/index.php/ready"):
+        status, body = get(path)
+        # Laravel answers unknown API paths with JSON; nginx must refuse these first.
+        assert status == 404 and b"<html>" in body and not body.lstrip().startswith(b"{"), (path, status, body)
+    print("PASS the public listener refuses the ops route, including behind a script-name prefix")
+
+
+def check_ready_budget():
+    time.sleep(6)
+    results = [get("/ready") for _ in range(40)]
+    statuses = [status for status, _ in results]
+    assert statuses[0] == 200 and 503 in statuses, statuses
+    for status, body in results:
+        expected = {"data": {"ready": True}} if status == 200 else {"error": {"code": "RETRYABLE", "field": None}}
+        assert json.loads(body) == expected, (status, body)
+    # Let the shared readiness budget refill for later probes.
+    time.sleep(6)
+    assert get("/ready")[0] == 200
+    print(f"PASS external readiness probes share a bounded budget ({statuses.count(503)}/40 refused)")
+
+
 if __name__ == "__main__":
     fixture_actor = f"ingress-fixture-{uuid4()}"
     with connect(os.environ["SEED_DSN"]) as fixture:
@@ -209,3 +240,5 @@ if __name__ == "__main__":
     check_throttle_identity()
     check_https_login(fixture_actor)
     check_https_urls()
+    check_public_ops_paths()
+    check_ready_budget()
