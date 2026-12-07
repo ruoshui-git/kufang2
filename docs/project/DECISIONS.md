@@ -704,3 +704,12 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   2. In D-074 ruling 1, "no work is lost after the client's retry budget" means no request that was accepted or reported as successful goes missing. A request refused with an explicit retryable error, with no partial effect and the failure shown to the client, is an overload refusal. It counts toward the saturation characterization, not as lost work.
   3. The ≥ 3 vCPU production recommendation from D-074 stands.
 
+## D-076: M6 review dispositions — steady-run coverage and backup isolation — root decision under D-046 (2026-12-07)
+- **Evidence:** the independent milestone and security reviews (REVIEW_FINDINGS "Review M6R") and the fix confirmation (M6R2).
+- **Rulings:**
+  1. **Steady runs cover every M6-01 class.** Gated 1× and 10× steady runs add two all-authorized CSV requests (at 25% and 75% of the window) and 20 image uploads spread evenly across it. These are non-main offers, so the 4/s main stream and its throughput floor are unchanged. This is stricter than the frozen schedule in contracts/M6.md §D, which put CSV and images only in the peak. It amends that schedule, and each gated run must report every class.
+  2. **S-F1 (Medium) is accepted for staging and must close before production cutover.** Exploiting it needs code execution as `postgres` inside the DB container. Tracked as M6S-01: move archive-push and backup execution to the repository side behind a narrow request protocol, so the DB side can no longer reach a full pgBackRest repository server. On S3, also enforce immutability on the server side (versioning plus object lock, or a policy denying delete and overwrite to the writer key).
+  3. **S-F5 (Low) must also close before production.** Tracked as M6S-02: run the expiry and restore runners with `--cap-drop ALL`, only the capabilities they need and `no-new-privileges`, and run expiry under the broker's lock.
+  4. **S-F6 is accepted as documented.** The ops bearer is not a boundary against code running inside the web container.
+  5. **N7 is accepted.** The load drain waits on every outbox topic. The load workload must not create jobs that the load stack's worker cannot claim.
+

@@ -427,3 +427,39 @@ Verdict: don't merge until M4R3-01 is fixed. M4R2-01, 02 and 05 fixed, each with
 | ID | Severity | Finding | Disposition |
 | --- | --- | --- | --- |
 | RN-STG-05 | High | The M4 scheduler runs as `kufang_worker_runtime`, which had no privilege on `public.cache`. `schedule:run` reads its interrupt signal there, so every run failed with 42501 and media maintenance and the expiry digest never ran. No gate ran the scheduler with the database cache: the schedule test used `CACHE_STORE=array`. | Fixed by root: migration 000012 (`SELECT, DELETE` on `public.cache`) and a scheduler test under the worker role that checks both commands committed. Reviews SCHED (3 findings, all fixed in 46e4c8b) and SCHED2 (merge). Merged as 76fb40e and deployed to staging |
+
+## Review M6R (`main...8c26a4f`; milestone reviewer claudeAgent opus, security reviewer claudeAgent opus; no Codex credits)
+Verdict: no blocker, no critical or high. Batched posting (c55d7d3) is sound: one global lock order, the same error order, and no ids zipped from `RETURNING`.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M6R-01 | Important | The upload helper's 10 s budget aborted a single slow transfer | Fixed in `2767759` (budget stops only new retries); Playwright slow-upload case fails on revert |
+| M6R-02 | Important | Harness upload latency started at the first attempt, leaving out thread-pool queueing | Fixed in `a46a3ab` (measured from the scheduled offer; queue time reported) |
+| M6R-03 | Minor | Export cleanup could delete a generation whose publish commit was landing | Fixed in `823eb5e` (row lock; commit and rollback outcomes tested) |
+| M6R-04 | Minor | Public `/ready` is costly and unbounded; stale probe files | nginx budget in `8d12572` (+ trailing-slash spelling, M6R2-N1); stale-file sweep in `faa7d6d` |
+| M6R-05 | Minor | Drill reconciliation collapsed duplicate legs and holdings | Fixed in `4f9fcef` (full sorted tuples) |
+| M6R-06 | Minor | The load observer could die silently | Fixed in `a46a3ab` (all exceptions recorded, liveness and 90% coverage gate, final memory.events) |
+| M6R-07 | Minor | The load gate ignored other topics, deadlocks and missing classes | Fixed in `a46a3ab` (+ drain deadlocks, M6R2-N4) |
+| M6R-08 | Minor | c55d7d3 edge cases untested | Tests in `7a896c6`; exclusive-lock concurrency case M6R2-N5 |
+| M6R-09 | Nit | Readiness schema check depended on collation order | Fixed in `faa7d6d` |
+| M6R-10 | Nit | Backup window fixed at 02:00–04:00 UTC | Documented in `9d18d94` |
+| M6S-01 | Medium | The pgBackRest repository server reachable from the DB container returns any repository option (cipher pass, S3 keys) and permits repository writes and removals | D-076: accepted for staging; must close before production cutover. Docs corrected in `9d18d94` and M6R2-N6 |
+| M6S-02 | Low | Public `/ready` flood can mark the container unhealthy | Fixed by root in `8d12572` (2 r/s, burst 10, loopback healthcheck exempt) |
+| M6S-03 | Low | `/index.php/` prefix bypassed the nginx ops-route block | Fixed by root in `8d12572`; mutation-checked |
+| M6S-04 | Low | An S3 checkpoint manifest could be overwritten | Fixed in `29bf31e` (+ null-stat handling, M6R2-N2) |
+| M6S-05 | Low | Expiry and restore run as root with default capabilities | D-076: must close before production |
+| M6S-06 | Low | The ops bearer is no boundary inside the web container | D-076: accepted; documented in `9d18d94` |
+
+## Review M6R2 (fix confirmation `9aa0448..30536a1`; reviewer claudeAgent opus; codex_ws2–ws4 out of credits)
+Verdict: no blocker. R1–R3, R5–R7, R9, R10, S-F3 and S-F6 fixed. The new findings follow.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M6R2-N1 | Important | `/ready/` skipped the nginx budget and still reached the route | Fixed by root: regex location for every spelling; the ingress check floods each spelling separately |
+| M6R2-N2 | Important | The S3 manifest check assumed a non-zero exit for a missing object | Root verified in the backup image that rclone 1.60.1 exits 3 for a missing local or crypt object. The check now also treats exit 0 with a `null` stat as missing, and the test covers both |
+| M6R2-N3 | Important | Steady runs gained CSV and image offers that the frozen schedule lacks | D-076 ruling 1: kept as a stricter amendment |
+| M6R2-N4 | Minor | Deadlocks during the drain and late counter publication were missed | Fixed by root: the deadlock delta is read again after the drain |
+| M6R2-N5 | Minor | The concurrency test used only shared item locks | Delegated: add an exclusive-lock case |
+| M6R2-N6 | Minor | The S-F1 doc named only the cipher pass | Fixed by root: any option, including S3 keys |
+| M6R2-N7 | Nit | The drain waits on all topics | D-076 ruling 5: accepted |
+
