@@ -254,7 +254,8 @@ def main():
     generator = {name: sha256((HERE / name).read_bytes()).hexdigest()
                  for name in ("core.sql", "history.sql", "fixture.py", "workload.py",
                               "http_client.py", "stack.py", "ingress.compose.yml", "ingress.conf")}
-    report = {"case": args.case, "m6Revision": current, "slot": args.slot, "rngSeed": 101,
+    report = {"case": args.case, "m6Revision": current, "harnessRevision": revision("HEAD"),
+              "slot": args.slot, "rngSeed": 101,
               "generatorSha256": generator, "profile": "production-test", "pythonVersion": platform.python_version(), "offerWindowSeconds": TIMED_SECONDS,
               "warmupSeconds": WARM_SECONDS, "runsExpected": len(available), "runs": []}
     with args.output.open("x") as output, tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-") as temp:
