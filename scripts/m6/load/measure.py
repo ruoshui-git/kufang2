@@ -138,7 +138,9 @@ class Observer:
         for pid in (path / "cgroup.procs").read_text().split():
             try:
                 values = Path(f"/proc/{pid}/status").read_text().splitlines()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
+                # A task can exit after cgroup.procs is read. Procfs may
+                # report ENOENT on open or ESRCH while reading status.
                 continue
             rss.extend(int(line.split()[1]) * 1024 for line in values if line.startswith("VmRSS:"))
         return sum(rss)

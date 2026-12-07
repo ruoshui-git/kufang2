@@ -16,7 +16,7 @@ import zlib
 
 from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding, png
 from http_client import LOAD_ACTOR_HEADER, Session
-from measure import percentiles, validate_backup
+from measure import Observer, percentiles, validate_backup
 from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits
 from workload import MIX, Expectation, Workload, compare_counter, offers
 
@@ -141,6 +141,18 @@ class IngressTests(unittest.TestCase):
                 http_port["host_ip"] = "0.0.0.0"
                 with self.assertRaisesRegex(RuntimeError, "Unexpected S2 load ingress port"):
                     stack.validate_load_ingress(services)
+
+
+class ObserverTests(unittest.TestCase):
+    def test_summed_rss_handles_task_exit_without_hiding_other_errors(self):
+        group = Path("/synthetic-cgroup")
+        with patch.object(Path, "read_text", side_effect=[
+            "10001 10002 10003", FileNotFoundError(), ProcessLookupError(), "VmRSS:\t 32 kB\n",
+        ]):
+            self.assertEqual(Observer.rss(group), 32 * 1024)
+        with patch.object(Path, "read_text", side_effect=["10001", PermissionError()]):
+            with self.assertRaises(PermissionError):
+                Observer.rss(group)
 
 
 class OracleTests(unittest.TestCase):
