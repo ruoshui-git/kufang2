@@ -537,6 +537,26 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified 100× stress · CONTRACT ISSUE M6-01.** At 2 vCPU / 1.5 GiB the mixed peak completed 1,335/2,160 main offers in-window (61.81%, 7.417/s). Current-read p50/p95/p99 was 56.394/95.941/99.360 s, historical 56.615/95.901/98.483 s and ordinary mutations 58.660/99.393/149.380 s. Both bulk posts committed, with a maximum of 13.415 s. The independent holding comparison matched and the scope challenge passed. Twelve unplanned upload 503s left twelve receipt identities absent and the queue still held work at the 120.004 s drain. The worker's cgroup recorded 79 OOM events and 12 kills under its 320 MiB limit. Other services recorded zero OOM kills. The observer recorded up to 235 ready jobs, eight leases, four expired leases, four lock waiters and 25 app/26 total DB connections. Aggregate memory peaked at 1,099.96 MiB. The sample took 734.13 s and the full matrix took 4,403.04 s. The stress run records a correctness failure. [Stress caps](../scripts/m6/load/stack.py) · [Observed resource fields](../scripts/m6/load/measure.py)
 
+## D-074 capped reruns
+
+**Verified on WSL2.** The runtime for the mixed-peak reruns is `cbdd1ea`. Docker inspection verified the hard quotas for every measured service, including ingress. All samples used exactly 2 vCPU and zero configured swap. The 3,072 MiB envelope permits the existing 2,944 MiB no-backup allocation with 128 MiB reserved for the repository. The checkpoint and differential pair used the full 3,072 MiB with the repository, and the stress allocation totaled 1,536 MiB. The timed window remained 180 s after a separate 60 s warmup and reset. The harness counts upload retries separately and measures the logical upload from its first attempt. [D-074](../docs/project/contracts/M6.md) · [Commands and cases](../scripts/m6/load/README.md) · [Caps and observer](../scripts/m6/load/stack.py)
+
+| Verified peak | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Upload p95 / p99 (s) | CSV enqueue p95 / p99 (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1× mixed peak | 0.300 / 0.852 | 0.291 / 0.892 | 1.001 / 1.696 | 1.167 / 1.253 | 0.300 / 0.300 |
+| D-074 gating limits | 1 / 2 | 2 / 4 | 2 / 4 | 3 / 6 | 3 / 6 |
+
+**Verified evaluation.** The 1× and checkpoint-only peaks use their own percentiles. The three 10× mixed repetitions use the median of each class's p95 and p99. The differential pair and 100× peaks report latency as characterization. [D-074](../docs/project/contracts/M6.md)
+
+| Verified peak | Main offers in-window | Uploads / retries | Bulk max (s) | CSV durable max (s) | Image durable max (s) | Drain (s) | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 1× mixed peak | 2,160/2,160 (100.00%) | 20 / 0 | 5.748 | 6.259 | 35.202 | 53.771 | Pass |
+| D-074 gating limits | ≥95% | Every offer succeeds within budget | ≤20 | ≤120 | ≤120 | ≤120 | |
+
+| Verified peak | Holding keys | Receipts / durable intents | Cgroup memory peak (MiB) | DB app / total / lock waiters | DB CPU throttled / periods | Worker OOM events / kills | Wall (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1× mixed peak | 2749 | 849 / 805 | 549.45 | 18 / 19 / 4 | 440 / 2327 | 0 / 0 | 372.86 |
+
 ## R4-1 query plans
 
 **Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
