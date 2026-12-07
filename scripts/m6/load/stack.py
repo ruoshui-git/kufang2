@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shlex
 import signal
@@ -80,6 +81,9 @@ class Stack:
         self.secrets.chmod(0o600)
         self.override = self.path / "s2-compose.json"
         self.artifact = self.project + "-app"
+        self.image_cache = os.environ.get("KUFANG_M6_IMAGE_CACHE")
+        if self.image_cache and not re.fullmatch(r"kufang2-m6-[a-z0-9][a-z0-9_-]*", self.image_cache):
+            raise ValueError("Use a local, M6-scoped image cache name")
         self.images = set()
         self.compose_files = None
         self.mode = mode
@@ -100,6 +104,18 @@ class Stack:
         image = f"{self.artifact}:{ref[:12]}-{target}"
         if image in self.images:
             return image
+        cache_tag = f"{self.image_cache}:{ref[:12]}-{target}" if self.image_cache else None
+        if cache_tag:
+            cached = self.docker("image", "inspect", cache_tag, check=False, capture_output=True, text=True)
+            if cached.returncode == 0:
+                config = json.loads(cached.stdout)[0]["Config"]
+                if ((config.get("Labels") or {}).get("net.kufang.s2.revision") != ref
+                        or f"P3B_PROFILE={target}" not in config.get("Env", [])):
+                    raise RuntimeError("Cached image does not match the committed revision and build profile")
+                self.docker("image", "tag", cache_tag, image)
+                self.images.add(image)
+                print(f"Reusing the verified local {target} build of {ref}", flush=True)
+                return image
         with tempfile.TemporaryDirectory(dir=self.path) as temp:
             archive = Path(temp) / "source.tar"
             with archive.open("wb") as stream:
@@ -111,6 +127,8 @@ class Stack:
                  "--cpu-quota=100000", "--target", target, "--tag", image, "--label",
                         f"net.kufang.s2.revision={ref}", "-f", f"{temp}/kufang/docker/Dockerfile",
                         f"{temp}/kufang"], env=self.env | {"DOCKER_BUILDKIT": "0"}, timeout=5400)
+        if cache_tag:
+            self.docker("image", "tag", image, cache_tag)
         return image
 
     def configure(self, image, overlay=None):

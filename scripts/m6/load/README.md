@@ -36,6 +36,11 @@ peak and a verified differential backup with the same S1-enabled resource
 allocation and pre-established repository. The generator and monitoring
 run outside the measured service caps. [Case specifications](run.py) · [Limits](stack.py)
 
+**Recommendation.** For repeated local drills, set `KUFANG_M6_IMAGE_CACHE` to a
+unique `kufang2-m6-*` image repository name. The driver reuses a cached image
+only when its commit and profile labels match the requested build. The operator
+owns removal of these cache tags after the last drill. [Image build](stack.py)
+
 **Verified.** Fixture scale follows the cohort dimensions in §4. Every
 cohort supplies 559 items, 112 places, 733 holding keys including 78
 retained zeros, 655 opening lines, six lots and 2,992 gallery associations.
