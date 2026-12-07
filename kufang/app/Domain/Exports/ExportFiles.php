@@ -86,13 +86,13 @@ final class ExportFiles
             return;
         }
 
-        // A lost commit acknowledgement may leave a valid generation.
+        // Wait for any in-flight publish commit before deciding what is referenced.
         $store = new Store;
         $committed = $store->db->transaction(static function () use ($store, $id, $deadline): ?string {
             $deadline->constrain($store);
             $store->db->statement('SET LOCAL ROLE kufang_worker');
 
-            return $store->table('m4_export_job')->where('id', $id)->value('storage_generation');
+            return $store->table('m4_export_job')->where('id', $id)->lockForUpdate()->value('storage_generation');
         });
         if ($committed !== $generation) {
             self::removeStage($directory);

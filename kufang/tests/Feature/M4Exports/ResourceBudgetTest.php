@@ -143,3 +143,55 @@ it('ends an export blocked during private storage work and fences off late effec
     [$status, $bytes] = sendRaw('GET', '/api/v1/exports/'.$retry['id'].'/download', actor: Fixture::WEST);
     expect($status)->toBe(200)->and($bytes)->toContain('EXPORT-RESOURCE-100001', 'EXPORT-RESOURCE-100002');
 })->with(['WRITE', 'REHASH', 'FSYNC']);
+
+it('waits for the publishing transaction before discarding an uncertain generation', function (bool $commit): void {
+    $fixture = ResourceFixture::seed(1);
+    [$id] = ResourceFixture::queue($fixture, 'csv');
+    $generation = uid(89152);
+    $digest = hash('sha256', 'x');
+    $artifact = ExportFiles::publishedPath($id, $digest, $generation);
+    mkdir(dirname($artifact), 0700, true);
+    file_put_contents($artifact, 'x');
+
+    $publisher = fixtureDb();
+    $reader = fixtureDb();
+    $pid = $publisher->query('SELECT pg_backend_pid()')->fetchColumn();
+    $waiting = $reader->prepare('SELECT EXISTS (SELECT FROM pg_stat_activity WHERE ?::integer = ANY(pg_blocking_pids(pid)))');
+    $process = new Process([
+        PHP_BINARY, app_path('Domain/Exports/export_task.php'), (string) new ExportDeadline(8)->expires(),
+        'cleanup', $id, $generation, '0',
+    ], env: workerEnvironment(), timeout: 9);
+    try {
+        $publisher->beginTransaction();
+        $publisher->prepare(<<<'SQL'
+            UPDATE kufang.m4_export_job SET progress = 100, progress_attempt = 1, snapshot = 'fixture',
+                published_dependencies = '{}', manifest = jsonb_build_object('digest', ?::text),
+                totals = '{}', primary_size = 1, storage_generation = ?
+            WHERE id = ?
+            SQL)->execute([$digest, $generation, $id]);
+        $process->start();
+        $until = hrtime(true) + 3_000_000_000;
+        do {
+            $waiting->execute([$pid]);
+            $blocked = $waiting->fetchColumn();
+            if (! $blocked) {
+                usleep(10000);
+            }
+        } while (! $blocked && $process->isRunning() && hrtime(true) < $until);
+        expect($blocked)->toBeTrue()->and(is_file($artifact))->toBeTrue();
+
+        $commit ? $publisher->commit() : $publisher->rollBack();
+        $process->wait();
+        clearstatcache();
+        expect($process->getOutput())->toBe('{"result":null}')
+            ->and(is_file($artifact))->toBe($commit);
+    } finally {
+        if ($publisher->inTransaction()) {
+            $publisher->rollBack();
+        }
+        $process->stop();
+        @unlink($artifact);
+        @rmdir(dirname($artifact));
+        @rmdir(dirname($artifact, 2));
+    }
+})->with(['publish commits' => [true], 'publish rolls back' => [false]]);
