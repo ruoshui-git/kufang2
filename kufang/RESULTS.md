@@ -384,3 +384,31 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Verify oldest retained point during expiry | Passed | 20.166 s |
 
 **Verified in S1.** An active restore hold blocked expiry admission. The fresh expiry fixture removed zero objects and the subsequent checkpoint verified six WAL segments and one original. These are focused smoke timings. The measured application RPO/RTO drill includes the recovery and authorization checks in the frozen contract. POSIX and S3 staging Compose both rendered with no host ports and separate backup state and repository mounts. The S3 reader and expiry recipe awaits an isolated endpoint exercise. [Recovery and expiry](../docs/ops/backup-recovery.md) · [Frozen measurement](../docs/project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+
+## Export capacity and hardening
+
+**Verified in S3 at `bef9bba`.** The short-note worker runs used the 160 MiB container cap. Each completed at the frozen row ceiling with no OOM and a cgroup peak below 120 MiB. [Capacity fixture](tests/bench/m4-export-resources.sh) · [Frozen criteria](../docs/project/contracts/M6.md#f--hardening-and-app-regression-acceptance)
+
+| Format | Rows | Worker wall time | Cgroup peak |
+| --- | ---: | ---: | ---: |
+| Grouped CSV | 50,000 | 34.73 s | 116.71 MiB |
+| Ungrouped CSV | 50,000 | 19.10 s | 94.26 MiB |
+| Grouped XLSX | 5,000 | 9.82 s | 90.91 MiB |
+| Ungrouped XLSX | 5,000 | 5.30 s | 81.48 MiB |
+
+**Verified in S3.** Both maximum-note fixtures and the one-past row, cell and byte limits returned `LIMIT`. A stalled write, publication rehash and fsync each returned `LIMIT` with zero published artifacts, followed by a successful explicit retry. A targeted Pest run passed 109 cases and 1,963 assertions in 121.43 s. The PostgreSQL log regression passed one case and 29 assertions and observed operational WARNING and ERROR output with the private value suppressed. [Export work and budget](app/Domain/Exports/ExportWork.php) · [Feature tests](tests/Feature) · [Role log settings](docker/postgres/roles.sql)
+
+## Security self-review
+
+**Verified source checks.** The table covers the OWASP ASVS L2 areas selected by the brief. Worker and integration test results are recorded with their respective runs. Root owns the independent security review. [M6 brief](../docs/project/briefs/M6-orchestrator.md#scope)
+
+| Area | Evidence checked |
+| --- | --- |
+| Authentication and sessions | Argon2id uses a matching dummy hash for absent logins. Login and network throttles use distinct guarded buckets. Session tokens are random and stored by digest, login retires the prior session, and cookie settings include `Secure`, `HttpOnly` and `SameSite=Lax`. Browser device retirement requires enrollment proof. [Sessions](app/Domain/Access/Session.php) · [Device enrollment](app/Domain/Notifications/PushDevices.php) |
+| CSRF | Login checks the configured origin and request scheme/host. API writes verify the session-bound CSRF digest. Logout token recovery and use require the same origin. [Login and logout](app/Domain/Access/Session.php) · [Write authorization](app/Domain/Access/Access.php) |
+| Access control | Reads require the current principal's scope. Media downloads check the associated record before returning bytes. The detailed ops route is denied at the public listener and requires the internal listener and a file-provisioned bearer. [Scope resolution](app/Domain/Access/Access.php) · [Media authorization](app/Domain/Media/Media.php) · [Ops controller](app/Http/Controllers/OpsController.php) · [Listener](docker/nginx.conf) |
+| File handling | Nginx bounds request bodies and slow upload admission. The app checks media signatures, sizes and decoded dimensions. Native original and preview responses use private, non-cacheable delivery. [Ingress limits](docker/nginx.conf) · [Upload deadline](docker/upload-deadline.lua) · [Media validation and delivery](app/Domain/Media/Media.php) |
+| Headers and edge | HSTS depends on the resolved HTTPS scheme. Nginx emits CSP for production HTML and worker scripts, refuses framing and omits its version. Only the validated edge subnet can supply forwarded scheme and client address. [Header configuration](docker/security-headers.conf) · [Forwarded trust](docker/nginx.conf) · [Edge validation](deploy/validate-edge.py) |
+| Secrets and test hooks | Staging requires owner-only deployment configuration. Repository credentials stay on the repository side, and the optional ops bearer mounts inside web. The production entrypoint rejects the test-hook variable and the production image check requires test sources and build tools to be absent. [Deployment launcher](deploy/deploy.sh) · [Backup mounts](deploy/compose.backup.yml) · [Ops bearer mount](deploy/compose.ops-token.yml) · [Production entrypoint](docker/start) · [Production files check](docker/verify-production-files) |
+| Logging | API failures emit a route template and correlation ID. Database failures add a validated SQLSTATE. The login-role settings and regression test cover PostgreSQL statement and diagnostic redaction. [API error logging](app/Http/ApiFailure.php) · [DB error logging](app/Domain/Shared/DatabaseFailure.php) · [Database roles](docker/postgres/roles.sql) |
+| Dependencies | The locked Composer, pnpm and Python inventories, advisories and licenses appear in the support policy. The production build verifies the delivered frontend file hashes. [Support and audit evidence](../docs/ops/support-policy.md) · [Production files check](docker/verify-production-files) |
