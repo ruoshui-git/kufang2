@@ -235,6 +235,14 @@ def compare_pair(base, backup):
     return result
 
 
+def write_report(stream, report):
+    stream.seek(0)
+    json.dump(report, stream, indent=2)
+    stream.write("\n")
+    stream.truncate()
+    stream.flush()
+
+
 def main():
     args = arguments()
     signal.signal(signal.SIGTERM, stop_signal)
@@ -268,6 +276,7 @@ def main():
                 report["runs"].append(sample)
                 print(f"{args.case} {spec[0]}x {spec[1]}/s {spec[2]} MiB #{spec[3]}: "
                       f"{'FAIL' if sample['failures'] else 'PASS'} ({sample['wallSeconds']:.1f}s)", flush=True)
+                write_report(output, report)
             if args.case == BACKUP:
                 report["matchedDifference"] = compare_pair(*report["runs"])
         finally:
@@ -275,8 +284,7 @@ def main():
                 stack.close()
             finally:
                 report["wallSeconds"] = time.monotonic() - total_started
-                json.dump(report, output, indent=2)
-                output.write("\n")
+                write_report(output, report)
     return int(any(sample["failures"] for sample in report["runs"]))
 
 
