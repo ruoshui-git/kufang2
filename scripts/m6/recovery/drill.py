@@ -79,9 +79,9 @@ class Actor:
 class Api:
     def __init__(self, origin):
         parsed = urlsplit(origin)
-        if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.port not in range(8300, 8310)
+        if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.port not in (*range(8300, 8310), *range(8340, 8350))
                 or parsed.netloc != f"127.0.0.1:{parsed.port}" or parsed.path or parsed.query or parsed.fragment):
-            raise ValueError("drill HTTP origin must bind to a dedicated S1 loopback port")
+            raise ValueError("drill HTTP origin must use the S1 or integration loopback block")
         self.port = parsed.port
         self.origin = origin
 
@@ -335,11 +335,15 @@ def main():
     parser.add_argument("--project", required=True)
     parser.add_argument("--origin", required=True)
     parser.add_argument("--reader-file", type=Path, required=True)
-    parser.add_argument("--scratch-port", type=int, default=8302)
+    parser.add_argument("--scratch-port", type=int)
     args = parser.parse_args()
     require(re.fullmatch(r"kufang2-m6-[a-z0-9_-]+-disposable", args.project), "only a disposable S1 fixture is permitted")
-    source, recovered = Api(args.origin), Api(f"http://127.0.0.1:{args.scratch_port}")
-    require(source.port != recovered.port, "scratch port must differ from source")
+    source = Api(args.origin)
+    block = source.port // 10 * 10
+    scratch_port = args.scratch_port if args.scratch_port is not None else block + 2
+    recovered = Api(f"http://127.0.0.1:{scratch_port}")
+    require(recovered.port in range(block, block + 10) and source.port != recovered.port,
+            "scratch port must differ from source and use the same port block")
     source_db, source_app, source_worker = (service(args.project, name) for name in ("db", "app", "worker"))
     require(not source_worker["State"]["Running"], "stop the ordinary worker for the physical drill")
     require(not docker("ps", "-q", "--filter", f"label=com.docker.compose.project={args.project}",

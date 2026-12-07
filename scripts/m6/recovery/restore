@@ -12,7 +12,7 @@ scratch=$4
 checkpoint=$6
 reader=$8
 shift 8
-if [[ ! $source_project =~ ^kufang2-[a-z0-9][a-z0-9_-]{0,48}$ ||
+if [[ ! $source_project =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,45}$ ||
       ! $scratch =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,43}$ ||
       $scratch == "$source_project" || ! $checkpoint =~ ^[a-f0-9-]{36}$ ||
       $reader != /* || ! -f $reader || -L $reader || $reader == *','* ]]; then

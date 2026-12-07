@@ -1,6 +1,6 @@
 # Backup and recovery
 
-**Verified.** M6 requires one recoverable database and media checkpoint with a 15-minute RPO and a two-hour RTO. The local POSIX repository covers logical loss while the host and repository volumes survive. The off-host target remains an owner decision. [M6 §§A–B](../project/contracts/M6.md#A--backup-watermark-and-recovery) · [D-072](../project/DECISIONS.md#d-072-m6-scope-and-plan--root-decision-under-d-046-2026-12-06)
+**Verified.** M6 requires one recoverable database and media checkpoint with a 15-minute RPO and a two-hour RTO. The local POSIX repository covers logical loss while the host and repository volumes survive. The off-host target remains an owner decision. [M6 §§A–B](../project/contracts/M6.md#a--backup-watermark-and-recovery) · [D-072](../project/DECISIONS.md#d-072-m6-scope-and-plan--root-decision-under-d-046-2026-12-06)
 
 ## Provision and bootstrap
 
@@ -51,7 +51,7 @@ scripts/m6/recovery/expire --project "$KUFANG_STACK" --retention-file /absolute/
 
 **Verified.** The checkpoint takes a consistent live inventory before the marker, drains the assigned top-level XIDs visible in the first post-marker snapshot, and then reads the committed media journal. The union includes requirements for commits around the marker and transient references between checkpoints. No writer lock is acquired, so `barrierHeldMs` is zero. A post-cutoff transaction provides a WAL time fence. The backup controller closes the cutoff segment, reads back every required segment and advances the status snapshot only after the encrypted completion manifest verifies. The published catalog offers individually verified checkpoints. [Checkpoint and archive proof](../../kufang/ops/backup/backup.py) · [Journal triggers](../../kufang/database/migrations/sql/000013_m6_recovery.sql) · [Media signature and storage](../../kufang/ops/backup/media.py)
 
-**Recommendation.** Read `status.json` through the operator status command or the private app mount. Check full and differential timestamps, WAL/media verification times, combined cutoff, oldest recoverable point and last drill. Compare the combined age to 15 minutes. Expiry and interrupted operations can leave a hold requiring operator review. A retained watermark gives a previous point to check during an incident. [Status publication](../../kufang/ops/backup/backup.py) · [M6 status contract](../project/contracts/M6.md#e--operational-status)
+**Recommendation.** Read `status.json` through the operator status command or the private app mount. Check full and differential timestamps, WAL/media verification times, combined cutoff, oldest recoverable point and last drill. Compare the combined age to 15 minutes. Expiry and interrupted operations can leave a hold requiring operator review. A retained watermark gives a previous point to check during an incident. [Status publication](../../kufang/ops/backup/backup.py) · [M6 status contract](../project/contracts/M6.md#e--monitoring-and-authorization)
 
 **Recommendation.** Pin the desired checkpoint and preserve the matching build identity and its credentials. Run physical restore into a new scratch project with fresh volumes. Omit `--target-time` to recover to the named restore point. For PITR, use the exact UTC timestamp from the verified point. The runner checks that PostgreSQL paused at the expected target, recomputes the required inventory from the recovered DB, and SHA-256 verifies every restored file. Keep the restore marker, networks and ordinary deliveries blocked until DB, media, authorization and service checks finish. Retain a failed recovery pin while investigating. [Restore wrapper](../../scripts/m6/recovery/restore) · [Physical runner](../../kufang/ops/backup/restore.py)
 
@@ -63,7 +63,7 @@ scripts/m6/recovery/restore --project "$KUFANG_STACK" --scratch kufang2-m6-scrat
 scripts/m6/recovery/backup --project "$KUFANG_STACK" release "$RESTORE_HOLD_ID"
 ```
 
-**Recommendation.** For the application drill, use a seeded-empty disposable project with the author's app build and its test hooks, an already bootstrapped local backup repository, an active app on the S1 loopback range, and a created stopped worker service. Stop the scheduler. The command exercises only synthetic access and material. Preserve the RPO/RTO JSON with the release gate. [Native recovery drill](../../scripts/m6/recovery/drill.py) · [M6 §G](../project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
+**Recommendation.** For the application drill, use a seeded-empty disposable project with the author's app build and its test hooks, an already bootstrapped local backup repository, an active app on the running slice's assigned loopback range, and a created stopped worker service. Stop the scheduler. The command exercises only synthetic access and material. Preserve the RPO/RTO JSON with the release gate. [Native recovery drill](../../scripts/m6/recovery/drill.py) · [M6 §G](../project/contracts/M6.md#g--test-list-and-frozen-contract-self-check)
 
 ```bash
 scripts/m6/recovery/drill --project "${KUFANG_STACK}-disposable" \

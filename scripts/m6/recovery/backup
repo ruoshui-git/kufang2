@@ -6,13 +6,13 @@ if [[ ${1:-} == provision ]]; then
     shift
     exec python3 "$repo/scripts/m6/recovery/provision.py" "$@"
 fi
-if [[ ${1:-} != --project || ${2:-} != kufang2-* || ${3:-} == "" ]]; then
+if [[ ${1:-} != --project || ${2:-} != kufang2-m6-* || ${3:-} == "" ]]; then
     printf 'Usage: %s --project PROJECT {bootstrap|run --type full|diff|checkpoint|status|schedule|hold|release}\n' "$0" >&2
     exit 2
 fi
 project=$2
 shift 2
-if [[ ! $project =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; then exit 2; fi
+if [[ ! $project =~ ^kufang2-m6-[a-z0-9][a-z0-9_-]{0,51}$ ]]; then exit 2; fi
 db=
 for name in "$project" "$project-disposable" "$project-disposable-prod"; do
     mapfile -t ids < <(docker ps -q --filter "label=com.docker.compose.project=$name" \
