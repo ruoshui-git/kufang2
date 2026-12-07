@@ -551,6 +551,10 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Full-area historical | 51 | 0.655 | 657 / 0 |
 | Loan allocation delta sums | 87 | 1.424 | 968 / 0 |
 
+## Fresh-clone exit gate
+
+**Verified on WSL2.** The exact `scripts/m-gate.sh all` invocation at `da09a8b`, with registry access disabled for this local exercise, exited 1. All three cold builds stopped at Debian package resolution. The offline layer-cache repeat at `6aa001c` reached the same missing dependency layer and also exited 1. The strict run completed offline shared-test discovery with 45 tests and ten database-only skips. Full cold-build and live advisory evidence remain open. [Gate script](../scripts/m-gate.sh)
+
 ## Source size
 
 **Verified.** The starting integration candidate changed 158 files from the M4 staging baseline. Line deltas come from `git diff --numstat 76fb40e..b7c6f61`. The application tree at `d3129c5`, used for the physical restore, release transition and CSP runs, matches this candidate apart from `RESULTS.md`. The main contract, canonical schema and probes, and the prototypes have no diff against the M4 baseline. [M6 freeze](../docs/project/contracts/M6.md)
