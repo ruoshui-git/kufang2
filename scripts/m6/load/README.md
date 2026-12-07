@@ -20,6 +20,12 @@ python3 scripts/m6/load/run.py paired-capped-load \
   --revision "$M6_REVISION" --slot "$M6_SLOT" \
   --output "$M6_OUTPUT/paired-capped-load.json"
 
+python3 scripts/m6/load/run.py checkpoint-only-peak \
+  --revision "$M6_REVISION" --slot "$M6_SLOT" \
+  --output "$M6_OUTPUT/checkpoint-only-peak.json" \
+  --compose-overlay kufang/ops/backup/compose.yml \
+  --prepare-backup-command 'scripts/m6/recovery/backup --project {project} bootstrap'
+
 python3 scripts/m6/load/run.py timed-peak-with-backup \
   --revision "$M6_REVISION" --slot "$M6_SLOT" \
   --output "$M6_OUTPUT/timed-peak-with-backup.json" \
@@ -30,13 +36,20 @@ python3 scripts/m6/load/run.py timed-peak-with-backup \
 
 **Verified.** The default matrix runs steady and mixed peak at 1×, 10×
 and 100×, with three 10× mixed peaks and a 100× mixed peak at the 1,536 MiB
-stress cap. The 100× limit starts at fixture setup and includes warmup,
+stress cap. Use `--peak-only --scale 1 --scale 10` to rerun the four D-074 gating mixed peaks,
+or `--peak-only --scale 100` for the two capacity peaks. The 10× report compares
+each class's median p95 and p99 across its three repetitions. The differential
+pair reports performance separately from its correctness and backup proof.
+The 100× limit starts at fixture setup and includes warmup,
 drain and verification. The backup case runs a matched 10× no-backup
 peak and a verified differential backup with the same S1-enabled resource
-allocation and pre-established repository. The generator and monitoring
-run outside the measured service caps. [Case specifications](run.py) · [Limits](stack.py)
+allocation and pre-established repository. The checkpoint-only case runs one
+tick of the five-minute checkpoint cycle inside the 180-second peak, with its
+first tick at second five. It verifies that the command skipped physical
+backup and proved the combined WAL/media checkpoint. The generator and
+monitoring run outside the measured service caps. [Case specifications](run.py) · [Limits](stack.py)
 
-**Verified in source.** The two load cases use a loopback-published nginx
+**Verified in source.** The load cases use a loopback-published nginx
 fixture at the original load port (`8310` for S2, `8340` for integration).
 It maps `admin`, `west`, `both` and `viewer` to `192.0.2.11` through
 `192.0.2.14`, replaces the incoming `X-Forwarded-For` with the single mapped
@@ -44,8 +57,10 @@ address and rejects unknown selectors. The app accepts that header from the
 fixture's exact `.4` bridge address. Its nginx still enforces one concurrent
 upload per resolved address and eight globally. The fixture gets 32 MiB and
 0.0625 vCPU from the app's allowance, and the observer records both services
-under the same aggregate cap. Scheduled uploads still require HTTP 201 on the
-first attempt. [Session](http_client.py) · [Ingress configuration](ingress.conf) ·
+under the same aggregate cap. An upload retries structured HTTP 503
+`RETRYABLE` with the original key and bytes, capped at four attempts and ten
+seconds from the first attempt. The report counts retries separately and times
+the logical upload from that first attempt. [Session](http_client.py) · [Ingress configuration](ingress.conf) ·
 [Compose overlay](ingress.compose.yml) · [Limits](stack.py) ·
 [Native upload limits](../../../kufang/docker/nginx.conf) · [Upload offer](workload.py)
 

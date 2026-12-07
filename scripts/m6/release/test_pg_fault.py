@@ -26,10 +26,12 @@ class WireTests(unittest.TestCase):
             list(messages(bytearray(b"Q" + struct.pack("!I", 3))))
 
     def test_blob_insert_is_withheld_after_the_worker_durable_write(self):
-        ctl = Tripwire("before-effect")
-        self.assertIsNone(ctl.inspect(True, frame(b"Q", b'SELECT * FROM "blob"\0')))
-        self.assertEqual(ctl.inspect(True, frame(b"P", b'\0insert into "kufang"."blob" values ($1)\0')),
-                         "derivative durable, first blob write unsent")
+        for mode in ("before-effect", "oom-before-effect"):
+            with self.subTest(mode=mode):
+                ctl = Tripwire(mode)
+                self.assertIsNone(ctl.inspect(True, frame(b"Q", b'SELECT * FROM "blob"\0')))
+                self.assertEqual(ctl.inspect(True, frame(b"P", b'\0insert into "kufang"."blob" values ($1)\0')),
+                                 "derivative durable, first blob write unsent")
 
     def test_exact_commit_ack_is_withheld_after_publication_write(self):
         ctl = Tripwire("after-commit")

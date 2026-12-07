@@ -1,6 +1,7 @@
 """In-container TCP relay for a single release worker. Never mount this in a shipping image."""
 import json
 import os
+from pathlib import Path
 import re
 import selectors
 import socket
@@ -39,7 +40,7 @@ class Tripwire:
     def inspect(self, frontend, frame):
         payload = frame[5:]
         if frontend and frame[:1] in (b"Q", b"P"):
-            if INSERT_BLOB.search(payload) and self.mode == "before-effect":
+            if INSERT_BLOB.search(payload) and self.mode in ("before-effect", "oom-before-effect"):
                 return "derivative durable, first blob write unsent"
             if INSERT_EFFECT.search(payload):
                 self.wrote_effect = True
@@ -78,9 +79,34 @@ def relay(client, destination, mode, trip):
                     (upstream if frontend else client).sendall(frame)
 
 
+def force_cgroup_oom(worker):
+    cgroup = Path("/sys/fs/cgroup")
+    limit = int((cgroup / "memory.max").read_text())
+    if limit != 320 * 1024**2 or (cgroup / "memory.swap.max").read_text().strip() != "0":
+        raise ValueError("OOM fixture requires the exact stress worker cap and no swap")
+
+    def oom_kills():
+        return int(dict(line.split() for line in (cgroup / "memory.events").read_text().splitlines())["oom_kill"])
+
+    before = oom_kills()
+    # Select the stalled worker as the kernel's victim and charge the pressure
+    # generator to the same bounded cgroup. The relay stays alive to record proof.
+    Path(f"/proc/{worker.pid}/oom_score_adj").write_text("1000")
+    pressure = []
+    for _ in range(80):
+        if worker.poll() is not None:
+            break
+        allocation = bytearray(4 * 1024**2)
+        allocation[::4096] = bytes([1]) * (len(allocation) // 4096)
+        pressure.append(allocation)
+    if worker.wait(timeout=5) != -9 or oom_kills() != before + 1:
+        raise ValueError("the kernel did not OOM-kill exactly the stalled worker")
+    return {"memoryMaxBytes": limit, "swapMaxBytes": 0, "oomKills": 1}
+
+
 def main(mode, job_id):
-    if mode not in ("before-effect", "after-commit") or not job_id.isdigit():
-        raise SystemExit("usage: pg_fault.py {before-effect|after-commit} JOB_ID")
+    if mode not in ("before-effect", "after-commit", "oom-before-effect") or not job_id.isdigit():
+        raise SystemExit("usage: pg_fault.py {before-effect|after-commit|oom-before-effect} JOB_ID")
     destination = os.environ["DB_HOST"]
     if destination != "db":
         raise SystemExit("S2 relay must use its own Compose database")
@@ -92,12 +118,15 @@ def main(mode, job_id):
             triggered = threading.Event()
             reasons = []
             threads = []
+            proof = {}
 
             def trip(reason):
-                if not triggered.is_set():
-                    reasons.append(reason)
+                if mode == "oom-before-effect":
+                    proof.update(force_cgroup_oom(worker))
+                else:
                     worker.kill()
-                    triggered.set()
+                reasons.append(reason)
+                triggered.set()
 
             def serve(client):
                 try:
@@ -117,7 +146,7 @@ def main(mode, job_id):
             status = worker.wait(timeout=10)
             for thread in threads:
                 thread.join(timeout=.25)
-    print(json.dumps({"mode": mode, "fault": reasons[0] if reasons else None, "workerExit": status}))
+    print(json.dumps({"mode": mode, "fault": reasons[0] if reasons else None, "workerExit": status} | proof))
     return 0 if reasons and status == -9 else 1
 
 

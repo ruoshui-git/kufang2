@@ -72,7 +72,15 @@ kufang/deploy/deploy.sh operator ops-status
 
 **Verified.** With a POSIX writer, the backup repository process has no network. PostgreSQL and the repository communicate over restricted local sockets. The backup status and restore marker volume is writable by the DB side and mounted read-only into web and the operator CLI. The repository volume is external to the application Compose lifecycle. An authorized S3 writer file selects an egress bridge confined to the repository process. The writer settings never enter the web, worker or scheduler. [POSIX and shared status wiring](compose.backup.yml) · [S3 network](compose.backup-s3.yml)
 
-**Recommendation.** After bootstrap, use a host timer with the staging state directory for `backup-pitr checkpoint` every five minutes and a nightly `backup-pitr run --type diff`. Substitute `--type full` for one night each week. These commands serialize with deployment and one another. Check the combined recovery watermark and drill the selected destination before enabling media reclamation. For S3, use the S1 file schema with private writer credentials, separate retention and recovery credentials, and the authorized TLS endpoint. Provision the same dedicated repository volume for local staging state. Hardware-loss coverage depends on the owner's off-host target. [Launcher](deploy.sh) · [S1 writer settings](../ops/backup/settings.py) · [REQ-OPS-03](../../docs/project/REQUIREMENTS.md#operations-and-release-gates)
+**Recommendation.** After bootstrap, configure these staging host systemd timers with the deployment user, the absolute path to `deploy.sh` in the deployed checkout and the existing `KUFANG_DEPLOY_DIR` in each oneshot service. Confirm that 02:02 UTC is off-hours for this installation before enabling the physical timers. Set `Persistent=false` on the physical timers so a reboot cannot trigger a catch-up backup during the day. These commands share the deployment lock. [Launcher](deploy.sh) · [D-074](../../docs/project/DECISIONS.md#d-074-m6-load-results--scope-of-the-m6-01-thresholds-upload-retry-and-gate-networking-contract-issue-m6-01-second-ruling--root-decision-under-d-046-2026-12-07)
+
+| Timer `OnCalendar` | Arguments to `deploy.sh` |
+| --- | --- |
+| `*-*-* *:00/5:00 UTC` | `backup-pitr checkpoint` |
+| `Mon..Sat *-*-* 02:02:00 UTC` | `backup-pitr run --type diff` |
+| `Sun *-*-* 02:02:00 UTC` | `backup-pitr run --type full` |
+
+**Recommendation.** Check the combined recovery watermark and drill the selected destination before enabling media reclamation. For S3, use the S1 file schema with private writer credentials, separate retention and recovery credentials, and the authorized TLS endpoint. Provision the same dedicated repository volume for local staging state. Hardware-loss coverage depends on the owner's off-host target. [S1 writer settings](../ops/backup/settings.py) · [REQ-OPS-03](../../docs/project/REQUIREMENTS.md#operations-and-release-gates)
 
 **Recommendation.** For the local POSIX repository, use `backup-pitr restore` to check a pinned checkpoint in fresh, network-isolated volumes and `backup-pitr expire` for controlled retention with separate reader and retention settings. Use `backup-pitr holds` to review durable holds. [Staging POSIX recovery commands](../../docs/ops/backup-recovery.md#staging-posix-scratch-verification-and-expiry)
 

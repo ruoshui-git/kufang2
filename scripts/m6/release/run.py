@@ -505,43 +505,79 @@ def transition(stack, v1, v2, v2_ref, report, temp):
     report["reconciliation"] = reconcile(stack, fixture, posts)
 
 
+def worker_oom(stack, image, report):
+    stack.configure(image)
+    stack.start_database()
+    stack.start_app()
+    fixture = Fixture(0)
+    fixture.seed(stack)
+    report["fixture"] = fixture.verify_seed(stack)
+    admin, viewer = (Session(stack.origin, login, fixture.password) for login in ("admin", "viewer"))
+    posts = []
+    job = new_job(stack, admin, 704010, posts)
+    job_id = job[0]
+    report["fault"] = work(stack, job_id, instant(), fault="oom-before-effect")
+    assert_that(report["fault"]["oomKills"] == 1, "Missing kernel OOM evidence")
+    original = publication(stack, job_id, job, "leased", 1)
+    work(stack, job_id, instant())
+    assert_that(job_state(stack, job_id) == original, "Worker reclaimed a live lease")
+    poll(lambda: stack.sql(f"SELECT clock_timestamp() >= lease_until FROM outbox WHERE id={int(job_id)};",
+                           output=True) == "t", 65, "Killed worker's lease never expired")
+    with worker_at_gate(stack, job_id, instant(), 704011):
+        reclaimed = publication(stack, job_id, job, "leased", 2)
+        assert_that(reclaimed["lease_token"] != original["lease_token"] and
+                    reclaimed["payload"] == original["payload"], "Expired job was not re-claimed intact")
+    published = publication(stack, job_id, job, "done", 2)
+    work(stack, job_id, instant())
+    assert_that(publication(stack, job_id, job, "done", 2) == published, "Finished job replay changed its effect")
+    media_canary(stack, admin, viewer, job[2], job[1], derivative=job[3])
+    report["job"] = {"leaseExpired": True, "replacementToken": True, "tries": published["tries"],
+                     "durableEffects": 1, "publishedDerivatives": 1}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default="HEAD", help="committed M6 V2 application revision")
     parser.add_argument("--slot", required=True, help="orchestrator-granted local drill slot label")
     parser.add_argument("--output", required=True, type=Path, help="new local JSON report outside the checkout")
+    parser.add_argument("--worker-oom-only", action="store_true", help="prove a capped worker OOM and lease recovery")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT):
         parser.error("put raw reports outside the checkout")
     v1_ref, v2_ref = revision(V1), revision(args.revision)
-    if v1_ref == v2_ref:
+    if v1_ref == v2_ref and not args.worker_oom_only:
         parser.error("V2 must be a different committed M6 build")
     signal.signal(signal.SIGTERM, stop_signal)
-    report = {"case": CASE, "part": "release-transition", "slot": args.slot,
-              "v1Revision": v1_ref, "v2Revision": v2_ref, "result": "failed"}
+    part = "worker-oom" if args.worker_oom_only else "release-transition"
+    report = {"case": CASE, "part": part, "slot": args.slot, "v2Revision": v2_ref, "result": "failed"}
+    if not args.worker_oom_only:
+        report["v1Revision"] = v1_ref
     started = time.monotonic()
     with output.open("x") as stream, tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-release-") as temp:
         stack = Stack(temp, "release")
         try:
-            v1 = stack.build(v1_ref, "production-test")
             v2 = stack.build(v2_ref, "production-test")
-            v1_ship = stack.build(v1_ref, "production")
-            v2_ship = stack.build(v2_ref, "production")
-            report["images"] = {}
-            for name, tag in (("v1", v1), ("v2", v2), ("v1Production", v1_ship), ("v2Production", v2_ship)):
-                report["images"][name] = stack.docker("image", "inspect", "--format", "{{.Id}}", tag,
-                                                      capture_output=True, text=True).stdout.strip()
-            assert_that(report["images"]["v1Production"] != report["images"]["v2Production"],
-                        "V1 and V2 production image identities are identical")
-            production = stack.docker("run", "--rm", "--name", stack.project + "-refusal", "--network", "none",
-                                      "--memory=128m", "--memory-swap=128m", "--cpus=.25",
-                                      "-e", "KUFANG_P3A_TEST_HOOKS=1", v2_ship, "php", "-v",
-                                      check=False, capture_output=True, text=True)
-            assert_that(production.returncode == 2 and "production refuses" in production.stderr,
-                        "Production image accepted production-test hooks")
-            report["productionHookRefusal"] = True
-            transition(stack, v1, v2, v2_ref, report, Path(temp))
+            if args.worker_oom_only:
+                worker_oom(stack, v2, report)
+            else:
+                v1 = stack.build(v1_ref, "production-test")
+                v1_ship = stack.build(v1_ref, "production")
+                v2_ship = stack.build(v2_ref, "production")
+                report["images"] = {}
+                for name, tag in (("v1", v1), ("v2", v2), ("v1Production", v1_ship), ("v2Production", v2_ship)):
+                    report["images"][name] = stack.docker("image", "inspect", "--format", "{{.Id}}", tag,
+                                                          capture_output=True, text=True).stdout.strip()
+                assert_that(report["images"]["v1Production"] != report["images"]["v2Production"],
+                            "V1 and V2 production image identities are identical")
+                production = stack.docker("run", "--rm", "--name", stack.project + "-refusal", "--network", "none",
+                                          "--memory=128m", "--memory-swap=128m", "--cpus=.25",
+                                          "-e", "KUFANG_P3A_TEST_HOOKS=1", v2_ship, "php", "-v",
+                                          check=False, capture_output=True, text=True)
+                assert_that(production.returncode == 2 and "production refuses" in production.stderr,
+                            "Production image accepted production-test hooks")
+                report["productionHookRefusal"] = True
+                transition(stack, v1, v2, v2_ref, report, Path(temp))
             report["result"] = "passed"
         except (AssertionError, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
             report["failure"] = str(error)
@@ -552,7 +588,7 @@ def main():
                 report["wallSeconds"] = time.monotonic() - started
                 json.dump(report, stream, indent=2)
                 stream.write("\n")
-    print(f"{CASE} release-transition: {report['result']} ({report['wallSeconds']:.1f}s)")
+    print(f"{CASE} {part}: {report['result']} ({report['wallSeconds']:.1f}s)")
     return int(report["result"] != "passed")
 
 

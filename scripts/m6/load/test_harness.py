@@ -15,8 +15,9 @@ from unittest.mock import Mock, patch
 import zlib
 
 from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding, png
-from http_client import LOAD_ACTOR_HEADER, Session
-from measure import Observer, percentiles, validate_backup
+from http_client import LOAD_ACTOR_HEADER, Response, Session, retry_delay
+from measure import Observer, THRESHOLDS, percentiles, validate_backup
+from run import peak_medians
 from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits
 from workload import MIX, Expectation, Workload, compare_counter, offers
 
@@ -74,6 +75,75 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(image_context_entry(directory, temp).mode, 0o755)
             with self.assertRaises(tarfile.OutsideDestinationError):
                 image_context_entry(tarfile.TarInfo("../outside"), temp)
+
+
+class UploadRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Session.__new__(Session)
+        self.attempts = []
+        self.clock = 100
+        self.body = b"the same upload"
+        self.headers = {"Content-Type": "image/png"}
+        self.busy = b'{"error":{"code":"RETRYABLE"}}'
+
+    def upload(self, replies):
+        def request(*_, **kwargs):
+            status, body, retry_after = next(replies)
+            start = self.clock
+            self.clock += .05
+            return Response(status, {"retry-after": retry_after}, body, start, self.clock)
+
+        def advance(seconds):
+            self.clock += seconds
+
+        with patch("http_client.time.monotonic", side_effect=lambda: self.clock), \
+                patch("http_client.time.sleep", side_effect=advance) as sleep, \
+                patch.object(self.client, "request", side_effect=request) as wire:
+            response = self.client.upload("/uploads", self.body, "same-key", self.headers, self.attempts)
+        for call in wire.call_args_list:
+            self.assertEqual(call.args, ("POST", "/uploads", self.body))
+            self.assertEqual(call.kwargs["key"], "same-key")
+            self.assertEqual(call.kwargs["headers"], self.headers)
+        return response, [call.args[0] for call in sleep.call_args_list]
+
+    def test_upload_retries_then_succeeds_with_same_body_and_key(self):
+        response, waits = self.upload(iter([(503, self.busy, "1"), (201, b"{}", None)]))
+        self.assertEqual(response.status, 201)
+        self.assertEqual(waits, [1.0])
+        self.assertAlmostEqual(response.finished - self.attempts[0]["start"], 1.1)
+        self.assertEqual([a["status"] for a in self.attempts], [503, 201])
+
+    def test_upload_exhausts_after_four_attempts(self):
+        response, waits = self.upload(iter([(503, self.busy, "invalid")] * 4))
+        self.assertEqual(response.error(), "RETRYABLE")
+        self.assertEqual(waits, [.25, .5, 1])
+        self.assertEqual(len(self.attempts), 4)
+
+    def test_no_retry_for_other_errors_or_when_hint_exceeds_budget(self):
+        for status, code, after in [(503, "REQUEST_FAILED", None), (429, "THROTTLED", "1"),
+                                    (503, "RETRYABLE", "11")]:
+            with self.subTest(status=status, code=code, after=after):
+                self.attempts.clear()
+                response, waits = self.upload(iter([(status, json.dumps({"error": {"code": code}}).encode(), after)]))
+                self.assertEqual(response.error(), code)
+                self.assertEqual(waits, [])
+                self.assertEqual(len(self.attempts), 1)
+
+    def test_retry_after_accepts_http_dates(self):
+        with patch("http_client.time.time", return_value=1445412479):
+            self.assertEqual(retry_delay("Wed, 21 Oct 2015 07:28:01 GMT", 1), 2)
+
+
+class MedianTests(unittest.TestCase):
+    def test_10x_percentiles_gate_on_medians_and_require_all_three_samples(self):
+        peaks = [{"scale": 10, "rate": 12, "budgetClasses": {
+            name: {"p95": (p95 - .5, p95, p95 + 1)[i], "p99": (p99 + 1, p99 - .5, p99)[i]}
+            for name, (p95, p99) in THRESHOLDS.items()},
+        } for i in range(3)]
+        report = peak_medians(peaks)
+        self.assertEqual(report["budgetClasses"]["current"], {"p95": 1, "p99": 2})
+        self.assertEqual(report["failures"], [])
+        self.assertTrue(peak_medians(peaks[:2])["failures"])
 
 
 class IngressTests(unittest.TestCase):

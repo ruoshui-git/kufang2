@@ -150,3 +150,66 @@ test('preview an operation PDF and literal text, then detach optional evidence',
   await expect(page.getByText('合成记录.txt', { exact: true })).toHaveCount(0)
   expect((await page.request.get(textUrl!)).status()).toBe(404)
 })
+
+const uploadOutcomes = [
+  { label: 'retries one upload and attaches the original bytes', attempts: 2, status: 503, code: 'RETRYABLE', after: '1', saved: true },
+  { label: 'shows the retryable error after four attempts', attempts: 4, status: 503, code: 'RETRYABLE' },
+  { label: 'shows a permanent upload error without a retry', attempts: 1, status: 413, code: 'LIMIT' },
+  { label: 'stops when Retry-After exceeds its deadline', attempts: 1, status: 503, code: 'RETRYABLE', after: '11' },
+] as const
+
+for (const scenario of uploadOutcomes) {
+  test(`D-074 ${scenario.label}`, async ({ page, baseURL }) => {
+    const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+    await grantMedia(seed.principal.accountId)
+    await login(page, seed.principal)
+    const scoped = `/items/${seed.lamp}/media?placeId=${seed.origin}`
+    await page.goto(scoped)
+    const image = scenario.code !== 'LIMIT'
+    const bytes = image ? png(91) : Buffer.from('Synthetic attachment')
+    const name = image ? '合成重试.png' : '合成限制.txt'
+    const uploads: { key: string; digest: string; bytes: Buffer | null; at: number }[] = []
+    const saved = 'saved' in scenario && scenario.saved
+    await page.route(image ? '**/api/v1/uploads' : '**/api/v1/media/uploads', async route => {
+      const request = route.request()
+      uploads.push({
+        key: request.headers()['idempotency-key'],
+        digest: request.headers()['x-content-sha256'],
+        bytes: request.postDataBuffer(),
+        at: performance.now(),
+      })
+      if (saved && uploads.length === scenario.attempts) return route.continue()
+      await route.fulfill({
+        status: scenario.status,
+        headers: 'after' in scenario ? { 'Retry-After': scenario.after } : {},
+        json: { error: { code: scenario.code, field: null } },
+      })
+    })
+    const input = page.getByLabel('添加图片或附件', { exact: true })
+    const form = page.locator('form').filter({ has: input })
+    await input.setInputFiles({ name, mimeType: image ? 'image/png' : 'text/plain', buffer: bytes })
+    await form.getByRole('button', { name: '上传附件', exact: true }).click()
+    if (saved) {
+      await expect(page.getByText(name, { exact: true })).toBeVisible()
+      await expect(form.getByRole('alert')).toHaveCount(0)
+      const { scopes: [scope] } = await wire<ItemMediaData>(page.request, scoped)
+      expect(scope.gallery.map(file => file.filename)).toEqual([name])
+      expect(await (await page.request.get(scope.gallery[0].originalUrl)).body()).toEqual(bytes)
+      expect(uploads[1].at - uploads[0].at).toBeGreaterThanOrEqual(950)
+    } else {
+      await expect(form.getByRole('alert')).toHaveText(scenario.code === 'LIMIT'
+        ? '文件超出大小限制。照片和 PDF 最大 16 MB，文本最大 1 MB。'
+        : '服务器暂时无法完成请求，请使用相同的内容重试。')
+      await expect(form.getByRole('button', { name: '上传附件', exact: true })).toBeEnabled()
+      await expect(page.getByText(name, { exact: true })).toHaveCount(0)
+    }
+    expect(uploads).toHaveLength(scenario.attempts)
+    expect(uploads[0].key).toMatch(/^[a-f0-9-]{36}$/)
+    for (const upload of uploads) {
+      expect(upload.bytes).toEqual(bytes)
+      expect(upload.key).toBe(uploads[0].key)
+      expect(upload.digest).toBe(createHash('sha256').update(bytes).digest('hex'))
+      expect(upload.at - uploads[0].at).toBeLessThan(10_000)
+    }
+  })
+}

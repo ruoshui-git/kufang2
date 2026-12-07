@@ -1,10 +1,11 @@
+from datetime import datetime, timezone
 import hashlib
 import io
 import tempfile
 import unittest
 from pathlib import Path
 
-from backup import wal_range
+from backup import scheduled_backup, wal_range
 from media import safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
@@ -16,6 +17,14 @@ MB = 1024 * 1024
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_physical_schedule_runs_only_off_hours_once_per_utc_day(self):
+        status = {"lastSuccessfulBackupAt": "2026-12-05T02:00:00+00:00"}
+        for day, hour, expected in ((6, 1, None), (6, 2, "full"), (6, 4, None),
+                                    (7, 2, "diff"), (5, 3, None)):
+            with self.subTest(day=day, hour=hour):
+                self.assertEqual(scheduled_backup(status, datetime(2026, 12, day, hour, tzinfo=timezone.utc)),
+                                 expected)
+
     def test_export_layouts_and_blob(self):
         paths = (SHA, f".exports/{JOB}/{SHA}", f".exports/{JOB}/{GENERATION}/{SHA}")
         self.assertEqual(safe_entry(paths[0], SHA, "blob", 1), [SHA])
