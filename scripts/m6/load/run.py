@@ -209,7 +209,7 @@ def single(stack, image, args, spec):
             if stack.backup:
                 stack.docker_resources = True
                 stack.compose("up", "-d", "--no-build", "backup-repository")
-            schedule = offers(rate, TIMED_SECONDS, rate == 12)
+            schedule = offers(rate, TIMED_SECONDS, rate == 12, steady_samples=rate == 4 and scale <= 10)
             sample["manifest"] = [{"index": o.index, "atSeconds": o.offset, "operation": o.operation,
                                    "actor": o.login, "main": o.main} for o in schedule]
             work, seed = prepare(stack, scale, args)

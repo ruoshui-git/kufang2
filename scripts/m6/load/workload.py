@@ -28,7 +28,7 @@ class Offer:
     main: bool = True
 
 
-def offers(rate, seconds, peak):
+def offers(rate, seconds, peak, *, steady_samples=False):
     block = [name for name, count in MIX.items() for _ in range(count)]
     random.Random(101).shuffle(block)
     result = []
@@ -41,6 +41,12 @@ def offers(rate, seconds, peak):
                    for i, (name, login) in enumerate((("bulk", "west"), ("bulk", "both"),
                                                        ("csv", "admin"), ("csv", "both")))]
         result += [Offer(11_000 + i, 6 + i / 2, "image", ACTORS[i % 3], False) for i in range(20)]
+    elif steady_samples:
+        # Cover upload and CSV latency in gated steady runs without a concentrated burst.
+        result += [Offer(10_000 + i, seconds * fraction, "csv", login, False)
+                   for i, (fraction, login) in enumerate(((.25, "admin"), (.75, "both")))]
+        result += [Offer(11_000 + i, seconds * (i + 1) / 21, "image", ACTORS[i % 3], False)
+                   for i in range(20)]
     return sorted(result, key=lambda offer: (offer.offset, offer.index))
 
 
@@ -73,6 +79,7 @@ class Outcome:
     requests: list = field(default_factory=list)
     error: str | None = None
     upload_attempts: list = field(default_factory=list)
+    queue_seconds: float | None = None
 
 
 def line(item, qty=1, **extra):
@@ -165,8 +172,8 @@ class Workload:
                          [(i, 1, a, "checkout", Decimal(1)) for i, a in enumerate(ids, 1)])
         self.initial_loan_checkout = str(post.data()["eventId"])
 
-    def run(self, offer, start):
-        result = Outcome(offer.operation, start + offer.offset)
+    def run(self, offer, start, submitted):
+        result = Outcome(offer.operation, start + offer.offset, queue_seconds=time.monotonic() - submitted)
         login, index, operation = offer.login, offer.index, offer.operation
         key = arena("idempotency", index)
         try:
@@ -278,7 +285,7 @@ class Workload:
             {"Content-Type": "image/png", "X-Content-Sha256": digest}, result.upload_attempts)
         first_attempt = result.upload_attempts[0]["start"]
         result.requests.append({"method": "POST", "route": "uploads", "start": first_attempt,
-                                "end": upload.finished, "offer": first_attempt,
+                                "end": upload.finished, "offer": result.offered,
                                 "status": upload.status, "code": upload.error()})
         result.request_seconds += upload.finished - first_attempt
         check(upload, 201)

@@ -22,6 +22,7 @@ from workload import BUDGET_CLASS, row_key
 THRESHOLDS = {"current": (1, 2), "historical": (2, 4), "ordinary": (2, 4),
               "upload": (3, 6), "csv_enqueue": (3, 6)}
 WARM_SECONDS, TIMED_SECONDS, DRAIN_SECONDS = 60, 180, 120
+SAMPLE_INTERVAL = 1
 
 
 def until(deadline):
@@ -131,6 +132,20 @@ class Observer:
             except (OSError, StopIteration, ValueError) as error:
                 self.errors.append(f"{name}: {error}")
         self.thread = threading.Thread(target=self.observe, daemon=True)
+        self.expected_samples = 0
+        self.alive_at_stop = False
+
+    def start_sampling(self):
+        self.started = time.monotonic()
+        self.thread.start()
+
+    def stop_sampling(self):
+        self.expected_samples = ceil((time.monotonic() - self.started) / SAMPLE_INTERVAL)
+        self.alive_at_stop = self.thread.is_alive()
+        self.stop.set()
+        self.thread.join(timeout=8)
+        if self.thread.is_alive():
+            self.errors.append("observer did not stop after its sampling deadline")
 
     @staticmethod
     def number(path):
@@ -184,9 +199,9 @@ class Observer:
                                        "cpu": self.metrics(group / "cpu.stat"),
                                        "memoryEvents": self.metrics(group / "memory.events")}
                 self.samples.append({"at": started, "db": queue, "resources": resources})
-            except (OSError, subprocess.SubprocessError, KeyError, ValueError) as error:
+            except Exception as error:
                 self.errors.append(f"observer: {type(error).__name__}: {error}")
-            self.stop.wait(max(0, 1 - (time.monotonic() - started)))
+            self.stop.wait(max(0, SAMPLE_INTERVAL - (time.monotonic() - started)))
 
     def summary(self):
         resource = {}
@@ -200,11 +215,16 @@ class Observer:
                 cpu_delta = {key: last[key] - first[key]
                              for key in ("nr_periods", "nr_throttled", "throttled_usec")
                              if key in first and key in last}
+            events = [sample["memoryEvents"] for sample in observed]
+            try:
+                events.append(self.metrics(self.cgroups[name] / "memory.events"))
+            except (OSError, KeyError, ValueError) as error:
+                self.errors.append(f"{name}: final memory.events: {type(error).__name__}: {error}")
             resource[name] = {
                 "oomKilled": state["OOMKilled"], "running": state["Running"],
                 "restarted": self.states[name] != (state["StartedAt"], item["RestartCount"]),
-                "oomEvents": max((r["memoryEvents"]["oom"] for r in observed), default=None),
-                "oomKills": max((r["memoryEvents"]["oom_kill"] for r in observed), default=None),
+                "oomEvents": max((event["oom"] for event in events), default=None),
+                "oomKills": max((event["oom_kill"] for event in events), default=None),
                 "swapPeakBytes": max((r["swap"] for r in observed), default=None),
                 "cgroupPeakBytes": max((r["peak"] for r in observed), default=None),
                 "sampledAnonPeakBytes": max((r["anon"] for r in observed), default=None),
@@ -222,10 +242,19 @@ class Observer:
         combined_peak = max((sum(c["current"] for c in s["resources"].values()) for s in self.samples), default=None)
         return {"actualCaps": self.actual_caps, "services": resource, "dbMax": maxima,
                 "sampledAggregateMemoryPeakBytes": combined_peak, "samples": len(self.samples),
-                "errors": self.errors}
+                "errors": self.errors, "expectedSamples": self.expected_samples,
+                "aliveAtStop": self.alive_at_stop}
+
+
+def run_counters(stack):
+    return stack.rows("""
+        SELECT (SELECT count(*) FROM outbox WHERE state='failed') AS failed,
+               deadlocks FROM pg_stat_database WHERE datname=current_database()
+    """, timeout=5)[0]
 
 
 def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type="diff"):
+    baseline = run_counters(stack) if observer else None
     start = time.monotonic() + .25
     wall = time.time() + (start - time.monotonic())
     finish = start + seconds
@@ -236,26 +265,31 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
                                          args=(stack, backup, start, wall, backup_result, backup_type))
         backup_thread.start()
     if observer:
-        observer.thread.start()
+        observer.start_sampling()
     pool = ThreadPoolExecutor(max_workers=48)
     futures = {}
     try:
         for offer in plan:
             until(start + offer.offset)
-            futures[offer] = pool.submit(work.run, offer, start)
+            futures[offer] = pool.submit(work.run, offer, start, time.monotonic())
         until(finish)
+        timed_end = run_counters(stack) if observer else None
         _, pending = wait(futures.values(), timeout=max(0, finish + DRAIN_SECONDS - time.monotonic()))
         if pending:
             for future in pending:
                 future.cancel()
         # Continue sampling until the worker queue reaches terminal state or the same drain deadline.
         settled = False
+        drained_failures = None
         if not pending:
             while time.monotonic() < finish + DRAIN_SECONDS:
-                queued = int(stack.sql("SELECT count(*) FROM outbox WHERE state IN ('ready','leased') "
-                                       "AND topic IN ('thumbnail','holdings_csv','notification_fanout');",
-                                       output=True, timeout=5))
-                if queued == 0:
+                queue = stack.rows("""
+                    SELECT count(*) FILTER (WHERE state IN ('ready','leased')) AS pending,
+                           count(*) FILTER (WHERE state='failed') AS failed
+                    FROM outbox
+                """, timeout=5)[0]
+                drained_failures = queue["failed"]
+                if queue["pending"] == 0:
                     settled = True
                     break
                 time.sleep(.25)
@@ -266,6 +300,12 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
             backup_thread.join(timeout=1)
         report = summarize(outcomes, plan, start, finish, snapshot, settled)
         report["clock"] = {"monotonicStart": start, "utcEpochStart": wall}
+        if observer:
+            report["counterDeltas"] = {
+                "failedOutbox": max(timed_end["failed"], drained_failures or 0,
+                                    *(s["db"]["failed"] for s in observer.samples)) - baseline["failed"],
+                "timedDeadlocks": timed_end["deadlocks"] - baseline["deadlocks"],
+            }
         if backup:
             add_overlap(report, backup_result, outcomes, wall, start, seconds)
         report["outcomes"] = [{"offer": asdict(offer), "result": asdict(result)}
@@ -274,14 +314,14 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
         if observer:
-            observer.stop.set()
-            observer.thread.join(timeout=8)
+            observer.stop_sampling()
 
 
 def summarize(outcomes, plan, started, finish, snapshot, settled):
     offered = Counter(offer.operation for offer in plan)
     operation_time = defaultdict(list)
     service_time = defaultdict(list)
+    queue_time = defaultdict(list)
     budgets = defaultdict(list)
     codes = Counter()
     errors = Counter()
@@ -289,6 +329,8 @@ def summarize(outcomes, plan, started, finish, snapshot, settled):
     upload_retries = 0
     observed = [o for o in outcomes.values() if o.completed is not None]
     for result in outcomes.values():
+        if result.queue_seconds is not None:
+            queue_time[result.operation].append(result.queue_seconds)
         upload_retries += max(0, len(result.upload_attempts) - 1)
         # Record physical upload statuses, including recovered 503s.
         for req in result.upload_attempts + [r for r in result.requests if r["route"] != "uploads"]:
@@ -329,6 +371,7 @@ def summarize(outcomes, plan, started, finish, snapshot, settled):
         "httpStatusCounts": dict(statuses), "machineErrors": dict(codes), "uploadRetries": upload_retries,
         "latencyByOperation": {k: percentiles(series) for k, series in operation_time.items()},
         "requestTimeByOperation": {k: percentiles(series) for k, series in service_time.items()},
+        "queueTimeByOperation": {k: percentiles(series) for k, series in queue_time.items()},
         "budgetClasses": {k: percentiles(series) for k, series in budgets.items()},
     }
 
@@ -358,10 +401,17 @@ def thresholds(report, primary, *, performance, per_run_percentiles):
         failures.append("unplanned HTTP outcomes or offers left unfinished")
     if not report["queueDrained"]:
         failures.append("drain deadline left queued or leased work")
-    db = report["observations"]["dbMax"]
+    counters = report["counterDeltas"]
+    if counters["failedOutbox"] > 0:
+        failures.append("failed outbox jobs increased during the run")
+    if counters["timedDeadlocks"] > 0:
+        failures.append("PostgreSQL deadlocks increased during the timed window")
+    observations = report["observations"]
+    db = observations["dbMax"]
     if (db["application_connections"] or 0) > 32 or (db["connections"] or 0) > 36:
         failures.append("database connection use exceeded the primary allowance")
-    if not report["observations"]["samples"] or report["observations"]["errors"]:
+    if (not observations["aliveAtStop"] or not observations["samples"] or observations["errors"]
+            or observations["samples"] < .9 * observations["expectedSamples"]):
         failures.append("resource/DB measurements are incomplete")
     if "failure" in report.get("backup", {}):
         failures.append("backup did not complete with verified WAL/media within the peak")
@@ -373,9 +423,15 @@ def thresholds(report, primary, *, performance, per_run_percentiles):
     if performance and report["drainSeconds"] > DRAIN_SECONDS:
         failures.append("M6-01 drain exceeded 120 s")
     if performance:
+        classes = report["budgetClasses"]
+        missing = THRESHOLDS.keys() - classes.keys()
+        if report["offered"].get("bulk") and "bulk" not in classes:
+            missing.add("bulk")
+        if missing:
+            failures.append("M6-01 missing latency samples for " + ", ".join(sorted(missing)))
         if per_run_percentiles:
-            failures.extend(percentile_failures(report["budgetClasses"]))
-        if report["budgetClasses"].get("bulk", {}).get("max", 0) > 20:
+            failures.extend(percentile_failures(classes))
+        if classes.get("bulk", {}).get("max", 0) > 20:
             failures.append("M6-01 a 1,000-line post exceeded 20 s")
         for kind, stats in report.get("durable", {}).items():
             if stats["max"] is not None and stats["max"] > 120:
@@ -398,10 +454,12 @@ def verify_durable(stack, work, events, report):
              o.error_code,(e.outbox_id IS NOT NULL) AS durable,
              e.outcome
       FROM outbox o LEFT JOIN outbox_effect e ON e.outbox_id=o.id
-      WHERE o.topic IN ('thumbnail','holdings_csv','notification_fanout')
     """)
-    indexed = {(r["topic"], r["effect_key"]): r for r in rows}
-    if expected != set(indexed) or any(r["state"] != "done" or not r["durable"] for r in rows):
+    if any(r["state"] not in ("done", "failed") or (r["state"] == "done" and not r["durable"]) for r in rows):
+        raise AssertionError("outbox contains undrained work or a completed job without a durable effect")
+    indexed = {(r["topic"], r["effect_key"]): r for r in rows
+               if r["topic"] in ("thumbnail", "holdings_csv", "notification_fanout")}
+    if expected != set(indexed) or any(r["state"] != "done" for r in indexed.values()):
         raise AssertionError("outbox intent/effect set or terminal outcome differs from independent manifest")
     wall, mono = report["clock"]["utcEpochStart"], report["clock"]["monotonicStart"]
     durable = {"csv": [], "image": []}

@@ -38,7 +38,10 @@ python3 scripts/m6/load/run.py timed-peak-with-backup \
 and 100×, with three 10× mixed peaks and a 100× mixed peak at the 1,536 MiB
 stress cap. Use `--peak-only --scale 1 --scale 10` to rerun the four D-074 gating mixed peaks,
 or `--peak-only --scale 100` for the two capacity peaks. The 10× report compares
-each class's median p95 and p99 across its three repetitions. The differential
+each class's median p95 and p99 across its three repetitions. Each gated run
+must sample every latency class. In gated steady runs, two CSV offers and
+20 image offers are spread across the window alongside the regular mix.
+The differential
 pair reports performance separately from its correctness and backup proof.
 The 100× limit starts at fixture setup and includes warmup,
 drain and verification. The backup case runs a matched 10× no-backup
@@ -59,8 +62,10 @@ upload per resolved address and eight globally. The fixture gets 32 MiB and
 0.0625 vCPU from the app's allowance, and the observer records both services
 under the same aggregate cap. An upload retries structured HTTP 503
 `RETRYABLE` with the original key and bytes, capped at four attempts and ten
-seconds from the first attempt. The report counts retries separately and times
-the logical upload from that first attempt. [Session](http_client.py) · [Ingress configuration](ingress.conf) ·
+seconds to schedule retries from the first attempt. An attempt can finish
+after that window. The upload gate measures from the scheduled offer, and the
+report separately gives pool queue time and time from the first attempt.
+The evidence post uses its own dispatch time. [Session](http_client.py) · [Ingress configuration](ingress.conf) ·
 [Compose overlay](ingress.compose.yml) · [Limits](stack.py) ·
 [Native upload limits](../../../kufang/docker/nginx.conf) · [Upload offer](workload.py)
 

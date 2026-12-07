@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import stat
 import struct
+import threading
 import tarfile
 import tempfile
 import unittest
@@ -16,10 +17,10 @@ import zlib
 
 from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding, png
 from http_client import LOAD_ACTOR_HEADER, Response, Session, retry_delay
-from measure import Observer, THRESHOLDS, percentiles, validate_backup
+from measure import Observer, THRESHOLDS, percentiles, summarize, thresholds, timed, validate_backup, verify_durable
 from run import peak_medians
 from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits, CPUSET
-from workload import MIX, Expectation, Workload, compare_counter, offers
+from workload import MIX, Expectation, Offer, Outcome, Workload, compare_counter, offers
 
 
 class ScheduleTests(unittest.TestCase):
@@ -40,6 +41,15 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual([o.offset for o in burst[:4]], [5] * 4)
         self.assertEqual([o.offset for o in burst[4:]], [6 + i * .5 for i in range(20)])
         self.assertTrue(all(o.operation == "image" for o in burst[4:]))
+
+    def test_gated_steady_runs_sample_upload_and_csv_without_changing_the_main_mix(self):
+        main = offers(4, 180, False)
+        sampled = offers(4, 180, False, steady_samples=True)
+        self.assertEqual([offer for offer in sampled if offer.main], main)
+        extras = [offer for offer in sampled if not offer.main]
+        self.assertEqual(Counter(offer.operation for offer in extras), {"csv": 2, "image": 20})
+        self.assertEqual(len({offer.offset for offer in extras}), len(extras))
+        self.assertTrue(all(0 < offer.offset < 180 for offer in extras))
 
     def test_warmup_and_timed_actions_use_same_reserved_loan_pool(self):
         work = Workload(Fixture(1), {})
@@ -156,6 +166,31 @@ class UploadRetryTests(unittest.TestCase):
             self.assertEqual(retry_delay("Wed, 21 Oct 2015 07:28:01 GMT", 1), 2)
 
 
+class UploadMeasurementTests(unittest.TestCase):
+    def test_gates_upload_from_scheduled_offer_and_reports_pool_queue_time(self):
+        session = Mock()
+        work = Workload(Fixture(1), {"admin": session})
+        payload = b"synthetic image"
+        digest = hashlib.sha256(payload).hexdigest()
+        offer = Offer(11000, 3, "image", "admin")
+
+        def upload(_path, _body, _key, _headers, attempts):
+            attempts.append({"start": 16, "status": 201, "code": None})
+            body = {"data": {"uploadId": "upload", "digest": digest, "bytes": len(payload)}}
+            return Response(201, {}, json.dumps(body).encode(), 16, 18)
+
+        session.upload.side_effect = upload
+        session.request.return_value = Response(201, {}, b'{"data":{"attachmentIds":["fixture"]}}', 18, 19)
+        with patch("workload.png", return_value=payload), \
+                patch("workload.time.monotonic", side_effect=[15, 18, 19]):
+            outcome = work.run(offer, 10, 14)
+        report = summarize({offer: outcome}, [offer], 10, 20, 20, True)
+        self.assertEqual(report["budgetClasses"]["upload"]["p95"], 5)
+        self.assertEqual(report["requestTimeByOperation"]["upload"]["p95"], 2)
+        self.assertEqual(report["queueTimeByOperation"]["image"]["p95"], 1)
+        self.assertEqual(report["budgetClasses"]["ordinary"]["p95"], 1)
+
+
 class MedianTests(unittest.TestCase):
     def test_10x_percentiles_gate_on_medians_and_require_all_three_samples(self):
         peaks = [{"scale": 10, "rate": 12, "budgetClasses": {
@@ -235,7 +270,140 @@ class IngressTests(unittest.TestCase):
                     stack.validate_load_ingress(services)
 
 
+def gate_report():
+    return {
+        "offered": {}, "unplannedErrors": {}, "unfinishedOffers": 0, "queueDrained": True,
+        "observations": {
+            "dbMax": {"connections": 1, "application_connections": 1, "failed": 7, "deadlocks": 12},
+            "samples": 90, "expectedSamples": 100, "aliveAtStop": True, "errors": [], "services": {},
+        },
+        "counterDeltas": {"failedOutbox": 0, "timedDeadlocks": 0},
+        "budgetClasses": {kind: {"p95": 0, "p99": 0} for kind in THRESHOLDS},
+        "completedFractionInWindow": 1, "drainSeconds": 0,
+    }
+
+
+class GateTests(unittest.TestCase):
+    def test_only_counter_increases_fail_the_gate(self):
+        report = gate_report()
+        self.assertEqual(thresholds(report, True, performance=True, per_run_percentiles=True), [])
+        report["counterDeltas"] = {"failedOutbox": 1, "timedDeadlocks": 1}
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [
+            "failed outbox jobs increased during the run",
+            "PostgreSQL deadlocks increased during the timed window",
+        ])
+
+    def test_timed_gate_uses_a_pre_window_baseline_and_drains_every_topic(self):
+        stack = Mock()
+        stack.rows.side_effect = [
+            [{"failed": 7, "deadlocks": 12}],
+            [{"failed": 7, "deadlocks": 14}],
+            [{"pending": 1, "failed": 7}],
+            [{"pending": 0, "failed": 8}],
+        ]
+        observer = Mock(samples=[])
+        offer = Offer(1, 0, "holdings", "admin")
+        work = Mock(run=lambda offer, start, submitted: Outcome(offer.operation, start, start + 1))
+        with patch("measure.until"), patch("measure.time.sleep"):
+            report = timed(stack, work, [offer], 3, observer=observer)
+        self.assertTrue(report["queueDrained"])
+        self.assertEqual(report["counterDeltas"], {"failedOutbox": 1, "timedDeadlocks": 2})
+        self.assertEqual(stack.rows.call_count, 4)
+        for call in stack.rows.call_args_list:
+            self.assertNotIn("topic", call.args[0])
+        observer.stop_sampling.assert_called_once_with()
+
+    def test_needs_all_classes_in_each_gated_run_before_computing_medians(self):
+        report = gate_report()
+        del report["budgetClasses"]["upload"]
+        report["offered"]["bulk"] = 2
+        for per_run in (True, False):
+            with self.subTest(per_run=per_run):
+                self.assertEqual(thresholds(report, True, performance=True, per_run_percentiles=per_run),
+                                 ["M6-01 missing latency samples for bulk, upload"])
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [])
+
+    def test_durability_checks_other_topics_and_accepts_baseline_failures(self):
+        work = Mock(image_intents={}, report_intents={})
+        stack = Mock()
+        report = {"clock": {"utcEpochStart": 0, "monotonicStart": 0}}
+        other = {"topic": "notification_push", "effect_key": "synthetic", "tries": 1}
+        for state, durable in (("ready", False), ("leased", False), ("done", False)):
+            with self.subTest(state=state, durable=durable):
+                stack.rows.return_value = [other | {"state": state, "durable": durable}]
+                with self.assertRaisesRegex(AssertionError, "undrained work or a completed job"):
+                    verify_durable(stack, work, [], report)
+        stack.rows.return_value = [
+            other | {"state": "done", "durable": True},
+            other | {"state": "failed", "durable": False, "effect_key": "prior"},
+        ]
+        self.assertEqual(verify_durable(stack, work, [], report)[1]["checkedIntents"], 2)
+        self.assertNotIn("WHERE o.topic", stack.rows.call_args.args[0])
+
+
 class ObserverTests(unittest.TestCase):
+    def test_records_an_unexpected_exception_in_the_sampling_thread(self):
+        observer = Observer.__new__(Observer)
+        observer.stop = threading.Event()
+        observer.errors = []
+        observer.samples = []
+        observer.stack = Mock(rows=Mock(return_value=[]))
+        observer.thread = threading.Thread(target=observer.observe)
+        with patch.object(observer.stop, "wait", side_effect=lambda _: observer.stop.set()):
+            observer.start_sampling()
+            observer.thread.join(timeout=2)
+        self.assertFalse(observer.thread.is_alive())
+        self.assertEqual(len(observer.errors), 1)
+        self.assertIn("IndexError", observer.errors[0])
+
+    def test_records_thread_liveness_before_signalling_stop(self):
+        observer = Observer.__new__(Observer)
+        observer.started = 10
+        observer.errors = []
+        observer.stop = threading.Event()
+        observer.thread = Mock()
+        observer.thread.is_alive.side_effect = lambda: not observer.stop.is_set()
+        with patch("measure.time.monotonic", return_value=110):
+            observer.stop_sampling()
+        self.assertTrue(observer.alive_at_stop)
+        self.assertEqual(observer.expected_samples, 100)
+        self.assertTrue(observer.stop.is_set())
+
+    def test_sample_coverage_and_liveness_gate_the_run(self):
+        report = gate_report()
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False), [])
+        for change in ({"samples": 89}, {"aliveAtStop": False}, {"errors": ["observer: IndexError"]}):
+            with self.subTest(change=change):
+                incomplete = report | {"observations": report["observations"] | change}
+                self.assertEqual(thresholds(incomplete, True, performance=False, per_run_percentiles=False),
+                                 ["resource/DB measurements are incomplete"])
+
+    def test_reads_oom_counter_again_after_the_last_sample(self):
+        observer = Observer.__new__(Observer)
+        observer.containers = {"app": "fixture"}
+        observer.cgroups = {"app": Path("/synthetic-cgroup")}
+        observer.states = {"app": ("fixture-start", 0)}
+        observer.actual_caps = {}
+        observer.errors = []
+        observer.expected_samples = 1
+        observer.alive_at_stop = True
+        state = {"OOMKilled": False, "Running": True, "StartedAt": "fixture-start"}
+        observer.stack = Mock(docker=Mock(return_value=Mock(stdout=json.dumps([
+            {"State": state, "RestartCount": 0},
+        ]))))
+        observer.samples = [{
+            "db": gate_report()["observations"]["dbMax"] | dict.fromkeys(
+                ("ready", "leased", "expired", "oldest_ready_s", "lock_waiters", "locks_not_granted"), 0),
+            "resources": {"app": {"current": 1, "cpu": {}, "swap": 0, "peak": 1, "anon": 1,
+                                  "summedRss": 1, "memoryEvents": {"oom": 0, "oom_kill": 0}}},
+        }]
+        with patch.object(observer, "metrics", return_value={"oom": 1, "oom_kill": 1}) as read:
+            report = gate_report() | {"observations": observer.summary()}
+        read.assert_called_once_with(Path("/synthetic-cgroup/memory.events"))
+        self.assertEqual(report["observations"]["services"]["app"]["oomKills"], 1)
+        self.assertEqual(thresholds(report, True, performance=False, per_run_percentiles=False),
+                         ["primary service OOM, loss or restart"])
+
     def test_summed_rss_handles_task_exit_without_hiding_other_errors(self):
         group = Path("/synthetic-cgroup")
         with patch.object(Path, "read_text", side_effect=[
