@@ -165,11 +165,15 @@ class MediaRepository:
                 raise BackupError("media publication failed")
             sync_repository()
         else:
-            # rclone 1.60.1 rcat lacks conditional create. Both the publisher and
-            # its rcat child hold the local lock across this check and write.
             if self.stat(key) is not None:
                 raise BackupError("checkpoint manifest already exists")
-            if self.run("rcat", remote, "--size", str(size), stdin=reader).returncode != 0:
+            # rclone 1.60.1 forwards --header at the HTTP layer. Use one PUT
+            # (even with crypt overhead the bounded manifest is below 1 GiB)
+            # and suppress incidental HEAD requests for this command. The
+            # caller verifies the persisted plaintext with a separate command.
+            if self.run("rcat", remote, "--size", str(size), "--header", "If-None-Match: *",
+                        "--s3-upload-cutoff", "1Gi", "--s3-no-check-bucket", "--s3-no-head-object",
+                        "--s3-no-head", stdin=reader).returncode:
                 raise BackupError("media write failed")
 
     def copy_from_repo(self, key, digest, size, output=None):

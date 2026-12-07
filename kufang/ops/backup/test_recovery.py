@@ -131,6 +131,32 @@ class RecoveryTests(unittest.TestCase):
                     lookup.assert_called_once()
                     self.assertEqual(lookup.call_args.args, (config, "lsjson", "--stat", "media:" + manifest_key(JOB)))
 
+    def test_s3_manifest_upload_requests_conditional_create_after_a_missing_lookup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "media").mkdir()
+            config = root / "rclone.conf"
+            config.write_text("type = s3\n")
+            repository = MediaRepository(config)
+            # Simulate another writer creating the manifest after the lookup.
+            stored = b"other manifest"
+
+            def rclone(_config, action, *args, stdin=None, pass_fds=()):
+                nonlocal stored
+                if action == "lsjson":
+                    return CompletedProcess([], 4, stdout=b"")
+                self.assertEqual(action, "rcat")
+                if "--header" in args and args[args.index("--header") + 1] == "If-None-Match: *":
+                    return CompletedProcess([], 1)
+                stored = stdin.read()
+                return CompletedProcess([], 0)
+
+            with patch("media.REPOSITORY", root), patch("media.rclone", side_effect=rclone), \
+                    patch.object(repository, "copy_from_repo"), patch.object(repository, "list_objects", return_value=()):
+                with self.assertRaisesRegex(BackupError, "media write failed"):
+                    repository.publish({"id": JOB, "repositoryId": JOB}, io.StringIO())
+            self.assertEqual(stored, b"other manifest")
+
     def test_mutating_child_keeps_publication_lock_after_publisher_is_killed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
