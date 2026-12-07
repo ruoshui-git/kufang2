@@ -2751,6 +2751,8 @@ test('a receipt with distinct holdings rolls back on a later projection batch an
         ->and($legs->fetchAll(PDO::FETCH_ASSOC))->toBe($expected)
         ->and($projected->fetchAll(PDO::FETCH_COLUMN))->toBe([...array_fill(0, 250, '1'), '999999999999999'])
         ->and($after)->toBe([$before[0] + 1, $before[1] + 251, $before[2] + 1, $before[3] + 1]);
-    expect(data(send('POST', '/receipts', $input, headers: $key)))->toBe($posted)
+    $replay = send('POST', '/receipts', $input, headers: $key);
+    expect(Wire::canonical(data($replay)))->toBe(Wire::canonical($posted))
+        ->and($replay[2])->toContain('Idempotency-Replayed: true')
         ->and(counts())->toBe($after);
 });

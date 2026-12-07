@@ -19,8 +19,10 @@ test('the native poll loop commits eligible jobs and stops after the current pol
 
         return job($fixture, 'notification_fanout', 'event:'.$event['eventId']);
     };
-    $unsupported = $enqueue();
-    $fixture->sql('UPDATE outbox SET schema_version = 2 WHERE id = ?', [$unsupported]);
+    $unsupported = $fixture->sql("INSERT INTO outbox
+        (topic, schema_version, effect_key, actor_id, payload, state, run_after)
+        VALUES ('notification_fanout', 2, 'm6-fixture-unsupported', ?, '{}', 'ready', ?) RETURNING id",
+        [uid(Fixture::ADMIN), Fixture::NOW])[0]['id'];
     $first = $enqueue();
     $second = $enqueue();
     $gate = 8469;
