@@ -507,6 +507,18 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Recommendation · CONTRACT ISSUE M6-01.** Keep the D-073 limits pending root review. The 2 vCPU / 3 GiB run remains blocked on unplanned upload denials as well as latency. Test 3 vCPU / 3 GiB with 1.25 vCPU for PostgreSQL, 0.875 for app and ingress together, 0.375 each for the worker and backup repository, and 0.125 for the scheduler. Retain the same timed schedule, role budgets, ingress limits and reconciliation checks. [D-073 ruling](../docs/project/contracts/M6.md) · [Current caps and connection limits](../scripts/m6/load/stack.py)
 
+## Paired capped load
+
+**Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** `paired-capped-load` used the `61fbe28` app and `d4e19f5` harness. Each of the three 10× primary mixed peaks completed 2,160/2,160 main offers during the window at 12.000/s. No other gate, browser suite or drill ran during the measurements. [Paired matrix](../scripts/m6/load/run.py) · [Frozen thresholds](../docs/project/contracts/M6.md)
+
+| Verified 10× mixed peak | Current p95 / p99 (s) | Historical p95 / p99 (s) | Ordinary p95 / p99 (s) | Bulk max (s) | Drain (s) | Result |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 0.917 / 1.351 | 0.757 / 1.324 | 1.607 / 2.424 | 5.489 | 62.475 | Pass |
+| 2 | 0.876 / 1.406 | 0.989 / 1.424 | 1.762 / 2.317 | 5.977 | 58.214 | Two unplanned upload 503s |
+| 3 | **1.004** / 1.310 | 1.051 / 1.298 | 1.666 / 2.335 | 5.183 | 62.066 | Current-read p95 miss |
+
+**Verified correctness evidence.** Runs 1 and 3 independently reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents each. Their CSV maxima were 17.958 s and 9.295 s, and image derivative maxima were 40.795 s and 40.199 s. Run 2 matched the full-key holding projection and found two expected upload receipt identities absent. All three passed the separate scope revocation challenge. Peak aggregate memory across the three was 707.79 MiB, total DB sessions peaked at 20 and lock waiters at six. The samples recorded zero OOMs, restarts or observation errors. [Reconciliation](../scripts/m6/load/workload.py) · [Durable worker verification](../scripts/m6/load/measure.py)
+
 ## R4-1 query plans
 
 **Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
