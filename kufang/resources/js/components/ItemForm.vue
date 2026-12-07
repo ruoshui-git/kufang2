@@ -108,8 +108,8 @@ async function save() {
       </div>
       <label class="place-choice touch"><input v-model="form.isSet" type="checkbox" /> 套装</label>
       <FieldInput v-if="form.isSet || form.compositionNote" :id="field('composition')" v-model="form.compositionNote" label="组成说明" />
-      <div class="stack">
-        <h3>单位换算</h3>
+      <fieldset class="stack">
+        <legend>单位换算</legend>
         <div v-for="(conversion, index) in conversions" :key="conversion.key" class="fields">
           <div class="field">
             <label :for="field(`entry-${conversion.key}`)">录入单位</label>
@@ -123,7 +123,7 @@ async function save() {
         </div>
         <UButton type="button" class="touch w-fit" color="neutral" variant="outline" :disabled="!form.baseUnit"
           @click="conversions.push({ entryUnit: '', factor: '1', key: nextKey++ })">添加换算</UButton>
-      </div>
+      </fieldset>
       <label v-if="item" class="place-choice touch"><input v-model="form.retired" type="checkbox" /> 停用物品</label>
       <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error, labels) }}</p>
       <UButton class="touch w-fit" type="submit" :disabled="busy">{{ item ? '保存物品' : '创建物品' }}</UButton>
