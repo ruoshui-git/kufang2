@@ -519,6 +519,18 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified correctness evidence.** Runs 1 and 3 independently reconciled 9,346 holdings, 849 receipts, 783 events, 2,997 stock legs, 260 loan legs, 86 open loan allocations and 805 worker intents each. Their CSV maxima were 17.958 s and 9.295 s, and image derivative maxima were 40.795 s and 40.199 s. Run 2 matched the full-key holding projection and found two expected upload receipt identities absent. All three passed the separate scope revocation challenge. Peak aggregate memory across the three was 707.79 MiB, total DB sessions peaked at 20 and lock waiters at six. The samples recorded zero OOMs, restarts or observation errors. [Reconciliation](../scripts/m6/load/workload.py) · [Durable worker verification](../scripts/m6/load/measure.py)
 
+**Verified 100× primary · CONTRACT ISSUE M6-01.** The steady sample completed 720/720 main offers at 4/s and reconciled 73,315 holdings. Its current-read p95/p99 was 0.126/0.192 s, drain 0.899 s and aggregate memory peak 870.54 MiB. The mixed peak completed 1,626/2,160 main offers in-window (75.28%, 9.033/s) against the 95% floor. All main offers eventually returned. Twelve image uploads received 503 `RETRYABLE` and their expected receipts were absent. The independent holding comparison matched and the separate report scope challenge passed. The queue still held work at the 120.078 s drain. Both 1,000-line requests committed, with a maximum of 11.371 s. The mixed sample took 769.22 s and recorded no OOMs or observer errors. [Timing driver](../scripts/m6/load/run.py) · [Outcome and durability checks](../scripts/m6/load/measure.py)
+
+| Verified 100× primary peak class | Successful samples | p50 / p95 / p99 offer-to-response (s) |
+| --- | ---: | ---: |
+| Current holdings and balances | 1,188 | 32.200 / 50.982 / 53.552 |
+| Historical reads | 214 | 32.245 / 51.008 / 53.406 |
+| Ordinary mutations, count pairs and successful evidence posts | 766 | 33.356 / 54.324 / 106.333 |
+| Successful evidence uploads | 8 | 8.308 / 11.254 / 11.254 |
+| CSV enqueue | 2 | 4.461 / 5.764 / 5.764 |
+
+**Verified 100× primary contention.** Holdings p95 was 50.992 s from planned offer and 5.950 s for the HTTP exchange. PostgreSQL throttled in 2,422/2,994 observed CPU periods, app/nginx in 1,390/2,461, and the worker in 2,466/2,958. The sample reached 467 eligible jobs, four leased jobs, 21 app/23 total database connections and four concurrent lock waiters. Peak aggregate memory was 1,222.09 MiB. The app container became unhealthy during the timed window when repeated local `/up` probes exceeded their two-second timeout. DB and ingress health probes stayed healthy at that observation. [Observer](../scripts/m6/load/measure.py) · [Local health probes](compose.yml)
+
 ## R4-1 query plans
 
 **Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
