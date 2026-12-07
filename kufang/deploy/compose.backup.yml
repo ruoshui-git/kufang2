@@ -1,0 +1,41 @@
+x-backup-status: &backup-status
+  environment:
+    KUFANG_OPS_BACKUP_STATUS_FILE: /var/lib/kufang-backup-status/status.json
+    KUFANG_OPS_RESTORE_MARKER_FILE: /var/lib/kufang-backup-status/restore.pending
+  volumes:
+    - backup-status:/var/lib/kufang-backup-status:ro
+
+services:
+  db:
+    image: ${KUFANG_BACKUP_IMAGE:?Load the pgBackRest image}
+    pull_policy: never
+    entrypoint: [/opt/kufang-backup/db-start]
+    environment:
+      KUFANG_BACKUP_BUILD: ${KUFANG_BACKUP_BUILD:-${KUFANG_IMAGE_TAG:-unselected}}
+    depends_on:
+      backup-repository:
+        condition: service_healthy
+    volumes:
+      - backup-control:/run/kufang-backup-control:ro
+      - backup-status:/var/lib/kufang-backup-status
+
+  backup-repository:
+    extends:
+      file: ../ops/backup/compose.yml
+      service: backup-repository
+    pull_policy: never
+    restart: unless-stopped
+    network_mode: none
+
+  web:
+    <<: *backup-status
+
+  operator:
+    <<: *backup-status
+
+volumes:
+  backup-control:
+  backup-status:
+  backup-repository:
+    external: true
+    name: ${KUFANG_BACKUP_VOLUME:?Create a dedicated backup repository volume}

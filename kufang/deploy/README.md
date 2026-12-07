@@ -39,7 +39,7 @@ kufang/deploy/deploy.sh init
 
 ## Deploy and create the first administrator
 
-**Recommendation.** Run the following on the staging host. Enter the tag printed by the release build. `up` waits for PostgreSQL, stops any current app processes, provisions roles, runs forward migrations and waits for web readiness before starting the worker and scheduler. Check the real HTTPS URL from an authorized client after `status` reports healthy web and database services. [Release and migration flow](deploy.sh), [health checks](compose.staging.yml)
+**Recommendation.** Run the following on the staging host. Enter the tag printed by the release build. Before an existing deployment is upgraded, verify its matched DB and private-media recovery set. `up` stops web, worker and scheduler before starting or reconfiguring PostgreSQL. It reapplies the per-login logging policy through privileged role provisioning before running forward migrations and reopening the application. Run one-shot app commands through the same deployment lock so their DB sessions also drain. The M6 image must pass `GET /ready` before workers or the scheduler start. Keep Traefik's default Docker health filtering enabled. After activation, verify the actual HTTPS URL from an authorized client. [Release and migration flow](deploy.sh) · [Health checks](compose.staging.yml) · [Traefik Docker provider](https://doc.traefik.io/traefik/reference/install-configuration/providers/docker/)
 
 ```bash
 read -r -p 'Loaded release tag: ' image_tag
@@ -47,6 +47,35 @@ kufang/deploy/deploy.sh up "$image_tag"
 kufang/deploy/deploy.sh status
 kufang/deploy/deploy.sh logs web db worker scheduler
 ```
+
+## M6 physical backup and health
+
+**Recommendation.** The local POSIX repository is the staging default. Build the backup image from the same integrated release as the app, and load it on the staging host before activation. The commands below run at the staging checkout once that backup image is loaded. Configure these paths and image references in the private staging `.env`. The existing `backup` and `restore` commands use logical PostgreSQL dumps. [Backup configuration](compose.backup.yml) · [M6 backup contract](../../docs/project/contracts/M6.md#a--backup-watermark-and-recovery)
+
+```bash
+# Build checkout, with the release tag selected above
+docker build -f kufang/ops/backup/Dockerfile -t "kufang-v2-db:$image_tag" kufang
+# Staging checkout, after loading that image
+read -r -p 'Absolute owner-only writer settings path: ' KUFANG_BACKUP_WRITER_FILE
+scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE"
+docker volume create kufang-v2_backup-repository
+# Private deployment settings to add:
+# KUFANG_BACKUP_WRITER_FILE=<chosen absolute path>
+# KUFANG_BACKUP_IMAGE=kufang-v2-db:<loaded release tag>
+# KUFANG_BACKUP_VOLUME=kufang-v2_backup-repository
+kufang/deploy/deploy.sh up "$image_tag"
+kufang/deploy/deploy.sh backup-pitr bootstrap
+kufang/deploy/deploy.sh backup-pitr status
+kufang/deploy/deploy.sh operator ops-status
+```
+
+**Verified.** With a POSIX writer, the backup repository process has no network. PostgreSQL and the repository communicate over restricted local sockets. The backup status and restore marker volume is writable by the DB side and mounted read-only into web and the operator CLI. The repository volume is external to the application Compose lifecycle. An authorized S3 writer file selects an egress bridge confined to the repository process. The writer settings never enter the web, worker or scheduler. [POSIX and shared status wiring](compose.backup.yml) · [S3 network](compose.backup-s3.yml)
+
+**Recommendation.** After bootstrap, use a host timer with the staging state directory for `backup-pitr checkpoint` every five minutes and a nightly `backup-pitr run --type diff`. Substitute `--type full` for one night each week. These commands serialize with deployment and one another. Check the combined recovery watermark and drill the selected destination before enabling media reclamation. For S3, use the S1 file schema with private writer credentials, separate retention and recovery credentials, and the authorized TLS endpoint. Provision the same dedicated repository volume for local staging state. Hardware-loss coverage depends on the owner's off-host target. [Launcher](deploy.sh) · [S1 writer settings](../ops/backup/settings.py) · [REQ-OPS-03](../../docs/project/REQUIREMENTS.md#operations-and-release-gates)
+
+**Verified.** The status CLI is the primary interface. To enable the internal HTTP endpoint, set `KUFANG_OPS_STATUS_TOKEN_HOST_FILE` to a private file that the app's container UID or group can read. It contains at least 32 printable non-space ASCII bytes and may end with a newline. The launcher mounts it read-only into web. The status listener is loopback-only inside web on port 8321. Traefik routes to 8320, and staging publishes no host ports for either listener. [Ops bearer mount](compose.ops-token.yml) · [Web service](compose.staging.yml)
+
+**Verified.** An image without the M6 export-generation migration is refused if any committed export uses generated storage. The launcher checks before stopping live writers and again after quiescing them. Use a compatible forward repair or matched image, database and private-media restore in that case. The D-070 media guard also applies when the target predates M4. [Release guards](deploy.sh) · [Export layout query](m6-rollback.sql)
 
 **Verified.** On an empty account table, D-059's operator command creates one account, grants it all frozen capabilities and writes one operator audit entry. Read the password with terminal echo disabled and supply one line on stdin. Sign in at the public HTTPS hostname, create ordinary accounts through `operator account-create` with their passwords on stdin and grant access from the administrator account. Use `operator password-reset --account UUID --reason REASON` from a terminal. `account-disable` and `account-enable` take the same account and reason arguments. [D-059](../../docs/project/DECISIONS.md#d-059-first-administrator-bootstrap-contract-issue-m2-06--root-decision-under-d-046-2026-12-04), [operator entry](../docker/operator)
 

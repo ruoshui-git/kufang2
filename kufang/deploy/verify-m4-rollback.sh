@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-[[ $# == 1 && $1 =~ ^kufang2-m4-[a-z0-9_-]+-disposable-db-1$ ]] || {
-    echo "Usage: $0 DISPOSABLE_M4_POSTGRES_CONTAINER" >&2
+[[ $# == 1 && $1 =~ ^kufang2-m[46]-[a-z0-9_-]+-disposable-db-1$ ]] || {
+    echo "Usage: $0 DISPOSABLE_M4_OR_M6_POSTGRES_CONTAINER" >&2
     exit 2
 }
 source_db=$1
@@ -66,8 +66,9 @@ JSON
         ;;
     'run --rm')
         case " $* " in
-            *:m3\ *) printf 'legacy\n' ;;
-            *:m4\ *) printf 'm4\n' ;;
+            *:m3\ *) printf '0 0 0\n' ;;
+            *:m4\ *) printf '1 0 0\n' ;;
+            *:m6\ *) printf '1 1 1\n' ;;
             *) exit 1 ;;
         esac ;;
     'compose --env-file')
@@ -82,6 +83,7 @@ JSON
                     "$FIXTURE_DOCKER" exec "$FIXTURE_CONTAINER" psql -h 127.0.0.1 -U postgres -XqAt -v ON_ERROR_STOP=1 \
                         -c 'UPDATE kufang.m4_media_scan SET horizon_seconds = 60'
                 fi ;;
+            ps) printf 'synthetic-db-id\n' ;;
             up|run) ;;
             *) exit 1 ;;
         esac ;;

@@ -79,6 +79,8 @@ services:
       DB_PASSWORD: ${KUFANG_RUNTIME_DB_PASSWORD:?Run deploy.sh init}
       KUFANG_TRUSTED_PROXIES: ${KUFANG_EDGE_CIDR:?Set KUFANG_EDGE_CIDR}
       KUFANG_OPERATOR_COMMAND_PREFIX: ${KUFANG_OPERATOR_COMMAND_PREFIX:-kufang/deploy/deploy.sh operator}
+      KUFANG_OPS_RELEASE: ${KUFANG_IMAGE_TAG:-unselected}
+      KUFANG_WEB_HEALTH_PATH: ${KUFANG_WEB_HEALTH_PATH:-/ready}
     networks: [default, edge]
     volumes:
       - media:/var/lib/kufang/private
@@ -89,7 +91,9 @@ services:
         - php
         - -r
         - >-
-          if (!str_contains((@get_headers('http://127.0.0.1:8320/up')[0] ?? ''), ' 200 ')) exit(1);
+          $$path = getenv('KUFANG_WEB_HEALTH_PATH');
+          if (!str_contains((@get_headers('http://127.0.0.1:8320'.$$path)[0] ?? ''), ' 200 ')) exit(1);
+          if ($$path === '/ready') exit(0);
           try {
               $$db = new PDO('pgsql:host=db;dbname=kufang', getenv('DB_USERNAME'), getenv('DB_PASSWORD'));
               $$db->exec('SET ROLE kufang_app');
@@ -156,6 +160,7 @@ services:
       <<: *app-env
       DB_USERNAME: kufang_operator
       DB_PASSWORD: ${KUFANG_OPERATOR_DB_PASSWORD:?Run deploy.sh init}
+      KUFANG_OPS_RELEASE: ${KUFANG_IMAGE_TAG:-unselected}
     entrypoint: [/usr/local/bin/start, /usr/local/bin/operator]
     command: []
 
