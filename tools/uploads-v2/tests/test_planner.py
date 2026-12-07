@@ -2,6 +2,8 @@ import hashlib
 import shutil
 import zipfile
 from decimal import Decimal
+from io import BytesIO
+from urllib.error import HTTPError
 
 import pytest
 from conftest import (
@@ -17,8 +19,9 @@ from conftest import (
 )
 
 from uploads_v2.basis import Selection, fetch_basis
-from uploads_v2.client import APIError
+from uploads_v2.client import APIError, IntakeClient
 from uploads_v2.model import (
+    MAX_BODY,
     InputError,
     canonical,
     instant,
@@ -59,6 +62,62 @@ def test_fetches_complete_room_basis_across_bounded_reads(
     assert list(result.catalog) == [("item", item_id)]
     assert [len(call["roomIds"]) for call in calls] == call_sizes
     assert calls[-1]["catalog"] == []
+
+
+@pytest.mark.parametrize("outcome", ["split", "single", "hidden", "duplicate"])
+def test_splits_only_oversized_basis_and_requires_exact_identities(
+    monkeypatch, outcome
+):
+    calls = []
+    # More than 16 MiB only as a combined response, with real UTF-8 byte counts.
+    large = "字" * 5600
+    count = {"split": 1000, "single": 1, "hidden": 2, "duplicate": 2}[outcome]
+    selectors = {("item", "id", uid(index)) for index in range(1, count + 1)}
+
+    class Response(BytesIO):
+        status = 200
+        headers = {}
+
+    def open_(request, **_):
+        from json import loads
+
+        ids = [row["id"] for row in loads(request.data)["catalog"]]
+        calls.append(ids)
+        if outcome == "hidden" and len(calls) == 3:
+            raise HTTPError(
+                request.full_url,
+                404,
+                "",
+                {},
+                BytesIO(b'{"error":{"code":"NOT_FOUND"}}'),
+            )
+        if outcome == "single" or (outcome in ("hidden", "duplicate") and len(ids) > 1):
+            return Response(b" " * (MAX_BODY + 1))
+        rows = [item(value, f"SYNTH-{value[-12:].upper()}") for value in ids]
+        for row in rows:
+            row["values"]["description"] = large
+        if outcome == "duplicate" and len(calls) == 3:
+            rows[0]["id"] = calls[1][0]
+        return Response(canonical({"data": basis(catalog=rows)}))
+
+    client = IntakeClient("http://127.0.0.1", "a" * 43)
+    monkeypatch.setattr(client._opener, "open", open_)
+    selection = Selection(catalog=selectors)
+    if outcome == "split":
+        result = fetch_basis(selection, client, None)
+        expected = sorted(value for _, _, value in selectors)
+        assert list(result.catalog) == [("item", value) for value in expected]
+        assert calls == [expected, expected[:500], expected[500:]]
+    else:
+        with pytest.raises(APIError if outcome == "hidden" else InputError) as exc:
+            fetch_basis(selection, client, None)
+        assert (
+            exc.value.code
+            == {"single": "LIMIT", "hidden": "NOT_FOUND", "duplicate": "MISSING_BASIS"}[
+                outcome
+            ]
+        )
+        assert len(calls) == (1 if outcome == "single" else 3)
 
 
 def load(batch, *, photos=False):

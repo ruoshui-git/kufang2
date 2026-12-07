@@ -3,16 +3,18 @@ import struct
 from base64 import b64decode
 from hashlib import md5, sha256
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import crc32
 
 import pytest
 from conftest import put, snapshot, write_register
 
 from uploads_v2 import cli
-from uploads_v2.model import file_sha, stable
+from uploads_v2.model import MAX_BODY, InputError, canonical, file_sha, stable
 from uploads_v2.planner import plan_batch
-from uploads_v2.source import load_inputs
+from uploads_v2.snapshot import MIN_APPLY_OVERHEAD
+from uploads_v2.snapshot_media import compare_candidates
+from uploads_v2.source import load_inputs, register_rows
 
 PNG = b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XoXkAAAAASUVORK5CYII="
@@ -459,11 +461,14 @@ def test_snapshot_rejects_malformed_source_types(
     assert not out.exists()
 
 
-@pytest.mark.parametrize("direct", [0, 1])
+@pytest.mark.parametrize(
+    ("direct", "split", "valid"),
+    [(0, False, True), (1, False, True), (1, True, True), (1, True, False)],
+)
 def test_snapshot_keeps_shelf_stock_in_its_parent_room_target(
-    seed_inputs, direct, capfd
+    seed_inputs, direct, split, valid, capfd
 ):
-    args, out, _, _, projection, catalog, _ = seed_inputs
+    args, out, root, _, projection, catalog, _ = seed_inputs
     data = json.loads(catalog.read_bytes())
     data["items"][0]["balances"] = [
         {"warehouse": "TEMPLE/A/SHELF", "qty": 3 - direct},
@@ -496,7 +501,30 @@ def test_snapshot_keeps_shelf_stock_in_its_parent_room_target(
     reconciliation = Path(args[args.index("--reconciliation") + 1])
     data = json.loads(reconciliation.read_bytes())
     data["entries"][0]["warehouse"] = "SHELF"
+    if split:
+        register = root / "register/kufang-register.csv"
+        rows = register_rows(register.read_bytes())
+        rows[0]["线上数量(本房间)"] = str(3 - direct)
+        rows[1].update(
+            {
+                "Item 编号": "COUNT",
+                "线上数量(本房间)": str(direct if valid else 2),
+                "单位(线上)": "Nos",
+            }
+        )
+        data["entries"][0]["live_balance"] = 3 - direct
+        data["entries"][1].update(
+            item_code="COUNT", warehouse="A-DIRECT", live_balance=direct if valid else 2
+        )
+        write_register(register, rows)
     put(reconciliation, data)
+    if not valid:
+        assert cli.main(args) == 1
+        assert (
+            json.loads(capfd.readouterr().out)["error"]["code"] == "SNAPSHOT_MISMATCH"
+        )
+        assert not out.exists()
+        return
     assert cli.main(args) == 0
     report = json.loads(capfd.readouterr().out)
     assert report["rooms"] == 3
@@ -570,7 +598,7 @@ def test_snapshot_refuses_unsafe_archives_without_output(
     assert not out.exists()
 
 
-@pytest.mark.parametrize("compression", [ZIP_DEFLATED, ZIP_STORED])
+@pytest.mark.parametrize("compression", [ZIP_DEFLATED, ZIP_STORED, ZIP_BZIP2])
 def test_snapshot_verifies_and_loads_a_current_attachment_from_an_archive(
     seed_inputs,
     compression,
@@ -592,6 +620,64 @@ def test_snapshot_verifies_and_loads_a_current_attachment_from_an_archive(
     assert report["projectedUnverifiedMediaItems"] == 0
     assert report["catalogMedia"] == 1
     assert file_sha(out / "media" / (value + ".png")) == value
+
+
+@pytest.mark.parametrize("damage", ["short-declaration", "damaged-stream"])
+def test_snapshot_refuses_invalid_bzip2(seed_inputs, damage, capfd):
+    args, out, _, store, _, _, _ = seed_inputs
+    path = store / "other" / "invalid.zip"
+    path.parent.mkdir()
+    with ZipFile(path, "w", compression=ZIP_BZIP2) as archive:
+        archive.writestr("large.png", b"x" * (1024 * 1024))
+    data = bytearray(path.read_bytes())
+    if damage == "short-declaration":
+        central = data.index(b"PK\x01\x02")
+        struct.pack_into("<I", data, 22, 1)
+        struct.pack_into("<I", data, central + 24, 1)
+    else:
+        data[30 + len("large.png")] ^= 0xFF
+    path.write_bytes(data)
+    assert cli.main(args) == 1
+    assert json.loads(capfd.readouterr().out)["error"]["code"] == "INVALID_ARCHIVE"
+    assert not out.exists()
+
+
+def test_attachment_matching_handles_deep_alternating_path_and_rejects_mismatch():
+    choices = [[i, i + 1] for i in range(1000)] + [[0, 1]]
+    compare_candidates(choices)
+    with pytest.raises(InputError, match="identities differ"):
+        compare_candidates([*choices, [0, 1]])
+
+
+@pytest.mark.parametrize("splittable", [True, False])
+def test_snapshot_packs_exact_multibyte_plan_json_or_refuses_single_record(
+    seed_inputs, splittable, capfd
+):
+    args, out, _, _, projection, catalog, _ = seed_inputs
+    current = json.loads(catalog.read_bytes())
+    raw = json.loads(projection.read_bytes())
+    text = "字" * (MAX_BODY // (6 if splittable else 3))
+    for index in range(2 if splittable else 1):
+        current["items"][index]["notes"] = text
+        raw["items"][index]["description"] = text
+    put(catalog, current)
+    put(projection, raw)
+    code = cli.main(args)
+    result = json.loads(capfd.readouterr().out)
+    if splittable:
+        assert code == 0
+        manifest = json.loads((out / "snapshot-manifest.private.json").read_bytes())
+        assert any("json_bytes" in part["splitReasons"] for part in manifest["parts"])
+        assert result["unexplainedStockPairs"] == 0
+        for part in manifest["parts"]:
+            plan_file = out / part["path"] / "offline-plan.private.json"
+            plan = json.loads(plan_file.read_bytes())["plan"]
+            assert len(canonical(plan)) + MIN_APPLY_OVERHEAD <= MAX_BODY
+    else:
+        assert code == 1
+        assert result["error"]["code"] == "LIMIT"
+        assert "indivisible" in result["error"]["message"]
+        assert not out.exists()
 
 
 def test_snapshot_reports_split_for_retirement_and_for_plan_bounds(
