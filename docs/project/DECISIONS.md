@@ -713,3 +713,18 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   4. **S-F6 is accepted as documented.** The ops bearer is not a boundary against code running inside the web container.
   5. **N7 is accepted.** The load drain waits on every outbox topic. The load workload must not create jobs that the load stack's worker cannot claim.
 
+
+## D-077: M6 media checkpoint fix, staging backup schedule and production sizing — root decision under D-046 (2026-12-07)
+- **Evidence:**
+  - The staging bootstrap at `cb23c98` verified the full backup and WAL, but the media step failed: the checkpoint copied and read back all 4,731 files (3.1 GB) on every run, which cannot finish in the 240 s deadline at 0.25 vCPU.
+  - The fix (`fix/m6-media-checkpoint-scale`, merged as `3de6b09`) passed three review rounds (REVIEW_FINDINGS "Review M6M"), the root scale drill and the root fresh-clone gate at `1b54dd1`.
+  - On staging (rows 10.20 and 10.29), the combined checkpoint verified and a scratch restore verified all 4,730 files. Steady checkpoints then took about 1.5 minutes, including WAL verification.
+  - The owner asked why the new backend would need more than the 2 vCPU host, since the ERPNext app ran staging and the sample site together on it. The site's time zone is `America/New_York` (`docs/investigation/I-migration.md`).
+- **Rulings:**
+  1. **The media checkpoint design is accepted.** POSIX repositories keep a verified-object index and scrub 64 MiB / 256 objects per checkpoint; S3 reads back every object. Batches are resumable, repairs are atomic, and S3 manifests use a conditional PUT. Restore still verifies every file independently of the index.
+  2. **Staging physical backups run at 07:02 UTC** (02:02 EST / 03:02 EDT): a differential Monday to Saturday and a full on Sunday, both with `Persistent=false`. The runbook's 02:02 UTC example is 21:02 EST for this site. The combined checkpoint stays every 5 minutes. The timers are system units running as the deployment user with `Nice=19` and idle I/O priority.
+  3. **Sizing — amends D-074 ruling 4 and D-075 ruling 3.** 2 vCPU is sufficient for the expected load. At 2 vCPU, the measured 1× and 10× runs pass on the medians of three, the 10× peak with checkpoints passes, and the differential pair passes with the backup verified inside the window. The ≥ 3 vCPU figure was headroom for 100×-style bursts and is a recommendation, not a requirement. Production can run on the current host; add a vCPU only if `ops-status` or host monitoring shows sustained CPU saturation.
+  4. **Off-host target:** the same target as the original app (owner's answer), under a separate `kufang-v2-staging/` prefix. Three scoped keys (writer, reader, retention) are pending from the owner. Conditional PUT is exercised on that endpoint before it is relied on (D-076).
+  5. **Media retention** (`KUFANG_MEDIA_RETENTION_SECONDS`) stays unset until the first timer-driven full backup and a reviewed `backup-pitr expire` run.
+  6. **Before production:** M6M-09 (a failed checkpoint proof gives no reason) and M6M-10 (the supervised loop's 02:00–04:00 UTC default window) close together with M6S-01 and M6S-05.
+- **Approved by:** root under D-046.

@@ -45,7 +45,8 @@ Updated 2026-12-07. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
   - production refuses hooks; dependency audit clean.
 - Load per D-074/D-075 (`kufang/RESULTS.md`): 1× and 10× pass on the medians of three (10× current p95 0.127 s); the checkpoint-only 10× peak passes (0.167 s, 0 ms hold); 100× and the 1.5 GiB stress are characterization. Recovery drill: RPO 16.08 s, RTO 20.47 s.
 - Contract `contracts/M6.md` (D-072, D-073); rulings D-074..D-076. Reviews M6R, M6R2, M6R3 and the gate-fix review (M6G).
-- **Before production cutover:** M6S-01 (repository server reachable from the DB container) and M6S-05 (expiry/restore capabilities) must close; ≥ 3 vCPU recommended; an off-host backup target is still needed.
+- Media checkpoint fix (rows 10.21–10.28, D-077) merged as `3de6b09` after three review rounds (M6M), the scale drill and a fresh-clone gate.
+- **Before production cutover:** M6S-01 (repository server reachable from the DB container), M6S-05 (expiry/restore capabilities), M6M-09 and M6M-10 must close. 2 vCPU is sufficient (D-077). The off-host target (same as the original app) awaits the owner's scoped keys.
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
@@ -65,6 +66,6 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 ## Next
 Order per D-055: M4 → M6, then hand-off.
 **Root moved to the Windows host (2026-12-06);** see `RECOVERY.md`. The old WSL root thread is retired.
-**Staging is on M4** (`kufang-v2:76fb40e8df89`, main 76fb40e, data unchanged) with the RN-STG-05 scheduler fix and Web Push configured. Waiting on the owner: real closed-app Web Push and the iPhone photo picker need a phone. **M6 is done and merged** (rows 10.0–10.19). Next: release M6 to staging per the M6 runbooks (dedicated edge network and Traefik, backup bootstrap, a matched pre-upgrade set, retention left unset until the catalog verifies), then the hand-off. Waiting on the owner (not blocking): an off-host backup target and its credentials, and the phone checks.
-**Staging:** v2 at `kufang-v2:76fb40e8df89` (M4 + RN-STG-05). Matched pre-M4 recovery set kept on the host (D-070). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
+**Staging is on M6** (`kufang-v2:3de6b09a8615`, main 3de6b09, data unchanged; rows 10.20 and 10.29). Combined checkpoint and scratch restore verified. Timers: checkpoint every 5 minutes; physical backups at 07:02 UTC (D-077). Media retention stays unset. **M6 is done and merged.** Next: the hand-off, then M6S-01, M6S-05, M6M-09 and M6M-10 before production. Waiting on the owner (not blocking): scoped keys for the off-host target, and the phone checks (closed-app Web Push, iPhone photo picker).
+**Staging:** v2 at `kufang-v2:3de6b09a8615` (M6 + media fix). The matched pre-M4 and pre-M6 recovery sets are kept on root's machine (checksums verified; host details in `ENVIRONMENT.local.md`). Operations need live rooms; going live is permanent and waits for the owner's choice of rooms.
 **Laravel PHP is the production stack (D-045). The owner delegated the R1 build to root (D-046); production, Kufang Capture and the ERPNext uploads path stay untouched (D-055).**

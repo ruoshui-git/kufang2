@@ -489,3 +489,19 @@ The gate at `984ed87` failed on four items. All were fixed and the gate at `4dbc
 | M6G-03 | Minor | The new Letter print browser test expected 200 from `POST /receipts`, which returns 201 | Fixed in `de0a7bb` |
 | M6G-04 | Nit | Pint: fully qualified `Str` in the N5 test | Fixed in `4dbcebb` |
 | M6G-05 | Low | A database that applied the earlier M6 migration keeps the cascade | Accepted: only disposable local stacks ran it; staging upgrades from M4 and receives the corrected migration |
+
+## Review M6M (media checkpoint fix `cb23c98..1b54dd1`; reviewer codex_ws3, three rounds)
+The staging bootstrap showed that the media checkpoint re-copied and re-read every object on every run. Rounds: 1 at `311e1bb` (merge after fixes), 2 at `64719da` (merge after fixes), 3 at `1b54dd1` (merge, no new defects). Root added two findings from the staging release.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M6M-01 | High | S3 reused a readback proof keyed on name, size and second-precision `LastModified`, so a same-length replacement in the same second inherited the proof | Fixed in `325d769..64719da`: S3 reads back every inventory object in batches |
+| M6M-02 | Medium | A corrupt verification index failed every later checkpoint before listing | Fixed: corruption quarantines the index and rebuilds from verified readbacks |
+| M6M-03 | Medium | A hard-killed publisher released its lock while an rclone child kept transferring | Fixed: the lock fd is passed to rclone children, staging is per attempt and purged only under the lock, S3 manifests use `If-None-Match: *` |
+| M6M-04 | Medium | POSIX block corruption that keeps device, inode, size and ctime would survive on a cached proof | Fixed: each checkpoint scrubs 64 MiB / 256 objects, oldest first; a failure invalidates the proof and repairs only from matching live bytes |
+| M6M-05 | Low | The CLI readiness override worked in any app container | Fixed: honoured only under the `kufang_operator` database role |
+| M6M-06 | Medium | A damaged primary-key index passed `quick_check` and still blocked every retry | Fixed in `1b54dd1`: `integrity_check` at open; extended corruption errors quarantine |
+| M6M-07 | Medium | rclone 1.60.1 `move` deletes the destination before the rename, so an interrupted repair could lose an object an older manifest references | Fixed in `1b54dd1`: repairs publish with one `os.rename` over the object, with directory fsync |
+| M6M-08 | Low | The post-repair digest check, S3 single-PUT/no-HEAD flags and the scrub count limit had no regression tests | Fixed in `1b54dd1`: each removal fails a targeted test |
+| M6M-09 | Low | Staging: two checkpoint attempts that ran out of deadline returned `media: failed` with no reason in the proof or container logs | Open, before production: record deadline vs error in the proof |
+| M6M-10 | Low | The supervised `backup.py schedule` window (02:00–04:00 UTC) is evening in `America/New_York` | Open, before production: make the window per installation; staging timers already use 07:02 UTC (D-077) |
