@@ -78,7 +78,7 @@ async function queue() {
 
 <template>
   <section class="panel" aria-label="导出">
-    <button type="button" class="secondary" :disabled="loading || busy" @click="showPreview">
+    <button type="button" class="secondary touch" :disabled="loading || busy" @click="showPreview">
       {{ loading ? '正在加载预览' : '预览导出' }}
     </button>
     <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
@@ -104,20 +104,20 @@ async function queue() {
       </div>
       <form class="fields" @submit.prevent="queue">
         <label>文件格式
-          <select v-model="format"><option value="xlsx">Excel (XLSX)</option><option value="csv">CSV</option><option value="pdf">打印 PDF</option></select>
+          <select v-model="format" class="touch"><option value="xlsx">Excel (XLSX)</option><option value="csv">CSV</option><option value="pdf">打印 PDF</option></select>
         </label>
         <template v-if="format === 'pdf'">
           <label>纸张
-            <select v-model="paperSize"><option value="letter">Letter</option><option value="a4">A4</option></select>
+            <select v-model="paperSize" class="touch"><option value="letter">Letter</option><option value="a4">A4</option></select>
           </label>
           <label>方向
-            <select v-model="orientation"><option value="portrait">纵向</option><option value="landscape">横向</option></select>
+            <select v-model="orientation" class="touch"><option value="portrait">纵向</option><option value="landscape">横向</option></select>
           </label>
         </template>
-        <label class="check"><input v-model="archive" type="checkbox"> 打包为 ZIP</label>
-        <label v-if="archive" class="check"><input v-model="includeAttachments" type="checkbox"> 包含原始附件</label>
+        <label class="check touch"><input v-model="archive" type="checkbox"> 打包为 ZIP</label>
+        <label v-if="archive" class="check touch"><input v-model="includeAttachments" type="checkbox"> 包含原始附件</label>
         <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ exportError(error.code) }}</p>
-        <button :disabled="busy" type="submit">{{ busy ? '正在提交' : '生成导出文件' }}</button>
+        <button class="touch" :disabled="busy" type="submit">{{ busy ? '正在提交' : '生成导出文件' }}</button>
       </form>
     </template>
   </section>

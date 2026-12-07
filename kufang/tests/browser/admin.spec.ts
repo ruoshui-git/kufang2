@@ -539,8 +539,8 @@ test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same pla
     && response.request().method() === 'PUT'
     && response.request().postDataJSON()?.input.lines[2]?.to === seed.destination)
   await page.getByLabel('默认目标库位').selectOption(seed.destination)
-  await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
-  await expect(receiptRow(page, 4).getByRole('button', { name: destinationLabel, exact: true })).toHaveCount(0)
+  await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
+  await expect(receiptRow(page, 4).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toHaveCount(0)
   expect((await saved).status()).toBe(200)
   await expect(page.getByRole('button', { name: '确认入账' })).toBeEnabled()
   await capture(page, 'scan-destination-modes')
@@ -807,12 +807,12 @@ test('M2R4-03 scanning after undo inherits the source row destination', async ({
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   const code = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await scanReceipt(page, code)
-  await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
+  await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
   await page.getByRole('button', { name: '撤销暂存' }).click()
   await delayLookup(page, candidatesPath, () => scanReceipt(page, code), async () => {
     await expect(receiptRow(page, 3)).toHaveCount(0)
   })
-  await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
+  await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
   await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({
     input: { lines: [...lines, receiptLine(seed.lamp, seed.destination)] },
   })
@@ -960,7 +960,7 @@ test('M2R2-05 serial scans follow the source destination mode through save and r
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines } })
 
   await common.selectOption(seed.origin)
-  await expect(receiptRow(page, 3).getByRole('button', { name: destinationLabel, exact: true })).toBeVisible()
+  await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
   await capture(page, 'scan-serial-destination-on-reopen')
   const reopened = waitForDraftReload(page, draft.id)
   await page.getByRole('button', { name: '保存草稿' }).click()
@@ -982,7 +982,7 @@ for (const kind of ['transfer', 'receipt'] as const) {
     const save = page.getByRole('button', { name: '保存草稿' })
     const transferTarget = page.getByLabel('目标库位', { exact: true }).first()
     const receiptRow = page.getByRole('group', { name: '第 1 项' })
-    const receiptTarget = receiptRow.getByRole('button', { name: destinationLabel, exact: true })
+    const receiptTarget = receiptRow.getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })
     await expect(common).toHaveValue(seed.destination)
     await common.selectOption(seed.countPlace)
     if (kind === 'transfer') await expect(transferTarget).toHaveValue(seed.destination)
