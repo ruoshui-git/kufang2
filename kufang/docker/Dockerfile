@@ -14,7 +14,7 @@ FROM php:8.5.13-fpm-bookworm@sha256:b339335d5afbf13a15433bfb93fc3030942c7f922b51
 ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_HOME=/tmp/kufang-composer
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev libpng-dev libzip-dev libjpeg62-turbo-dev libwebp-dev nginx libnginx-mod-http-lua unzip time python3-gi-cairo gir1.2-pango-1.0 fonts-noto-cjk \
-    && /usr/bin/time -f 'php-extensions wall=%e sec max-process-rss=%M KiB' sh -c 'docker-php-ext-configure gd --with-jpeg --with-webp && docker-php-ext-install pdo_pgsql gd zip' \
+    && /usr/bin/time -f 'php-extensions wall=%e sec max-process-rss=%M KiB' sh -c 'docker-php-ext-configure gd --with-jpeg --with-webp && docker-php-ext-install pdo_pgsql gd zip pcntl' \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=composer /usr/bin/composer /usr/local/bin/composer
 WORKDIR /app

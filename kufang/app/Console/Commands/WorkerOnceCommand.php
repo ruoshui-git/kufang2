@@ -14,9 +14,11 @@ use PDOException;
 
 final class WorkerOnceCommand extends Command
 {
-    protected $signature = 'kufang:worker-once {jobId?}';
+    private const POLLS_PER_BOOT = 100;
 
-    protected $description = 'Claim and process one available outbox job';
+    protected $signature = 'kufang:worker-once {jobId?} {--loop : Poll once a second between jobs}';
+
+    protected $description = 'Claim and process one available outbox job per poll';
 
     public function handle(): int
     {
@@ -24,9 +26,13 @@ final class WorkerOnceCommand extends Command
         try {
             $argument = $this->argument('jobId');
             $id = $argument === null ? null : Wire::normalize($argument, 'event');
+            $loop = (bool) $this->option('loop');
+            ApiError::require(! $loop || $id === null, 'INVALID_FIELD');
             $explicit = $id !== null || ExecutionContext::for(new Store)->option('P3B_WORKER_CLOCK') !== null;
             $worker = new Worker(explicit: $explicit);
-            if ($id === null) {
+            if ($loop) {
+                $this->pollLoop($worker);
+            } elseif ($id === null) {
                 $worker->poll();
             } else {
                 $worker->once($id);
@@ -41,6 +47,25 @@ final class WorkerOnceCommand extends Command
             DatabaseFailure::report($error, 'worker-once', $id);
 
             return self::FAILURE;
+        }
+    }
+
+    private function pollLoop(Worker $worker): void
+    {
+        $stopping = false;
+        $stop = static function () use (&$stopping): void {
+            $stopping = true;
+        };
+        pcntl_async_signals(true);
+        pcntl_signal(SIGTERM, $stop);
+        pcntl_signal(SIGINT, $stop);
+
+        // The supervisor starts a fresh process after a bounded number of polls.
+        for ($poll = 1; $poll <= self::POLLS_PER_BOOT && ! $stopping; $poll++) {
+            $worker->poll();
+            if ($poll < self::POLLS_PER_BOOT && ! $stopping) {
+                sleep(1);
+            }
         }
     }
 }

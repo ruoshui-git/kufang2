@@ -1,7 +1,29 @@
 #!/bin/sh
 set -eu
-trap 'exit 0' TERM INT
-while true; do
-    php artisan kufang:worker-once || echo 'Kufang worker poll failed' >&2
+stopping=0
+poller=
+stop() {
+    stopping=1
+    if [ -n "$poller" ]; then
+        kill -TERM "$poller" 2>/dev/null || true
+    fi
+}
+trap stop TERM INT
+while [ "$stopping" -eq 0 ]; do
+    php artisan kufang:worker-once --loop &
+    poller=$!
+    if [ "$stopping" -ne 0 ]; then
+        stop
+    fi
+    if ! wait "$poller"; then
+        if [ "$stopping" -eq 0 ]; then
+            echo 'Kufang worker poll failed' >&2
+        else
+            # A trapped signal interrupts wait before the poller has exited.
+            wait "$poller" || true
+        fi
+    fi
+    poller=
+    [ "$stopping" -eq 0 ] || exit 0
     sleep 1
 done

@@ -304,8 +304,13 @@ final class Worker
         } while ($ready === 0 && $this->renew($id, $token));
     }
 
-    public function prepare(stdClass $job, callable $work): mixed
+    public function prepare(stdClass $job, callable $work, bool $heartbeat = true): mixed
     {
+        if (! $heartbeat && $this->context->option('P3B_WORKER_GATE_DURING_PREPARE') === null
+            && $this->context->option('P3B_WORKER_GATE_BEFORE_PUBLISH') === null) {
+            return $work();
+        }
+
         // A child process has its own PostgreSQL connection and can renew
         // while this worker is in a snapshot transaction or blocked in GD.
         $process = proc_open(
