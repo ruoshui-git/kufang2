@@ -11,6 +11,7 @@ import re
 import secrets
 import struct
 import subprocess
+import sys
 import time
 import uuid
 import zlib
@@ -108,9 +109,9 @@ class Api:
         finally:
             conn.close()
 
-    def post(self, actor, route, key, body, *, replay=False, headers=None):
+    def post(self, actor, route, key, body, *, replay=False, headers=None, expected_status=201):
         status, returned, content = self.request(actor, route, key, body, headers=headers)
-        require(status == 201, f"native fixture POST {route} failed with {status}")
+        require(status == expected_status, f"native fixture POST {route} failed with {status}")
         require((returned.get("idempotency-replayed") == "true") == replay, f"unexpected replay for {route}")
         return json.loads(content)["data"]
 
@@ -193,7 +194,7 @@ def seed(db, left, right, denied, rooms, item, member):
             INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase,live_at)
               VALUES ('{room}','{temple}','{room}','R','Synthetic','room',true,'live','2026-09-01Z');
             INSERT INTO kufang.capability
-              SELECT '{actor.id}', name, NULL, 'direct' FROM unnest(ARRAY['catalog_read','read','receipt','attach','lend','settle']) name;
+              SELECT '{actor.id}', name, NULL, 'direct' FROM unnest(ARRAY['catalog_read','read','receipt','attach','lend','settle','report']) name;
         """)
     sql.append(f"""
         INSERT INTO kufang.capability VALUES ('{denied.id}','catalog_read',NULL,'direct');
@@ -251,16 +252,24 @@ def start_scratch(source_db, source_app, scratch, api):
                      "--mount", f"type=volume,source={scratch}-media,target=/var/lib/kufang/private",
                      *(item for key in app_env for item in ("--env", key)), source_app["Image"]], app_env)
 
-    def web_up():
+    def web_ready():
         connection = http.client.HTTPConnection("127.0.0.1", api.port, timeout=1)
         try:
-            connection.request("GET", "/up")
+            connection.request("GET", "/ready")
             return connection.getresponse().status == 200
         except (OSError, http.client.HTTPException):
             return False
         finally:
             connection.close()
-    wait_for(web_up, "scratch app did not answer liveness")
+    wait_for(web_ready, "scratch app did not pass readiness")
+
+
+def private_read(api, permitted, denied, route, resource_id, digest):
+    present = api.request(permitted, route)
+    hidden = api.request(denied, route)
+    require(present[0] == 200 and sha(present[2]) == digest and hidden[0] == 404
+            and digest.encode() not in hidden[2] and resource_id.encode() not in hidden[2],
+            "restored private download authorization or digest differs")
 
 
 def reconcile(db, expected_events, item, allocation, initial_stock, expected_jobs):
@@ -391,6 +400,17 @@ def main():
     allowed = source.request(left, f"/attachments/{attachment}/thumbnail")
     require(allowed[0] == 200, "native thumbnail did not publish")
     thumbnail_hash = sha(allowed[2])
+    export = source.post(left, "/exports", identity(), {"view": "movements", "query": {"placeId": west},
+                        "format": "csv", "archive": {"includeAttachments": True}}, expected_status=202)
+    export_id = export["id"]
+    export_job = query(db, f"SELECT outbox_id FROM kufang.m4_export_job WHERE id='{export_id}';")
+    worker(export_job, source_worker, network, args.project + "_media", scratch + "-worker")
+    export_hashes = {}
+    for part in ("download", "summary"):
+        status, headers, data = source.request(left, f"/exports/{export_id}/{part}")
+        require(status == 200 and (part == "summary" or headers["content-type"] == "application/zip"),
+                "native archived export and summary did not publish")
+        export_hashes[part] = sha(data)
     high = receipt(item, 2, east, source.upload(right, high_png))
     low = receipt(item, 4, west, source.upload(left, low_png))
     before = datetime.now(timezone.utc).isoformat()
@@ -428,12 +448,9 @@ def main():
         retained = {accepted["eventId"]: 3, checkout["eventId"]: -1, committed["eventId"]: 2}
         reconcile(scratch + "-db", retained, item, allocation, {west: 2, east: 2}, {"done": 1, "ready": 1})
         for rendition, digest in (("original", sha(initial_png)), ("thumbnail", thumbnail_hash)):
-            route = f"/attachments/{attachment}/{rendition}"
-            present = recovered.request(left, route)
-            hidden = recovered.request(denied, route)
-            require(present[0] == 200 and sha(present[2]) == digest and hidden[0] == 404
-                    and digest.encode() not in hidden[2] and attachment.encode() not in hidden[2],
-                    "restored private media authorization or digest differs")
+            private_read(recovered, left, denied, f"/attachments/{attachment}/{rendition}", attachment, digest)
+        for part, digest in export_hashes.items():
+            private_read(recovered, left, denied, f"/exports/{export_id}/{part}", export_id, digest)
         recovered.post(left, "/receipts", first_key, first, replay=True)
         reviewed = receipt(item, 4, west, recovered.upload(left, low_png))
         reissued = recovered.post(left, "/receipts", low_key, reviewed)
@@ -442,27 +459,38 @@ def main():
                   {west: 6, east: 2}, {"done": 1, "ready": 2})
         rto = time.monotonic() - started
         rpo = (incident - datetime.fromisoformat(checkpoint["cutoffAt"])).total_seconds()
-        require(0 <= rpo <= 900 and rto <= 7200, "CONTRACT ISSUE: measured RPO or RTO missed M6 bounds")
+        thresholds_passed = 0 <= rpo <= 900 and rto <= 7200
         wal_start, wal_end = (int(checkpoint_proof["archive"][key], 16) for key in ("start", "end"))
         require(wal_end - wal_start >= 2, "fixture must have an interior segment to remove")
+        gaps = {}
         for mode, selector in (("archive", f"{wal_start + 1:024X}"), ("media", sha(initial_png))):
             source_name = f"{scratch}-{mode}"
             clone = source_name + "-repo"
             volumes.append(clone)
             fault_clone(args.project, clone, source_db["Image"], args.reader_file, mode, selector)
+            failed_started = time.monotonic()
             failed = restore(args, source_name, checkpoint, repo=clone, check=False)
+            failed_seconds = time.monotonic() - failed_started
             pins.append(failed["hold"])
             require(failed["phase"] == mode, f"{mode} gap did not block service at its expected phase")
             cleanup(source_name)
             fault_clone(args.project, clone, source_db["Image"], args.reader_file, mode, selector, repair=True)
+            repaired_started = time.monotonic()
             repaired = restore(args, source_name, checkpoint, repo=clone)
+            gaps[mode] = {"failedPhase": failed["phase"], "failedSeconds": round(failed_seconds, 3),
+                          "repairedSeconds": round(time.monotonic() - repaired_started, 3)}
             pins.append(repaired["hold"])
             cleanup(source_name)
-        run(backup + ["record-drill", restored["hold"]])
+        if thresholds_passed:
+            run(backup + ["record-drill", restored["hold"]])
         print(json.dumps({"case": "decisive-release-transition-and-physical-restore", "physicalRecovery": "verified",
                           "rpoSeconds": round(rpo, 3), "rtoSeconds": round(rto, 3), "checkpoint": checkpoint,
+                          "thresholdsPassed": thresholds_passed, "privateDownloadsVerified": 2 + len(export_hashes),
                           "retainedEvents": len(retained), "reissuedEvents": 1, "lostAcknowledgements": 1,
-                          "gapControls": 2}, sort_keys=True))
+                          "gapControls": gaps}, sort_keys=True))
+        if not thresholds_passed:
+            print(f"CONTRACT ISSUE: measured RPO {rpo:.3f} s or RTO {rto:.3f} s missed M6 bounds", file=sys.stderr)
+        return int(not thresholds_passed)
     finally:
         cleanup(scratch)
         for mode in ("archive", "media"):
@@ -474,4 +502,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

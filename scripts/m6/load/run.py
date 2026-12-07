@@ -257,6 +257,7 @@ def main():
             report["imageId"] = stack.docker("image", "inspect", "--format", "{{.Id}}", image,
                                             capture_output=True, text=True).stdout.strip()
             if stack.backup:
+                stack.env["KUFANG_BACKUP_BUILD"] = current
                 stack.configure(image, args.compose_overlay)
                 stack.compose("build", "db", "backup-repository", timeout=1800)
                 run([str(ROOT / "scripts/m6/recovery/backup"), "provision", "--file",
