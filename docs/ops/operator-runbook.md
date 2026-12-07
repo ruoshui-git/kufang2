@@ -19,7 +19,7 @@ kufang/deploy/deploy.sh operator ops-status --json
 | Space and DB health | Investigate less than 15% or 1 GiB free on any required filesystem. Watch WAL growth and the backup repository independently. Investigate XID age at 75% of the configured freeze threshold and escalate at 90%. |
 | Incident record | Record UTC, release/image, incident impact, affected checks, correlation IDs, latest verified recovery point, owner/escalation and the action taken. Record any private identifiers and evidence in the restricted incident record. |
 
-**Verified.** The status endpoint is reserved for an operator bearer provisioned independently of user sessions and intake tokens. Its intended listener is container loopback port 8321, with the token provisioned through `KUFANG_OPS_STATUS_TOKEN_FILE`. Use CLI for routine checks. The public app listener carries the minimal readiness verdict and the detailed status path must give 404. [M6 §E](../project/contracts/M6.md#e--monitoring-and-authorization) · [D-073](../project/DECISIONS.md#L645)
+**Verified.** The status endpoint is reserved for an operator bearer provisioned independently of user sessions and intake tokens. Its intended listener is container loopback port 8321, with the token provisioned through `KUFANG_OPS_STATUS_TOKEN_FILE`. Code running inside the web container can read the bearer and reach the loopback listener. Use CLI for routine checks. The public app listener carries the minimal readiness verdict and the detailed status path must give 404. [M6 §E](../project/contracts/M6.md#e--monitoring-and-authorization) · [D-073](../project/DECISIONS.md#L645) · [Bearer mount](../../kufang/deploy/compose.ops-token.yml) · [Internal listener](../../kufang/docker/nginx.conf)
 
 ## Backup, full-set restore and PITR
 
