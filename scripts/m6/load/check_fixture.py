@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Focused V1 fixture and HTTP smoke. No warmup, timed offers, backup, or release transition."""
 import argparse
+from contextlib import ExitStack, closing
 from dataclasses import replace
+from http.client import HTTPConnection
 import json
 import sys
 import tempfile
@@ -9,14 +11,50 @@ import time
 
 sys.dont_write_bytecode = True
 
-from fixture import ACTORS, Fixture
-from http_client import Session
+from fixture import ACTORS, Fixture, instant
+from http_client import LOAD_ACTOR_HEADER, Session, check
 from run import capture_plans
 from stack import Stack, revision
 from workload import Offer, Workload
 
 SCOPED_CLASSES = ("holdings", "balance", "historical", "receipt", "transfer", "issue",
                   "checkout", "settlement", "count", "csv", "image", "bulk")
+
+
+def check_ingress_slots(sessions):
+    # Each incomplete body holds a native nginx upload slot before PHP sees it.
+    # Completing it with an invalid PNG proves admission without creating a receipt.
+    media_type = {"Content-Type": "image/png"}
+    with ExitStack() as peers:
+        held = []
+        deadline = time.monotonic() + 3
+        for name, session in sessions.items():
+            conn = peers.enter_context(closing(HTTPConnection("127.0.0.1", session.port, timeout=3)))
+            conn.request("POST", "/api/v1/uploads", headers=session.headers | media_type | {
+                "Content-Length": "1", "Connection": "close", "X-P3A-Clock": instant(),
+                "X-Forwarded-For": "203.0.113.91",
+            })
+            held.append((name, conn))
+            while (remaining := deadline - time.monotonic()) > 0:
+                duplicate = session.request("POST", "/uploads", b"x", timeout=remaining,
+                                            headers=media_type | {"X-Forwarded-For": "203.0.113.92"})
+                if duplicate.status == 503:
+                    check(duplicate, 503, "RETRYABLE")
+                    break
+                check(duplicate, 415, "UNSUPPORTED_MEDIA")
+                time.sleep(.02)
+            else:
+                raise AssertionError(f"No native upload slot denial for {name}")
+        for _, conn in held:
+            conn.send(b"x")
+        for name, conn in held:
+            with conn.getresponse() as result:
+                if (result.status, json.load(result).get("error", {}).get("code")) != (415, "UNSUPPORTED_MEDIA"):
+                    raise AssertionError(f"Held upload for {name} did not reach the app")
+
+    viewer = sessions["viewer"]
+    check(viewer.request("GET", "/session", headers={LOAD_ACTOR_HEADER: "203.0.113.91"}), 400)
+    print("ingress: 4 overlapping uploads admitted, 4 same-actor overlaps denied, unknown selector rejected", flush=True)
 
 
 def main():
@@ -28,7 +66,7 @@ def main():
         parser.error("the local V1 image can only be used with the V1 revision")
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-fixture-") as temp:
-        stack = Stack(temp, "load")
+        stack = Stack(temp, "load", load_ingress=True)
         try:
             if args.local_v1_image:
                 image = args.local_v1_image
@@ -46,7 +84,8 @@ def main():
             fixture = Fixture(1)
             fixture.seed(stack)
             print(f"seed: {fixture.verify_seed(stack)}", flush=True)
-            sessions = {name: Session(stack.origin, name, fixture.password) for name in ACTORS}
+            sessions = {name: Session(stack.origin, name, fixture.password, load_ingress=True) for name in ACTORS}
+            check_ingress_slots(sessions)
             workload = Workload(fixture, sessions)
             workload.setup_loans()
             workload.controls()

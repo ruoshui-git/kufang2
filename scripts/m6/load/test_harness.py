@@ -2,16 +2,21 @@ from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
+import json
+import os
+import re
 import struct
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 import zlib
 
-from fixture import Fixture, cohort_holdings, core, holding, png
+from fixture import ACTORS, HERE, Fixture, actor, cohort_holdings, core, holding, png
+from http_client import LOAD_ACTOR_HEADER, Session
 from measure import percentiles, validate_backup
 from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits
-from workload import MIX, Workload, compare_counter, offers
+from workload import MIX, Expectation, Workload, compare_counter, offers
 
 
 class ScheduleTests(unittest.TestCase):
@@ -41,11 +46,16 @@ class ScheduleTests(unittest.TestCase):
 
     def test_caps(self):
         for cap, backup in ((1536, False), (3072, False), (3072, True)):
-            envelope = limits(cap, backup)
-            self.assertLessEqual(sum(ram for ram, _ in envelope.values()), cap)
-            self.assertEqual(sum(cpu for _, cpu in envelope.values()), 2)
+            for ingress in (False, True):
+                with self.subTest(cap=cap, backup=backup, load_ingress=ingress):
+                    envelope = limits(cap, backup, load_ingress=ingress)
+                    self.assertLessEqual(sum(ram for ram, _ in envelope.values()), cap)
+                    self.assertEqual(sum(cpu for _, cpu in envelope.values()), 2)
+                    self.assertEqual("load-ingress" in envelope, ingress)
         with tempfile.TemporaryDirectory() as temp:
             self.assertTrue(Stack(temp, "release").project.startswith("kufang2-m6-s2-"))
+            with self.assertRaisesRegex(ValueError, "only for the load fixture"):
+                Stack(temp, "release", load_ingress=True)
 
     def test_load_role_limits_cover_marker_sessions_at_full_worker_concurrency(self):
         self.assertLessEqual(sum(LOAD_CONNECTION_LIMITS.values()), 32)
@@ -62,6 +72,66 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(image_context_entry(directory, temp).mode, 0o755)
             with self.assertRaises(tarfile.OutsideDestinationError):
                 image_context_entry(tarfile.TarInfo("../outside"), temp)
+
+
+class IngressTests(unittest.TestCase):
+    def test_each_load_session_sends_its_selector_at_login_and_after_login(self):
+        config = (HERE / "ingress.conf").read_text()
+        block = re.search(r"map \$http_x_kufang_load_actor \$load_client \{([^}]+)\}", config)[1]
+        mapping = dict(row.strip().removesuffix(";").split() for row in block.strip().splitlines())
+        self.assertEqual(mapping, {"default": '""'} | {
+            name: f"192.0.2.{index}" for index, name in enumerate(ACTORS, 11)
+        })
+        with patch("http_client.HTTPConnection") as connect:
+            connection = connect.return_value
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.getheaders.return_value = [("Set-Cookie", "session=synthetic; Secure")]
+            response.read.return_value = b'{"data":{"csrfToken":"synthetic"}}'
+            for name in ACTORS:
+                with self.subTest(actor=name):
+                    connection.request.reset_mock()
+                    session = Session("http://127.0.0.1:8310", name, "fixture", load_ingress=True)
+                    session.request("GET", "/session")
+                    login, followup = [call.args[3] for call in connection.request.call_args_list]
+                    self.assertEqual(login[LOAD_ACTOR_HEADER], name)
+                    self.assertEqual(followup[LOAD_ACTOR_HEADER], name)
+                    self.assertEqual(followup["Cookie"], "session=synthetic")
+                    self.assertEqual(followup["X-CSRF-Token"], "synthetic")
+            with self.assertRaisesRegex(ValueError, "Unknown load ingress actor"):
+                Session("http://127.0.0.1:8310", "outside", "fixture", load_ingress=True)
+            self.assertNotIn(LOAD_ACTOR_HEADER, Session("http://127.0.0.1:8314", "admin", "fixture").headers)
+
+    def test_rendered_compose_requires_loopback_ingress_and_exact_unpublished_app_peer(self):
+        for block in ("8310", "8340"):
+            with self.subTest(block=block), patch.dict(os.environ, {"KUFANG_M6_PORT_BLOCK": block}), \
+                    tempfile.TemporaryDirectory() as temp:
+                stack = Stack(temp, "load", load_ingress=True)
+                peer = stack.env["KUFANG_NETWORK_PREFIX"] + ".4"
+                http_port = {"host_ip": "127.0.0.1", "published": block, "target": 8320, "protocol": "tcp"}
+                app = {"environment": {"KUFANG_TRUSTED_PROXIES": peer}}
+                ingress = {"networks": {"default": {"ipv4_address": peer}}, "ports": [http_port]}
+                services = {"app": app, "load-ingress": ingress}
+                stack.compose = Mock(return_value=Mock(stdout=json.dumps({"services": services, "volumes": {}})))
+                stack.configure("fixture-image")
+                self.assertIn(HERE / "ingress.compose.yml", stack.compose_files)
+                self.assertEqual(json.loads(stack.override.read_text())["services"]["load-ingress"], {
+                    "mem_limit": "32m", "memswap_limit": "32m", "cpus": .0625,
+                    "image": "fixture-image", "pull_policy": "never",
+                })
+                stack.start_app()
+                stack.compose.assert_called_with("up", "-d", "--wait", "--no-build", "app", "load-ingress")
+                app["environment"]["KUFANG_TRUSTED_PROXIES"] = peer + "/24"
+                with self.assertRaisesRegex(RuntimeError, "exact disposable ingress peer"):
+                    stack.validate_load_ingress(services)
+                app["environment"]["KUFANG_TRUSTED_PROXIES"] = peer
+                app["ports"] = [http_port]
+                with self.assertRaisesRegex(RuntimeError, "unpublished app"):
+                    stack.validate_load_ingress(services)
+                del app["ports"]
+                http_port["host_ip"] = "0.0.0.0"
+                with self.assertRaisesRegex(RuntimeError, "Unexpected S2 load ingress port"):
+                    stack.validate_load_ingress(services)
 
 
 class OracleTests(unittest.TestCase):
@@ -86,6 +156,22 @@ class OracleTests(unittest.TestCase):
             compare_counter(missing, expected, "legs")
         with self.assertRaisesRegex(AssertionError, "effects: 0 absent, 1 extra"):
             compare_counter(Counter({"job": 2}), Counter({"job": 1}), "effects")
+
+    def test_receipt_identity_difference_counts_keys_only(self):
+        work = Workload(Mock(scale=0, holdings={}), {})
+        work.remember(Expectation("admin", "shared", "POST /uploads", 201, receipt={"bytes": 10}))
+        work.remember(Expectation("admin", "missing", "POST /uploads", 201))
+        shared = {"actor_id": actor("admin"), "command": "POST /uploads", "request_key": "shared",
+                  "http_status": 201, "data": {"bytes": 10}}
+        stack = Mock()
+        stack.rows.side_effect = [[], [shared, shared | {"request_key": "extra"}]]
+        with self.assertRaises(AssertionError) as error:
+            work.reconcile(stack)
+        self.assertEqual(str(error.exception), "receipt identities: 1 absent, 1 extra")
+
+        stack.rows.side_effect = [[], [shared | {"data": {"bytes": 11}}, shared | {"request_key": "missing"}]]
+        with self.assertRaisesRegex(AssertionError, "Durable receipt/outcome mismatch"):
+            work.reconcile(stack)
 
     def test_distinct_512k_pngs_have_valid_chunk_crcs_and_pixels(self):
         seen = set()

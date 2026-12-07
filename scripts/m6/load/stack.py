@@ -13,6 +13,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
+LOAD_DIR = Path(__file__).resolve().parent
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ROLES = ("BOOTSTRAP", "RUNTIME", "MIGRATION", "OPERATOR", "BACKUP", "WORKER",
          "DRAFT_WORKER", "FIXTURE", "ORACLE")
@@ -59,19 +60,27 @@ def image_context_entry(member, destination):
     return member.replace(mode=0o755) if member.isdir() else member
 
 
-def limits(memory, backup):
+def limits(memory, backup, *, load_ingress=False):
     if memory not in (1536, 3072):
         raise ValueError("Unsupported S2 memory envelope")
     if memory == 1536:
-        return {"db": (384, .75), "app": (640, .75), "worker": (320, .375),
-                "scheduler": (192, .125)}
-    return {"db": (384, .75), "app": (1312, .625 if backup else .875),
-            "worker": (992, .25), "scheduler": (256, .125),
-            **({"backup-repository": (128, .25)} if backup else {})}
+        envelope = {"db": (384, .75), "app": (640, .75), "worker": (320, .375),
+                    "scheduler": (192, .125)}
+    else:
+        envelope = {"db": (384, .75), "app": (1312, .625 if backup else .875),
+                    "worker": (992, .25), "scheduler": (256, .125),
+                    **({"backup-repository": (128, .25)} if backup else {})}
+    if load_ingress:
+        memory, cpu = envelope["app"]
+        envelope["load-ingress"] = (32, .0625)
+        envelope["app"] = (memory - 32, cpu - .0625)
+    return envelope
 
 
 class Stack:
-    def __init__(self, temp, mode, memory=1536, backup=False):
+    def __init__(self, temp, mode, memory=1536, backup=False, *, load_ingress=False):
+        if load_ingress and mode != "load":
+            raise ValueError("The synthetic ingress is only for the load fixture")
         self.path = Path(temp)
         self.project = "kufang2-m6-s2-" + secrets.token_hex(5) + "-disposable"
         port_block = os.environ.get("KUFANG_M6_PORT_BLOCK", "8310")
@@ -81,7 +90,8 @@ class Stack:
         self.port = self.port_base + (0 if mode == "load" else 4)
         self.origin = f"http://127.0.0.1:{self.port}"
         self.backup = backup
-        self.envelope = limits(memory, backup)
+        self.load_ingress = load_ingress
+        self.envelope = limits(memory, backup, load_ingress=load_ingress)
         # Avoid inheriting any project's credentials, profiles, or remote Docker endpoint.
         self.env = {k: v for k, v in os.environ.items() if k in
                     {"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "XDG_RUNTIME_DIR"}}
@@ -94,6 +104,8 @@ class Stack:
             P3A_DB_PORT=str(self.port + 1), KUFANG_PROXY_PORT=str(self.port + 2),
             KUFANG_TLS_PROXY_PORT=str(self.port + 3), KUFANG_BACKUP_WRITER_FILE=str(self.path / "writer.json"),
         )
+        if self.load_ingress:
+            self.env["KUFANG_M6_INGRESS_CONF"] = str(LOAD_DIR / "ingress.conf")
         for role in ROLES:
             self.env[f"KUFANG_{role}_DB_PASSWORD"] = secrets.token_hex(32)
         self.secrets = self.path / "compose.env"
@@ -158,12 +170,16 @@ class Stack:
         self.compose_files = [ROOT / "kufang/compose.yml", ROOT / "kufang/compose.disposable.yml"]
         if overlay:
             self.compose_files.append(Path(overlay).resolve())
+        if self.load_ingress:
+            self.compose_files.append(LOAD_DIR / "ingress.compose.yml")
         self.compose_files.append(self.override)
         services = {}
         for name, (memory, cpu) in self.envelope.items():
             services[name] = {"mem_limit": f"{memory}m", "memswap_limit": f"{memory}m", "cpus": cpu}
         for name in ("app", "worker", "scheduler", "migrate", "operator"):
             services.setdefault(name, {}).update(image=image, pull_policy="never")
+        if self.load_ingress:
+            services["load-ingress"].update(image=image, pull_policy="never")
         services["migrate"].update(mem_limit="384m", memswap_limit="384m", cpus=.5)
         services["scheduler"]["environment"] = {"VAPID_PUBLIC_KEY": "", "VAPID_PRIVATE_KEY": ""}
         if self.mode == "load":
@@ -209,7 +225,21 @@ class Stack:
                 if (port.get("host_ip") != "127.0.0.1"
                         or int(port["published"]) not in range(self.port_base, self.port_base + 10)):
                     raise RuntimeError("Unexpected S2 port binding")
+        if self.load_ingress:
+            self.validate_load_ingress(config["services"])
         self.volume_names = {f"{self.project}_{key}" for key in config["volumes"]}
+
+    def validate_load_ingress(self, services):
+        app, ingress = services["app"], services["load-ingress"]
+        peer = self.env["KUFANG_NETWORK_PREFIX"] + ".4"
+        if (app.get("ports") or app["environment"].get("KUFANG_TRUSTED_PROXIES") != peer
+                or set(ingress["networks"]) != {"default"}
+                or ingress["networks"]["default"].get("ipv4_address") != peer):
+            raise RuntimeError("S2 load requires an unpublished app and an exact disposable ingress peer")
+        ports = ingress.get("ports", [])
+        if len(ports) != 1 or (ports[0].get("host_ip"), int(ports[0]["published"]), ports[0]["target"],
+                               ports[0].get("protocol")) != ("127.0.0.1", self.port, 8320, "tcp"):
+            raise RuntimeError("Unexpected S2 load ingress port")
 
     def compose_argv(self, *args):
         spec = [part for path in self.compose_files for part in ("-f", str(path))]
@@ -251,7 +281,8 @@ class Stack:
         self.compose("run", "--rm", "--no-deps", "-T", "migrate")
 
     def start_app(self):
-        self.compose("up", "-d", "--wait", "--no-build", "app")
+        services = ("app", "load-ingress") if self.load_ingress else ("app",)
+        self.compose("up", "-d", "--wait", "--no-build", *services)
 
     def start_jobs(self):
         self.compose("up", "-d", "--no-build", "worker", "scheduler")

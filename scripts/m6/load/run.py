@@ -53,7 +53,7 @@ def prepare(stack, scale, args):
     fixture = Fixture(scale)
     fixture.seed(stack)
     data = fixture.verify_seed(stack)
-    sessions = {login: Session(stack.origin, login, fixture.password) for login in ACTORS}
+    sessions = {login: Session(stack.origin, login, fixture.password, load_ingress=True) for login in ACTORS}
     work = Workload(fixture, sessions)
     work.setup_loans()
     work.controls()
@@ -155,7 +155,7 @@ def single(stack, image, args, spec):
     started = time.monotonic()
     try:
         with Deadline(7200 if scale == 100 else None):
-            stack.envelope = limits(memory, stack.backup)
+            stack.envelope = limits(memory, stack.backup, load_ingress=stack.load_ingress)
             stack.configure(image, args.compose_overlay)
             if stack.backup:
                 stack.docker_resources = True
@@ -251,14 +251,15 @@ def main():
     if args.compose_overlay and not args.compose_overlay.is_file():
         raise SystemExit("S1 Compose overlay does not exist")
     available = specs(args)
-    generator = {p.name: sha256(p.read_bytes()).hexdigest()
-                 for p in (HERE / "core.sql", HERE / "history.sql", HERE / "fixture.py", HERE / "workload.py")}
+    generator = {name: sha256((HERE / name).read_bytes()).hexdigest()
+                 for name in ("core.sql", "history.sql", "fixture.py", "workload.py",
+                              "http_client.py", "stack.py", "ingress.compose.yml", "ingress.conf")}
     report = {"case": args.case, "m6Revision": current, "slot": args.slot, "rngSeed": 101,
               "generatorSha256": generator, "profile": "production-test", "pythonVersion": platform.python_version(), "offerWindowSeconds": TIMED_SECONDS,
               "warmupSeconds": WARM_SECONDS, "runsExpected": len(available), "runs": []}
     with args.output.open("x") as output, tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-") as temp:
         total_started = time.monotonic()
-        stack = Stack(temp, "load", memory=3072, backup=args.case == BACKUP)
+        stack = Stack(temp, "load", memory=3072, backup=args.case == BACKUP, load_ingress=True)
         try:
             image = stack.build(current, "production-test")
             report["appBuildWallSeconds"] = time.monotonic() - total_started

@@ -5,7 +5,9 @@ import json
 import time
 from urllib.parse import urlencode, urlsplit
 
-from fixture import instant
+from fixture import ACTORS, instant
+
+LOAD_ACTOR_HEADER = "X-Kufang-Load-Actor"
 
 
 @dataclass
@@ -34,7 +36,7 @@ def check(response, status, code=None):
 
 
 class Session:
-    def __init__(self, origin, login, password):
+    def __init__(self, origin, login, password, *, load_ingress=False):
         endpoint = urlsplit(origin)
         port = endpoint.port
         if (port not in (*range(8310, 8320), *range(8340, 8350))
@@ -42,6 +44,10 @@ class Session:
             raise ValueError("S2 requires a scoped loopback listener")
         self.origin, self.port = origin, port
         self.headers = {"Origin": origin, "Accept": "application/json"}
+        if load_ingress:
+            if login not in ACTORS:
+                raise ValueError("Unknown load ingress actor")
+            self.headers[LOAD_ACTOR_HEADER] = login
         result = check(self.request("POST", "/session", {"login": "s2-" + login, "password": password}), 200)
         self.headers["Cookie"] = result.headers["set-cookie"].split(";", 1)[0]
         self.headers["X-CSRF-Token"] = result.data()["csrfToken"]

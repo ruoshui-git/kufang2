@@ -1,0 +1,36 @@
+services:
+  app:
+    ports: !reset []
+    environment:
+      KUFANG_TRUSTED_PROXIES: ${KUFANG_NETWORK_PREFIX:?set disposable network prefix}.4
+
+  load-ingress:
+    init: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    user: www-data
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        install -d -m 700 /tmp/kufang-load-ingress
+        exec nginx -c /etc/nginx/kufang-load-ingress.conf -g 'daemon off;'
+    volumes:
+      - type: bind
+        source: ${KUFANG_M6_INGRESS_CONF:?set disposable ingress config}
+        target: /etc/nginx/kufang-load-ingress.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      default:
+        ipv4_address: ${KUFANG_NETWORK_PREFIX:?set disposable network prefix}.4
+    ports:
+      - '127.0.0.1:${P3A_HTTP_PORT:?set disposable HTTP port}:8320'
+    healthcheck:
+      test: [CMD, bash, -ec, '</dev/tcp/127.0.0.1/8320']
+      interval: 2s
+      timeout: 2s
+      retries: 20

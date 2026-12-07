@@ -355,8 +355,11 @@ class Workload:
         holding_difference = None if holdings == projected else diff_counts(holdings, projected, "final full-key holdings")
         receipt_rows = stack.rows("SELECT actor_id,command,request_key,http_status,response->'data' AS data FROM request_receipt")
         actual = {(r["actor_id"], r["command"], r["request_key"]): r for r in receipt_rows}
-        if set(actual) != set(self.expectations):
-            raise AssertionError("; ".join(filter(None, (diff_counts(actual, self.expectations, "receipt identities"), holding_difference))))
+        actual_ids, expected_ids = actual.keys(), self.expectations.keys()
+        if actual_ids != expected_ids:
+            difference = (f"receipt identities: {len(expected_ids - actual_ids)} absent, "
+                          f"{len(actual_ids - expected_ids)} extra")
+            raise AssertionError("; ".join(filter(None, (difference, holding_difference))))
         expected_events = {}
         for key, expectation in self.expectations.items():
             row = actual[key]

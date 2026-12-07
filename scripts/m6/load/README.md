@@ -36,6 +36,19 @@ peak and a verified differential backup with the same S1-enabled resource
 allocation and pre-established repository. The generator and monitoring
 run outside the measured service caps. [Case specifications](run.py) · [Limits](stack.py)
 
+**Verified in source.** The two load cases use a loopback-published nginx
+fixture at the original load port (`8310` for S2, `8340` for integration).
+It maps `admin`, `west`, `both` and `viewer` to `192.0.2.11` through
+`192.0.2.14`, replaces the incoming `X-Forwarded-For` with the single mapped
+address and rejects unknown selectors. The app accepts that header from the
+fixture's exact `.4` bridge address. Its nginx still enforces one concurrent
+upload per resolved address and eight globally. The fixture gets 32 MiB and
+0.0625 vCPU from the app's allowance, and the observer records both services
+under the same aggregate cap. Scheduled uploads still require HTTP 201 on the
+first attempt. [Session](http_client.py) · [Ingress configuration](ingress.conf) ·
+[Compose overlay](ingress.compose.yml) · [Limits](stack.py) ·
+[Native upload limits](../../../kufang/docker/nginx.conf) · [Upload offer](workload.py)
+
 **Recommendation.** For repeated local drills, set `KUFANG_M6_IMAGE_CACHE` to a
 unique `kufang2-m6-*` image repository name. The driver reuses a cached image
 only when its commit and profile labels match the requested build. The operator
@@ -96,13 +109,20 @@ revised fixture peaked at 19 application and 21 total sessions under each
 memory cap and logged zero role-limit refusals. This check exercised connection
 admission outside the timed workload and backup overlap.
 
-**Recommendation.** Run focused checks outside the benchmark slot as
-capacity allows. The fixture smoke runs one request per representative
-offer class and tests the PostgreSQL oracle against an omitted signed leg.
-It uses V1 by default and accepts `--revision` for the integrated candidate.
-It never runs the timed schedule. [Fixture smoke](check_fixture.py)
+**Recommendation.** Run the focused smoke in an authorized quiet slot before
+the timed pair. Expect `ingress: 4 overlapping uploads admitted, 4 same-actor
+overlaps denied, unknown selector rejected`. The smoke holds one partial body
+per session simultaneously. Each overlapping request with the same selector
+and a different incoming `X-Forwarded-For` must get `503 RETRYABLE`. Completing
+each held body with invalid PNG bytes must get `415 UNSUPPORTED_MEDIA` from the
+app, proving that all four held requests passed the limiter without recording
+upload receipts. The subsequent image offer verifies a normal authenticated
+upload and evidence receipt. The smoke also runs the other offer classes and
+tests the PostgreSQL oracle against an omitted signed leg. It uses V1 by
+default and accepts `--revision` for the integrated candidate. [Fixture smoke](check_fixture.py)
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load -v
-PYTHONDONTWRITEBYTECODE=1 python3 scripts/m6/load/check_fixture.py
+KUFANG_M6_PORT_BLOCK=8340 PYTHONDONTWRITEBYTECODE=1 \
+  python3 scripts/m6/load/check_fixture.py --revision "$(git rev-parse HEAD)"
 ```
