@@ -78,6 +78,8 @@ def backup_run(stack, command, start, wall, result):
                                           timeout=max(1, start + TIMED_SECONDS - time.monotonic()))
         finished = time.time()
         result.update(started=started, finished=finished, returncode=subprocess_result.returncode)
+        if subprocess_result.stderr.strip():
+            result["diagnostic"] = subprocess_result.stderr.strip()[-4096:]
         proof = json.loads(subprocess_result.stdout)
         result["proof"] = proof
         validate_backup(proof, subprocess_result.returncode, started, finished, wall, wall + TIMED_SECONDS)
