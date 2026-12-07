@@ -309,6 +309,16 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "2 s bound"):
             validate_backup(self.valid, 0, 105.01, 128, 100, 280)
 
+    def test_checkpoint_only_requires_a_skipped_physical_backup(self):
+        self.valid["checkpoint"].update(method="equivalent-capture", barrierHeldMs=0)
+        with self.assertRaisesRegex(ValueError, "Unexpected S1 backup type"):
+            validate_backup(self.valid, 0, 105.01, 128, 100, 280, backup_type=None)
+        self.valid["backup"] = dict(status="skipped", type=None, label=None, startedAt=None, finishedAt=None)
+        self.assertEqual(validate_backup(self.valid, 0, 105.01, 128, 100, 280, backup_type=None), self.valid)
+        self.valid["backup"]["label"] = "synthetic"
+        with self.assertRaisesRegex(ValueError, "included a physical backup"):
+            validate_backup(self.valid, 0, 105.01, 128, 100, 280, backup_type=None)
+
     def test_failed_no_overlap_missing_media_and_missing_wal_are_denied(self):
         with self.assertRaisesRegex(ValueError, "did not verify"):
             validate_backup(self.valid, 1, 105.01, 128, 100, 280)
