@@ -141,6 +141,8 @@ class Observer:
         self.thread.start()
 
     def stop_sampling(self):
+        if self.stop.is_set():
+            return
         self.expected_samples = ceil((time.monotonic() - self.started) / SAMPLE_INTERVAL)
         self.alive_at_stop = self.thread.is_alive()
         self.stop.set()
@@ -301,7 +303,9 @@ def timed(stack, work, plan, seconds, backup=None, observer=None, *, backup_type
             backup_thread.join(timeout=1)
         # Backends publish pending statistics within about ten seconds of going
         # idle; read the final counter after that, outside the measured drain.
+        # Observer coverage and resource summaries end at the drain snapshot.
         if observer:
+            observer.stop_sampling()
             time.sleep(STATS_SETTLE_SECONDS)
         drained = run_counters(stack) if observer else None
         report = summarize(outcomes, plan, start, finish, snapshot, settled)

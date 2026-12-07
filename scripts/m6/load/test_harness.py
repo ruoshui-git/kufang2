@@ -11,6 +11,7 @@ import struct
 import threading
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 import zlib
@@ -321,15 +322,24 @@ class GateTests(unittest.TestCase):
         observer = Mock(samples=[])
         offer = Offer(1, 0, "holdings", "admin")
         work = Mock(run=lambda offer, start, submitted: Outcome(offer.operation, start, start + 1))
-        with patch("measure.until"), patch("measure.time.sleep") as sleep:
+        stopped_before_settle = []
+
+        def sleep_hook(seconds):
+            if seconds == STATS_SETTLE_SECONDS:
+                stopped_before_settle.append(observer.stop_sampling.called)
+
+        with patch("measure.until"), patch("measure.time.sleep", side_effect=sleep_hook) as sleep:
             report = timed(stack, work, [offer], 3, observer=observer)
+        stopped_before_settle = stopped_before_settle == [True]
         sleep.assert_any_call(STATS_SETTLE_SECONDS)
         self.assertTrue(report["queueDrained"])
         self.assertEqual(report["counterDeltas"], {"failedOutbox": 1, "timedDeadlocks": 2, "runDeadlocks": 3})
         self.assertEqual(stack.rows.call_count, 5)
         for call in stack.rows.call_args_list:
             self.assertNotIn("topic", call.args[0])
-        observer.stop_sampling.assert_called_once_with()
+        # Coverage stops at the drain snapshot, before the statistics settle wait; the
+        # finally block may call it again, which the real observer ignores.
+        self.assertTrue(stopped_before_settle)
 
     def test_needs_all_classes_in_each_gated_run_before_computing_medians(self):
         report = gate_report()
@@ -539,5 +549,21 @@ class BackupTests(unittest.TestCase):
             self.valid[key]["status"] = "verified"
 
 
+class ObserverStopTests(unittest.TestCase):
+    def test_stop_sampling_is_idempotent_and_keeps_the_first_window(self):
+        observer = Observer.__new__(Observer)
+        observer.stop = threading.Event()
+        observer.thread = threading.Thread(target=lambda: None)
+        observer.thread.start()
+        observer.errors = []
+        observer.started = time.monotonic() - 10
+        observer.stop_sampling()
+        first = observer.expected_samples
+        observer.started -= 100
+        observer.stop_sampling()
+        self.assertEqual(observer.expected_samples, first)
+        self.assertEqual(observer.errors, [])
+
 if __name__ == "__main__":
     unittest.main()
+

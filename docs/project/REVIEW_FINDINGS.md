@@ -456,7 +456,7 @@ Verdict: no blocker. R1–R3, R5–R7, R9, R10, S-F3 and S-F6 fixed. The new fin
 | ID | Severity | Finding | Disposition |
 |---|---|---|---|
 | M6R2-N1 | Important | `/ready/` skipped the nginx budget and still reached the route | Fixed by root: regex location for every spelling; the ingress check floods each spelling separately |
-| M6R2-N2 | Important | The S3 manifest check assumed a non-zero exit for a missing object | Root verified in the backup image that rclone 1.60.1 exits 3 for a missing local or crypt object. Manifest and media-object lookups now share one stat helper: exit 3/4 or exit 0 with `null`/empty is missing, and other failures refuse a manifest write. Tests cover each missing and failure response (M6R3) |
+| M6R2-N2 | Important | The S3 manifest check assumed a non-zero exit for a missing object | Root verified in the backup image that rclone 1.60.1 exits 3 for a missing local or crypt object. Manifest and media-object lookups now share one stat helper: exit 3/4 or exit 0 with `null`/empty is missing, and other failures refuse a manifest write. Tests cover each missing and failure response (`c43aab9`) |
 | M6R2-N3 | Important | Steady runs gained CSV and image offers that the frozen schedule lacks | D-076 ruling 1: kept as a stricter amendment |
 | M6R2-N4 | Minor | Deadlocks during the drain and late counter publication were missed | Fixed by root: the deadlock delta is read again after the drain |
 | M6R2-N5 | Minor | The concurrency test used only shared item locks | Fixed in `4f26745`: opposite-order intake catalog updates take exclusive item locks (3 repetitions); removing the item sort fails it with a deadlock. Full Pest 471 cases / 15,808 assertions |
