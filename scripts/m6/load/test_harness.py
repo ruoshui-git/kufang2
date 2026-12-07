@@ -10,7 +10,7 @@ import zlib
 
 from fixture import Fixture, cohort_holdings, core, holding, png
 from measure import percentiles, validate_backup
-from stack import Stack, image_context_entry, limits
+from stack import LOAD_CONNECTION_LIMITS, LOAD_WORKERS, Stack, image_context_entry, limits
 from workload import MIX, Workload, compare_counter, offers
 
 
@@ -46,6 +46,13 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(sum(cpu for _, cpu in envelope.values()), 2)
         with tempfile.TemporaryDirectory() as temp:
             self.assertTrue(Stack(temp, "release").project.startswith("kufang2-m6-s2-"))
+
+    def test_load_role_limits_cover_marker_sessions_at_full_worker_concurrency(self):
+        self.assertLessEqual(sum(LOAD_CONNECTION_LIMITS.values()), 32)
+        self.assertGreater(LOAD_CONNECTION_LIMITS["kufang_runtime"], 8)
+        self.assertGreater(LOAD_CONNECTION_LIMITS["kufang_draft_worker"], 2 * LOAD_WORKERS)
+        self.assertGreater(LOAD_CONNECTION_LIMITS["kufang_worker_runtime"], 2 * LOAD_WORKERS + 3)
+        self.assertEqual(LOAD_CONNECTION_LIMITS["kufang_migration"], 0)
 
     def test_image_context_is_traversable_without_accepting_archive_escape(self):
         with tempfile.TemporaryDirectory() as temp:
