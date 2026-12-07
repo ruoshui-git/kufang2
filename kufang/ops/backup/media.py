@@ -181,13 +181,10 @@ class MediaRepository:
             remote.seek(0)
             verified(remote, digest, size, output)
 
-    def object_stamp(self, item):
+    def object_stamp(self, item, encrypted):
         if not self.posix:
             # LastModified comes from the S3 listing, without a HEAD per object.
             return item["ModTime"]
-        encrypted = item["EncryptedPath"]
-        if not CRYPT_PATH.fullmatch(encrypted):
-            raise BackupError("unexpected encrypted object path")
         parts = encrypted.split("/")
         try:
             parent = directory_fd(REPOSITORY / "media", parts[:-1])
@@ -223,9 +220,12 @@ class MediaRepository:
                 digest = key.rsplit("/", 1)[-1]
                 if not DIGEST.fullmatch(digest) or key != object_key(digest):
                     raise BackupError("unexpected repository object path")
-                stamp = self.object_stamp(item)
+                encrypted = item["EncryptedPath"]
+                if not CRYPT_PATH.fullmatch(encrypted):
+                    raise BackupError("unexpected encrypted object path")
+                stamp = self.object_stamp(item, encrypted)
                 if stamp:
-                    yield digest, item["Size"], stamp
+                    yield digest, item["Size"], encrypted, stamp
             raise BackupError("incomplete media repository listing")
 
     def download_objects(self, root, sizes, *, repairable=False):
@@ -278,12 +278,16 @@ class MediaRepository:
                             verified(stream, digest, size)
                     except (BackupError, OSError):
                         continue
-                    index.execute("INSERT OR REPLACE INTO verified SELECT * FROM listed WHERE digest = ?", (digest,))
+                    index.execute("""
+                        INSERT OR REPLACE INTO verified SELECT encrypted, bytes, stamp
+                        FROM listed WHERE digest = ?
+                        """, (digest,))
                     del entries[digest]
                 shutil.rmtree(readback)
             # Invalidate previously verified identities before any repair can
             # replace their ciphertext, even if this process dies mid-transfer.
-            index.executemany("DELETE FROM verified WHERE digest = ?", ((digest,) for digest in entries))
+            index.executemany("DELETE FROM verified WHERE encrypted = (SELECT encrypted FROM listed WHERE digest = ?)",
+                              ((digest,) for digest in entries))
             index.commit()
             if not entries:
                 return 0
@@ -291,17 +295,18 @@ class MediaRepository:
             self.upload_objects(root, entries)
             shutil.rmtree(root / "verified-source")
             sizes = {digest: size for digest, (_parts, size) in entries.items()}
-            identities = {digest: (size, stamp)
-                          for digest, size, stamp in self.list_objects(write_selection(root, sizes))}
-            if {digest: size for digest, (size, _stamp) in identities.items()} != sizes:
+            identities = {digest: (size, encrypted, stamp)
+                          for digest, size, encrypted, stamp in self.list_objects(write_selection(root, sizes))}
+            if {digest: size for digest, (size, _encrypted, _stamp) in identities.items()} != sizes:
                 raise BackupError("repository media size mismatch after publication")
             readback = self.download_objects(root, sizes)
             for digest, size in sizes.items():
                 with source_file(readback, object_key(digest).split("/")) as stream:
                     verified(stream, digest, size)
-            for table in ("verified", "listed"):
-                index.executemany(f"INSERT OR REPLACE INTO {table} VALUES (?, ?, ?)",
-                                  ((digest, *identity) for digest, identity in identities.items()))
+            index.executemany("INSERT OR REPLACE INTO verified VALUES (?, ?, ?)",
+                              ((encrypted, size, stamp) for size, encrypted, stamp in identities.values()))
+            index.executemany("INSERT OR REPLACE INTO listed VALUES (?, ?, ?, ?)",
+                              ((digest, *identity) for digest, identity in identities.items()))
             index.commit()
             return len(entries)
 
@@ -327,15 +332,16 @@ class MediaRepository:
             namespace = hashlib.sha256(self.config.read_bytes() + metadata["repositoryId"].encode()).hexdigest()
             index.execute("PRAGMA synchronous = FULL")
             index.execute("CREATE TABLE IF NOT EXISTS scope (namespace TEXT PRIMARY KEY)")
-            index.execute("CREATE TABLE IF NOT EXISTS verified (digest TEXT PRIMARY KEY, bytes INT, stamp TEXT)")
+            # Persist only opaque crypt names, not the plaintext inventory keys.
+            index.execute("CREATE TABLE IF NOT EXISTS verified (encrypted TEXT PRIMARY KEY, bytes INT, stamp TEXT)")
             if index.execute("SELECT 1 FROM scope WHERE namespace = ?", (namespace,)).fetchone() is None:
                 index.execute("DELETE FROM verified")
                 index.execute("DELETE FROM scope")
                 index.execute("INSERT INTO scope VALUES (?)", (namespace,))
                 index.commit()
-            index.execute("CREATE TEMP TABLE listed (digest TEXT PRIMARY KEY, bytes INT, stamp TEXT)")
-            index.executemany("INSERT INTO listed VALUES (?, ?, ?)", self.list_objects())
-            index.execute("DELETE FROM verified WHERE digest NOT IN (SELECT digest FROM listed)")
+            index.execute("CREATE TEMP TABLE listed (digest TEXT PRIMARY KEY, bytes INT, encrypted TEXT UNIQUE, stamp TEXT)")
+            index.executemany("INSERT INTO listed VALUES (?, ?, ?, ?)", self.list_objects())
+            index.execute("DELETE FROM verified WHERE encrypted NOT IN (SELECT encrypted FROM listed)")
             index.commit()
             for row in csv.reader(inventory, strict=True):
                 if len(row) != 4:
@@ -357,8 +363,8 @@ class MediaRepository:
                     if batch[digest][1] != size:
                         raise BackupError("conflicting sizes for checkpoint media digest")
                 elif index.execute("""
-                    SELECT 1 FROM verified v JOIN listed l USING (digest, bytes, stamp)
-                    WHERE v.digest = ? AND v.bytes = ?
+                    SELECT 1 FROM verified JOIN listed l USING (encrypted, bytes, stamp)
+                    WHERE l.digest = ? AND l.bytes = ?
                     """, (digest, size)).fetchone() is None:
                     batch[digest] = (parts, size)
                     batch_bytes += size

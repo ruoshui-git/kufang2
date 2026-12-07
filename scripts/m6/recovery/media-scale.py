@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 from provision import provision  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "load"))
-from stack import ROOT, Stack, revision, stop_signal  # noqa: E402
+from stack import ROOT, Stack, revision, run, stop_signal  # noqa: E402
 
 TOOLS = Path(__file__).resolve().parent
 ACTOR = "11111111-1111-4111-8111-111111111111"
@@ -52,10 +52,16 @@ def seed(stack, count):
     """)
 
 
+def recovery(stack, tool, *options, **kwargs):
+    # The launcher scripts themselves use the Docker CLI. Keep the entire drill
+    # on the same local daemon as the Compose stack and scratch cleanup.
+    return run([str(TOOLS / tool), "--project", stack.project, *options],
+               env=stack.env | {"DOCKER_HOST": "unix:///var/run/docker.sock"}, **kwargs)
+
+
 def checkpoint(stack, action):
     start = time.monotonic()
-    result = stack.command(f"{TOOLS / 'backup'} --project {{project}} {action}", capture_output=True,
-                           text=True, check=False, timeout=900)
+    result = recovery(stack, "backup", action, capture_output=True, text=True, check=False, timeout=900)
     elapsed = time.monotonic() - start
     if not result.stdout.strip():
         raise RuntimeError(f"backup command did not return a proof (exit {result.returncode})")
@@ -84,9 +90,8 @@ def restore(stack, reader, proof, total):
     marker = proof["checkpoint"]["id"]
     try:
         start = time.monotonic()
-        result = stack.command(f"{TOOLS / 'restore'} --project {{project}} --scratch {scratch} "
-                               f"--checkpoint {marker} --reader-file {reader}", capture_output=True,
-                               text=True, timeout=900, check=False)
+        result = recovery(stack, "restore", "--scratch", scratch, "--checkpoint", marker,
+                          "--reader-file", str(reader), capture_output=True, text=True, timeout=900, check=False)
         if result.returncode:
             raise RuntimeError("scratch restore failed: " + result.stdout.strip())
         restored = json.loads(result.stdout)
@@ -94,7 +99,7 @@ def restore(stack, reader, proof, total):
             raise RuntimeError("scratch restore did not verify every media file")
         print(json.dumps({"action": "restore", "wallSeconds": round(time.monotonic() - start, 3),
                           "verifiedFiles": restored["files"]}), flush=True)
-        stack.command(f"{TOOLS / 'backup'} --project {{project}} release {restored['hold']}")
+        recovery(stack, "backup", "release", restored["hold"])
     finally:
         for volume in ("postgres", "media", "status"):
             name = f"{scratch}-{volume}"

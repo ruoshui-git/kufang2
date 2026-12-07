@@ -173,17 +173,19 @@ class CheckpointTests(unittest.TestCase):
             (source / digest).write_bytes(payload)
             self.live[digest] = payload
 
-    def publish(self):
+    def publish(self, *, interrupt_download=False):
         repo = MediaRepository(self.config)
         inventory = io.StringIO("".join(f"{digest},{digest},blob,{len(payload)}\n"
                                         for digest, payload in sorted(self.live.items())))
 
         def list_objects(selection=None):
             selected = selection.read_text().splitlines() if selection else None
-            return [(digest, len(payload), stamp) for digest, (payload, stamp) in self.remote.items()
+            return [(digest, len(payload), "opaque-" + digest, stamp) for digest, (payload, stamp) in self.remote.items()
                     if selected is None or object_key(digest) in selected]
 
         def download(root, sizes, *, repairable=False):
+            if interrupt_download:
+                raise BackupError("interrupted repair")
             self.readbacks.extend(sizes)
             readback = root / "readback"
             readback.mkdir()
@@ -246,6 +248,21 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(self.publish()["copied"], 1)
         self.assertCountEqual(self.readbacks, set(self.live) - {completed})
         self.assertEqual(len(self.manifests), 1)
+
+
+    def test_interrupted_repair_invalidates_the_previous_proof_even_if_identity_matches_again(self):
+        self.publish()
+        digest = next(iter(self.live))
+        original_stamp = self.remote[digest][1]
+        self.remote[digest] = (b"x", original_stamp)
+        with self.assertRaisesRegex(BackupError, "interrupted repair"):
+            self.publish(interrupt_download=True)
+
+        # Model an object at the previous size and timestamp after the failure.
+        self.remote[digest] = (b"x" * len(self.live[digest]), original_stamp)
+        self.readbacks.clear()
+        self.assertEqual(self.publish()["copied"], 1)
+        self.assertEqual(self.readbacks, [digest, digest])
 
 
 if __name__ == "__main__":
