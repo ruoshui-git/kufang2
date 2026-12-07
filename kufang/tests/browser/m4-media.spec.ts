@@ -71,6 +71,32 @@ async function generate(original: Buffer) {
   }
 }
 
+test('stages and attaches an upload that takes longer than the retry budget', async ({ page, baseURL }) => {
+  const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+  await grantMedia(seed.principal.accountId)
+  await login(page, seed.principal)
+  const scoped = `/items/${seed.lamp}/media?placeId=${seed.origin}`
+  await page.goto(scoped)
+  let attempts = 0
+  await page.route('**/api/v1/uploads', async (route) => {
+    attempts++
+    await new Promise(resolve => setTimeout(resolve, 10_500))
+    await route.continue()
+  })
+
+  const filename = '慢速上传.png'
+  const image = png(82)
+  const input = page.getByLabel('添加图片或附件', { exact: true })
+  await input.setInputFiles({ name: filename, mimeType: 'image/png', buffer: image })
+  await page.locator('form').filter({ has: input }).getByRole('button', { name: '上传附件', exact: true }).click()
+  await expect(page.getByText(filename, { exact: true })).toBeVisible({ timeout: 16_000 })
+
+  const { scopes: [scope] } = await wire<ItemMediaData>(page.request, scoped)
+  expect(attempts).toBe(1)
+  expect(scope.gallery.map(file => file.filename)).toEqual([filename])
+  expect(await (await page.request.get(scope.gallery[0].originalUrl)).body()).toEqual(image)
+})
+
 test('choose and reorder gallery images, retain a cover, then reauthorize browser back', async ({ page, baseURL }) => {
   const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
   await grantMedia(seed.principal.accountId)

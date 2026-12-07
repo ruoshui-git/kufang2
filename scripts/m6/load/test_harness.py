@@ -89,15 +89,15 @@ class UploadRetryTests(unittest.TestCase):
         self.headers = {"Content-Type": "image/png"}
         self.busy = b'{"error":{"code":"RETRYABLE"}}'
 
-    def upload(self, replies):
+    def upload(self, replies, *, oversleep=0):
         def request(*_, **kwargs):
-            status, body, retry_after = next(replies)
+            status, body, retry_after, *elapsed = next(replies)
             start = self.clock
-            self.clock += .05
+            self.clock += elapsed[0] if elapsed else .05
             return Response(status, {"retry-after": retry_after}, body, start, self.clock)
 
         def advance(seconds):
-            self.clock += seconds
+            self.clock += seconds + oversleep
 
         with patch("http_client.time.monotonic", side_effect=lambda: self.clock), \
                 patch("http_client.time.sleep", side_effect=advance) as sleep, \
@@ -107,6 +107,7 @@ class UploadRetryTests(unittest.TestCase):
             self.assertEqual(call.args, ("POST", "/uploads", self.body))
             self.assertEqual(call.kwargs["key"], "same-key")
             self.assertEqual(call.kwargs["headers"], self.headers)
+            self.assertNotIn("timeout", call.kwargs)
         return response, [call.args[0] for call in sleep.call_args_list]
 
     def test_upload_retries_then_succeeds_with_same_body_and_key(self):
@@ -131,6 +132,24 @@ class UploadRetryTests(unittest.TestCase):
                 self.assertEqual(response.error(), code)
                 self.assertEqual(waits, [])
                 self.assertEqual(len(self.attempts), 1)
+
+    def test_uses_complete_response_even_after_retry_budget(self):
+        for status, body in ((201, b"{}"), (422, b'{"error":{"code":"LIMIT"}}'), (503, self.busy)):
+            with self.subTest(status=status):
+                self.attempts.clear()
+                response, waits = self.upload(iter([(status, body, None, 12)]))
+                self.assertEqual((response.status, response.body, waits), (status, body, []))
+                self.assertEqual(len(self.attempts), 1)
+
+    def test_retry_started_within_budget_can_finish_after_it(self):
+        response, waits = self.upload(iter([(503, self.busy, "9"), (201, b"{}", None, 2)]))
+        self.assertEqual((response.status, waits), (201, [9]))
+        self.assertEqual(len(self.attempts), 2)
+
+    def test_does_not_start_retry_when_the_sleep_overshoots(self):
+        response, waits = self.upload(iter([(503, self.busy, "9")]), oversleep=1)
+        self.assertEqual((response.error(), waits), ("RETRYABLE", [9]))
+        self.assertEqual(len(self.attempts), 1)
 
     def test_retry_after_accepts_http_dates(self):
         with patch("http_client.time.time", return_value=1445412479):

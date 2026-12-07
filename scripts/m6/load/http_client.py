@@ -91,19 +91,16 @@ class Session:
     def upload(self, path, body, key, headers, attempts):
         deadline = time.monotonic() + 10
         for attempt in range(1, 5):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
             trace = {"attempt": attempt, "start": time.monotonic()}
             attempts.append(trace)
-            response = self.request("POST", path, body, key=key, headers=headers, timeout=remaining)
+            response = self.request("POST", path, body, key=key, headers=headers)
             trace.update(status=response.status, code=response.error(), end=response.finished)
-            if response.finished >= deadline:
-                raise TimeoutError("upload retry budget expired")
             if response.status != 503 or trace["code"] != "RETRYABLE" or attempt == 4:
                 break
             delay = retry_delay(response.headers.get("retry-after"), attempt)
             if time.monotonic() + delay >= deadline:
                 break
             time.sleep(delay)
+            if time.monotonic() >= deadline:
+                break
         return response
