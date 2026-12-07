@@ -21,8 +21,11 @@ SCOPED_CLASSES = ("holdings", "balance", "historical", "receipt", "transfer", "i
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", default="29e16b6", help="committed revision for a fresh fixture build")
     parser.add_argument("--local-v1-image", help="reuse an exact locally tagged S2 V1 build")
     args = parser.parse_args()
+    if args.local_v1_image and revision(args.revision) != revision("29e16b6"):
+        parser.error("the local V1 image can only be used with the V1 revision")
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="kufang2-m6-s2-fixture-") as temp:
         stack = Stack(temp, "load")
@@ -36,7 +39,7 @@ def main():
                         or "P3B_PROFILE=production-test" not in config["Env"]):
                     parser.error("local image must be the exact production-test V1 build")
             else:
-                image = stack.build("29e16b6", "production-test")
+                image = stack.build(args.revision, "production-test")
             stack.configure(image)
             stack.start_database()
             stack.start_app()

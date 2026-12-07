@@ -68,8 +68,9 @@ evidence. [Observers and proof checks](measure.py)
 
 **Recommendation.** Run focused checks outside the benchmark slot as
 capacity allows. The fixture smoke runs one request per representative
-offer class on V1 and tests the PostgreSQL oracle against an omitted
-signed leg. It never runs the timed schedule. [Fixture smoke](check_fixture.py)
+offer class and tests the PostgreSQL oracle against an omitted signed leg.
+It uses V1 by default and accepts `--revision` for the integrated candidate.
+It never runs the timed schedule. [Fixture smoke](check_fixture.py)
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load -v
