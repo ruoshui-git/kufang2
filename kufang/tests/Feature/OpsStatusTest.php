@@ -48,7 +48,7 @@ it('serves the same aggregate status through operator JSON and the authenticated
         'lastFullAt', 'lastDifferentialAt', 'lastSuccessfulBackupAt', 'walVerifiedAt', 'mediaVerifiedAt',
         'combinedAt', 'oldestRecoverableAt', 'lastDrillAt',
     ], $now);
-    $backup['state'] = 'healthy';
+    $backup['state'] = 'verified';
     file_put_contents($dir.'/status', json_encode($backup + ['path' => 'synthetic private path'], JSON_THROW_ON_ERROR));
 
     config([
@@ -66,7 +66,8 @@ it('serves the same aggregate status through operator JSON and the authenticated
             ->assertJsonPath('release', 'synthetic-m6')->assertJsonPath('backup', $backup)
             ->assertJsonMissingPath('backup.path');
         $status = OpsStatus::snapshot();
-        expect($status['backup'])->toBe($backup)->and($status['alerts'])->not->toContain('WAL_STALE');
+        expect($status['backup'])->toBe($backup)
+            ->and($status['alerts'])->not->toContain('BACKUP_UNHEALTHY', 'WAL_STALE');
         $this->artisan('kufang:ops-status', ['--json' => true])
             ->expectsOutputToContain('"release":"synthetic-m6"')->assertSuccessful();
 

@@ -14,6 +14,8 @@ final class OpsStatus
 {
     private const MEDIA_ROOT = '/var/lib/kufang/private';
 
+    private const BACKUP_HEALTHY = ['verified', 'healthy', 'ok'];
+
     private const BACKUP_DATES = [
         'lastFullAt', 'lastDifferentialAt', 'lastSuccessfulBackupAt', 'walVerifiedAt', 'mediaVerifiedAt',
         'combinedAt', 'oldestRecoverableAt', 'lastDrillAt',
@@ -180,7 +182,7 @@ final class OpsStatus
             $result[$key] = self::instant($parsed[$key] ?? null, $now);
         }
         $state = $parsed['state'] ?? null;
-        $result['state'] = in_array($state, ['healthy', 'ok', 'stale', 'failed', 'gap', 'partial'], true) ? $state : 'unknown';
+        $result['state'] = in_array($state, [...self::BACKUP_HEALTHY, 'stale', 'failed', 'gap', 'partial'], true) ? $state : 'unknown';
 
         return $result;
     }
@@ -241,7 +243,7 @@ final class OpsStatus
         if (($queue['failed'] ?? 0) > 0) {
             $alerts[] = 'QUEUE_FAILURES_PRESENT';
         }
-        if (! in_array($backup['state'], ['healthy', 'ok'], true)) {
+        if (! in_array($backup['state'], self::BACKUP_HEALTHY, true)) {
             $alerts[] = 'BACKUP_UNHEALTHY';
         }
         foreach ([
