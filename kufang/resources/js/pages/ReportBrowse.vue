@@ -44,10 +44,8 @@ async function load(nextView: View, query: ReportQuery, cursor?: string) {
     const result = await api<BrowseResult>(path)
     data.value = result
     filters.value = { ...result.query }
-    if (cursor) {
-      await nextTick()
-      resultHeading.value?.focus()
-    }
+    await nextTick()
+    resultHeading.value?.focus()
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       requireLogin()

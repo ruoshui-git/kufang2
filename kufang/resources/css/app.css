@@ -20,7 +20,7 @@
 }
 
 body { margin: 0; color: #172d26; background: var(--paper); font-size: var(--text-body); }
-a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
 summary:focus-visible, [tabindex]:focus-visible {
   outline: 3px solid #126154;
   outline-offset: 2px;
