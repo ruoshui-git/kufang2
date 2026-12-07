@@ -43,6 +43,14 @@ ALTER ROLE oracle_reader SET default_transaction_read_only TO on;
 
 ALTER ROLE kufang_backup SET default_transaction_read_only TO on;
 
+-- Terse logging suppresses DETAIL, but a primary ERROR can still hold an
+-- operator value. Application query failures use the app's allowlisted logger.
+SELECT format('ALTER ROLE %I SET log_min_messages TO log', rolname)
+FROM pg_roles
+WHERE rolname IN ('kufang_runtime', 'kufang_migration', 'kufang_operator',
+                  'kufang_backup', 'kufang_worker_runtime', 'kufang_draft_worker', 'fixture_owner')
+\gexec
+
 SELECT format('ALTER ROLE %I SET timezone TO %L', rolname, 'UTC'),
        format('ALTER ROLE %I SET search_path TO kufang, public', rolname)
 FROM pg_roles

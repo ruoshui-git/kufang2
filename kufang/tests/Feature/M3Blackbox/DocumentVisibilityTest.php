@@ -236,3 +236,32 @@ test('M3R3-02 count replays hold the stored serial guard through the custody che
 
     deny($f, 'POST', $path, $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
 })->with(['native count' => [false], 'first draft review' => [true]])->group(WORKFLOWS);
+
+test('M3R4-01 draft review retry checks custody of submitted and stored count IDs independently', function (string $hidden): void {
+    $f = new Intake;
+    $f->native->grant(Fixture::WEST, ['count', 'backdate'], Fixture::ROOM);
+    $f->native->grant(Fixture::WEST, ['read'], Fixture::OTHER_ROOM);
+    $f->native->place(520, Fixture::EAST_TEMPLE, 'room');
+
+    $paths = $reviews = [];
+    $headers = key(8921);
+    foreach (['stored' => 521, 'submitted' => 522] as $side => $unit) {
+        ok(request('POST', '/units/tracked', ['id' => uid($unit), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'M3R4-01-'.$unit]));
+        ok(request('POST', '/receipts', receipt(Fixture::ROOM, Fixture::SERIAL, '1', [allocation('1', unit: $unit)])));
+        $input = countInput([Fixture::ROOM], [target(Fixture::ROOM, '0', Fixture::PLAIN)], Fixture::NOW);
+        $draft = ok(request('POST', '/drafts', ['id' => uid($unit + 10), 'kind' => 'count', 'input' => $input], Fixture::WEST));
+        $paths[$side] = '/drafts/'.$draft['id'].'/review';
+        $reviews[$side] = ok(request('POST', $paths[$side], ['expectedVersion' => 1], Fixture::WEST, $side === 'stored' ? $headers : key(8922)));
+        // Keep custody readable but out of the scope of the next count.
+        ok(request('POST', '/transfers', transfer(Fixture::ROOM, Fixture::OTHER_ROOM, '1', Fixture::SERIAL, $unit)));
+    }
+
+    $body = ['expectedVersion' => 1];
+    expect($reviews['submitted']['countId'])->not->toBe($reviews['stored']['countId']);
+    nativeReplay(request('POST', $paths['stored'], $body, Fixture::WEST, $headers), $reviews['stored']);
+    deny($f, 'POST', $paths['submitted'], $body, 409, 'KEY_CONFLICT', actor: Fixture::WEST, headers: $headers);
+
+    $unit = $hidden === 'stored' ? 521 : 522;
+    ok(request('POST', '/transfers', transfer(Fixture::OTHER_ROOM, 520, '1', Fixture::SERIAL, $unit), headers: clock(NEXT)));
+    deny($f, 'POST', $paths['submitted'], $body, 404, 'NOT_FOUND', actor: Fixture::WEST, headers: $headers);
+})->with(['stored', 'submitted'])->group(WORKFLOWS);

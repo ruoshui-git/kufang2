@@ -381,3 +381,43 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await db.end()
   }
 })
+
+test('Letter print keeps the label and quantities with each continuation of a long allocation', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const loginResult = await login(page, seed.principal)
+  const db = await connectFixtureDb()
+  try {
+    await db.query('UPDATE kufang.place SET code = $1, revision = revision + 1 WHERE id = $2', ['SYNTHETIC-PATH-'.repeat(90), seed.origin])
+  } finally {
+    await db.end()
+  }
+  const receipt = await wire<{ eventId: string }>(page.request, '/receipts', {
+    method: 'POST', origin, csrf: loginResult.csrfToken,
+    data: {
+      effectiveAt: null,
+      lines: [{
+        itemId: seed.lamp, entryUnit: 'ea', qty: '7', to: seed.origin,
+        allocations: [{ lotId: null, unitId: null, qty: '7' }],
+      }],
+    },
+  })
+  await page.goto(`/events/${receipt.eventId}/print`)
+  const original = page.locator('.record-screen-rows tr')
+  await expect(original).toHaveCount(1)
+  const label = await original.getByRole('cell').first().innerText()
+  const quantities = [await original.getByRole('cell').nth(3).innerText(), await original.getByRole('cell').nth(4).innerText()]
+
+  await page.emulateMedia({ media: 'print' })
+  const rows = page.locator('.record-paper-rows tr')
+  await expect(original).toBeHidden()
+  const parts = await rows.all()
+  expect(parts.length).toBeGreaterThan(1)
+  for (const part of parts) {
+    const cells = part.getByRole('cell')
+    await expect(cells.first()).toHaveText(label)
+    await expect(cells.nth(3)).toHaveText(quantities[0])
+    await expect(cells.nth(4)).toHaveText(quantities[1])
+    await expect(part).toHaveCSS('break-inside', 'avoid')
+  }
+})

@@ -5,7 +5,6 @@ namespace App\Domain\Exports;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Wire;
 use Brick\Math\BigDecimal;
-use RuntimeException;
 use Symfony\Component\Process\Process;
 
 final class ExportRenderer
@@ -15,14 +14,14 @@ final class ExportRenderer
      * @param  list<array<string, mixed>>  $attachments
      * @return array<string, mixed>
      */
-    public static function render(ExportFiles $files, ExportTable $table, array $request, array $attachments): array
+    public static function render(ExportFiles $files, ExportTable $table, array $request, array $attachments, ?callable $beforeWrite = null): array
     {
         $format = $request['format'];
-        ApiError::require(count($table->result['rows']) <= ExportQuery::maxRows($format), 'LIMIT');
+        ApiError::require($table->rowCount() <= ExportQuery::maxRows($format), 'LIMIT');
         $name = 'report.'.$format;
         $index = $request['archive']['includeAttachments'] ?? false;
         match ($format) {
-            'csv' => self::csv($files, $table, $name),
+            'csv' => self::csv($files, $table, $name, $beforeWrite),
             'xlsx' => self::xlsx($files, $table, $index),
             'pdf' => self::pdf($files, $table, $name, $request['paper']),
             default => throw new ApiError('INTERNAL'),
@@ -31,7 +30,7 @@ final class ExportRenderer
         $summary = $format === 'csv' ? $files->artifact('summary.csv', ExportFiles::TABLE_BYTES) : null;
         $request['query'] = (object) $request['query'];
         $manifest = [
-            'query' => $request, 'asOf' => $table->result['asOf'], 'rowCount' => (string) count($table->result['rows']),
+            'query' => $request, 'asOf' => $table->result['asOf'], 'rowCount' => (string) $table->rowCount(),
             'digest' => $primary['digest'],
         ];
         if ($summary !== null) {
@@ -52,14 +51,17 @@ final class ExportRenderer
         return ['primary' => $primary, 'summary' => $summary, 'manifest' => $manifest];
     }
 
-    private static function csv(ExportFiles $files, ExportTable $table, string $name): void
+    private static function csv(ExportFiles $files, ExportTable $table, string $name, ?callable $beforeWrite): void
     {
         $primary = ExportFiles::open($files->path($name), 'xb');
         $summary = ExportFiles::open($files->path('summary.csv'), 'xb');
         try {
+            if ($beforeWrite !== null) {
+                $beforeWrite();
+            }
             $bytes = $summaryBytes = 0;
             self::csvRow($primary, ExportTable::row($table->headings()), $bytes);
-            foreach ($table->result['rows'] as $row) {
+            foreach ($table->rows() as $row) {
                 $files->remaining();
                 self::csvRow($primary, $table->cells($row), $bytes);
             }
@@ -103,6 +105,8 @@ final class ExportRenderer
 
     private static function xlsx(ExportFiles $files, ExportTable $table, bool $index): void
     {
+        $notes = $table->restrictions();
+        $indexRow = $index ? count($notes) + 1 : null;
         $input = ExportFiles::open($files->path('workbook.jsonl'), 'xb');
         try {
             $bytes = $written = 0;
@@ -129,14 +133,16 @@ final class ExportRenderer
             foreach ($table->summaryRows() as $row) {
                 $write(1, $row);
             }
-            foreach ($table->restrictions() as $line) {
+            foreach ($notes as $line) {
                 $write(2, ExportTable::row([$line]));
+            }
+            if ($index) {
+                $write(2, ExportTable::row(['附件索引']));
             }
         } finally {
             fclose($input);
         }
-        ApiError::require(! $index || $written < 100_000, 'LIMIT');
-        self::formatProcess($files, ExportFiles::TABLE_BYTES, 'xlsx', $index ? '1' : '0');
+        ExportFormat::workbook(dirname($files->path('lock')), $indexRow);
     }
 
     /** @param array<string, string> $paper */
@@ -205,22 +211,9 @@ final class ExportRenderer
         } finally {
             fclose($input);
         }
-        self::formatProcess($files, ExportFiles::ZIP_BYTES, 'zip');
+        ExportFormat::archive(dirname($files->path('lock')));
 
         return $files->artifact('report.zip', ExportFiles::ZIP_BYTES);
-    }
-
-    private static function formatProcess(ExportFiles $files, int $fileLimit, string ...$arguments): void
-    {
-        $directory = dirname($files->path('lock'));
-        // The workbook writer and ZIP close can spend their entire runtime in
-        // library calls. Bound the child while those calls are still running.
-        $process = new Process([
-            '/usr/bin/prlimit', '--fsize='.$fileLimit, '--', PHP_BINARY, '-d', 'memory_limit=48M',
-            __DIR__.'/render_format.php', $directory, ...$arguments,
-        ], env: ['TMPDIR' => $directory]);
-        $process->disableOutput();
-        $files->run($process);
     }
 
     /** @param list<array<string, mixed>> $attachments
@@ -250,8 +243,6 @@ final class ExportRenderer
         $length = strlen($chunk);
         $bytes += $length;
         ApiError::require($bytes <= $limit, 'LIMIT');
-        if (fwrite($file, $chunk) !== $length) {
-            throw new RuntimeException('Cannot write export artifact');
-        }
+        ExportFiles::write($file, $chunk);
     }
 }

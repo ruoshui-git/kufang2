@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { onScopeDispose, ref } from 'vue'
+import { computed, onScopeDispose, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, handleAccessError, useCommand } from '../api'
 import type { PrintDocument, Session } from '../wire'
@@ -10,6 +10,39 @@ const props = defineProps<{ document: PrintDocument; session: Session }>()
 const { busy, error, showError, submit } = useCommand(() => props.session)
 const job = ref<Job>()
 let checkTimer: number | undefined
+// Split cells into rows that fit inside Letter's printable area. Keep
+// explicit line breaks in the size estimate and preserve the screen rows.
+function fragments(value: string): string[] {
+  const parts: string[] = []
+  let part = ''
+  let size = 0
+  for (const character of value) {
+    const weight = character === '\n' ? 12 : 1
+    if (size + weight > 120) {
+      parts.push(part)
+      part = ''
+      size = 0
+    }
+    part += character
+    size += weight
+  }
+  parts.push(part)
+  return parts
+}
+
+const printRows = computed(() => props.document.rows.flatMap(row => {
+  const cells = row.map(fragments)
+  const label = cells[0]?.[0] ?? ''
+  return Array.from({ length: Math.max(...cells.map(cell => cell.length)) }, (_, index) =>
+    cells.map((cell, column) => {
+      if (index === 0) return cell[0]
+      if (column === 0) return [label, cell[index]].filter(Boolean).join('\n')
+      if (column === 3 || column === 4) return [cell[0], cell[index]].filter(Boolean).join('\n')
+      return cell[index] ?? ''
+    }),
+  )
+}))
+
 function print() { window.print() }
 
 async function check() {
@@ -50,7 +83,10 @@ onScopeDispose(() => window.clearTimeout(checkTimer))
       <div v-if="document.rows.length" class="table-scroll" tabindex="0" role="region" aria-label="凭证明细">
         <table>
           <thead><tr><th v-for="heading in document.headings" :key="heading" scope="col">{{ heading }}</th></tr></thead>
-          <tbody><tr v-for="(row, index) in document.rows" :key="index">
+          <tbody class="record-screen-rows"><tr v-for="(row, index) in document.rows" :key="index">
+            <td v-for="(value, column) in row" :key="column">{{ value }}</td>
+          </tr></tbody>
+          <tbody class="record-paper-rows"><tr v-for="(row, index) in printRows" :key="index">
             <td v-for="(value, column) in row" :key="column">{{ value }}</td>
           </tr></tbody>
         </table>

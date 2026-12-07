@@ -56,7 +56,7 @@ final class ExportTable
         if ($format !== null) {
             $quantityColumns = count(array_filter($result['columns'], static fn (array $column): bool => $column['type'] === 'quantity'));
             $width = count($result['columns']) + ($multiUnitRecords ? $quantityColumns * (count($units) - 1) : 0);
-            $cells = $width * (count($result['rows']) + 1);
+            $cells = $width * ($this->rowCount() + 1);
             $fits = match ($format) {
                 'xlsx' => $width <= 16_384 && $cells <= 100_000,
                 'csv' => $cells * 3 <= ExportFiles::TABLE_BYTES, // Quoted empty cells still need three bytes each.
@@ -80,6 +80,17 @@ final class ExportTable
         $this->columns = $columns;
         $this->metricLabels = $this->metrics();
         $this->groupLabels = $this->groupHeadings();
+    }
+
+    public function rowCount(): int
+    {
+        return isset($this->result['spill']) ? (int) $this->result['totals']['rowCount'] : count($this->result['rows']);
+    }
+
+    /** @return iterable<array<string, mixed>> */
+    public function rows(): iterable
+    {
+        return isset($this->result['spill']) ? $this->result['spill']->rows() : $this->result['rows'];
     }
 
     /** @return list<string> */
@@ -175,7 +186,7 @@ final class ExportTable
     /** @return Generator<int, list<array{key: string, value: string, numeric: bool}>> */
     public function summaryRows(): Generator
     {
-        foreach ($this->result['groups'] as $group) {
+        foreach (isset($this->result['spill']) ? $this->result['spill']->groups() : $this->result['groups'] as $group) {
             yield from $this->totalRows($group['totals'], '分组小计', $this->groupLabels($group));
         }
         yield from $this->totalRows($this->result['totals'], '总计', []);
@@ -184,17 +195,22 @@ final class ExportTable
     /** @return Generator<int, array<string, mixed>> */
     public function sections(): Generator
     {
-        $groups = $this->outlineGroups();
+        if (isset($this->result['spill'])) {
+            $getGroup = $this->result['spill']->group(...);
+        } else {
+            $groups = $this->outlineGroups();
+            $getGroup = static fn (array $key): ?array => $groups[Wire::canonical($key)] ?? null;
+        }
         $previous = [];
-        foreach ($this->result['rows'] as $row) {
+        foreach ($this->rows() as $row) {
             $key = $row['groupKey'] ?? [];
             $common = 0;
             while ($common < min(count($key), count($previous)) && $key[$common] === $previous[$common]) {
                 $common++;
             }
-            yield from $this->closeGroups($groups, $previous, $common);
+            yield from $this->closeGroups($getGroup, $previous, $common);
             for ($depth = $common + 1; $depth <= count($key); $depth++) {
-                $group = $groups[Wire::canonical(array_slice($key, 0, $depth))] ?? null;
+                $group = $getGroup(array_slice($key, 0, $depth));
                 if ($group !== null) {
                     yield ['label' => implode(' / ', $this->groupLabels($group))];
                 }
@@ -202,7 +218,7 @@ final class ExportTable
             yield ['row' => $row, 'depth' => count($key)];
             $previous = $key;
         }
-        yield from $this->closeGroups($groups, $previous, 0);
+        yield from $this->closeGroups($getGroup, $previous, 0);
     }
 
     /** @return array<string, array<string, mixed>> */
@@ -240,14 +256,14 @@ final class ExportTable
     }
 
     /**
-     * @param  array<string, array<string, mixed>>  $groups
+     * @param  callable(list<mixed>): (array<string, mixed>|null)  $getGroup
      * @param  list<mixed>  $key
      * @return Generator<int, array<string, mixed>>
      */
-    private function closeGroups(array $groups, array $key, int $common): Generator
+    private function closeGroups(callable $getGroup, array $key, int $common): Generator
     {
         for ($depth = count($key); $depth > $common; $depth--) {
-            $group = $groups[Wire::canonical(array_slice($key, 0, $depth))] ?? null;
+            $group = $getGroup(array_slice($key, 0, $depth));
             if ($group !== null) {
                 yield ['subtotal' => $this->subtotal($group), 'depth' => $depth - 1];
             }

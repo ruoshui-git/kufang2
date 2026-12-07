@@ -15,13 +15,15 @@ if (($arguments[1] ?? null) === 'queue') {
         'xlsx' => 5_000,
         default => throw new RuntimeException('Expected csv or xlsx'),
     };
-    $fixture = ResourceFixture::seed($rows, longestRequestNote: true);
-    [$id, $job, $admission] = ResourceFixture::queue($fixture, $format);
+    $fixtureCase = $arguments[3] ?? 'maximum-notes';
+    $short = $fixtureCase !== 'maximum-notes';
+    $fixture = ResourceFixture::seed($rows, longestRequestNote: ! $short, shortNotes: $short);
+    [$id, $job, $admission] = ResourceFixture::queue($fixture, $format, grouped: $fixtureCase !== 'short-ungrouped');
     printf("%s %s %.3f\n", $id, $job, $admission);
     exit;
 }
 
-[, , $id, $rowCount, $before] = $arguments;
+[, , $id, $rowCount, $before, $fixtureCase] = $arguments;
 $headers = ['X-P3A-Clock' => Fixture::NOW];
 [$status, $json] = send('GET', '/exports/'.$id, actor: Fixture::WEST, headers: $headers);
 if ($status !== 200) {
@@ -36,6 +38,9 @@ if (hash('sha256', serialize($staging)) !== $before) {
 printf("status=%s error=%s progress=%d manifest_rows=%s\n",
     $result['status'], $result['errorCode'] ?? 'none', $result['progress'], $result['manifest']['rowCount'] ?? 'none');
 if ($result['status'] === 'failed') {
+    if ($fixtureCase !== 'maximum-notes') {
+        throw new RuntimeException('Expected short-note export to succeed at the frozen row cap');
+    }
     [$download] = send('GET', '/exports/'.$id.'/download', actor: Fixture::WEST, headers: $headers);
     [$summary] = send('GET', '/exports/'.$id.'/summary', actor: Fixture::WEST, headers: $headers);
     if ($result['errorCode'] !== 'LIMIT' || $result['manifest'] !== null || $result['downloadUrl'] !== null

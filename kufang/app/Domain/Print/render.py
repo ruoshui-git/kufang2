@@ -53,8 +53,10 @@ class LetterRecord:
             self.surface.show_page()
         self.page += 1
         self.y = MARGIN
-        self.draw_line(self.layout(self.doc["stateLabel"], 180, 10, True).get_line_readonly(0), MARGIN, 19)
-        self.draw_line(self.layout(str(self.page), 50, 9).get_line_readonly(0), WIDTH - MARGIN - 24, BOTTOM + 12)
+        state = self.layout(self.doc["stateLabel"], 180, 10, True)
+        page_number = self.layout(str(self.page), 50, 9)
+        self.draw_line(state.get_line_readonly(0), MARGIN, 19)
+        self.draw_line(page_number.get_line_readonly(0), WIDTH - MARGIN - 24, BOTTOM + 12)
         if repeat_table:
             self.table_row(self.doc["headings"], header=True)
 
@@ -84,20 +86,25 @@ class LetterRecord:
         ]
         start = 0
         while start < len(heights):
-            if self.y + 2 * PAD + heights[start] > BOTTOM:
+            continued = [column[:1] if i in (0, 3, 4) else []
+                         for i, column in enumerate(lines)] if start and not header else []
+            repeated_height = max((sum(map(self.line_height, column)) for column in continued), default=0)
+            if self.y + repeated_height + 2 * PAD + heights[start] > BOTTOM:
                 self.new_page(repeat_table=not header)
+            # The initial lines remain part of the original content. Repeat
+            # the identifying prefix of an exceptionally long label.
             end = start
-            height = 2 * PAD
+            height = 2 * PAD + repeated_height
             while end < len(heights) and self.y + height + heights[end] <= BOTTOM:
                 height += heights[end]
                 end += 1
-            self.draw_cells(lines, heights, start, end, height, header)
+            self.draw_cells(lines, heights, start, end, height, header, continued, repeated_height)
             self.y += height
             start = end
 
-    def draw_cells(self, lines, heights, start, end, height, header):
+    def draw_cells(self, lines, heights, start, end, height, header, continued, repeated_height):
         x = MARGIN
-        for column, width in zip(lines, COLUMNS, strict=True):
+        for column_index, (column, width) in enumerate(zip(lines, COLUMNS, strict=True)):
             self.context.rectangle(x, self.y, width, height)
             if header:
                 self.context.set_source_rgb(*TINT)
@@ -106,6 +113,11 @@ class LetterRecord:
             self.context.set_line_width(0.45)
             self.context.stroke()
             y = self.y + PAD
+            if continued:
+                for line in continued[column_index]:
+                    self.draw_line(line, x + PAD, y)
+                    y += self.line_height(line)
+            y = self.y + PAD + repeated_height
             for index in range(start, end):
                 if index < len(column):
                     self.draw_line(column[index], x + PAD, y)

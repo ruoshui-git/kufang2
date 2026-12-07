@@ -10,9 +10,14 @@ final class ExportDeadline
 {
     private readonly int $expires;
 
-    public function __construct(float $seconds = 120)
+    public function __construct(float $seconds = 120, ?int $expires = null)
     {
-        $this->expires = hrtime(true) + (int) ($seconds * 1_000_000_000);
+        $this->expires = $expires ?? hrtime(true) + (int) ($seconds * 1_000_000_000);
+    }
+
+    public function expires(): int
+    {
+        return $this->expires;
     }
 
     public function remaining(): float

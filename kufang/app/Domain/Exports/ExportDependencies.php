@@ -145,7 +145,7 @@ final class ExportDependencies
      * @param  array<string, mixed>  $scope
      * @param  list<array<string, mixed>>  $dependencies
      */
-    public static function check(Store $store, Access $access, array $scope, string $view, array $dependencies, bool $guard = false, bool $checkBytes = false): void
+    public static function check(Store $store, Access $access, array $scope, string $view, array $dependencies, bool $guard = false): void
     {
         if ($guard) {
             self::guard($store, $dependencies);
@@ -182,9 +182,6 @@ final class ExportDependencies
             if ($active->place_id !== null) {
                 ApiError::require(isset($documentPlaces[$active->place_id]) && ExportQuery::canReport($access, $active->place_id), 'NOT_FOUND');
             }
-        }
-        if ($checkBytes) {
-            self::originals($attachments);
         }
     }
 
