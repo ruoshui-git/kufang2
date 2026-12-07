@@ -365,13 +365,15 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 | Command | Passed |
 | --- | ---: |
-| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 11 |
+| `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/load` | 12 |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/m6/release` | 5 |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s kufang/ops/backup` | 8 |
 
 **Verified in S2.** The focused fixture smoke on V1 `29e16b6` exercised 12 offer classes, seven controls and six query-plan classes in 24.49 s. The independent check reconciled 1,749 holding keys, 15 receipts, 11 events, 1,095 stock legs and 89 loan legs. Omitting a signed stock leg failed reconciliation. The smoke used one representative request per class. [Fixture smoke](../scripts/m6/load/check_fixture.py) · [Load and release commands](../scripts/m6/load/README.md)
 
 **Verified on M6 at `d3129c5`.** The same fixture smoke passed all 12 offer classes, seven controls and six plan classes in 26.87 s. It reconciled 1,749 holding keys including 78 retained zeros, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open allocations. The deliberately missing signed leg made the oracle fail on the M6 build. [Candidate fixture command](../scripts/m6/load/README.md) · [Oracle](../scripts/m6/load/workload.py)
+
+**Verified in the connection-budget follow-up.** The original polling fixture reproduced 10 worker-role and two draft-worker connection refusals in a 57.51 s control. Four native one-second pollers and role limits totaling 32 application slots covered the worker, heartbeat and scheduler sessions. The fixed fixture peaked at 19 application and 21 total connections at both memory caps, published six synthetic CSVs on their first attempt in each check and recorded the scheduler heartbeat. The 3 GiB check took 47.65 s and the 1.5 GiB check took 49.11 s. The timed offer schedule and acceptance bounds stayed fixed. [Connection budget and verification](../scripts/m6/load/README.md)
 
 ## Focused backup recovery
 
