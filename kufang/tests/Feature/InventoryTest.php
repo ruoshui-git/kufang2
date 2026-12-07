@@ -12,6 +12,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use PHPUnit\Framework\Assert;
+use Tests\Feature\M5Backend\Fixture as IntakeFixture;
 
 /** @return array{placeId: string, itemId: string, lotId: ?string, unitId: ?string, condition: string} */
 function holdingKey(int $place, int $item = 3, ?int $lot = null, ?int $unit = null, string $condition = 'fit'): array
@@ -2838,4 +2839,69 @@ test('oppositely ordered overlapping multi-item posts both commit without 40P01 
     $holdings = $reader->prepare('SELECT qty::text FROM kufang.holding WHERE place_id IN (?, ?) ORDER BY place_id, item_id');
     $holdings->execute([$west, $east]);
     expect($holdings->fetchAll(PDO::FETCH_COLUMN))->toBe(['3', '3', '3', '3']);
+});
+
+test('oppositely ordered intake catalog updates take exclusive item locks without 40P01 (3 repetitions)', function (): void {
+    $ctl = fixtureDb();
+    $reader = fixtureDb();
+    [$low, $high] = [uid(9006), uid(9007)];
+    $insert = $ctl->prepare("INSERT INTO kufang.item (id, name, base_unit, tracking) VALUES (?, ?, 'ea', 'none')");
+    $code = $ctl->prepare('INSERT INTO kufang.item_code (item_id, code, canonical) VALUES (?, ?, true)');
+    foreach ([$low => 'LOCK-LOW', $high => 'LOCK-HIGH'] as $id => $label) {
+        $insert->execute([$id, $label]);
+        $code->execute([$id, $label]);
+    }
+    $secret = random_bytes(32);
+    $ctl->prepare("INSERT INTO kufang.intake_token (id, account_id, digest, issued_at, expires_at) VALUES (?, ?, ?, '2026-10-14Z', '2026-10-16Z')")
+        ->execute([uid(9008), uid(80), hash('sha256', $secret)]);
+    $headers = ['Authorization' => 'Bearer '.Wire::base64url($secret), 'Cookie' => ''];
+    $holdLow = $ctl->prepare('SELECT pg_advisory_lock_shared(hashtextextended(?, 0))');
+    $releaseLow = $ctl->prepare('SELECT pg_advisory_unlock_shared(hashtextextended(?, 0))');
+    $tryHigh = $reader->prepare('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 0))');
+    $ctlPid = $ctl->query('SELECT pg_backend_pid()')->fetchColumn();
+    $deadlocks = 'SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()';
+    $baseline = $reader->query($deadlocks)->fetchColumn();
+    $items = $reader->prepare('SELECT name, revision FROM kufang.item WHERE id IN (?, ?) ORDER BY id');
+
+    foreach (range(1, 3) as $version) {
+        $ascendingId = 9010 + 2 * $version;
+        $approved = [];
+        foreach ([[$low, $high], [$high, $low]] as $direction => $order) {
+            $planId = $ascendingId + $direction;
+            $plan = IntakeFixture::plan($planId);
+            // Intake normalizes catalog rows by changeId. Keep each plan's item order through normalization.
+            foreach ($order as $index => $item) {
+                $plan['catalog'][] = ['changeId' => uid(9030 + $index), 'entity' => 'item', 'id' => $item,
+                    'operation' => 'update', 'expected' => $version, 'values' => (object) ['name' => "Synthetic update $planId"]];
+            }
+            $preview = data(send('POST', '/intake/preview', $plan, headers: $headers), 200);
+            expect($preview['findings'])->toBe([]);
+            $approved[] = ['plan' => $plan, 'approval' => ['reviewDigest' => $preview['reviewDigest'],
+                'approvedAt' => Harness::CLOCK, 'reference' => 'Synthetic approval', 'artifactDigest' => str_repeat('b', 64)]];
+        }
+
+        // The shared barrier blocks the first writer only if it needs an exclusive lock.
+        // Queue it first so a second writer that already holds the higher lock creates a cycle on release.
+        $holdLow->execute(['item:'.$low]);
+        try {
+            $first = sendPending('/intake/apply', $approved[0], $headers);
+            $firstPid = writerBlockedBy($reader, $ctlPid);
+            $second = sendPending('/intake/apply', $approved[1], $headers);
+            expect(writerBlockedBy($reader, $firstPid))->not->toBe($firstPid);
+            $tryHigh->execute(['item:'.$high]);
+            $higherLockAvailable = $tryHigh->fetchColumn();
+        } finally {
+            $releaseLow->execute(['item:'.$low]);
+        }
+
+        $firstResult = pendingResponse($first);
+        $secondResult = pendingResponse($second);
+        expect($higherLockAvailable)->toBeTrue('A writer locked the higher item before the lower item')
+            ->and($reader->query($deadlocks)->fetchColumn())->toBe($baseline, 'PostgreSQL detected a deadlock during catalog updates');
+        $accepted = data($firstResult);
+        assertError($secondResult, 409, 'STALE_VERSION');
+        $items->execute([$low, $high]);
+        expect($accepted['planId'])->toBe(uid($ascendingId))
+            ->and($items->fetchAll(PDO::FETCH_ASSOC))->toBe(array_fill(0, 2, ['name' => "Synthetic update $ascendingId", 'revision' => $version + 1]));
+    }
 });
