@@ -57,7 +57,8 @@ kufang/deploy/deploy.sh logs web db worker scheduler
 docker build -f kufang/ops/backup/Dockerfile -t "kufang-v2-db:$image_tag" kufang
 # Staging checkout, after loading that image
 read -r -p 'Absolute owner-only writer settings path: ' KUFANG_BACKUP_WRITER_FILE
-scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE"
+export KUFANG_BACKUP_IMAGE="kufang-v2-db:$image_tag"
+scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE" --image "$KUFANG_BACKUP_IMAGE"
 docker volume create kufang-v2_backup-repository
 # Private deployment settings to add:
 # KUFANG_BACKUP_WRITER_FILE=<chosen absolute path>

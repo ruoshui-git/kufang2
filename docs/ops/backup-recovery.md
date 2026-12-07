@@ -12,8 +12,8 @@
 export KUFANG_STACK=kufang2-m6-example
 export KUFANG_BACKUP_WRITER_FILE=/absolute/private/writer.json
 export KUFANG_BACKUP_BUILD="$(git rev-parse HEAD)"
-scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE"
 docker compose -p "$KUFANG_STACK" -f kufang/compose.yml -f kufang/ops/backup/compose.yml build db
+scripts/m6/recovery/backup provision --file "$KUFANG_BACKUP_WRITER_FILE" --image "$KUFANG_STACK-db:backup"
 ```
 
 **Recommendation.** Start the backup-enabled Compose project with the same DB and app credentials used for normal local startup. Run the existing role bootstrap and migrations before the first combined backup. The backup bootstrap creates and checks the stanza, takes a full backup and verifies the first combined checkpoint. Leave media reclamation unset until the verified catalog is reviewed. [Backup wrapper](../../scripts/m6/recovery/backup) · [Physical control SQL](../../kufang/ops/backup/control.sql)

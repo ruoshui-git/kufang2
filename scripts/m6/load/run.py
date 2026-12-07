@@ -258,9 +258,10 @@ def main():
                                             capture_output=True, text=True).stdout.strip()
             if stack.backup:
                 stack.configure(image, args.compose_overlay)
-                run([str(ROOT / "scripts/m6/recovery/backup"), "provision", "--file",
-                     stack.env["KUFANG_BACKUP_WRITER_FILE"]], cwd=ROOT, env=stack.env)
                 stack.compose("build", "db", "backup-repository", timeout=1800)
+                run([str(ROOT / "scripts/m6/recovery/backup"), "provision", "--file",
+                     stack.env["KUFANG_BACKUP_WRITER_FILE"], "--image", stack.project + "-db:backup"],
+                    cwd=ROOT, env=stack.env)
             for spec in available:
                 sample = single(stack, image, args, spec)
                 report["runs"].append(sample)
