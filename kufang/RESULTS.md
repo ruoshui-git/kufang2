@@ -507,6 +507,20 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Recommendation · CONTRACT ISSUE M6-01.** Keep the D-073 limits pending root review. The 2 vCPU / 3 GiB run remains blocked on unplanned upload denials as well as latency. Test 3 vCPU / 3 GiB with 1.25 vCPU for PostgreSQL, 0.875 for app and ingress together, 0.375 each for the worker and backup repository, and 0.125 for the scheduler. Retain the same timed schedule, role budgets, ingress limits and reconciliation checks. [D-073 ruling](../docs/project/contracts/M6.md) · [Current caps and connection limits](../scripts/m6/load/stack.py)
 
+## R4-1 query plans
+
+**Verified on WSL2 · INV-06, INV-10, INV-11, INV-15, INV-20, INV-24.** The first `paired-capped-load` 10× mixed peak used the `61fbe28` app and the `d4e19f5` harness at 2 vCPU / 3 GiB. Plan setup added 200,000 synthetic effective events and 400,000 signed legs with all holding keys and quantities unchanged. The collector ran the application queries under the runtime role. These are individual PostgreSQL execution times after load, excluding planning and HTTP, with warmed buffers. [Plan runner](../scripts/m6/load/run.py) · [Application queries](../scripts/m6/load/explain.php) · [R4-1 requirement](../docs/project/REVIEW_FINDINGS.md#L118)
+
+| Verified plan | Actual root rows | Execution (ms) | Shared buffers hit / read |
+| --- | ---: | ---: | ---: |
+| Later-event existence check | 1 | 0.014 | 3 / 0 |
+| Current holdings page | 51 | 0.366 | 369 / 0 |
+| Selective lot expiry | 1 | 0.093 | 9 / 0 |
+| Selective text mid-page | 51 | 0.548 | 423 / 0 |
+| Scoped historical | 14 | 4.247 | 542 / 0 |
+| Full-area historical | 51 | 0.655 | 657 / 0 |
+| Loan allocation delta sums | 87 | 1.424 | 968 / 0 |
+
 ## Source size
 
 **Verified.** The starting integration candidate changed 158 files from the M4 staging baseline. Line deltas come from `git diff --numstat 76fb40e..b7c6f61`. The application tree at `d3129c5`, used for the physical restore, release transition and CSP runs, matches this candidate apart from `RESULTS.md`. The main contract, canonical schema and probes, and the prototypes have no diff against the M4 baseline. [M6 freeze](../docs/project/contracts/M6.md)
