@@ -29,22 +29,9 @@ function mediaFixture(): Fixture
     $fixture->reset();
     $fixture->grant(Fixture::ADMIN, ['attach']);
     $fixture->sql('UPDATE m4_media_scan SET after_digest = NULL, horizon_seconds = NULL');
-    $fixture->sql('TRUNCATE m6_recovery_hold, m6_recovery_root, m6_recovery_point, m6_recovery_catalog');
+    $fixture->clearRecoveryCatalog();
 
     return $fixture;
-}
-
-function recoveryCatalog(Fixture $fixture): void
-{
-    $fixture->sql(<<<'SQL'
-        INSERT INTO m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
-        VALUES ('00000000-0000-4000-8000-000000000004', '2026-11-24Z', pg_current_snapshot(),
-                '00000000-0000-4000-8000-000000000006', '20261124-000000F', repeat('0', 64), 100);
-        SQL);
-    $fixture->sql(<<<'SQL'
-        INSERT INTO m6_recovery_catalog (verified_at, oldest_at)
-        SELECT clock_timestamp(), cutoff_at FROM m6_recovery_point;
-        SQL);
 }
 
 function imageAsset(int $color, string $type = 'image/png', int $width = 15, int $height = 8): string
@@ -309,7 +296,7 @@ test('shared image jobs publish fenced derivative profiles and preserve oriented
 
 test('cleanup preserves shared derivatives, stages and archive pins, then restores a reclaimed digest', function (): void {
     $fixture = mediaFixture();
-    recoveryCatalog($fixture);
+    $fixture->publishRecoveryCatalog();
     $bytes = imageAsset(0x131623, width: 400, height: 80);
     $digest = hash('sha256', $bytes);
     $upload = ok(upload($bytes))['uploadId'];
@@ -363,7 +350,7 @@ test('cleanup preserves shared derivatives, stages and archive pins, then restor
 
 test('a queued cleanup cannot unlink bytes after worker retention config is dropped', function (): void {
     $fixture = mediaFixture();
-    recoveryCatalog($fixture);
+    $fixture->publishRecoveryCatalog();
     $bytes = 'synthetic prior retention setting';
     $digest = hash('sha256', $bytes);
     ok(upload($bytes, 'text/plain'));
@@ -386,7 +373,7 @@ test('a queued cleanup cannot unlink bytes after worker retention config is drop
 
 test('a newly published stage wins against a leased cleanup candidate', function (): void {
     $fixture = mediaFixture();
-    recoveryCatalog($fixture);
+    $fixture->publishRecoveryCatalog();
     $bytes = 'synthetic cleanup race';
     $digest = hash('sha256', $bytes);
     ok(upload($bytes, 'text/plain'));
@@ -420,7 +407,7 @@ test('a newly published stage wins against a leased cleanup candidate', function
 
 test('archive capture and queued cleanup serialize original bytes by digest', function (bool $archiveFirst): void {
     $fixture = mediaFixture();
-    recoveryCatalog($fixture);
+    $fixture->publishRecoveryCatalog();
     $bytes = 'synthetic archive cleanup race';
     $digest = hash('sha256', $bytes);
     $export = \uid(5012);
@@ -554,7 +541,6 @@ test('RN-STG-04 applies the same correlated timeout to intake without claiming i
     expect(ok($fixture->send('/evidence', $bytes, $headers, 5202)))->toEqual($staged);
 });
 
-
 test('physical cleanup requires a fresh complete recovery catalog without historical roots or holds', function (): void {
     $fixture = mediaFixture();
     $bytes = 'synthetic recovery catalog pin';
@@ -566,7 +552,7 @@ test('physical cleanup requires a fresh complete recovery catalog without histor
     runWork($fixture, MediaWork::CLEANUP, SWEEP);
     expect(Media::read($digest))->toBe($bytes);
 
-    recoveryCatalog($fixture);
+    $fixture->publishRecoveryCatalog();
     $fixture->sql('INSERT INTO m6_recovery_root SELECT id, ? FROM m6_recovery_point', [$digest]);
     expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, SWEEP);

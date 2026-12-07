@@ -100,6 +100,24 @@ final class Fixture
         $this->sql("INSERT INTO member (id,display_name,active) VALUES (?,'M2 fixture member',true)", [\uid(self::MEMBER)]);
     }
 
+    public function clearRecoveryCatalog(): void
+    {
+        $this->sql('TRUNCATE m6_recovery_hold, m6_recovery_root, m6_recovery_point, m6_recovery_catalog');
+    }
+
+    public function publishRecoveryCatalog(): void
+    {
+        $this->sql(<<<'SQL'
+            INSERT INTO m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
+            VALUES ('00000000-0000-4000-8000-000000000004', '2026-11-24Z', pg_current_snapshot(),
+                    '00000000-0000-4000-8000-000000000006', '20261124-000000F', repeat('0', 64), 100);
+            SQL);
+        $this->sql(<<<'SQL'
+            INSERT INTO m6_recovery_catalog (verified_at, oldest_at)
+            SELECT clock_timestamp(), cutoff_at FROM m6_recovery_point;
+            SQL);
+    }
+
     /** @param list<string> $names */
     public function grant(int $actor, array $names, ?int $place = null): void
     {

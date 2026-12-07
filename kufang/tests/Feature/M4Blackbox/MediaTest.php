@@ -85,6 +85,7 @@ function storedOriginal(string $digest): array
 // M4 §E and D-069 M4-01. Verify by attachment routes, including after restoring the same digest.
 test('shared media survives the first detach and is regenerated after the last reference is swept', function (): void {
     $fixture = seed();
+    $fixture->clearRecoveryCatalog();
     $fixture->grant(ADMIN, ['attach']);
     $image = fixtureImage(640);
     $digest = hash('sha256', $image);
@@ -111,34 +112,42 @@ test('shared media survives the first detach and is regenerated after the last r
     error(request('GET', $leftPath.'/original'), 404, 'NOT_FOUND');
     error(request('GET', $leftPath.'/retained/original'), 404, 'NOT_FOUND');
 
-    // First pass can mark unreferenced bytes. The second passes the test horizon
-    // and the native 24-hour staging window, while B still holds its reference.
-    $twoDays = '2026-10-17T16:00:00.000000Z';
-    $fourDays = '2026-10-19T16:00:00.000000Z';
-    $sixDays = '2026-10-21T16:00:00.000000Z';
-    fixtureControl('sweep', $twoDays, '86400');
-    fixtureControl('sweep', $fourDays, '86400');
-    expect(privateBytes($rightPath.'/original', time: $fourDays))->toBe($image);
-    expect(privateBytes($rightPath.'/preview', time: $fourDays))->toBe($preview);
+    // Advance beyond the approved horizon while the second association still pins the bytes.
+    $afterStage = '2026-10-17T16:00:00.000000Z';
+    $afterFirstHorizon = '2026-11-22T16:00:00.000000Z';
+    $afterLastHorizon = '2026-12-28T16:00:00.000000Z';
+    $horizon = '3024000';
+    fixtureControl('sweep', $afterStage, $horizon);
+    fixtureControl('sweep', $afterFirstHorizon, $horizon);
+    expect(privateBytes($rightPath.'/original', time: $afterFirstHorizon))->toBe($image);
+    expect(privateBytes($rightPath.'/preview', time: $afterFirstHorizon))->toBe($preview);
     expect(storedOriginal($digest))->toBe([0, $image]);
 
-    detach($rightId, $right['version'], $fourDays);
-    fixtureControl('sweep', $fourDays, '86400');
+    detach($rightId, $right['version'], $afterFirstHorizon);
+    fixtureControl('sweep', $afterFirstHorizon, $horizon);
     expect(storedOriginal($digest))->toBe([0, $image]);
-    fixtureControl('sweep', $sixDays, '86400');
-    error(request('GET', $rightPath.'/preview', headers: clock($sixDays)), 404, 'NOT_FOUND');
-    expect(storedOriginal($digest))->toBe([1, '']);
+    fixtureControl('sweep', $afterLastHorizon, $horizon);
+    expect(storedOriginal($digest))->toBe([0, $image]);
 
-    $fresh = gallery(A, stage($image, $sixDays), $detached['version'], $sixDays);
+    $fixture->publishRecoveryCatalog();
+    try {
+        fixtureControl('sweep', $afterLastHorizon, $horizon);
+        error(request('GET', $rightPath.'/preview', headers: clock($afterLastHorizon)), 404, 'NOT_FOUND');
+        expect(storedOriginal($digest))->toBe([1, '']);
+    } finally {
+        $fixture->clearRecoveryCatalog();
+    }
+
+    $fresh = gallery(A, stage($image, $afterLastHorizon), $detached['version'], $afterLastHorizon);
     $freshId = $fresh['attachmentId'];
     $freshPath = '/attachments/'.$freshId;
     expect(in_array($freshId, [$leftId, $rightId], true))->toBeFalse();
-    expect(privateBytes($freshPath.'/original', time: $sixDays))->toBe($image);
-    error(request('GET', $freshPath.'/preview', headers: clock($sixDays)), 409, 'FILE_PENDING');
-    derivePreview($freshId, $sixDays);
-    expect(getimagesizefromstring(privateBytes($freshPath.'/preview', time: $sixDays)))
+    expect(privateBytes($freshPath.'/original', time: $afterLastHorizon))->toBe($image);
+    error(request('GET', $freshPath.'/preview', headers: clock($afterLastHorizon)), 409, 'FILE_PENDING');
+    derivePreview($freshId, $afterLastHorizon);
+    expect(getimagesizefromstring(privateBytes($freshPath.'/preview', time: $afterLastHorizon)))
         ->toMatchArray([0 => 640, 1 => 320]);
-    error(request('GET', $leftPath.'/original', headers: clock($sixDays)), 404, 'NOT_FOUND');
+    error(request('GET', $leftPath.'/original', headers: clock($afterLastHorizon)), 404, 'NOT_FOUND');
 })->group(GROUP);
 
 test('a protected cover stays in scoped retained history after it is cleared', function (): void {
