@@ -18,6 +18,27 @@ ROLES = ("BOOTSTRAP", "RUNTIME", "MIGRATION", "OPERATOR", "BACKUP", "WORKER",
          "DRAFT_WORKER", "FIXTURE", "ORACLE")
 VOLUMES = {"postgres", "media", "backup-repository", "backup-control", "backup-status"}
 MIB = 1024**2
+LOAD_WORKERS = 4
+
+# Each production-test worker and its heartbeat can retain both marker
+# connections. schedule:work, schedule:run and the tick share the worker login.
+# Leave one spare per busy login beyond those sessions and the eight FPM children.
+LOAD_CONNECTION_LIMITS = {
+    "kufang_runtime": 8 + 1,
+    "kufang_worker_runtime": 2 * LOAD_WORKERS + 3 + 1,
+    "kufang_draft_worker": 2 * LOAD_WORKERS + 1,
+    "kufang_operator": 1,
+    "kufang_migration": 0,  # The load fixture migrates before applying these limits.
+    "kufang_backup": 1,
+}
+RELEASE_CONNECTION_LIMITS = {
+    "kufang_runtime": 14,
+    "kufang_worker_runtime": 8,
+    "kufang_draft_worker": 6,
+    "kufang_operator": 2,
+    "kufang_migration": 1,
+    "kufang_backup": 1,
+}
 
 
 def run(argv, *, env=None, timeout=120, **kwargs):
@@ -146,9 +167,10 @@ class Stack:
         services["migrate"].update(mem_limit="384m", memswap_limit="384m", cpus=.5)
         services["scheduler"]["environment"] = {"VAPID_PUBLIC_KEY": "", "VAPID_PRIVATE_KEY": ""}
         if self.mode == "load":
-            services["worker"]["command"] = ["sh", "-ec", """
+            worker_numbers = " ".join(str(n) for n in range(1, LOAD_WORKERS + 1))
+            services["worker"]["command"] = ["sh", "-ec", f"""
                 workers=''
-                for n in 1 2 3 4 5 6; do
+                for n in {worker_numbers}; do
                     /usr/local/bin/worker &
                     workers="$$workers $$!"
                 done
@@ -220,16 +242,10 @@ class Stack:
                      input="".join(self.env[f"KUFANG_{role}_DB_PASSWORD"] + "\n" for role in ROLES[1:]),
                      stdout=subprocess.DEVNULL)
         self.migrate()
-        self.sql("""
-            ALTER ROLE kufang_runtime CONNECTION LIMIT 14;
-            ALTER ROLE kufang_worker_runtime CONNECTION LIMIT 8;
-            ALTER ROLE kufang_draft_worker CONNECTION LIMIT 6;
-            ALTER ROLE kufang_operator CONNECTION LIMIT 2;
-            ALTER ROLE kufang_migration CONNECTION LIMIT 1;
-            ALTER ROLE kufang_backup CONNECTION LIMIT 1;
-            ALTER ROLE fixture_owner CONNECTION LIMIT 0;
-            ALTER ROLE oracle_reader CONNECTION LIMIT 0;
-        """)
+        app_limits = LOAD_CONNECTION_LIMITS if self.mode == "load" else RELEASE_CONNECTION_LIMITS
+        role_limits = app_limits | {"fixture_owner": 0, "oracle_reader": 0}
+        self.sql("\n".join(f"ALTER ROLE {role} CONNECTION LIMIT {limit};"
+                           for role, limit in role_limits.items()))
 
     def migrate(self):
         self.compose("run", "--rm", "--no-deps", "-T", "migrate")

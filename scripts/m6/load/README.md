@@ -71,6 +71,31 @@ includes the writer hold, overlapping write latency and matched no-backup
 differences. It treats inability to sample resource counters as missing
 evidence. [Observers and proof checks](measure.py)
 
+**Verified.** The load fixture runs four native worker loops with a one-second
+sleep between claims. A production-test worker and its heartbeat subprocess
+each retain a normal worker connection and a draft-worker connection after
+checking the disposable marker. Four concurrent jobs can therefore hold eight
+connections to each role. The native scheduler keeps another worker connection
+in `schedule:work` and can add two, one for `schedule:run` and one for the tick
+command. Six simultaneous jobs with heartbeats would need 35 application
+connections once the scheduler and eight FPM children are included. The
+fixture provisions nine runtime slots for the eight FPM children serving this
+workload, which enqueues CSVs through `/reports`. It assigns twelve worker
+slots, nine draft-worker slots and one slot each for the operator and backup
+roles. Migration finishes before those limits apply. The observer records
+application and total sessions against the 32 and 36 limits respectively.
+[Worker entry point](../../../kufang/docker/worker) · [Marker checks](../../../kufang/app/Testing/TestServiceProvider.php) · [Heartbeat](../../../kufang/app/Domain/Jobs/Worker.php#L307) · [Scheduler](../../../kufang/routes/console.php) · [FPM](../../../kufang/docker/php-fpm.conf) · [CSV workload](workload.py#L292) · [Role limits](stack.py) · [Connection observer](measure.py)
+
+**Verified.** A focused Docker check on production-test revision `d3129c5`
+queued six synthetic CSVs via `/reports` and briefly blocked report preparation
+and the scheduler heartbeat write with PostgreSQL locks. `pg_stat_activity`
+showed eight worker and eight draft-worker sessions from the four jobs and their
+heartbeat children, concurrent with three scheduler sessions. The old fixture
+at `c9b515d` logged PostgreSQL role-limit refusals for both worker logins. The
+revised fixture peaked at 19 application and 21 total sessions under each
+memory cap and logged zero role-limit refusals. This check exercised connection
+admission outside the timed workload and backup overlap.
+
 **Recommendation.** Run focused checks outside the benchmark slot as
 capacity allows. The fixture smoke runs one request per representative
 offer class and tests the PostgreSQL oracle against an omitted signed leg.
