@@ -153,7 +153,7 @@ class Stack:
             }
         self.override.write_text(json.dumps({"services": services}))
         self.override.chmod(0o600)
-        config = json.loads(self.compose("config", "--format", "json", capture_output=True).stdout)
+        config = json.loads(self.compose("--profile", "*", "config", "--format", "json", capture_output=True).stdout)
         allowed = {"postgres", "media"} | (VOLUMES if self.backup else set())
         if not set(config["volumes"]).issubset(allowed):
             raise RuntimeError("Unexpected Compose volume key")
@@ -241,7 +241,7 @@ class Stack:
                     or labels.get("com.docker.compose.volume") != key
                     or (key in {"postgres", "media"} and labels.get("net.kufang.disposable") != "1")):
                 raise RuntimeError("Refusing cleanup with unexpected volume labels")
-        self.compose("down", "--volumes", "--remove-orphans", "--timeout", "5")
+        self.compose("--profile", "*", "down", "--volumes", "--remove-orphans", "--timeout", "5")
         self.docker_resources = False
 
     def close(self):

@@ -27,7 +27,8 @@ GATE_CLASS = 1345536257
 def run(argv, *, data=None, timeout=180, env=None, check=True):
     child = subprocess.run(argv, input=data, capture_output=True, timeout=timeout, env=env, check=False)
     if check and child.returncode:
-        raise RuntimeError(f"{Path(argv[0]).name} failed with exit {child.returncode}")
+        detail = child.stderr.decode(errors="replace").strip()
+        raise RuntimeError(f"{Path(argv[0]).name} failed with exit {child.returncode}\n{detail}")
     return child
 
 
@@ -187,10 +188,10 @@ def seed(db, left, right, denied, rooms, item, member):
     require(query(db, "SELECT to_regnamespace('kufang_disposable') IS NOT NULL "
                       "AND NOT EXISTS (SELECT FROM kufang.event);") == "t", "drill requires an empty disposable source")
     sql = ["BEGIN;", left.seed("left"), right.seed("right"), denied.seed("denied")]
-    for actor, room in zip((left, right), rooms, strict=True):
+    for code, actor, room in zip(("WEST", "EAST"), (left, right), rooms, strict=True):
         temple = identity()
         sql.append(f"""
-            INSERT INTO kufang.place (id,code,label,kind,storable) VALUES ('{temple}','T','Synthetic','temple',false);
+            INSERT INTO kufang.place (id,code,label,kind,storable) VALUES ('{temple}','{code}','Synthetic','temple',false);
             INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable,phase,live_at)
               VALUES ('{room}','{temple}','{room}','R','Synthetic','room',true,'live','2026-09-01Z');
             INSERT INTO kufang.capability
