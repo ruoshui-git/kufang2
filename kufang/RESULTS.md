@@ -371,6 +371,8 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified in S2.** The focused fixture smoke on V1 `29e16b6` exercised 12 offer classes, seven controls and six query-plan classes in 24.49 s. The independent check reconciled 1,749 holding keys, 15 receipts, 11 events, 1,095 stock legs and 89 loan legs. Omitting a signed stock leg failed reconciliation. The smoke used one representative request per class. [Fixture smoke](../scripts/m6/load/check_fixture.py) · [Load and release commands](../scripts/m6/load/README.md)
 
+**Verified on M6 at `d3129c5`.** The same fixture smoke passed all 12 offer classes, seven controls and six plan classes in 26.87 s. It reconciled 1,749 holding keys including 78 retained zeros, 15 receipts, 11 events, 1,095 stock legs, 89 loan legs and 87 open allocations. The deliberately missing signed leg made the oracle fail on the M6 build. [Candidate fixture command](../scripts/m6/load/README.md) · [Oracle](../scripts/m6/load/workload.py)
+
 ## Focused backup recovery
 
 **Verified in S1.** The local POSIX fixture used image `sha256:3d96318dd4c8228f920aab3a8c77957a07d28890cd4f73e36d3d1c9d3f322e69` with PostgreSQL 18.7, pgBackRest 2.60.1 and rclone 1.60.1. It passed encrypted full and differential backup, contiguous WAL readback, encrypted media manifest readback, and a SHA-256 check on the original recovered at an explicit UTC target. [Backup image](ops/backup/Dockerfile) · [POSIX recovery commands](../docs/ops/backup-recovery.md)
