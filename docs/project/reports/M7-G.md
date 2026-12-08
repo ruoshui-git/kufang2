@@ -20,7 +20,7 @@
 
 **Verified.** The parallel accessibility pilot also caught the correction editor autosaving between the focus check and the overflow audit. The test waits for the persisted draft URL before running the existing audit. Its focus, axe, overflow and screenshot checks remain in the same case. [Correction keyboard audit](../../../kufang/tests/browser/m6-accessibility.spec.ts#L443)
 
-**Verified.** The gate checks available memory before starting stacks. Compose caps each app at 768 MiB, DB at 384 MiB and native test container at 512 MiB. The host-side independent runner, probes' HTTP checks and shared Python suite use a transient systemd scope capped at 512 MiB with swap disabled. Static tooling retains its existing PHP and frontend limits. There are at most five disposable projects in a milestone run. [Compose caps](../../../kufang/compose.yml) · [Native test cap](../../../kufang/compose.disposable.yml) · [Gate](../../../scripts/m-gate.sh) · [Runner scope](../../../kufang/run)
+**Verified.** The gate checks available memory before starting stacks. Compose caps each app at 768 MiB, DB at 384 MiB and native test container at 512 MiB. The host-side independent runner, ingress checks and shared Python suite use a transient systemd scope capped at 512 MiB with swap disabled. Static tooling retains its existing PHP and frontend limits. There are at most five disposable projects in a milestone run. [Compose caps](../../../kufang/compose.yml) · [Native test cap](../../../kufang/compose.disposable.yml) · [Gate](../../../scripts/m-gate.sh) · [Runner scope](../../../kufang/run)
 
 ## Reproduce the gates
 
@@ -62,3 +62,13 @@ for run in 1 2 3; do
   ) || break
 done
 ```
+
+## Verification by suite
+
+| Verified WSL2 run | Result | Command and evidence |
+| --- | --- | --- |
+| Fresh-clone worker at `623bf09` | Exit 0 in 371.53 s. Warm build 260 s, stack startup 16 s, Pest 3 s, static checks 104 s and cleanup 4 s. Pest 7 passed, 58 assertions. | `scripts/m-gate.sh worker pest tests/Feature/OpsStatusTest.php` with the worker variables above. The `quality.log` shows Pint, Larastan, `vue-tsc` and ESLint passing. |
+| Revised export publication fixture | Three focused invocations each passed 1 test with 31 assertions. | `kufang/run test --colors=never tests/Feature/M4Blackbox/ExportsTest.php --filter 'publication rechecks a grant revoked after the export was rendered'` |
+| Three-worker browser proof at `ef1f826` | 150 passed, 4 skipped, 0 failed, 0 flaky. Total 528.23 s, with 500.50 s in Playwright. | `kufang/run browser` from a fresh candidate clone, with three reset dev stacks tagged from the baseline app image and the worker endpoint map. `results.json` has two D-012 phone export skips and two dev CSP skips. |
+| Production-test suite proof at `bb52d4a` | Role and marker checks passed. SQL probes 87/87. Ingress passed. Shared database tests 45/45. Runner 84 passed, 0 failed, 3 deferred, with 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and 0 reconciliation failures. | `kufang/run verify-roles`, `probes`, `verify-ingress`, `shared-tests --database` and `contract --report-dir ...` from a fresh clone with a warm optimized image. The script reset before each Python suite. `contract.json` records exact parity. |
+| Production suite proof at `ef1f826` | Build, hook refusal and HTTP smoke passed. The smoke recorded 5 allowed outcomes, 14 expected denials and 126 assertions. The production Pest group passed 3 tests with 20 assertions. | `kufang/run production-smoke refusal`, `build --runtime-only`, `up`, `production-smoke http` and `test` from a fresh clone with `P3B_PROFILE=production`. |
