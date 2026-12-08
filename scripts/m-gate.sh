@@ -165,7 +165,7 @@ cleanup() {
         fi
         for image in "app:dev" "app:production-test" "app:production" "frontend:local"; do
             if docker image inspect "$KUFANG_STACK-$image" >/dev/null 2>&1; then
-                docker image rm "$KUFANG_STACK-$image" >> "$log" 2>&1 || result=1
+                docker image rm --no-prune "$KUFANG_STACK-$image" >> "$log" 2>&1 || result=1
             fi
         done
     done
@@ -287,9 +287,9 @@ build_aliases() {
     # Shards consume the exact same dev image. The audit uses the shipping image
     # built by the production profile, and production's native tests use dev tools.
     local dev=$prefix-dev-app:dev shipping=$prefix-production-app:production
-    docker image tag "$dev" "$prefix-dev-2-app:dev"
-    docker image tag "$dev" "$prefix-dev-3-app:dev"
-    docker image tag "$dev" "$prefix-production-app:dev"
+    docker image tag "$dev" "$prefix-dev-2-app:dev" || return
+    docker image tag "$dev" "$prefix-dev-3-app:dev" || return
+    docker image tag "$dev" "$prefix-production-app:dev" || return
     docker image tag "$shipping" "$prefix-dev-app:production"
 }
 
