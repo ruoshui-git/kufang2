@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-07. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
+Updated 2026-12-08. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
@@ -47,6 +47,7 @@ Updated 2026-12-07. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 - Contract `contracts/M6.md` (D-072, D-073); rulings D-074..D-076. Reviews M6R, M6R2, M6R3 and the gate-fix review (M6G).
 - Media checkpoint fix (rows 10.21–10.28, D-077) merged as `3de6b09` after three review rounds (M6M), the scale drill and a fresh-clone gate.
 - **Before production cutover:** M6S-01 (repository server reachable from the DB container), M6S-05 (expiry/restore capabilities), M6M-09 and M6M-10 must close. 2 vCPU is sufficient (D-077). The off-host target (same as the original app) awaits the owner's scoped keys.
+**M7 operator UI/UX rebuild and faster gates: running** (D-078, D-079; brief `briefs/M7-orchestrator.md`). Gap research done (row 11.0c; report and screenshots outside the repo in `kufang2-data/m7-ui-research/`). Phase 0 = gate rework (two levels, parallel Pest/Playwright) + UI spec and `contracts/M7.md`; root freezes the spec, then Phases 1–4. The owner reviews only when M7 is done.
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
@@ -60,7 +61,7 @@ Docs, frozen contract v1.0.20, and the P3a + P3b prototypes under `prototypes/` 
 - **Waiting on the owner:** nothing blocking. Django stops after P3a and an LGPL driver is acceptable (D-036).
   - Staging/sample server: root has full authority (D-055); the production server stays off-limits. Only root deploys.
 - **Accounts:** credits refill on a 5-hour window, so a usage-limit failure is temporary. Re-delegate on another workspace account. Keep the personal account for root reviews.
-- **Resources:** WSL runs on the 10 GB / 12 CPU profile (2026-12-06), with about 7.6 GiB available while the ERPNext stack is up. Up to 5 heavy workers, one browser suite and one benchmark at a time. Don't start a stack while less than 1 GiB is available.
+- **Resources:** WSL runs on a 13 GB / 16 CPU profile (2026-12-08, owner approved; backup `~/.wslconfig.bak-2026-12-08-before-ram-bump`). The ERPNext dev stack is stopped at the owner's request (`docker start` its `temple_inventory_wsl-*` containers to bring it back). The T3 WSL server is a transient user unit: after a WSL restart, root restarts it with `systemd-run --user --unit t3-serve ...` (command in RECOVERY notes of this session, ledger 11.1). Up to 5 heavy workers. Don't start a stack while less than 1.5 GiB is available.
 - **Unverified:** peak sizing, ERPNext coexistence, Rust auth/TOTP/passkeys, crash-across-release — all P3 gates.
 
 ## Next

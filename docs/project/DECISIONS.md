@@ -728,3 +728,26 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   5. **Media retention** (`KUFANG_MEDIA_RETENTION_SECONDS`) stays unset until the first timer-driven full backup and a reviewed `backup-pitr expire` run.
   6. **Before production:** M6M-09 (a failed checkpoint proof gives no reason) and M6M-10 (the supervised loop's 02:00–04:00 UTC default window) close together with M6S-01 and M6S-05.
 - **Approved by:** root under D-046.
+
+## D-078: M7 — operator UI/UX rebuild — owner answers (2026-12-08)
+- **Evidence:** the M7 gap research (ledger 11.0c): 137 current temple_inventory UI rules (`UI_UX_DECISIONS.md`, `DESIGN_SYSTEM.md`) classify as 3 present, 49 port, 83 adapt and 2 drop; 16 read-model gaps R01–R16; side-by-side screenshots. The report and screenshots stay outside the public repo in `/home/ruoshui/code/kufang2-data/m7-ui-research/`.
+- **Rulings:**
+  1. **Scope.** M7 rebuilds the operator UI as one coherent design derived from temple_inventory, adapted to kufang2's model (places and holdings, condition as a field, approvals, corrections, room go-live, intake evidence, saved views, uncertain expiry). It ports what makes sense, not every historical rule. Priorities follow the research: one list page per task, one column registry for every layout, thumbnails and an item detail page, persistent search/filters/chips, totals and grouping, selection with bulk actions, unified editors and pickers, the shell with density, sticky controls and keyboard, export of the visible projection with a job tray, and the dashboard.
+  2. **Look.** Keep the original's visual language: jade `#28684e`, the environment badges, its geometry and its four densities (超紧凑/紧凑/均衡/宽松). Refinements are allowed only for coherence (one token set, one table, one toolbar, consistent states) and accessibility (the M6 axe and contrast bar). **Jade only**; tokens are structured so more themes can be added later.
+  3. **Navigation.** The original's five destinations: 首页, 库存, 货物流动, 借用, 更多. 作业, 保存的视图 and 收件箱 fold into them; the spec says where each goes.
+  4. **Read model.** List pages bind to the M4 `/browse/*` read model (totals, ≤2 group levels, as-of, columns, cursor, exports). The operational endpoints stay for the editors that write. Contract changes go in `contracts/M7.md`, are additive and opt-in, and keep every existing caller working. The four densities become a new preference field; the old two-value field keeps working and maps onto the new scale.
+  5. **Out of scope:** a browser UI for bulk intake (R15). Intake evidence is shown on the related room, item and event pages.
+  6. **Check-ins.** The owner reviews only when M7 is done. Root freezes the spec and `contracts/M7.md` under D-046, with an independent review.
+- **Approved by:** owner (2026-12-08).
+
+## D-079: Gate levels, de-duplication and parallel tests — owner answers (2026-12-08)
+- **Evidence:** the M6 fresh-clone gate took 7,292 s (ledger 10.27). Pest ran four times (cold and warm, in dev and production-test, ≈70 min), the contract runner twice (≈36 min), every profile rebuilt with `--no-cache`, and all suites ran serially (Pest ≈2.2 s per test, Playwright with one worker). The cold/warm pairs and the runner parity check are leftovers of the P3 engine comparison.
+- **Rulings:**
+  1. **Two levels.**
+     - **Worker gate:** check (Pint, Larastan, vue-tsc, eslint) plus the tests affected by the slice, about 5–15 minutes. Workers and fix delegates run it.
+     - **Milestone gate:** every suite exactly once, from a fresh clone, with the dev, production-test and production profiles running in parallel on separate ports and stack names. Orchestrators run it before reporting; root runs it before merging to `main`.
+  2. **No separate release level.** A release runs the milestone gate from a fresh clone at the release commit.
+  3. **De-duplicate.** Drop the warm repeats of Pest and builds. Run the contract runner, probes and shared tests once per milestone gate (in the profile closest to production that allows test hooks). Production keeps its build, refusal check and HTTP smoke. A `--no-cache` build happens once per profile, only in the milestone gate.
+  4. **Parallelize.** Pest runs in parallel with a separate database per process. Playwright runs with several workers where the data is isolated per worker. Independent steps run concurrently within the host limits.
+  5. **No test is dropped.** The suites keep the same test and assertion counts. Any change in count needs a reason in the report.
+- **Approved by:** owner (2026-12-08).
