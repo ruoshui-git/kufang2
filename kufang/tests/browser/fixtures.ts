@@ -150,13 +150,18 @@ export async function runFixtureWorker(jobId: string) {
   if (!wrapper || !isAbsolute(wrapper)) {
     throw new Error('Set ENGINE_RUN to the absolute disposable engine wrapper supporting worker-once JOB_ID.')
   }
-  const env = browserEndpoint ? {
-    ...process.env,
-    KUFANG_STACK: browserEndpoint.stack,
-    P3A_HTTP_PORT: browserEndpoint.httpPort,
-    P3A_DB_PORT: browserEndpoint.dbPort,
-    KUFANG_PUBLIC_ORIGIN: browserEndpoint.baseURL,
-  } : process.env
+  const env = { ...process.env }
+  if (browserEndpoint) {
+    env.KUFANG_STACK = browserEndpoint.stack
+    env.P3A_HTTP_PORT = browserEndpoint.httpPort
+    env.P3A_DB_PORT = browserEndpoint.dbPort
+    env.KUFANG_PUBLIC_ORIGIN = browserEndpoint.baseURL
+    // The launcher derives these from the worker's port and Compose project.
+    delete env.KUFANG_NETWORK_PREFIX
+    delete env.KUFANG_TRUSTED_PROXIES
+    delete env.KUFANG_PROXY_PORT
+    delete env.KUFANG_TLS_PROXY_PORT
+  }
   await execFileAsync(wrapper, ['worker-once', jobId], { env, timeout: 25_000 })
 }
 
