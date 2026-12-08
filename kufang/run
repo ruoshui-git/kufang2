@@ -368,7 +368,7 @@ PY
 shared() {
     local runner=(uv run --locked --project "$repo/prototypes/shared")
     if [[ ${KUFANG_GATE_RUNNER_CAP:-0} == 1 ]]; then
-        runner=(systemd-run --user --scope --quiet --unit="$KUFANG_STACK-$action-$$"
+        runner=(systemd-run --user --scope --quiet --description="Kufang disposable $action" --unit="$KUFANG_STACK-$action-$$"
             --property=MemoryMax=512M --property=MemorySwapMax=0 -- "${runner[@]}")
     fi
     "${runner[@]}" "$@"
