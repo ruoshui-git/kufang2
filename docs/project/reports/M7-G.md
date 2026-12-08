@@ -78,6 +78,31 @@ done
 
 ## Fresh-clone measurements
 
-**Verified.** The legacy `fcd0af8` gate's dev cold build took 295.38 s, warm build 15.72 s, startup 14.09 s and first Pest pass 1,576.84 s. That pass reported 474 tests and 15,816 assertions. The reset before warm Pest took 39.70 s. Slice diagnostics ran on the same host during parts of this sample. The prior root M6 full-gate reference is 7,292 s. [Legacy gate](https://github.com/ruoshui-git/kufang2/blob/fcd0af8/scripts/m-gate.sh) · [M6 reference](../TASK_LEDGER.md#L166)
+**Verified.** The fresh-clone legacy `fcd0af8` gate exited 0 in 7,676.70 s. All four hooks-on Pest passes recorded 474 tests and 15,816 assertions. The dev browser run passed 150 tests with four skips. Both independent runs matched exact parity. Slice diagnostics shared the host during the dev build and Pest portion of this sample. The prior root M6 full-gate reference is 7,292 s. [Legacy gate](https://github.com/ruoshui-git/kufang2/blob/fcd0af8/scripts/m-gate.sh) · [M6 reference](../TASK_LEDGER.md#L166)
 
-**Verified scope.** The suite results above are separate proofs. The full fresh-clone sequence remains pending while the legacy serial measurement finishes.
+| Verified legacy elapsed seconds | Dev | Production-test | Production |
+| --- | ---: | ---: | ---: |
+| Cold build | 295.38 | 218.48 | 208.18 |
+| Warm build | 15.72 | 1.18 | 1.19 |
+| Stack startup | 14.09 | 10.41 | 10.00 |
+| Database and operator roles | Unmeasured | 4.00 | 4.25 |
+| Cold Pest | 1,576.84 | 613.13 | — |
+| Reset before warm Pest | 39.70 | 23.56 | — |
+| Warm Pest | 1,195.37 | 615.06 | — |
+| SQL probes | 15.01 | 15.77 | — |
+| Ingress | 40.77 | 37.78 | — |
+| Reset before shared database tests | 14.01 | 11.10 | — |
+| Shared database tests | 2.25 | 2.25 | — |
+| Reset before independent runner | 12.40 | 12.70 | — |
+| Independent runner | 1,004.99 | 533.02 | — |
+| Reset before browser suite | 14.62 | — | — |
+| Browser suite | 961.38 | — | — |
+| Test-hook refusal | — | — | 0.25 |
+| Cold HTTP smoke | — | — | 9.78 |
+| Reset before warm HTTP smoke | — | — | 11.57 |
+| Warm HTTP smoke | — | — | 1.04 |
+| Stack teardown | 2.25 | 1.50 | 1.50 |
+
+**Verified.** Legacy static checks took 81.29 s and the audit took 6.50 s. Gitleaks reported a 12.5 s scan with zero leaks. The offline shared suite reported 45 tests in 0.492 s, including ten database-only skips. The legacy script timed builds, starts, resets and the main suites with GNU Time. An external log monitor timed the other elapsed steps from the end of warm dev Pest forward. [Legacy instrumentation](https://github.com/ruoshui-git/kufang2/blob/fcd0af8/scripts/m-gate.sh#L50-L68)
+
+**Verified scope.** The suite results above are separate proofs. The first full milestone measurement is running from `31749ec`; the three-run series remains pending.
