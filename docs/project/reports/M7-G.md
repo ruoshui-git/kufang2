@@ -107,4 +107,6 @@ done
 
 **Verified.** Legacy static checks took 81.29 s and the audit took 6.50 s. Gitleaks reported a 12.5 s scan with zero leaks. The offline shared suite reported 45 tests in 0.492 s, including ten database-only skips. The legacy script timed builds, starts, resets and the main suites with GNU Time. An external log monitor timed the other elapsed steps from the end of warm dev Pest forward. [Legacy instrumentation](https://github.com/ruoshui-git/kufang2/blob/fcd0af8/scripts/m-gate.sh#L50-L68)
 
-**Verified scope.** The full milestone attempt at `31749ec` hit the namespace issue above. The three-run series restarts with the namespace fix.
+**Verified.** The first full gate after the namespace fix passed at `4537522` in 1,385.44 s. The scope description was then changed to a plain action label. `systemctl --user show -p Description -p MemoryMax -p MemorySwapMax` on the next active contract scope reported `Kufang disposable contract`, `536870912` bytes and zero swap. [Runner scope](../../../kufang/run)
+
+**Verified scope.** The restarted series tests `fb8a21e`. Run 1 exited 0 in 1,695.51 s with exact parity across all suites. Runs 2 and 3 remain pending.
