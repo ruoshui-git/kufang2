@@ -109,4 +109,4 @@ done
 
 **Verified.** The first full gate after the namespace fix passed at `4537522` in 1,385.44 s. The scope description was then changed to a plain action label. `systemctl --user show -p Description -p MemoryMax -p MemorySwapMax` on the next active contract scope reported `Kufang disposable contract`, `536870912` bytes and zero swap. [Runner scope](../../../kufang/run)
 
-**Verified scope.** The restarted series tests `fb8a21e`. Run 1 exited 0 in 1,695.51 s with exact parity across all suites. Runs 2 and 3 remain pending.
+**Verified scope.** The restarted series tests `fb8a21e`. Runs 1 and 2 exited 0 in 1,695.51 s and 1,672.14 s with exact parity across all suites. Run 3 remains in progress.
