@@ -280,15 +280,17 @@ test('the captured session ending before execution fails the export even with an
 })->group(GROUP);
 
 test('publication rechecks a grant revoked after the export was rendered', function (): void {
-    seed();
+    $fixture = seed();
     $export = queueExport('stock', 'csv', ['placeId' => uid(A), 'asOf' => NOW], WEST);
+    $jobId = (string) $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [basename($export)])[0]['outbox_id'];
     $gate = 9440;
     $barrier = new Barrier($gate);
     $process = $log = null;
     try {
-        $barrier->hold(function () use ($barrier, $export, $gate, &$process, &$log): void {
-            [$process, $log] = startWorker(NOW, ['P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate]);
-            $barrier->pid();
+        $barrier->hold(function () use ($barrier, $export, $jobId, $gate, &$process, &$log): void {
+            [$process, $log] = startWorker(NOW, ['P3B_WORKER_GATE_BEFORE_PUBLISH' => (string) $gate], $jobId);
+            // The worker starts a separate renderer before reaching this gate.
+            $barrier->pid(waitSeconds: 10);
             expect(get($export, actor: WEST))->toMatchArray(['status' => 'running', 'manifest' => null]);
             error(request('GET', $export.'/download', actor: WEST), 409, 'FILE_PENDING');
             grants(WEST, [A => ['read']]);
