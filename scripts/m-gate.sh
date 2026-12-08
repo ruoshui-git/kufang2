@@ -13,7 +13,7 @@ EOF
     exit 2
 }
 
-mode=${1:-worker}
+mode=${1:-milestone}
 if (($#)); then shift; fi
 case "$mode" in
     worker)
@@ -51,13 +51,16 @@ fi
 
 declare -A ports=([dev]=8380 [dev-2]=8382 [dev-3]=8384 [production-test]=8390 [production]=8396)
 if [[ $mode == worker ]]; then
+    ports[dev]=8300
+fi
+if [[ $mode == worker && $slice != check ]]; then
     ports[dev]=${P3A_HTTP_PORT:-8300}
     if [[ ! ${ports[dev]} =~ ^83[012356][0-8]$ ]]; then
         echo 'Use the first of two consecutive assigned worker ports.' >&2
         exit 2
     fi
 fi
-export KUFANG_DISPOSABLE=1 KUFANG_USE_EXISTING_IMAGE=1
+export KUFANG_DISPOSABLE=1 KUFANG_USE_EXISTING_IMAGE=1 KUFANG_GATE_MIN_AVAILABLE_MIB=1536
 # Take network and credentials only from the local disposable stack.
 unset KUFANG_P3A_TEST_HOOKS KUFANG_SECRETS_FILE BASE_URL READ_DSN SEED_DSN KUFANG_PUBLIC_ORIGIN \
     KUFANG_NETWORK_PREFIX KUFANG_TRUSTED_PROXIES KUFANG_PROXY_PORT KUFANG_TLS_PROXY_PORT \
@@ -69,8 +72,10 @@ exec {namespace_lock}>"$lock_dir/$prefix.lock"
 flock -n "$namespace_lock" || { echo "Another gate owns $prefix." >&2; exit 2; }
 if [[ $mode == milestone ]]; then
     lock_ports=(8380 8381 8382 8383 8384 8385 8390 8391 8392 8393 8396 8397)
-else
+elif [[ $slice != check ]]; then
     lock_ports=("${ports[dev]}" "$((ports[dev] + 1))")
+else
+    lock_ports=()
 fi
 for port in "${lock_ports[@]}"; do
     exec {port_lock}>"$lock_dir/kufang-m7-port-$port.lock"
@@ -105,15 +110,6 @@ run() {
     "$@" >> "$log" 2>&1 || status=$?
     printf '%s wall=%s sec exit=%s [%s]\n' "$label" "$((SECONDS - start))" "$status" "$log" | tee -a "$log"
     return "$status"
-}
-
-available_memory() {
-    local available
-    available=$(free -m | awk '$1 == "Mem:" {print $7}')
-    if [[ ! $available =~ ^[0-9]+$ ]] || ((available < 1536)); then
-        echo "Before starting a stack, 1536 MiB must be available (found ${available:-unknown})." >&2
-        return 1
-    fi
 }
 
 project_resources() {
@@ -197,7 +193,6 @@ for port in map(int, sys.argv[1:]):
 PY
 for stack in "${stacks[@]}"; do clean_namespace "$stack"; done
 owned=("${stacks[@]}")
-available_memory
 
 # Enable job control only in the parent so interrupts reach the command trees.
 set -m
@@ -266,7 +261,7 @@ PY
 
 
 start_stack() {
-    available_memory && run stack-up "$launcher" up
+    run stack-up "$launcher" up
 }
 
 cold_build() (
@@ -311,7 +306,7 @@ start_dev() (
 
 reset_dev() (
     select_stack "$1"
-    available_memory && run reset-for-browser "$launcher" reset
+    run reset-for-browser "$launcher" reset
 )
 
 dev_gate() (
@@ -345,8 +340,6 @@ with open(sys.argv[1], encoding="utf-8") as source, open(sys.argv[2], "w", encod
 PY
     select_stack dev
     export BROWSER_WORKER_CONFIG=$scratch/browser.json BROWSER_REPORT_DIR=$reports/browser
-    exec {browser_lock}>"$lock_dir/kufang-browser.lock"
-    flock "$browser_lock" || return
     run browser "$launcher" browser || status=1
     for key in "${dev_stacks[@]}"; do
         select_stack "$key"
@@ -441,8 +434,6 @@ worker_browser() {
     select_stack dev
     start_stack || return
     export BROWSER_REPORT_DIR=$reports/browser
-    exec {browser_lock}>"$lock_dir/kufang-browser.lock"
-    flock "$browser_lock" || return
     run browser "$launcher" browser "${slice_args[@]}"
 }
 

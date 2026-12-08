@@ -251,6 +251,15 @@ migrate() {
 }
 
 start_stack() {
+    if [[ -n ${KUFANG_GATE_MIN_AVAILABLE_MIB:-} ]]; then
+        local available
+        available=$(free -m | awk '$1 == "Mem:" {print $7}')
+        if [[ ! $available =~ ^[0-9]+$ || ! $KUFANG_GATE_MIN_AVAILABLE_MIB =~ ^[1-9][0-9]{0,5}$ ]] \
+            || ((available < KUFANG_GATE_MIN_AVAILABLE_MIB)); then
+            echo "Before starting a gate stack, $KUFANG_GATE_MIN_AVAILABLE_MIB MiB must be available (found ${available:-unknown})." >&2
+            return 1
+        fi
+    fi
     setup_test_push || return
     compose_with_volumes up -d --wait --no-build db
     local name
@@ -615,6 +624,10 @@ case "$action" in
         ;;
     browser)
         oracle_env
+        lock_dir=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}/kufang-gates-$(id -u)}
+        (umask 077; mkdir -p -- "$lock_dir")
+        exec {browser_lock}>"$lock_dir/kufang-browser.lock"
+        flock "$browser_lock"
         pnpm install --frozen-lockfile
         pnpm exec playwright install chromium
         pnpm test:browser "$@"
