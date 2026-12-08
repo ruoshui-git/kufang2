@@ -118,8 +118,8 @@ available_memory() {
 
 project_resources() {
     local project=$1 label="label=com.docker.compose.project=$1"
-    docker ps -aq --filter "$label"
-    docker network ls -q --filter "$label"
+    docker ps -aq --filter "$label" || return
+    docker network ls -q --filter "$label" || return
     docker volume ls -q --filter "$label"
 }
 
@@ -135,7 +135,7 @@ clean_namespace() {
     local images volumes containers
     images=$(docker image ls -q --filter "reference=$stack-*") || return
     volumes=$(docker volume ls -q --filter "name=^$stack-quality$") || return
-    containers=$(docker ps -aq --filter "name=^/${stack}-(php-tool|frontend-tool|production-files|test-vapid)$") || return
+    containers=$(docker ps -aq --filter "name=^/${stack}-(php-tool|frontend-tool|production-files|test-vapid|publication)$") || return
     if [[ -n $images$volumes$containers ]]; then
         echo "Docker gate images, tools or volumes already exist for $stack ($key)." >&2
         return 1
@@ -156,7 +156,7 @@ cleanup() {
     fi
     for key in "${owned[@]}"; do
         select_stack "$key"
-        for name in php-tool frontend-tool production-files test-vapid; do
+        for name in php-tool frontend-tool production-files test-vapid publication; do
             if docker container inspect "$KUFANG_STACK-$name" >/dev/null 2>&1; then
                 docker container rm -f "$KUFANG_STACK-$name" >> "$log" 2>&1 || result=1
             fi
@@ -173,6 +173,7 @@ cleanup() {
             fi
         done
     done
+    for key in "${owned[@]}"; do clean_namespace "$key" || result=1; done
     rm -rf -- "$scratch" || result=1
     printf 'M7 %s gate exit %s. Reports in %s\n' "$mode" "$result" "$reports"
     exit "$result"
@@ -217,8 +218,8 @@ wait_for_jobs() {
 publication() (
     git diff --check HEAD || return
     # Scan the published tree, excluding any ignored local dependencies and data.
-    archive=$(mktemp -d) || return
-    trap 'rm -rf -- "$archive"' EXIT
+    archive=$scratch/publication
+    mkdir -- "$archive" || return
     git archive HEAD | tar -x -C "$archive" || return
     git ls-files -z | python3 -c '
 import sys

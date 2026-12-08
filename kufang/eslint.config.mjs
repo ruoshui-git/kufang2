@@ -8,6 +8,14 @@ export default [
   ...tseslint.configs.recommended,
   ...vue.configs['flat/essential'],
   {
+    files: ['tests/browser/**/*.spec.ts'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{ name: '@playwright/test', importNames: ['test'], message: 'Use the test fixture from worker-fixture.ts for isolated browser state.' }],
+      }],
+    },
+  },
+  {
     files: ['**/*.vue'],
     languageOptions: { parserOptions: { parser: tseslint.parser } },
     rules: { 'no-undef': 'off' },
