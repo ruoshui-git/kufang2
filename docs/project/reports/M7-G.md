@@ -20,6 +20,8 @@
 
 **Verified.** The parallel accessibility pilot also caught the correction editor autosaving between the focus check and the overflow audit. The test waits for the persisted draft URL before running the existing audit. Its focus, axe, overflow and screenshot checks remain in the same case. [Correction keyboard audit](../../../kufang/tests/browser/m6-accessibility.spec.ts#L443)
 
+**Verified.** The first full-gate attempt exercised both production profiles concurrently and the frozen refusal probe found the live `-production-test` app under the `-production` prefix. The gate now uses a disjoint Docker name for production-test while keeping the optimized profile and refusal probe. [Namespace assignment](../../../scripts/m-gate.sh#L51) · [Frozen refusal probe](../../../prototypes/shared/src/p3a/p3b_production.py#L24)
+
 **Verified.** The gate checks available memory before starting stacks. Compose caps each app at 768 MiB, DB at 384 MiB and native test container at 512 MiB. The host-side independent runner, ingress checks and shared Python suite use a transient systemd scope capped at 512 MiB with swap disabled. Static tooling retains its existing PHP and frontend limits. There are at most five disposable projects in a milestone run. [Compose caps](../../../kufang/compose.yml) · [Native test cap](../../../kufang/compose.disposable.yml) · [Gate](../../../scripts/m-gate.sh) · [Runner scope](../../../kufang/run)
 
 ## Reproduce the gates
@@ -105,4 +107,4 @@ done
 
 **Verified.** Legacy static checks took 81.29 s and the audit took 6.50 s. Gitleaks reported a 12.5 s scan with zero leaks. The offline shared suite reported 45 tests in 0.492 s, including ten database-only skips. The legacy script timed builds, starts, resets and the main suites with GNU Time. An external log monitor timed the other elapsed steps from the end of warm dev Pest forward. [Legacy instrumentation](https://github.com/ruoshui-git/kufang2/blob/fcd0af8/scripts/m-gate.sh#L50-L68)
 
-**Verified scope.** The suite results above are separate proofs. The first full milestone measurement is running from `31749ec`; the three-run series remains pending.
+**Verified scope.** The full milestone attempt at `31749ec` hit the namespace issue above. The three-run series restarts with the namespace fix.

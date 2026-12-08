@@ -50,6 +50,8 @@ if [[ $mode == milestone && $prefix != kufang2-m7-* ]]; then
 fi
 
 declare -A ports=([dev]=8380 [dev-2]=8382 [dev-3]=8384 [production-test]=8390 [production]=8396)
+# The frozen refusal probe matches the production name followed by '-' or '_'.
+declare -A stack_suffixes=([production-test]=test-production)
 if [[ $mode == worker ]]; then
     ports[dev]=8300
 fi
@@ -93,7 +95,7 @@ log=$reports/quality.log
 
 select_stack() {
     local key=$1
-    export KUFANG_STACK=$prefix-$key P3B_PROFILE=${key%%-[23]}
+    export KUFANG_STACK=$prefix-${stack_suffixes[$key]:-$key} P3B_PROFILE=${key%%-[23]}
     export P3A_HTTP_PORT=${ports[$key]} P3A_DB_PORT=$((ports[$key] + 1))
     mkdir -p -- "$reports/$key"
     log=$reports/$key/gate.log
@@ -120,7 +122,7 @@ project_resources() {
 }
 
 clean_namespace() {
-    local key=$1 stack=$prefix-$1 project resources
+    local key=$1 stack=$prefix-${stack_suffixes[$1]:-$1} project resources
     for project in "$stack" "$stack-disposable" "$stack-disposable-prod"; do
         resources=$(project_resources "$project") || return
         if [[ -n $resources ]]; then
