@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 

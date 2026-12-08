@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import { randomUUID } from 'node:crypto'
 import { connectFixtureDb, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 import type { Count, Draft, Loan, LoginResult, Posted, EventRecord } from '../../resources/js/wire.ts'

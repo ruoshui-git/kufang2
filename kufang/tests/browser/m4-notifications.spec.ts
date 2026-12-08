@@ -1,6 +1,7 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { LoginResult } from '../../resources/js/wire.ts'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic } from './fixtures.ts'
 

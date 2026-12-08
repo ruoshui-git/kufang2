@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import { fixtureOrigin, seedScenario, synthetic } from './fixtures.ts'
 
 test.skip(synthetic, 'The operations menu uses current native grants.')

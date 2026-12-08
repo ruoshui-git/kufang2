@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { crc32, deflateSync } from 'node:zlib'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { ItemMediaData } from '../../resources/js/media.ts'
 import { connectFixtureDb, fixtureOrigin, pdfFixture, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 

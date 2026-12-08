@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { Account, CatalogItem, Draft, Grant, HoldingsData, PlaceSummary, ReceiptLine, Session } from '../../resources/js/wire.ts'
 import { boxUnit, bowlName, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 

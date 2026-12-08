@@ -1,70 +1,215 @@
 #!/usr/bin/env bash
-# log is intentionally scoped separately in each profile's subshell.
-# shellcheck disable=SC2030,SC2031
+# Gate steps are called through run, launch and shell traps.
+# shellcheck disable=SC2317,SC2329
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-case "${1:-all}" in
-    all) profiles=(dev production-test production) ;;
-    dev|production-test|production) profiles=("$1") ;;
-    staging) shift; exec kufang/deploy/verify-local.sh "$@" ;;
-    *) echo "Usage: $0 [all|dev|production-test|production|staging PRODUCTION_IMAGE [PREVIOUS_IMAGE]]" >&2; exit 2 ;;
+usage() {
+    cat >&2 <<EOF
+Usage: $0 worker [check|pest|browser] [TEST_ARGS...]
+       $0 milestone
+       $0 staging PRODUCTION_IMAGE [PREVIOUS_IMAGE]
+EOF
+    exit 2
+}
+
+mode=${1:-worker}
+if (($#)); then shift; fi
+case "$mode" in
+    worker)
+        slice=${1:-check}
+        if (($#)); then shift; fi
+        case "$slice" in
+            check) (($# == 0)) || usage ;;
+            pest|browser) ;;
+            *) usage ;;
+        esac
+        slice_args=("$@")
+        stacks=(dev)
+        ;;
+    all|milestone)
+        (($# == 0)) || usage
+        mode=milestone
+        [[ -z $(git status --porcelain) ]] ||
+            { echo 'Run the milestone gate from a clean clone of the commit to verify.' >&2; exit 2; }
+        stacks=(dev dev-2 dev-3 production-test production)
+        ;;
+    staging) exec kufang/deploy/verify-local.sh "$@" ;;
+    *) usage ;;
 esac
 
-repo=$PWD
-launcher=$repo/kufang/run
-export KUFANG_STACK=${KUFANG_STACK:-kufang2-m5-gate}
-case "$KUFANG_STACK" in
-    kufang2-m[123456]-*[!a-z0-9_-]*|kufang2-m[123456]-|*-disposable|*-disposable-prod|*_disposable|*_disposable-prod)
-        echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[123456]-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4-, kufang2-m5- or kufang2-m6-' >&2; exit 2 ;;
-esac
-export P3A_HTTP_PORT=${P3A_HTTP_PORT:-8340}
-export P3A_DB_PORT=${P3A_DB_PORT:-$((P3A_HTTP_PORT + 1))}
-export KUFANG_DISPOSABLE=1
-export KUFANG_USE_EXISTING_IMAGE=1
-# Each run owns fresh credentials and a local fixture origin.
-unset KUFANG_P3A_TEST_HOOKS KUFANG_SECRETS_FILE BASE_URL READ_DSN SEED_DSN KUFANG_PUBLIC_ORIGIN
-for project in "$KUFANG_STACK" "$KUFANG_STACK-disposable" "$KUFANG_STACK-disposable-prod"; do
-    if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$project") \
-       || -n $(docker volume ls -q --filter "label=com.docker.compose.project=$project") \
-       || -n $(docker network ls -q --filter "label=com.docker.compose.project=$project") ]]; then
-        echo "Docker resources already exist for $project" >&2
-        exit 1
-    fi
-done
-# KUFANG_USE_EXISTING_IMAGE=1 below reuses this stack's images inside the run, so
-# an image left by an earlier run at another commit must never survive into it.
-stale_images=$(docker images -q --filter "reference=$KUFANG_STACK-*" | sort -u)
-if [[ -n $stale_images ]]; then
-    printf 'Removing images left by an earlier %s run\n' "$KUFANG_STACK"
-    # shellcheck disable=SC2086
-    docker image rm -f $stale_images >/dev/null
+launcher=$PWD/kufang/run
+prefix=${KUFANG_STACK:-kufang2-m7-gate-$$}
+if [[ ! $prefix =~ ^kufang2-m[1-7]-[a-z0-9_-]+$ || $prefix =~ [-_]disposable(-prod)?$ ]]; then
+    echo 'Invalid KUFANG_STACK (use a disposable gate namespace starting with kufang2-m1- through kufang2-m7-)' >&2
+    exit 2
 fi
+if [[ $mode == milestone && $prefix != kufang2-m7-* ]]; then
+    echo 'The milestone gate uses kufang2-m7- stack names.' >&2
+    exit 2
+fi
+
+declare -A ports=([dev]=8380 [dev-2]=8382 [dev-3]=8384 [production-test]=8390 [production]=8396)
+if [[ $mode == worker ]]; then
+    ports[dev]=${P3A_HTTP_PORT:-8300}
+    if [[ ! ${ports[dev]} =~ ^83[012356][0-8]$ ]]; then
+        echo 'Use the first of two consecutive assigned worker ports.' >&2
+        exit 2
+    fi
+fi
+export KUFANG_DISPOSABLE=1 KUFANG_USE_EXISTING_IMAGE=1
+# Take network and credentials only from the local disposable stack.
+unset KUFANG_P3A_TEST_HOOKS KUFANG_SECRETS_FILE BASE_URL READ_DSN SEED_DSN KUFANG_PUBLIC_ORIGIN \
+    KUFANG_NETWORK_PREFIX KUFANG_TRUSTED_PROXIES KUFANG_PROXY_PORT KUFANG_TLS_PROXY_PORT \
+    P3A_TEST_READ_DSN P3A_TEST_SEED_DSN BROWSER_SYNTHETIC BROWSER_WORKER_CONFIG KUFANG_A11Y_REQUIRE_CSP
+
+lock_dir=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}/kufang-gates-$(id -u)}
+(umask 077; mkdir -p -- "$lock_dir")
+exec {namespace_lock}>"$lock_dir/$prefix.lock"
+flock -n "$namespace_lock" || { echo "Another gate owns $prefix." >&2; exit 2; }
+if [[ $mode == milestone ]]; then
+    lock_ports=(8380 8381 8382 8383 8384 8385 8390 8391 8392 8393 8396 8397)
+else
+    lock_ports=("${ports[dev]}" "$((ports[dev] + 1))")
+fi
+for port in "${lock_ports[@]}"; do
+    exec {port_lock}>"$lock_dir/kufang-m7-port-$port.lock"
+    flock -n "$port_lock" || { echo "Another gate owns port $port." >&2; exit 2; }
+done
 
 destination=${KUFANG_GATE_REPORTS:-${TMPDIR:-/tmp}}
 mkdir -p -- "$destination"
-reports=$(mktemp -d -- "$(realpath "$destination")/kufang-m1-gate.XXXXXXXX")
-printf 'M1 gate at %s\nReports in %s\n' "$(git rev-parse HEAD)" "$reports"
+reports=$(mktemp -d -- "$(realpath "$destination")/kufang-m7-$mode.XXXXXXXX")
+# Keep generated endpoint credentials outside report and build directories.
+scratch=$(mktemp -d -- "${TMPDIR:-/tmp}/kufang-m7-fixtures.XXXXXXXX")
+export UV_PROJECT_ENVIRONMENT=$scratch/shared
+printf 'M7 %s gate at %s\nReports in %s\n' "$mode" "$(git rev-parse HEAD)" "$reports"
 log=$reports/quality.log
 
+select_stack() {
+    local key=$1
+    export KUFANG_STACK=$prefix-$key P3B_PROFILE=${key%%-[23]}
+    export P3A_HTTP_PORT=${ports[$key]} P3A_DB_PORT=$((ports[$key] + 1))
+    mkdir -p -- "$reports/$key"
+    log=$reports/$key/gate.log
+}
+
 run() {
-    local status=0
+    local label=$1 status=0 start=$SECONDS
+    shift
     {
         printf '+'
         printf ' %q' "$@"
         printf '\n'
-    } | tee -a "$log"
-    "$@" 2>&1 | tee -a "$log" || status=$?
-    printf 'exit %s\n' "$status" | tee -a "$log"
+    } >> "$log"
+    "$@" >> "$log" 2>&1 || status=$?
+    printf '%s wall=%s sec exit=%s [%s]\n' "$label" "$((SECONDS - start))" "$status" "$log" | tee -a "$log"
     return "$status"
 }
 
-timed() {
-    local label=$1
-    shift
-    run /usr/bin/time -f "$label wall=%e sec launcher-max-rss=%M KiB" "$@"
+available_memory() {
+    local available
+    available=$(free -m | awk '$1 == "Mem:" {print $7}')
+    if [[ ! $available =~ ^[0-9]+$ ]] || ((available < 1536)); then
+        echo "Before starting a stack, 1536 MiB must be available (found ${available:-unknown})." >&2
+        return 1
+    fi
+}
+
+project_resources() {
+    local project=$1 label="label=com.docker.compose.project=$1"
+    docker ps -aq --filter "$label"
+    docker network ls -q --filter "$label"
+    docker volume ls -q --filter "$label"
+}
+
+clean_namespace() {
+    local key=$1 stack=$prefix-$1 project resources
+    for project in "$stack" "$stack-disposable" "$stack-disposable-prod"; do
+        resources=$(project_resources "$project") || return
+        if [[ -n $resources ]]; then
+            echo "Docker resources already exist for $project." >&2
+            return 1
+        fi
+    done
+    local images volumes containers
+    images=$(docker image ls -q --filter "reference=$stack-*") || return
+    volumes=$(docker volume ls -q --filter "name=^$stack-quality$") || return
+    containers=$(docker ps -aq --filter "name=^/${stack}-(php-tool|frontend-tool|production-files|test-vapid)$") || return
+    if [[ -n $images$volumes$containers ]]; then
+        echo "Docker gate images, tools or volumes already exist for $stack ($key)." >&2
+        return 1
+    fi
+}
+
+owned=()
+jobs=()
+cleanup() {
+    local result=$? key name image pid
+    trap - EXIT
+    trap '' INT TERM
+    set +e
+    # All launched steps own a process group. Descendants share that group.
+    if ((${#jobs[@]})); then
+        for pid in "${jobs[@]}"; do kill -TERM -- "-$pid" 2>/dev/null; done
+        for pid in "${jobs[@]}"; do wait "$pid" 2>/dev/null; done
+    fi
+    for key in "${owned[@]}"; do
+        select_stack "$key"
+        for name in php-tool frontend-tool production-files test-vapid; do
+            if docker container inspect "$KUFANG_STACK-$name" >/dev/null 2>&1; then
+                docker container rm -f "$KUFANG_STACK-$name" >> "$log" 2>&1 || result=1
+            fi
+        done
+        if [[ $mode == milestone || $slice != check ]]; then
+            run cleanup "$launcher" down || result=1
+        fi
+        if docker volume inspect "$KUFANG_STACK-quality" >/dev/null 2>&1; then
+            docker volume rm "$KUFANG_STACK-quality" >> "$log" 2>&1 || result=1
+        fi
+        for image in "app:dev" "app:production-test" "app:production" "frontend:local"; do
+            if docker image inspect "$KUFANG_STACK-$image" >/dev/null 2>&1; then
+                docker image rm "$KUFANG_STACK-$image" >> "$log" 2>&1 || result=1
+            fi
+        done
+    done
+    rm -rf -- "$scratch" || result=1
+    printf 'M7 %s gate exit %s. Reports in %s\n' "$mode" "$result" "$reports"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Port locks serialize gates. Check external listeners before taking ownership
+# and before creating credentials or Docker resources.
+python3 - "${lock_ports[@]}" <<'PY'
+import socket
+import sys
+
+for port in map(int, sys.argv[1:]):
+    with socket.socket() as sock:
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError as error:
+            sys.exit(f"Cannot reserve loopback port {port}: {error}")
+PY
+for stack in "${stacks[@]}"; do clean_namespace "$stack"; done
+owned=("${stacks[@]}")
+available_memory
+
+# Enable job control only in the parent so interrupts reach the command trees.
+set -m
+launch() {
+    (set +m; "$@") &
+    jobs+=("$!")
+}
+
+wait_for_jobs() {
+    local status=0 pid
+    for pid in "${jobs[@]}"; do wait "$pid" || status=1; done
+    jobs=()
+    return "$status"
 }
 
 # Invoked through run() to capture the command's output and status.
@@ -118,81 +263,217 @@ print("PASS independent runner parity")
 PY
 }
 
-profile_gate() (
-    export P3B_PROFILE=$1
-    local out=$reports/$P3B_PROFILE status=0
-    mkdir -p -- "$out"
-    local log=$out/gate.log
 
-    # shellcheck disable=SC2317
-    cleanup() {
-        local result=$1
-        run "$launcher" down || result=1
-        exit "$result"
-    }
-    trap 'cleanup "$?"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
+start_stack() {
+    available_memory && run stack-up "$launcher" up
+}
 
-    if [[ $P3B_PROFILE == production ]]; then
-        run "$launcher" production-smoke refusal || return
-    fi
-    timed cold-build "$launcher" build --no-cache || return
-    timed warm-build "$launcher" build || return
-    timed stack-up "$launcher" up || return
-    run "$launcher" verify-roles || status=1
+cold_build() (
+    select_stack "$1"
+    local options=()
+    if [[ $P3B_PROFILE != dev ]]; then options=(--runtime-only); fi
+    run cold-build "$launcher" build "${options[@]}" --no-cache
+)
 
-    if [[ $P3B_PROFILE == production ]]; then
-        timed cold-production-http-smoke "$launcher" production-smoke http || status=1
-        run "$launcher" metrics || status=1
-        timed reset-for-warm-production-smoke "$launcher" reset || return
-        timed warm-production-http-smoke "$launcher" production-smoke http || status=1
-        run "$launcher" metrics || status=1
-        return "$status"
-    fi
+publication_gate() (
+    select_stack dev
+    log=$reports/publication.log
+    run publication publication
+)
 
-    timed cold-pest "$launcher" test || status=1
-    timed reset-for-warm-pest "$launcher" reset || return
-    timed warm-pest "$launcher" test || status=1
-    run "$launcher" probes || status=1
+disposable_gate() (
+    select_stack dev
+    log=$reports/disposable.log
+    run verify-disposable "$launcher" verify-disposable
+)
+
+build_aliases() {
+    # Shards consume the exact same dev image. The audit uses the shipping image
+    # built by the production profile, and production's native tests use dev tools.
+    local dev=$prefix-dev-app:dev shipping=$prefix-production-app:production
+    docker image tag "$dev" "$prefix-dev-2-app:dev"
+    docker image tag "$dev" "$prefix-dev-3-app:dev"
+    docker image tag "$dev" "$prefix-production-app:dev"
+    docker image tag "$shipping" "$prefix-dev-app:production"
+}
+
+pest() (
+    select_stack "$1"
+    shift
+    run pest "$launcher" test --colors=never --fail-on-empty-test-suite --fail-on-skipped --fail-on-incomplete "$@"
+)
+
+start_dev() (
+    select_stack "$1"
+    start_stack
+)
+
+reset_dev() (
+    select_stack "$1"
+    available_memory && run reset-for-browser "$launcher" reset
+)
+
+dev_gate() (
+    local status=0 reset_status=0
+    local dev_stacks=(dev dev-2 dev-3) key shard=0
+    local dev_jobs=() pid
+    for key in "${dev_stacks[@]}"; do
+        ((++shard))
+        (start_dev "$key" && pest "$key" "--shard=$shard/${#dev_stacks[@]}") &
+        dev_jobs+=("$!")
+    done
+    for pid in "${dev_jobs[@]}"; do wait "$pid" || status=1; done
+
+    # Daemon, database and files remain private to each Playwright worker.
+    dev_jobs=()
+    for key in "${dev_stacks[@]}"; do
+        reset_dev "$key" &
+        dev_jobs+=("$!")
+    done
+    for pid in "${dev_jobs[@]}"; do wait "$pid" || reset_status=1; done
+    ((reset_status == 0)) || return 1
+    for key in "${dev_stacks[@]}"; do
+        (select_stack "$key"; "$launcher" browser-endpoint) || return
+    done > "$scratch/endpoints.jsonl"
+    python3 - "$scratch/endpoints.jsonl" "$scratch/browser.json" <<'PY' || return
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as source, open(sys.argv[2], "w", encoding="utf-8") as output:
+    json.dump([json.loads(line) for line in source], output)
+PY
+    select_stack dev
+    export BROWSER_WORKER_CONFIG=$scratch/browser.json BROWSER_REPORT_DIR=$reports/browser
+    exec {browser_lock}>"$lock_dir/kufang-browser.lock"
+    flock "$browser_lock" || return
+    run browser "$launcher" browser || status=1
+    for key in "${dev_stacks[@]}"; do
+        select_stack "$key"
+        run metrics "$launcher" metrics || status=1
+    done
+    return "$status"
+)
+
+production_test_gate() (
+    select_stack production-test
+    local status=0
+    start_stack || return
+    run verify-roles "$launcher" verify-roles || status=1
+    run probes "$launcher" probes || status=1
     if ! awk -F'|' '$1 ~ /^[[:space:]]*87[[:space:]]*$/ && $2+0 == 87 && $3+0 == 0 {passed=1} END {exit !passed}' "$log"; then
-        echo 'Missing 87/87 canonical probe summary' | tee -a "$log" >&2
+        echo "Missing 87/87 probe summary in $log" >&2
         status=1
     fi
-    run "$launcher" verify-ingress || status=1
-    timed reset-for-shared-database-tests "$launcher" reset || return
-    run "$launcher" shared-tests --database || status=1
+    run verify-ingress "$launcher" verify-ingress || status=1
+    run reset-for-shared "$launcher" reset || return
+    run shared-database "$launcher" shared-tests --database || status=1
+    if ! grep -Eq '^Ran 45 tests? in ' "$log" || ! grep -qx 'OK' "$log"; then
+        echo "Missing 45 passing shared database tests in $log" >&2
+        status=1
+    fi
+    run reset-for-contract "$launcher" reset || return
+    run independent-contract "$launcher" contract --report-dir "$reports/contract" || status=1
+    run parity parity "$reports/contract/contract.json" || status=1
+    run metrics "$launcher" metrics || status=1
+    return "$status"
+)
 
-    timed reset-for-contract "$launcher" reset || return
-    timed independent-contract "$launcher" contract --report-dir "$out/contract" || status=1
-    run parity "$out/contract/contract.json" || status=1
-    run "$launcher" metrics || status=1
+production_gate() (
+    select_stack production
+    local status=0
+    run production-refusal "$launcher" production-smoke refusal || return
+    start_stack || return
+    run production-http-smoke "$launcher" production-smoke http || status=1
+    pest production || status=1
+    run metrics "$launcher" metrics || status=1
+    return "$status"
+)
 
-    if [[ $P3B_PROFILE == dev ]]; then
-        timed reset-for-browser "$launcher" reset || return
-        export BROWSER_REPORT_DIR=$out/browser
-        timed browser "$launcher" browser || status=1
-        run "$launcher" metrics || status=1
+quality_gate() (
+    select_stack dev
+    log=$reports/quality.log
+    local status=0
+    run check "$launcher" check || status=1
+    if [[ $mode == milestone ]]; then
+        run audit "$launcher" audit || status=1
     fi
     return "$status"
 )
 
-failed=0
-run sha256sum kufang/composer.lock kufang/pnpm-lock.yaml docs/project/CONTRACTS.md \
-    docs/project/contract/schema.sql docs/project/contract/probes.sql || failed=1
-run publication || failed=1
-run "$launcher" verify-disposable || failed=1
-run "$launcher" shared-tests || failed=1
-if ! grep -Eq '^Ran 45 tests? in ' "$log"; then
-    echo 'Missing 45-test offline runner summary' | tee -a "$log" >&2
-    failed=1
+milestone_counts() {
+    python3 - "$reports" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+totals = [0, 0]
+for profile in ("dev", "dev-2", "dev-3", "production"):
+    log = (root / profile / "gate.log").read_text()
+    matches = re.findall(r"^\s*Tests:\s+(\d+) passed \((\d+) assertions?\)", log, re.MULTILINE)
+    if len(matches) != 1:
+        sys.exit(f"Missing passing Pest counts for {profile}: {matches}")
+    tests, assertions = map(int, matches[0])
+    print(f"Pest {profile}: {tests} tests, {assertions} assertions")
+    if profile != "production":
+        totals[0] += tests
+        totals[1] += assertions
+print(f"Pest native regression: {totals[0]} tests, {totals[1]} assertions")
+if totals[0] < 474 or totals[1] < 15816:
+    sys.exit("Pest native regression counts are below the M6 baseline.")
+
+stats = json.loads((root / "browser" / "results.json").read_text())["stats"]
+print(f"Playwright: {stats['expected']} passed, {stats['skipped']} skipped, "
+      f"{stats['unexpected']} failed, {stats['flaky']} flaky")
+if stats["expected"] < 150 or stats["skipped"] != 4 or stats["unexpected"] or stats["flaky"]:
+    sys.exit("Playwright counts differ from the passing baseline.")
+PY
+}
+
+
+start_dev_and_test() {
+    start_dev dev && pest dev "${slice_args[@]}"
+}
+
+worker_browser() {
+    select_stack dev
+    start_stack || return
+    export BROWSER_REPORT_DIR=$reports/browser
+    exec {browser_lock}>"$lock_dir/kufang-browser.lock"
+    flock "$browser_lock" || return
+    run browser "$launcher" browser "${slice_args[@]}"
+}
+
+if [[ $mode == worker ]]; then
+    select_stack dev
+    run build "$launcher" build
+    launch quality_gate
+    if [[ $slice == pest ]]; then
+        launch start_dev_and_test
+    elif [[ $slice == browser ]]; then
+        launch worker_browser
+    fi
+    wait_for_jobs
+    exit
 fi
-# Static checks and audit cover the same locked sources used in every image.
-for profile in "${profiles[@]}"; do
-    profile_gate "$profile" || failed=1
-done
+
+export KUFANG_GATE_RUNNER_CAP=1
+failed=0
+select_stack dev
 log=$reports/quality.log
-run "$launcher" check || failed=1
-run "$launcher" audit || failed=1
-printf 'M1 gate exit %s. Reports in %s\n' "$failed" "$reports"
+run lock-hashes sha256sum kufang/composer.lock kufang/pnpm-lock.yaml docs/project/CONTRACTS.md \
+    docs/project/contract/schema.sql docs/project/contract/probes.sql || failed=1
+launch publication_gate
+launch disposable_gate
+for profile in dev production-test production; do launch cold_build "$profile"; done
+wait_for_jobs || exit 1
+run image-aliases build_aliases
+
+launch quality_gate
+launch dev_gate
+launch production_test_gate
+launch production_gate
+wait_for_jobs || failed=1
+run suite-counts milestone_counts || failed=1
 exit "$failed"
