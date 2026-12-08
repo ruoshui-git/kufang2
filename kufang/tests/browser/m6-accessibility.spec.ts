@@ -446,6 +446,8 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await tabTo(page, reason)
   await page.keyboard.insertText('合成键盘更正原因')
   await focusedTarget(reason)
+  // Autosave navigates to the persisted draft before the audit reads the page.
+  await page.waitForURL(/\/drafts\/[0-9a-f-]+$/)
   await audit(page, 'correction-keyboard', true)
 
   await page.goto(`/browse/stock?placeId=${seed.origin}`)

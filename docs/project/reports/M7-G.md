@@ -18,6 +18,8 @@
 
 **Verified.** Initial browser traces showed Compose trying to recreate an active worker network because the outer launcher's network prefix reached another worker. The fixture clears the outer network and proxy settings before invoking `worker-once` so the launcher derives them from the selected worker's port. [Fixture environment](../../../kufang/tests/browser/fixtures.ts#L148) · [Launcher defaults](../../../kufang/run#L44)
 
+**Verified.** The parallel accessibility pilot also caught the correction editor autosaving between the focus check and the overflow audit. The test waits for the persisted draft URL before running the existing audit. Its focus, axe, overflow and screenshot checks remain in the same case. [Correction keyboard audit](../../../kufang/tests/browser/m6-accessibility.spec.ts#L443)
+
 **Verified.** The gate checks available memory before starting stacks. Compose caps each app at 768 MiB, DB at 384 MiB and native test container at 512 MiB. The host-side independent runner, probes' HTTP checks and shared Python suite use a transient systemd scope capped at 512 MiB with swap disabled. Static tooling retains its existing PHP and frontend limits. There are at most five disposable projects in a milestone run. [Compose caps](../../../kufang/compose.yml) · [Native test cap](../../../kufang/compose.disposable.yml) · [Gate](../../../scripts/m-gate.sh) · [Runner scope](../../../kufang/run)
 
 ## Reproduce the gates
