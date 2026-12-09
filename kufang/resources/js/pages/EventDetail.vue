@@ -182,7 +182,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
         <UFileUpload id="signed-copy" v-model="file" accept="image/jpeg,image/png" label="选择签署副本" description="JPEG 或 PNG"
           layout="list" position="outside" :disabled="uploading" />
         <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ errorMessage(error) }}</p>
-        <UButton class="w-fit" type="submit" :disabled="!file" :loading="uploading">添加签署副本</UButton>
+        <UButton class="touch w-fit" type="submit" :disabled="!file" :loading="uploading">添加签署副本</UButton>
       </form>
     </UCard>
   </Shell>

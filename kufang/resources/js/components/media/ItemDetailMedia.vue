@@ -121,7 +121,7 @@ onBeforeUnmount(() => request.abort())
       <UCarousel v-if="gallery.length" :items="gallery" :dots="gallery.length > 4" aria-label="物品图片库"
         :ui="{ item: 'basis-1/4 min-w-[44px]', container: 'gap-1' }">
         <template #default="{ item }">
-          <UButton color="neutral" variant="soft" class="aspect-square w-full justify-center p-0" :aria-label="`查看图片：${item.filename}`" @click="open(item.id)">
+          <UButton color="neutral" variant="soft" class="touch aspect-square w-full justify-center p-0" :aria-label="`查看图片：${item.filename}`" @click="open(item.id)">
             <img v-if="!failedThumbnails.has(item.id)" :src="thumbnail(item)" alt="" class="size-full rounded-md object-contain"
               loading="lazy" @error="failedThumbnails.add(item.id)">
             <UIcon v-else name="i-lucide-image-off" aria-hidden="true" />
@@ -130,7 +130,7 @@ onBeforeUnmount(() => request.abort())
       </UCarousel>
       <USkeleton v-if="busy && !data" class="h-10 w-full" role="status" aria-label="正在加载图片与附件" />
       <UAlert v-if="failed" color="error" variant="soft" title="无法加载图片与附件" role="alert">
-        <template #actions><UButton color="neutral" variant="outline" @click="load()">重试</UButton></template>
+        <template #actions><UButton color="neutral" variant="outline" class="touch" @click="load()">重试</UButton></template>
       </UAlert>
     </div>
     <slot />
@@ -149,11 +149,11 @@ onBeforeUnmount(() => request.abort())
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-between gap-2" @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)">
-        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="busy" aria-label="刷新图库" @click="load(true)" />
+        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" class="touch justify-center" :loading="busy" aria-label="刷新图库" @click="load(true)" />
         <div v-if="slides.length > 1" class="flex items-center gap-2">
-          <UButton color="neutral" variant="outline" icon="i-lucide-chevron-left" :disabled="index <= 0" aria-label="上一张" @click="move(-1)" />
+          <UButton color="neutral" variant="outline" icon="i-lucide-chevron-left" class="touch justify-center" :disabled="index <= 0" aria-label="上一张" @click="move(-1)" />
           <span aria-live="polite">{{ index + 1 }} / {{ slides.length }}</span>
-          <UButton color="neutral" variant="outline" icon="i-lucide-chevron-right" :disabled="index >= slides.length - 1" aria-label="下一张" @click="move(1)" />
+          <UButton color="neutral" variant="outline" icon="i-lucide-chevron-right" class="touch justify-center" :disabled="index >= slides.length - 1" aria-label="下一张" @click="move(1)" />
         </div>
         <span v-if="failed" class="text-error" role="status">刷新失败，可重试</span>
       </div>

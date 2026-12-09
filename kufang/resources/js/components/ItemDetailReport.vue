@@ -50,7 +50,7 @@ function amount(row: OperatorRow, key: string) {
     <template #header>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2>{{ title }}</h2>
-        <UButton v-if="!byPlace" :to="browse" external color="neutral" variant="outline" size="sm">{{ view === 'loans' ? '查看物品借用' : '查看物品流动' }}</UButton>
+        <UButton v-if="!byPlace" :to="browse" external color="neutral" variant="outline" size="sm" class="touch">{{ view === 'loans' ? '查看物品借用' : '查看物品流动' }}</UButton>
       </div>
     </template>
     <UTable v-if="rows.length" :data="rows" :columns="columns" :caption="title" :ui="{ caption: 'sr-only' }">

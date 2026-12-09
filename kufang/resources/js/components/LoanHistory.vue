@@ -39,7 +39,7 @@ const columns: TableColumn<LoanHistoryRow>[] = [
     </UTable>
     <UEmpty v-if="!rows.length && !busy && !failed" icon="i-lucide-clipboard-check" title="暂无可查看的结算记录" data-detail-loan-history-empty />
     <UAlert v-if="failed" color="error" variant="soft" title="无法加载结算记录" role="alert" />
-    <UButton v-if="next || failed" color="neutral" variant="outline" class="mt-2" :loading="busy" @click="load">
+    <UButton v-if="next || failed" color="neutral" variant="outline" class="touch mt-2" :loading="busy" @click="load">
       {{ failed ? '重试' : '加载更多' }}
     </UButton>
   </UCard>
