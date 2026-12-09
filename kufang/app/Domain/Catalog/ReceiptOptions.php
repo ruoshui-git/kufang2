@@ -4,6 +4,7 @@ namespace App\Domain\Catalog;
 
 use App\Domain\Access\Access;
 use App\Domain\Shared\Store;
+use Illuminate\Database\Query\Builder;
 
 final class ReceiptOptions
 {
@@ -12,9 +13,21 @@ final class ReceiptOptions
     /** @return array<array-key, mixed> */
     public function items(?string $search): array
     {
+        $items = $this->itemQuery($search)->limit(50)->get();
+        $conversions = $this->store->table('conversion')->whereIn('item_id', $items->pluck('id'))
+            ->orderByRaw('entry_unit COLLATE "C"')->get()->groupBy('item_id');
+
+        return $items->map(static fn ($item) => [
+            'id' => $item->id, 'code' => $item->code, 'name' => $item->name, 'baseUnit' => $item->base_unit,
+            'entryUnits' => [$item->base_unit, ...($conversions->get($item->id)?->pluck('entry_unit')->all() ?? [])],
+        ])->all();
+    }
+
+    public function itemQuery(?string $search): Builder
+    {
         $items = $this->store->table('item as i')->join('item_code as c', 'c.item_id', '=', 'i.id')
             ->where('c.canonical', true)->where('i.retired', false)
-            ->select('i.id', 'c.code', 'i.name', 'i.base_unit')->orderBy('c.code')->orderBy('i.id');
+            ->select('i.id', 'c.code', 'i.name', 'i.base_unit', 'i.tracking')->orderBy('c.code')->orderBy('i.id');
         if ($search !== null) {
             ItemSearch::apply($this->store, $items, $search);
         }
@@ -27,14 +40,7 @@ final class ReceiptOptions
                         ->whereIn('la.source_place_id', $places)->where('la.remaining', '>', 0));
             });
         }
-        $items = $items->limit(50)->get();
-        $conversions = $this->store->table('conversion')->whereIn('item_id', $items->pluck('id'))
-            ->orderByRaw('entry_unit COLLATE "C"')->get()->groupBy('item_id');
-
-        return $items->map(static fn ($item) => [
-            'id' => $item->id, 'code' => $item->code, 'name' => $item->name, 'baseUnit' => $item->base_unit,
-            'entryUnits' => [$item->base_unit, ...($conversions->get($item->id)?->pluck('entry_unit')->all() ?? [])],
-        ])->all();
+        return $items;
     }
 
     /** @return list<array{id: string, parentId: string|null, code: string, label: string, selectable: bool}> */
