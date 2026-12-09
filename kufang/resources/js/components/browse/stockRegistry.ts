@@ -67,7 +67,7 @@ export const stockColumns = {
     width: 86, min: 68, max: 180, sortable: true, group: 'baseUnit',
     format: row => typeof row.cells.baseUnit === 'string' ? unitName(row.cells.baseUnit) : '—',
   }),
-  category: column('category', { label: '分类', roles: { table: 'field', list: 'field', card: 'meta' } }),
+  category: column('category', { label: '分类', roles: { table: 'field', list: 'field', card: 'meta' }, sortable: true, group: 'category' }),
   place: column('place', {
     fields: ['placeCodePath', 'placeLabel'], exportKeys: ['placeCodePath', 'placeLabel'],
     sortable: true, group: 'place', grain: 'locationDetail', width: 190,
