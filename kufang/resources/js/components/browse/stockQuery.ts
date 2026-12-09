@@ -76,6 +76,7 @@ export const identity = (key: string | GroupKey | null) => JSON.stringify(key)
 export function useStockBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition: () => void) {
   const data = shallowRef<OperatorResult | null>(initial())
   const criteria = ref(cleanStockQuery(readStockQuery(window.location.search)))
+  const appliedCriteria = shallowRef(criteria.value)
   const busy = ref(false)
   const moreBusy = ref(false)
   const failure = shallowRef<ApiError>()
@@ -103,6 +104,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     clearPrivate()
     data.value = next
     criteria.value = cleanStockQuery(readStockQuery(window.location.search))
+    appliedCriteria.value = criteria.value
     failure.value = undefined
     moreFailure.value = undefined
     busy.value = moreBusy.value = restarted.value = false
@@ -114,17 +116,17 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     if (append && (!cursor || !previous || busy.value || moreBusy.value)) return
     controller?.abort()
     const current = new AbortController()
+    const wanted = criteria.value
     controller = current
     busy.value = !append
     moreBusy.value = append
     failure.value = undefined
     moreFailure.value = undefined
-    if (!append) data.value = null
 
     try {
       const query = append && previous
-        ? { ...previous.query, profile: 'operator', limit: criteria.value.limit, cursor: cursor ?? null }
-        : { ...criteria.value, profile: 'operator', columns: projection() }
+        ? { ...previous.query, profile: 'operator', limit: wanted.limit, cursor: cursor ?? null }
+        : { ...wanted, profile: 'operator', columns: projection() }
       const next = await api<OperatorResult>(reportPath(stockPath, query), { signal: current.signal })
       if (current.signal.aborted) return
       if (append && previous) {
@@ -139,6 +141,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
         pages.value++
       } else {
         data.value = next
+        appliedCriteria.value = wanted
         pages.value = 1
         const authorized = new Set(next.rows.map(row => identity(row.id)))
         selected.value = new Set([...selected.value].filter(id => authorized.has(id)))
@@ -163,7 +166,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
         moreFailure.value = problem
         return
       }
-      clearPrivate()
+      if ([403, 404].includes(problem.status)) clearPrivate()
       failure.value = problem
     } finally {
       if (current === controller) busy.value = moreBusy.value = false
@@ -189,7 +192,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
   }
 
   onBeforeUnmount(() => controller?.abort())
-  return { data, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request, apply }
+  return { data, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request, apply }
 }
 
 function grainChanged(first: StockQuery, second: StockQuery) {

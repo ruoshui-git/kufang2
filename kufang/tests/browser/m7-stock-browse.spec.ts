@@ -249,6 +249,39 @@ test('stock Back reauthorizes the document and replays the fresh cursor before r
   expect(cursorReads).toBe(2)
 })
 
+test('stock keeps the previous result inert during a refresh and supports retry after a transport failure', async ({ page, baseURL }) => {
+  let unblock!: () => void
+  const pending = new Promise<void>(resolve => { unblock = resolve })
+  let fail = true
+  await page.route('**/api/v1/browse/stock?*', async route => {
+    if (fail) {
+      fail = false
+      await pending
+      await route.abort('failed')
+      return
+    }
+    await send(route, fixture(new URL(route.request().url()).searchParams))
+  })
+  await openProof(page, fixtureOrigin(baseURL), '')
+  const rows = page.locator('[data-m7-result-row]')
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
+  try {
+    await search.fill('合成')
+    await search.press('Enter')
+    await expect(page.getByText('正在更新筛选条件，仍显示上次查询结果。')).toBeVisible()
+    await expect(rows).toHaveCount(16)
+    await expect(page.locator('.browse-result')).toHaveAttribute('inert', '')
+    await expect(page.locator('[data-m7-view-ready]')).toHaveCount(0)
+  } finally {
+    unblock()
+  }
+  await expect(page.getByRole('alert')).toContainText('仍显示上次查询结果。')
+  await expect(rows).toHaveCount(16)
+  await page.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.locator('[data-m7-view-ready]')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('stock stages hierarchy and history, resolves exact scan, switches layouts and clears denied data', async ({ page, baseURL, isMobile }) => {
   const params: URLSearchParams[] = []
   let revoked = false

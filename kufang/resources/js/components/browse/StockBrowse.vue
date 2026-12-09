@@ -20,13 +20,15 @@ import type { ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult }>()
 const state = useStockBrowse(() => props.data, projection, rememberPosition)
-const { apply, data: result, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request } = state
+const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
+  focusKey, pages, request } = state
 const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
 const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, () => grain.value)
-const visible = computed(() => arrangeColumns(layout.value, criteria.value, display.value.columns[layout.value] ?? defaultColumns()))
+const visible = computed(() => arrangeColumns(layout.value, appliedCriteria.value, display.value.columns[layout.value] ?? defaultColumns()))
 const availableColumns = computed(() => columnsFor(criteria.value))
 const entries = computed(() => result.value ? browseEntries(result.value, collapsed.value) : [])
 const sortable = computed(() => sortsFor(criteria.value).map(option => option.value))
+const awaitingResult = computed(() => busy.value || !!failure.value)
 const labels = ref<Record<string, string>>({})
 const columnOpen = ref(false)
 const columnDraft = ref<ColumnKey[]>([])
@@ -54,7 +56,7 @@ function resultScroller() {
 function rememberPosition() {
   clearTimeout(scrollTimer)
   scrollTimer = undefined
-  if (!position || position.url !== location.href || !result.value) return
+  if (!position || position.url !== location.href || !result.value || awaitingResult.value) return
   const scroll = resultScroller()
   saveStockPosition(position.key, {
     ...position.saved, pages: pages.value,
@@ -163,7 +165,7 @@ function applyFilters(next: StockQuery, names: Record<string, string> = {}) {
 }
 
 const chips = computed(() => {
-  const restrictions = new Map(result.value?.restrictions.map(item => [item.key, item.value]))
+  const restrictions = new Map(awaitingResult.value ? [] : result.value?.restrictions.map(item => [item.key, item.value]))
   const valueOptions = [...statusOptions, ...itemStatusOptions, ...trackingOptions]
   function labelFor(key: string, value: string) {
     return labels.value[value] ?? valueOptions.find(option => option.value === value)?.label
@@ -269,7 +271,7 @@ function setSelectionMode(enabled: boolean) {
 // these original IDs and the echoed query to the R09 adapter.
 defineExpose({
   setSelectionMode,
-  selection: computed(() => ({
+  selection: computed(() => awaitingResult.value ? { query: undefined, rowIds: [] } : ({
     query: result.value?.query, rowIds: result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [],
   })),
   exportColumns: computed(() => [...new Set([
@@ -353,17 +355,20 @@ onBeforeUnmount(() => {
       </div>
 
       <p v-if="restarted" role="status" class="browse-notice">结果已更新，已从第一页重新加载。</p>
-      <div v-if="busy" role="status" aria-label="正在加载库存" class="browse-loading">
+      <p v-if="busy && result" role="status" class="browse-notice">正在更新筛选条件，仍显示上次查询结果。</p>
+      <div v-if="busy && !result" role="status" aria-label="正在加载库存" class="browse-loading">
         <USkeleton v-for="line in 4" :key="line" class="browse-skeleton" />
       </div>
-      <UAlert v-else-if="failure" color="error" variant="soft" icon="i-lucide-circle-alert"
+      <UAlert v-if="failure" color="error" variant="soft" icon="i-lucide-circle-alert"
         :title="failure.status === 403 ? '无权查看库存' : failure.status === 404 ? '库存范围不可用' : '库存加载失败'"
-        :description="errorMessage(failure)" role="alert">
+        :description="result ? `仍显示上次查询结果。 ${errorMessage(failure)}` : errorMessage(failure)" role="alert">
         <template v-if="failure.status !== 403 && failure.status !== 404" #actions>
           <UButton type="button" color="neutral" variant="outline" @click="request()">重试</UButton>
         </template>
       </UAlert>
-      <div v-else-if="result" class="browse-result" data-m7-view-ready :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
+      <div v-if="result" class="browse-result" :class="{ 'browse-result--pending': awaitingResult }" :aria-busy="busy"
+        :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''"
+        :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
         <div role="region" aria-label="查询合计">
           <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" />
         </div>
@@ -403,6 +408,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .operator-browse, .browse-result { display: grid; gap: .8rem; min-width: 0; }
+.browse-result--pending { opacity: .6; }
 .browse-toolbar { position: sticky; top: var(--operator-header-height); z-index: var(--layer-chrome); background: var(--canvas); display: grid; gap: .45rem; padding-block: .35rem; }
 .browse-toolbar h1 { margin: 0; font-size: var(--text-heading); }
 .browse-controls, .browse-layout-bar, .browse-pagination { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
