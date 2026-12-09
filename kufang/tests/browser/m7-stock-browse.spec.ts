@@ -362,7 +362,7 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   await page.getByRole('button', { name: '取消', exact: true }).click()
   expect(params).toHaveLength(0)
   await page.getByRole('button', { name: '筛选', exact: true }).click()
-  await page.getByLabel('截止日期（纽约）').fill('2026-11-15')
+  await page.getByRole('textbox', { name: '截止日期（纽约）', exact: true }).fill('2026-11-15')
   await page.getByRole('button', { name: '应用', exact: true }).click()
   await expect(page.getByText('历史库存', { exact: true })).toBeVisible()
   await expect.poll(() => params.at(-1)?.get('asOfDay')).toBe('2026-11-15')

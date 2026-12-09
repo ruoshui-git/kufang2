@@ -48,7 +48,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await scopeDraft.getByRole('button', { name: '取消', exact: true }).click()
   await page.getByRole('button', { name: /^流动日期/ }).click()
   const period = page.getByRole('form', { name: '流动日期' })
-  await expect(period.getByLabel('流动起始日期')).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+  await expect(period.getByRole('textbox', { name: /^流动起始日期/ })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
   await period.getByRole('button', { name: /^日期预设/ }).click()
   await page.getByRole('menuitem', { name: '本月', exact: true }).click()
   await period.getByRole('button', { name: '应用日期', exact: true }).click()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import BrowsePlaceTree from '../components/browse/BrowsePlaceTree.vue'
 import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
@@ -10,7 +10,7 @@ import OperatorDashboardPanels from '../components/reports/OperatorDashboardPane
 import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
 import { listDate } from '../locale'
 import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
-import { readPeriodPreset, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
+import { defaultPeriod, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
 import type { Session } from '../wire'
 
 const props = defineProps<{
@@ -33,6 +33,10 @@ const period = ref<ReportQuery>({})
 const periodPreset = ref<PeriodPreset | null>(null)
 const nowDay = computed(() => listDate(props.data.asOf))
 const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
+const movementBounds = computed(() => {
+  const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
+  return { from, through }
+})
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
 const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
 const scope = computed(() => [
@@ -57,14 +61,25 @@ const more = [
   { label: '已保存视图', to: '/saved-views', external: true },
 ]
 
-function apply(overrides: ReportQuery = {}) {
-  location.assign(reportPath('/dashboard', {
+function dashboardPath(overrides: ReportQuery) {
+  return reportPath('/dashboard', {
     profile: 'operator', placeId: appliedPlace,
     categoryIds: appliedCategories,
     uncategorized: appliedUncategorized || null,
     from: initial.get('from'), through: initial.get('through'), ...overrides,
-  }))
+  })
 }
+
+function apply(overrides: ReportQuery = {}) {
+  location.assign(dashboardPath(overrides))
+}
+
+onMounted(() => {
+  const bounds = defaultPeriod(initial, props.session.accountId, 'dashboard', nowDay.value)
+  if (bounds && (bounds.from !== movementBounds.value.from || bounds.through !== movementBounds.value.through)) {
+    location.replace(dashboardPath(bounds))
+  }
+})
 
 function resetScope(open: boolean) {
   if (!open) return
@@ -75,10 +90,8 @@ function resetScope(open: boolean) {
 
 function resetPeriod(open: boolean) {
   if (!open) return
-  const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
-  period.value = { from, through }
-  periodPreset.value = readPeriodPreset(props.session.accountId, 'dashboard')
-    ?? (initial.has('from') ? null : 'trailing-7')
+  period.value = movementBounds.value
+  periodPreset.value = null
 }
 
 function applyPeriod() {

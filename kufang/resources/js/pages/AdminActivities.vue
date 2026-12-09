@@ -5,6 +5,7 @@ import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
 import ActivityTypes from '../components/ActivityTypes.vue'
 import FieldInput from '../components/FieldInput.vue'
+import EditorDate from '../components/editors/EditorDate.vue'
 import { placeName, queryPath } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import type { Activity, ActivityType, PageRows, PlaceScope, Session } from '../wire'
@@ -79,8 +80,8 @@ async function remove() {
       @submit="search" @apply="filter" @remove="removeFilter"
       @open-filters="from = original.from ?? ''; through = original.through ?? ''; includeArchived = original.includeArchived === 'true'">
       <template #filters>
-        <UFormField label="筛选起始日期"><UInput v-model="from" type="date" class="w-full" /></UFormField>
-        <UFormField label="筛选结束日期"><UInput v-model="through" type="date" :min="from || undefined" class="w-full" /></UFormField>
+        <EditorDate v-model="from" label="筛选起始日期" />
+        <EditorDate v-model="through" label="筛选结束日期" :min="from || undefined" />
         <UCheckbox v-model="includeArchived" label="包含已归档活动" />
       </template>
     </AdminSearch>
@@ -97,8 +98,8 @@ async function remove() {
               <option v-for="type in data.types" :key="type.id" :value="type.id">{{ type.label }}{{ type.active ? '' : '（已停用）' }}</option>
             </select>
           </div>
-          <FieldInput id="activity-start" v-model="startsOn" label="开始日期" type="date" />
-          <FieldInput id="activity-end" v-model="endsOn" label="结束日期" type="date" :min="startsOn || undefined" />
+          <EditorDate id="activity-start" v-model="startsOn" label="开始日期" />
+          <EditorDate id="activity-end" v-model="endsOn" label="结束日期" :min="startsOn || undefined" />
         </div>
         <label class="place-choice touch"><input v-model="archived" type="checkbox" /> 归档活动</label>
         <ul v-if="placeIds.length" class="stack">

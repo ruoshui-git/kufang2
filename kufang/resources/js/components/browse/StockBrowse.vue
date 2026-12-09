@@ -23,8 +23,9 @@ import {
   type BrowseColumn, type BrowseLayout, type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
-import { siteTime, unitName } from '../../locale'
-import { filterLabels, operatorTitles, reportDefaults, reportPath } from '../../reportBrowse'
+import { listDate, siteTime, unitName } from '../../locale'
+import { filterLabels, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
+import { defaultPeriod } from '../../reportPeriods'
 import type { Category, ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
@@ -452,6 +453,18 @@ watch(result, queuePosition, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('scroll', queuePosition, { passive: true })
   document.addEventListener('keydown', browseShortcut)
+  const search = new URLSearchParams(location.search)
+  const bounds = periodViews.includes(view)
+    ? defaultPeriod(search, props.session.accountId, view, listDate(new Date().toISOString()))
+    : undefined
+  if (bounds && (bounds.from !== criteria.value.from || bounds.through !== criteria.value.through)
+    && (view !== 'reconciliation' || bounds.from <= listDate(props.data.asOf))) {
+    search.delete('cursor')
+    search.set('from', bounds.from)
+    search.set('through', bounds.through)
+    location.replace(`${location.pathname}?${search}`)
+    return
+  }
   void loadMissingProjection().then(() => initializePosition(true))
 })
 onBeforeUnmount(() => {

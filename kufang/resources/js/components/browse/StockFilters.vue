@@ -5,7 +5,7 @@ import { ApiError, api } from '../../api'
 import { listDate } from '../../locale'
 import { requireLogin } from '../../privacy'
 import { periodViews, reportPath, type View } from '../../reportBrowse'
-import { readPeriodPreset, savePeriodPreset, type PeriodPreset } from '../../reportPeriods'
+import { savePeriodPreset, type PeriodPreset } from '../../reportPeriods'
 import type { CatalogUnit, Category, PageRows } from '../../wire'
 import ReportPeriodFields from '../reports/ReportPeriodFields.vue'
 import BrowseCutoff from './BrowseCutoff.vue'
@@ -40,7 +40,7 @@ function edit(value: boolean) {
   draft.value = { ...props.query }
   if (hasPeriod.value) {
     today.value = listDate(new Date().toISOString())
-    periodPreset.value = props.accountId ? readPeriodPreset(props.accountId, props.view) : null
+    periodPreset.value = null
   }
   cutoffValid.value = true
   labels.value = {}

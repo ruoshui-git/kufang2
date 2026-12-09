@@ -2,6 +2,7 @@
 import { computed, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { siteCivil } from '../../locale'
 import type { ReportQuery } from '../../reportBrowse'
+import EditorDate from '../editors/EditorDate.vue'
 
 const query = defineModel<ReportQuery>({ required: true })
 type Mode = 'live' | 'day' | 'instant'
@@ -58,11 +59,8 @@ function applyOffset() {
       <option value="instant">按纽约时间</option>
     </select>
   </label>
-  <label v-if="mode === 'day'" class="field">
-    <span>截止日期</span>
-    <input type="date" required class="touch" :value="query.asOfDay ?? ''"
-      @input="query = { ...query, asOfDay: ($event.target as HTMLInputElement).value || null }">
-  </label>
+  <EditorDate v-if="mode === 'day'" label="截止日期" required :model-value="String(query.asOfDay ?? '')"
+    @update:model-value="query = { ...query, asOfDay: $event || null }" />
   <label v-if="mode === 'instant'" class="field">
     <span>截止时间（纽约）</span>
     <input ref="civilInput" :value="civil" type="datetime-local" step="1" required class="touch"

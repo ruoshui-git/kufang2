@@ -2,26 +2,29 @@
 import { computed, ref } from 'vue'
 import type { ReportQuery } from '../../reportBrowse'
 import {
-  calendarQuarterKey, parseCalendarQuarter, periodLabels, quarterForMonth, resolvePeriod,
+  calendarQuarterKey, namedPeriodPresets, parseCalendarQuarter, periodLabels, presetForBounds, quarterForMonth, resolvePeriod,
   type NamedPeriodPreset, type PeriodPreset,
 } from '../../reportPeriods'
+import EditorDate from '../editors/EditorDate.vue'
 
 const props = defineProps<{ today: string; dashboard?: boolean }>()
 const query = defineModel<ReportQuery>({ required: true })
 const preset = defineModel<PeriodPreset | null>('preset', { required: true })
 const currentYear = computed(() => Number(props.today.slice(0, 4)))
 const currentQuarter = computed(() => quarterForMonth(Number(props.today.slice(5, 7))))
-const rememberedQuarter = parseCalendarQuarter(preset.value)
-const calendar = ref(Boolean(rememberedQuarter))
-const year = ref(rememberedQuarter?.year ?? currentYear.value)
-const quarter = ref(rememberedQuarter?.quarter ?? currentQuarter.value)
+const displayedPreset = computed(() => preset.value
+  ?? presetForBounds(String(query.value.from ?? ''), String(query.value.through ?? ''), props.today, props.dashboard))
+const appliedQuarter = parseCalendarQuarter(displayedPreset.value)
+const calendar = ref(Boolean(appliedQuarter))
+const year = ref(appliedQuarter?.year ?? currentYear.value)
+const quarter = ref(appliedQuarter?.quarter ?? currentQuarter.value)
 const quarterOptions = computed(() => [1, 2, 3, 4].map(value => ({
   value, label: `第 ${value} 季度`, disabled: year.value === currentYear.value && value > currentQuarter.value,
 })))
 
 const label = computed(() => {
-  const chosen = parseCalendarQuarter(preset.value)
-  return chosen ? `${chosen.year} 年第 ${chosen.quarter} 季度` : periodLabels[preset.value as NamedPeriodPreset] ?? periodLabels.manual
+  const chosen = parseCalendarQuarter(displayedPreset.value)
+  return chosen ? `${chosen.year} 年第 ${chosen.quarter} 季度` : periodLabels[displayedPreset.value as NamedPeriodPreset]
 })
 
 function select(key: PeriodPreset) {
@@ -56,14 +59,12 @@ function changeQuarter(value: number) {
 }
 
 const menu = computed(() => [
-  ...(Object.keys(periodLabels) as NamedPeriodPreset[])
-    .filter(key => key !== 'manual' && (key !== 'current-month' || props.dashboard))
-    .map(key => ({ label: periodLabels[key], onSelect: () => pickNamed(key) })),
+  ...namedPeriodPresets(props.dashboard).map(key => ({ label: periodLabels[key], onSelect: () => pickNamed(key) })),
   { label: '指定年份和季度', onSelect: pickCalendar },
   { label: periodLabels.manual, onSelect: () => pickNamed('manual') },
 ])
 
-function editBound(key: 'from' | 'through', value: string | number | undefined) {
+function editBound(key: 'from' | 'through', value: string) {
   pickNamed('manual')
   query.value = { ...query.value, [key]: value || null }
 }
@@ -89,14 +90,10 @@ function editBound(key: 'from' | 'through', value: string | number | undefined) 
       </UFormField>
     </div>
     <div class="grid gap-2" :class="{ 'grid-cols-2': !dashboard }">
-      <UFormField :label="dashboard ? '流动起始日期' : '起始日期'">
-        <UInput type="date" :model-value="String(query.from ?? '')" :required="dashboard" class="touch w-full"
-          @update:model-value="editBound('from', $event)" />
-      </UFormField>
-      <UFormField :label="dashboard ? '流动结束日期' : '结束日期'">
-        <UInput type="date" :model-value="String(query.through ?? '')" :required="dashboard" class="touch w-full"
-          @update:model-value="editBound('through', $event)" />
-      </UFormField>
+      <EditorDate :label="dashboard ? '流动起始日期' : '起始日期'" :model-value="String(query.from ?? '')" :required="dashboard"
+        @update:model-value="editBound('from', $event)" />
+      <EditorDate :label="dashboard ? '流动结束日期' : '结束日期'" :model-value="String(query.through ?? '')" :required="dashboard"
+        @update:model-value="editBound('through', $event)" />
     </div>
   </div>
 </template>

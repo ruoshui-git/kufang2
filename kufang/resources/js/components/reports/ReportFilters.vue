@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { kinds } from '../../locale'
 import { filterLabels, headers, presentation, type ReportQuery, type View } from '../../reportBrowse'
+import EditorDate from '../editors/EditorDate.vue'
 import ReportCutoff from './ReportCutoff.vue'
 import ReportPlaceFilter from './ReportPlaceFilter.vue'
 
@@ -55,10 +56,8 @@ function groupAt(index: number, key: string) {
     </label>
     <ReportCutoff v-if="!relative" v-model="query" />
     <template v-if="!relative">
-      <label v-for="key in ['from', 'through'].filter(key => Object.hasOwn(query, key))" :key="key" class="field">
-        <span>{{ filterLabels[key] }}</span>
-        <input :value="query[key] ?? ''" type="date" class="touch" @input="set(key, ($event.target as HTMLInputElement).value || null)">
-      </label>
+      <EditorDate v-for="key in ['from', 'through'].filter(key => Object.hasOwn(query, key))" :key="key"
+        :label="filterLabels[key]" :model-value="String(query[key] ?? '')" @update:model-value="set(key, $event || null)" />
     </template>
     <label v-for="key in Object.keys(selections).filter(key => Object.hasOwn(query, key))" :key="key" class="field">
       <span>{{ filterLabels[key] }}</span>
