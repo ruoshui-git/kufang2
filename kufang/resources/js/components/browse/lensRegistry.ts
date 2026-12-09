@@ -178,6 +178,15 @@ export function lensQuery(view: Lens, query: ReportQuery): ReportQuery {
 export function lensCell(row: OperatorRow, definition: BrowseColumn, layout: BrowseLayout, key: string, units: Record<string, string>) {
   const value = row.cells[key]
   if (key === 'baseUnit' && typeof value === 'string') return units[value] ?? unitName(value)
+  if (key === 'netAvailable') {
+    const directed = (quantity: string, code?: string) => {
+      const amount = `${decimal(quantity)}${code ? ` ${units[code] ?? unitName(code)}` : ''}`
+      if (/^-/.test(quantity)) return `${amount} ↓`
+      return quantity === '0' ? `${amount} →` : `+${amount} ↑`
+    }
+    if (Array.isArray(value) && value.every(part => 'quantity' in part)) return value.map(part => directed(part.quantity, part.baseUnit)).join('、')
+    if (typeof value === 'string') return directed(value, typeof row.cells.baseUnit === 'string' ? row.cells.baseUnit : undefined)
+  }
   if (Array.isArray(value) && value.every(part => 'quantity' in part)) return value.map(part => `${decimal(part.quantity)} ${units[part.baseUnit] ?? unitName(part.baseUnit)}`).join('、')
   if (typeof value === 'boolean') return value ? '是' : '否'
   if (definition.numeric === true && typeof value === 'string') {

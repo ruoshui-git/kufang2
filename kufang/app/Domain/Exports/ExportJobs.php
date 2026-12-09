@@ -3,6 +3,7 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
+use App\Domain\Places\Places;
 use App\Domain\Reports\ReportBrowse;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
@@ -59,7 +60,7 @@ final class ExportJobs
     /** @param array<string, mixed> $query
      * @return array<string, mixed>
      */
-    public function listing(array $query): array
+    public function listing(array $query, bool $forPage = false): array
     {
         foreach (array_keys($query) as $key) {
             ApiError::require(in_array($key, ['cursor', 'limit'], true), 'INVALID_FIELD', '/'.$key);
@@ -94,11 +95,33 @@ final class ExportJobs
                     return ['rows' => $rows, 'nextCursor' => PageCursor::token($this->access, 'm4_exports', $filter, $next)];
                 }
                 $next = $position;
-                $rows[] = self::present($row);
+                $data = self::present($row);
+                if ($forPage) {
+                    $data['presentation'] = $this->pagePresentation($row);
+                }
+                $rows[] = $data;
             }
         } while ($batch->count() === 100);
 
         return ['rows' => $rows, 'nextCursor' => null];
+    }
+
+    /** @return array{createdAt: string, view: string, scopeLabel: string, format: string} */
+    private function pagePresentation(stdClass $row): array
+    {
+        $input = self::decode($row->request);
+        $root = $input['query']['placeId'] ?? null;
+        $scope = '可导出库位';
+        if ($root !== null) {
+            $scope = '指定库位';
+            if ($this->access->placeVisible($root)) {
+                $place = (new Places($this->store, $this->access))->summary($root);
+                $scope = $place['label'].' · '.$place['codePath'];
+            }
+        }
+
+        return ['createdAt' => Wire::instant($row->requested_at), 'view' => $input['view'],
+            'scopeLabel' => $scope, 'format' => $input['format']];
     }
 
     /** @return array<string, mixed> */

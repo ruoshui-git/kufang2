@@ -3,10 +3,11 @@ import { Head } from '@inertiajs/vue3'
 import type { TableColumn } from '@nuxt/ui'
 import Shell from '../OperatorShell.vue'
 import ListDate from '../components/ListDate.vue'
-import { exportStatuses, exportViews, pendingExport, type ExportJob, type ExportListData, type ExportStatus } from '../exportJobs'
+import { exportStatuses, exportViews, pendingExport, type ExportJob, type ExportStatus } from '../exportJobs'
 import type { Session } from '../wire'
 
-defineProps<{ data: ExportListData; session: Session }>()
+type ExportRow = ExportJob & { presentation: { createdAt: string; view: string; scopeLabel: string; format: string } }
+defineProps<{ data: { rows: ExportRow[]; nextCursor: string | null }; session: Session }>()
 
 const wide = { class: { th: 'hidden sm:table-cell', td: 'hidden sm:table-cell' } }
 const desktop = { class: { th: 'hidden lg:table-cell', td: 'hidden lg:table-cell' } }
@@ -16,7 +17,7 @@ const statusStyle: Record<ExportStatus, string> = {
   queued: '',
   running: '',
 }
-const columns: TableColumn<ExportJob>[] = [
+const columns: TableColumn<ExportRow>[] = [
   { id: 'scope', header: '导出范围', meta: { class: { td: 'whitespace-normal' } } },
   { id: 'format', header: '格式', meta: wide },
   { id: 'status', header: '状态' },
@@ -38,13 +39,13 @@ const columns: TableColumn<ExportJob>[] = [
       :ui="{ root: 'border border-default rounded-[var(--radius-inner)] bg-default' }">
       <template #scope-cell="{ row: { original: job } }">
         <div class="grid gap-1">
-          <span>{{ job.manifest ? exportViews[job.manifest.query.view] : '导出任务' }}</span>
-          <span v-if="job.manifest" class="text-muted text-sm">
-            {{ job.manifest.query.query.placeId ? '指定库位' : '可导出库位' }} · 截至 <ListDate :value="job.manifest.asOf" />
+          <span>{{ exportViews[job.presentation.view] }}</span>
+          <span class="text-muted text-sm">
+            {{ job.presentation.scopeLabel }}<template v-if="job.manifest"> · 截至 <ListDate :value="job.manifest.asOf" /></template>
           </span>
         </div>
       </template>
-      <template #format-cell="{ row: { original: job } }">{{ job.manifest?.query.format.toUpperCase() ?? '—' }}</template>
+      <template #format-cell="{ row: { original: job } }">{{ job.presentation.format.toUpperCase() }}</template>
       <template #status-cell="{ row: { original: job } }">
         <div class="flex flex-wrap items-center gap-1 min-w-0">
           <UBadge color="neutral" variant="soft" :ui="{ base: statusStyle[job.status] }">
@@ -54,7 +55,7 @@ const columns: TableColumn<ExportJob>[] = [
         </div>
         <UProgress v-if="pendingExport(job)" :model-value="job.progress" aria-label="生成进度" size="xs" class="mt-1 max-w-32" />
       </template>
-      <template #created-cell>—</template>
+      <template #created-cell="{ row: { original: job } }"><ListDate :value="job.presentation.createdAt" show-time /></template>
       <template #size-cell>—</template>
       <template #actions-cell="{ row: { original: job } }">
         <div class="flex flex-wrap items-center gap-1">

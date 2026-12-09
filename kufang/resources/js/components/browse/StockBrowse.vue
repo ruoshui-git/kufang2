@@ -480,7 +480,8 @@ onBeforeUnmount(() => {
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="createActions[0] && !historical && !selectionMode" class="browse-create">
             <UButton :to="createActions[0].to" external :icon="createActions[0].icon">{{ createActions[0].label }}</UButton>
-            <UDropdownMenu v-if="createActions.length > 1" :items="createActions.slice(1)" :content="{ align: 'end' }" :external-icon="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
+            <UDropdownMenu v-if="createActions.length > 1" :items="createActions.slice(1)" :content="{ align: 'end' }"
+              :external-icon="false" :modal="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
               <UButton type="button" icon="i-lucide-chevron-down" aria-label="更多新建选项" />
             </UDropdownMenu>
           </UFieldGroup>

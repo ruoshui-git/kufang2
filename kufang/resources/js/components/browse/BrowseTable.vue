@@ -255,6 +255,7 @@ defineExpose({ focus })
   padding: var(--cell-pad-block) var(--cell-pad-inline);
   border-bottom: 1px solid var(--separator);
 }
+.browse-table-frame :deep(td) { vertical-align: middle; }
 .browse-table-frame :deep(tbody > tr:not(.browse-band-anchor):not(:has(.browse-group-band))) { height: var(--table-row-height); }
 .browse-table-frame :deep(.browse-pin) { position: sticky; left: var(--browse-identity-left); z-index: 7; background: var(--surface); }
 .browse-pin-selection :deep(th:first-child), .browse-pin-selection :deep(tbody > tr:not(:has(.browse-group-band)) > td:first-child) {

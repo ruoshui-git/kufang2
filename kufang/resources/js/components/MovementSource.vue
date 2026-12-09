@@ -208,7 +208,8 @@ function find() {
       <FieldInput v-if="condition === 'fit'" id="stock-search" v-model="query" label="物品名称或编码" type="search" :disabled="locked"
         @keydown.enter.prevent="find" />
     </div>
-    <UButton class="touch w-fit" type="button" :disabled="locked || loading || !place" @click="find">查找库存</UButton>
+    <UButton class="touch w-fit" type="button" :disabled="locked || loading || !place"
+      :ui="{ base: 'hover:bg-[var(--brand-hover)]' }" @click="find">查找库存</UButton>
     <details v-if="place" class="stack">
       <summary class="touch cursor-pointer py-3">按编码查找库存</summary>
       <ScanLookup :disabled="locked || loading" :types="['item', 'lot', 'unit']" :begin="scanSession" />

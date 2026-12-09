@@ -9,6 +9,7 @@ use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
+use App\Domain\Exports\ExportJobs;
 use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
@@ -70,9 +71,11 @@ final class PageController
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
                     try {
-                        $data = $component === 'Dashboard'
-                            ? (new OperatorDashboard($store, $access, $now))->read(InventoryQueries::query($request) + ['profile' => 'operator'])
-                            : $endpoint::read($store, $access, $query, $target, $request, $now);
+                        $data = match ($component) {
+                            'Dashboard' => (new OperatorDashboard($store, $access, $now))->read(InventoryQueries::query($request) + ['profile' => 'operator']),
+                            'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
+                            default => $endpoint::read($store, $access, $query, $target, $request, $now),
+                        };
                         if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $places = $access->readableStorablePlaces();

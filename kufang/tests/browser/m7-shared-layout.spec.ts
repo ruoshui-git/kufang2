@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 import { fixtureOrigin, seedScenario, synthetic, wire } from './fixtures.ts'
 import { test } from './worker-fixture.ts'
@@ -43,6 +44,7 @@ test('operator tables fit their default columns and document metadata uses the s
         const quantity = page.getByRole('columnheader', { name: lens === 'loans' ? '未归还' : '可用变化' }).first()
         await expect(quantity).toBeInViewport({ ratio: 1 })
         await expect(quantity).toHaveCSS('text-align', 'end')
+        await expect(rows.first().getByRole('cell').first()).toHaveCSS('vertical-align', 'middle')
       } else if (lens === 'loans') {
         const row = rows.first()
         await expect(row.locator('.item-amount')).toHaveCount(1)
@@ -54,6 +56,7 @@ test('operator tables fit their default columns and document metadata uses the s
         expect(dateBounds!.x + dateBounds!.width).toBeLessThanOrEqual(metadataBounds!.x + metadataBounds!.width)
       }
       if (lens === 'movements' && grain === 'lines') {
+        await expect(rows.filter({ hasText: /[+−]\d+ 个 [↑↓]/ }).first()).toBeVisible()
         const facets = page.locator('.browse-movement-types')
         await expect(facets.getByRole('button', { name: '出库 0' })).toHaveCount(0)
         await facets.getByRole('button', { name: '更多类型' }).click()
@@ -62,6 +65,13 @@ test('operator tables fit their default columns and document metadata uses the s
         if (!desktop) await expect(facets).toHaveCSS('flex-wrap', 'nowrap')
       }
     }
+    const create = page.locator('.browse-create').getByRole('button', { name: '更多新建选项' })
+    await create.click()
+    await expect(page.getByRole('menuitem', { name: lens === 'movements' ? '移库' : '归还结算', exact: true })).toBeVisible()
+    const audit = await new AxeBuilder({ page }).analyze()
+    expect(audit.violations.filter(issue => issue.impact === 'serious' || issue.impact === 'critical')).toEqual([])
+    await page.keyboard.press('Escape')
+    await expect(create).toBeFocused()
   }
 
   const { csrfToken } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
