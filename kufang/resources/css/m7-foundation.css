@@ -32,6 +32,7 @@
   --ui-primary: var(--brand);
   --ui-error: var(--danger);
   --ui-text-muted: var(--secondary);
+  --ui-text-dimmed: var(--secondary);
 }
 
 :root {
