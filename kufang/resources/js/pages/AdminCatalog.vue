@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
+import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
+import BrowseCover from '../components/browse/BrowseCover.vue'
+import type { Cover } from '../components/browse/stockRegistry'
 import CatalogStructure from '../components/CatalogStructure.vue'
 import ItemForm from '../components/ItemForm.vue'
 import OperatorUnitList from '../components/OperatorUnitList.vue'
-import FieldInput from '../components/FieldInput.vue'
 import { categoryName, queryPath } from '../admin'
 import type { CatalogItem, CatalogOptions, PageRows, Session } from '../wire'
 
-const { writable } = defineProps<{ session: Session; data: PageRows<CatalogItem>; catalogOptions: CatalogOptions; writable: boolean }>()
+const { writable, catalogOptions } = defineProps<{
+  session: Session; data: PageRows<CatalogItem>; catalogOptions: CatalogOptions; writable: boolean
+  thumbnails?: Record<string, Cover | null>
+}>()
 const path = '/admin/catalog'
 const query = new URLSearchParams(location.search)
 const original = {
@@ -17,13 +22,32 @@ const original = {
   includeRetired: query.get('includeRetired'),
 }
 const q = ref(original.q ?? '')
-const category = ref(original.uncategorized === 'true' ? 'uncategorized' : original.categoryId ?? '')
+const appliedCategory = original.uncategorized === 'true' ? 'uncategorized' : original.categoryId ?? ''
+const category = ref(appliedCategory)
 const inactive = ref(original.includeRetired === 'true')
+const categories = computed(() => [
+  { label: '全部分类', value: '' },
+  { label: '未分类', value: 'uncategorized' },
+  ...catalogOptions.categories.map(row => ({ label: categoryName(row, catalogOptions.categories), value: row.id })),
+])
+const chips = computed(() => [
+  ...(original.categoryId || original.uncategorized === 'true' ? [{ key: 'category', label: '分类',
+    text: categories.value.find(choice => choice.value === appliedCategory)?.label ?? '分类' }] : []),
+  ...(original.includeRetired === 'true' ? [{ key: 'retired', label: '停用物品筛选', text: '包含停用物品' }] : []),
+])
 const creating = ref(writable && location.hash === '#new-item')
 const unitPath = ref('/operator/units')
+function search() {
+  location.assign(queryPath(path, { ...original, q: q.value }))
+}
 function filter() {
   location.assign(queryPath(path, { q: q.value, categoryId: category.value === 'uncategorized' ? null : category.value,
     uncategorized: category.value === 'uncategorized' || null, includeRetired: inactive.value || null }))
+}
+function removeFilter(key: string) {
+  location.assign(queryPath(path, key === 'category'
+    ? { ...original, q: q.value, categoryId: null, uncategorized: null }
+    : { ...original, q: q.value, includeRetired: null }))
 }
 function openItem(item: CatalogItem) {
   location.assign(`${path}/items/${item.id}`)
@@ -38,36 +62,36 @@ const columns: TableColumn<CatalogItem>[] = [
 
 <template>
   <AdminShell title="物品目录" :session="session">
-    <CatalogStructure :session="session" :options="catalogOptions" :writable="writable" />
-    <UModal title="计量单位" description="查看当前目录中引用每个单位的物品数。">
-      <UButton type="button" variant="outline" color="neutral">查看计量单位</UButton>
-      <template #body>
-        <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+    <template #actions>
+      <UModal title="计量单位" description="查看当前目录中引用每个单位的物品数。">
+        <UButton class="touch" type="button" variant="outline" color="neutral">查看计量单位</UButton>
+        <template #body>
+          <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+        </template>
+      </UModal>
+      <UButton v-if="writable" class="touch" type="button" icon="i-lucide-plus" aria-controls="new-item"
+        :aria-expanded="creating" @click="creating = !creating">{{ creating ? '关闭新建物品' : '新建物品' }}</UButton>
+    </template>
+    <AdminSearch v-model="q" label="物品名称或编码" :chips="chips" @submit="search"
+      @open-filters="category = appliedCategory; inactive = original.includeRetired === 'true'" @apply="filter" @remove="removeFilter">
+      <template #filters>
+        <UFormField label="分类">
+          <USelectMenu v-model="category" :items="categories" value-key="value" class="w-full" />
+        </UFormField>
+        <UCheckbox v-model="inactive" label="包含停用物品" />
       </template>
-    </UModal>
-    <UButton v-if="writable" class="touch" type="button" :aria-expanded="creating" @click="creating = !creating">{{ creating ? '关闭新建物品' : '新建物品' }}</UButton>
+    </AdminSearch>
+    <CatalogStructure :session="session" :options="catalogOptions" :writable="writable" />
     <div v-if="creating" id="new-item">
       <ItemForm :session="session" :options="catalogOptions" @saved="openItem" />
     </div>
-    <form class="panel stack" aria-label="筛选物品目录" @submit.prevent="filter">
-      <div class="fields">
-        <FieldInput id="catalog-q" v-model="q" label="物品名称或编码" type="search" />
-        <div class="field">
-          <label for="category-filter">分类</label>
-          <select id="category-filter" v-model="category" class="touch">
-            <option value="">全部分类</option><option value="uncategorized">未分类</option>
-            <option v-for="row in catalogOptions.categories" :key="row.id" :value="row.id">{{ categoryName(row, catalogOptions.categories) }}</option>
-          </select>
-        </div>
-      </div>
-      <div class="actions">
-        <label class="place-choice touch"><input v-model="inactive" type="checkbox" /> 包含停用物品</label>
-        <UButton type="submit" class="touch">筛选</UButton>
-      </div>
-    </form>
-    <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="物品目录">
+    <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="物品目录" class="table-scroll"
+      :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
       <template #name-cell="{ row: { original: item } }">
-        <ULink :to="`${path}/items/${item.id}`" external class="text-primary">{{ item.name }}</ULink>
+        <div class="flex min-w-32 items-center gap-2">
+          <BrowseCover v-if="thumbnails?.[item.id]" :cover="thumbnails[item.id]" :name="item.name" class="shrink-0" />
+          <ULink :to="`${path}/items/${item.id}`" external class="text-link touch break-anywhere">{{ item.name }}</ULink>
+        </div>
       </template>
       <template #baseUnit-cell="{ row }">
         {{ catalogOptions.units.find(unit => unit.code === row.original.baseUnit)?.label ?? row.original.baseUnit }}
@@ -77,6 +101,7 @@ const columns: TableColumn<CatalogItem>[] = [
       </template>
     </UTable>
     <UEmpty v-else icon="i-lucide-package" title="没有符合条件的物品" />
-    <a v-if="data.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.nextCursor })">下一页</a>
+    <UButton v-if="data.nextCursor" :to="queryPath(path, { ...original, cursor: data.nextCursor })"
+      external color="neutral" variant="outline" class="touch">下一页</UButton>
   </AdminShell>
 </template>

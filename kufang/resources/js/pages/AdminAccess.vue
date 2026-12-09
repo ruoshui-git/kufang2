@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
+import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
-import FieldInput from '../components/FieldInput.vue'
 import OperatorCommands from '../components/OperatorCommands.vue'
 import { queryPath } from '../admin'
 import type { Account, PageRows, Session } from '../wire'
@@ -18,11 +18,9 @@ function filter() {
 
 <template>
   <AdminShell title="账号和权限" :session="session">
-    <form class="panel actions" aria-label="搜索账号" @submit.prevent="filter">
-      <FieldInput id="account-query" v-model="search" label="登录名" type="search" />
-      <UButton type="submit" class="touch self-end">搜索</UButton>
-    </form>
-    <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="账号">
+    <AdminSearch v-model="search" label="登录名" @submit="filter" />
+    <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="账号"
+      class="table-scroll" :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
       <template #login-cell="{ row: { original: account } }">
         <ULink class="text-link touch break-anywhere" :to="`/admin/access/${account.id}`" external>{{ account.login }}</ULink>
       </template>
@@ -31,7 +29,8 @@ function filter() {
       </template>
     </UTable>
     <UEmpty v-else icon="i-lucide-user" title="没有符合条件的账号。" />
-    <a v-if="data.nextCursor" class="text-link touch" :href="queryPath('/admin/access', { q, cursor: data.nextCursor })">下一页</a>
+    <UButton v-if="data.nextCursor" :to="queryPath('/admin/access', { q, cursor: data.nextCursor })"
+      external color="neutral" variant="outline" class="touch">下一页</UButton>
     <OperatorCommands :operator-command-prefix="operatorCommandPrefix" />
   </AdminShell>
 </template>

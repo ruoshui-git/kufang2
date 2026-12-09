@@ -10,6 +10,7 @@ use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Exports\ExportJobs;
+use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
@@ -352,9 +353,17 @@ final class PageController
 
         $data = InventoryQueries::read($store, $access, $query, $target, $request, $now);
 
+        if ($component === 'AdminCatalog') {
+            $ids = array_column($data['rows'], 'id');
+            $covers = ItemCoverBatch::project($store, $access, array_map(
+                static fn (string $id): array => ['itemId' => $id, 'placeId' => null], $ids,
+            ));
+            $thumbnails = ['thumbnails' => (object) array_combine($ids, $covers)];
+        }
+
         return match ($section) {
             'catalog' => ['data' => $data, 'catalogOptions' => $this->catalogOptions($store, $access, $now),
-                'writable' => $access->mode('catalog_write') === 'direct'],
+                'writable' => $access->mode('catalog_write') === 'direct'] + ($thumbnails ?? []),
             'places' => ['data' => $data, 'placeOptions' => $this->visiblePlaces($store, $access),
                 'createTemple' => $access->mode('manage_places') === 'direct',
                 'goLiveRoomIds' => MovementQueries::goLiveRoomIds($store, $access)],
