@@ -3,13 +3,19 @@ import { Head } from '@inertiajs/vue3'
 import type { TableColumn } from '@nuxt/ui'
 import Shell from '../OperatorShell.vue'
 import ListDate from '../components/ListDate.vue'
-import { exportStatuses, exportViews, pendingExport, type ExportJob, type ExportListData } from '../exportJobs'
+import { exportStatuses, exportViews, pendingExport, type ExportJob, type ExportListData, type ExportStatus } from '../exportJobs'
 import type { Session } from '../wire'
 
 defineProps<{ data: ExportListData; session: Session }>()
 
 const wide = { class: { th: 'hidden sm:table-cell', td: 'hidden sm:table-cell' } }
 const desktop = { class: { th: 'hidden lg:table-cell', td: 'hidden lg:table-cell' } }
+const statusStyle: Record<ExportStatus, string> = {
+  ready: 'bg-[var(--success-tint)] text-[var(--success)]',
+  failed: 'bg-[var(--danger-tint)] text-[var(--danger)]',
+  queued: '',
+  running: '',
+}
 const columns: TableColumn<ExportJob>[] = [
   { id: 'scope', header: '导出范围', meta: { class: { td: 'whitespace-normal' } } },
   { id: 'format', header: '格式', meta: wide },
@@ -41,7 +47,7 @@ const columns: TableColumn<ExportJob>[] = [
       <template #format-cell="{ row: { original: job } }">{{ job.manifest?.query.format.toUpperCase() ?? '—' }}</template>
       <template #status-cell="{ row: { original: job } }">
         <div class="flex flex-wrap items-center gap-1 min-w-0">
-          <UBadge :color="job.status === 'failed' ? 'error' : job.status === 'ready' ? 'success' : 'neutral'" variant="soft">
+          <UBadge color="neutral" variant="soft" :ui="{ base: statusStyle[job.status] }">
             {{ exportStatuses[job.status] }}
           </UBadge>
           <span v-if="pendingExport(job)" class="tabular-nums">{{ job.progress }}%</span>
