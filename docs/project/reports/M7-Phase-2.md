@@ -28,4 +28,12 @@
 ## Remaining milestone work
 
 - **Pending.** Phase 3B consumes the in-memory handoffs in native editors. Phase 4A owns the browser redirect cutover and Phase 4B owns the full thumbnail protocol and fresh-clone milestone gate. [Slice plan](../../ui/M7-slices.md)
-- **Pending.** Root's visual review and an author-independent Phase 2 review precede Phase 3. The Phase 2 changes span the worker accounts used before the credit interruptions. [Review rule](../briefs/M7-orchestrator.md)
+- **Verified.** Root recorded M7UX2 and amended the review sequence under D-085. Phase 3 follows the shared visual fixes and their recapture. One cumulative author-independent review covers the three phase ranges before the Phase 4 milestone gate. [M7UX2](../REVIEW_FINDINGS.md#review-m7ux2--root-visual-review-of-phase-2-screenshots-0cdc639-2026-12-09) · [D-085](../DECISIONS.md#L833)
+
+## M7UX2 recheck
+
+**Verified.** The Phase 1 implementation range for cumulative review is `ca98a09..bc318ca`. The Phase 2 implementation and visual-fix range begins at `bc318ca` and includes the shared M7UX2 fixes at `159edd3`. This second range includes the M7UX1 polish that landed alongside early Phase 2 slices.
+
+**Verified.** All operator pages use the shell's fluid gutters. The shared table uses compact default dimensions for dates, identifiers and numbers, with the extra space going to names and locations. Numeric headers align to the end. The shared date display uses site time and exposes seconds in the tooltip. The movement facets use the library menu for zero-result types. Counts use translated metrics in the summary and its details. The loan list uses one primary quantity and a labeled secondary quantity. [Shell](../../../kufang/resources/js/OperatorShell.vue) · [Table](../../../kufang/resources/js/components/browse/BrowseTable.vue) · [Date display](../../../kufang/resources/js/components/ListDate.vue) · [Browser assertions](../../../kufang/tests/browser/m7-shared-layout.spec.ts)
+
+**Verified.** Drafts and activities share the search and filter component. Activities exposes the filter controls because its frozen relation has no text search. The export table shows the available report scope, format and status, and uses an em dash for creation time and size, which the frozen job DTO omits. The cutoff remains labeled as a cutoff. The account button keeps the signed-in login under D-085.3. [Toolbar](../../../kufang/resources/js/components/browse/BrowseSearch.vue) · [Exports](../../../kufang/resources/js/pages/ExportList.vue) · [Activities authorization](../contracts/M7.md#r04--explicit-operator-search)
