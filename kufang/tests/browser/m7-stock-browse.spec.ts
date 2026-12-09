@@ -163,6 +163,17 @@ test('UTable spans both server prefixes, pins identity, resizes and roves with a
     await page.mouse.up()
     await expect(resize).toHaveAttribute('aria-valuenow', String(initialWidth + 12))
   } else {
+    const handle = (await resize.boundingBox())!
+    const touch = await page.context().newCDPSession(page)
+    try {
+      const point = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: point.x - 20 }] })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await expect(resize).toHaveAttribute('aria-valuenow', String(initialWidth - 28))
+    } finally {
+      await touch.detach()
+    }
     await page.keyboard.press('End')
     await expect(identity).not.toHaveCSS('position', 'sticky')
     await page.keyboard.press('Home')
