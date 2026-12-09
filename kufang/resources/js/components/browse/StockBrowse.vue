@@ -411,6 +411,19 @@ function setSelectionMode(enabled: boolean) {
   if (!selectionMode.value) selected.value = new Set()
 }
 
+function browseShortcut(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey
+    || document.querySelector('[role="dialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return
+  if (event.key === 'Escape' && selectionMode.value) {
+    event.preventDefault()
+    setSelectionMode(false)
+  } else if (event.key === '/' && showSearch && event.target instanceof HTMLElement
+    && !event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [contenteditable="true"]')) {
+    event.preventDefault()
+    browse.value?.querySelector<HTMLInputElement>('[data-m7-search] input')?.focus()
+  }
+}
+
 function removeSelected(rowIds: SelectionRowId[]) {
   const removed = new Set(rowIds.map(identity))
   selected.value = new Set([...selected.value].filter(key => !removed.has(key)))
@@ -435,10 +448,12 @@ watch(historical, value => { if (value) setSelectionMode(false) })
 watch(result, queuePosition, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('scroll', queuePosition, { passive: true })
+  document.addEventListener('keydown', browseShortcut)
   void loadMissingProjection().then(() => initializePosition(true))
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', queuePosition)
+  document.removeEventListener('keydown', browseShortcut)
   clearTimeout(scrollTimer)
   clearTimeout(debounce)
 })
