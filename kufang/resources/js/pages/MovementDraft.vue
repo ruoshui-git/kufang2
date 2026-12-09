@@ -82,7 +82,7 @@ const destination = ref(remembered.value)
 const note = ref(initialInput.note ?? '')
 const originalAt = ref(initialInput.effectiveAt)
 const effective = ref(initialInput.effectiveAt ? siteInput(initialInput.effectiveAt) : '')
-const offset = ref('')
+const offset = ref(initialInput.effectiveAt ? new Date(initialInput.effectiveAt).toISOString() : '')
 const display = reactive({
   items: { ...props.movementOptions.display.items },
   places: { ...props.movementOptions.display.places },
@@ -115,8 +115,8 @@ function makeRow(line: MovementLine) {
 function wireTime() {
   if (!effective.value) return null
   const original = originalAt.value
-  if (original && effective.value === siteInput(original) && !offset.value) return original
-  return instants.value.length === 1 ? instants.value[0]! : offset.value || null
+  if (original && effective.value === siteInput(original) && (!offset.value || offset.value === new Date(original).toISOString())) return original
+  return instants.value.length === 1 ? instants.value[0]! : instants.value.find(instant => instant === offset.value) ?? null
 }
 
 function entryOptions(line: MovementLine) {
@@ -287,7 +287,7 @@ function reapply() {
   rows.value = input.lines.map(makeRow)
   note.value = input.note ?? ''
   effective.value = local?.effective ?? (input.effectiveAt ? siteInput(input.effectiveAt) : '')
-  offset.value = local?.offset ?? ''
+  offset.value = local?.offset ?? (input.effectiveAt ? new Date(input.effectiveAt).toISOString() : '')
   destination.value = local?.destination ?? remembered.value
   attribution.value = operationAttribution(input)
   buffer()
@@ -329,7 +329,7 @@ const errorText = computed(() => {
             <p v-if="!instants.length" role="status">该时刻在纽约当地不存在，请选择其他时间。</p>
             <EditorSelect v-else-if="instants.length > 1" id="movement-offset" v-model="offset" :disabled="disabled"
               label="重复的当地时间，请选择时区偏移" placeholder="请选择一个时刻"
-              :items="instants.map(value => ({ value, label: siteTime(value) }))" @update:model-value="buffer" />
+              :items="instants.map(value => ({ value, label: `${siteTime(value)} · ${value.slice(11, 19)} UTC` }))" @update:model-value="buffer" />
           </EditorEffectiveTime>
           <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled"
             @update:model-value="changeDestination" />

@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import StagePickerReview from './editors/StagePickerReview.vue'
 import EditorActions from './editors/EditorActions.vue'
 import EditorDisclosure from './editors/EditorDisclosure.vue'
-import EditorEffectiveTime from './editors/EditorEffectiveTime.vue'
+import LoanCountTime from './LoanCountTime.vue'
 import EditorSelect from './editors/EditorSelect.vue'
 import FieldInput from './editors/EditorText.vue'
 import PlacePicker from './PlacePicker.vue'
@@ -22,7 +22,8 @@ import ScanLookup from './ScanLookup.vue'
 import type { EditorAsync, EditorNavigate, ScanSession } from '../editorAsync'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
-import { siteCivil, siteInstant, unitName } from '../locale'
+import { siteInstant, unitName } from '../locale'
+import { editorTime, effectiveTime } from '../loanCount'
 import { stagedImage } from '../recordEvidence'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
 import type {
@@ -46,12 +47,12 @@ const props = defineProps<{
   error?: ApiError
   savedVersion?: number
   conflicted?: boolean
-  recovered?: { destination: string; clock: string; newLots: NewDraftLot[] }
+  recovered?: { destination: string; clock: string; clockOffset?: string; newLots: NewDraftLot[] }
   saveDraft: (navigate: EditorNavigate, input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   validation: [error: ApiError]
-  buffer: [input: ReceiptInput, valid: boolean, local: {destination: string; clock: string; newLots: NewDraftLot[]}]
+  buffer: [input: ReceiptInput, valid: boolean, local: { destination: string; clock: string; clockOffset: string; newLots: NewDraftLot[] }]
 }>()
 
 type Allocation = ReceiptLine['allocations'][number] & {
@@ -99,8 +100,10 @@ const source = ref(props.input.source ?? '')
 const receiptPurpose = ref(props.input.receiptPurpose ?? '')
 const note = ref(props.input.note ?? '')
 const donorId = ref(props.input.donorId ?? '')
-const savedClock = props.input.effectiveAt ? siteCivil(props.input.effectiveAt) : ''
-const clock = ref(props.recovered?.clock ?? savedClock)
+const savedTime = editorTime(props.input.effectiveAt)
+const clock = ref(props.recovered?.clock ?? savedTime.civil)
+const clockOffset = ref(props.recovered?.clockOffset ?? (clock.value === savedTime.civil ? savedTime.offset : siteInstant(clock.value) ?? ''))
+const effectiveAt = computed(() => effectiveTime(clock.value, clockOffset.value, props.input.effectiveAt))
 let originalClock = clock.value
 const amount = ref(props.input.declared?.amount ?? '')
 const currency = ref(props.input.declared?.currency ?? '')
@@ -111,9 +114,9 @@ let evidenceBinding: ReturnType<EditorAsync['bind']>
 let uploadKey = crypto.randomUUID()
 const metadata = () => ({ source: source.value || null, receiptPurpose: receiptPurpose.value || null,
   note: note.value || null, donorId: donorId.value || null, evidence: evidence.value,
-  effectiveAt: clock.value === savedClock ? props.input.effectiveAt : clock.value ? siteInstant(clock.value) : null,
+  effectiveAt: effectiveAt.value ?? null,
   declared: amount.value || currency.value ? { amount: amount.value, currency: currency.value } : null })
-const validMetadata = () => (!clock.value || siteInstant(clock.value) !== null)
+const validMetadata = () => effectiveAt.value !== undefined
   && (!donorId.value || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(donorId.value))
   && (!(amount.value || currency.value) || /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(amount.value) && /^[A-Z]{3}$/.test(currency.value))
 let originalMetadata = JSON.stringify(metadata())
@@ -196,14 +199,14 @@ function updateDirty() {
     return { itemId, qty, entryUnit, to, allocations }
   })
   emit('buffer', { ...props.input, ...metadata(), ...attribution.value, lines }, valid,
-    { destination: destination.value, clock: clock.value, newLots })
+    { destination: destination.value, clock: clock.value, clockOffset: clockOffset.value, newLots })
 }
 
 function positiveQuantity(qty: string) {
   return /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(qty) && /[1-9]/.test(qty)
 }
 
-watch([source, receiptPurpose, note, donorId, clock, amount, currency, evidence], updateDirty, { deep: true })
+watch([source, receiptPurpose, note, donorId, clock, clockOffset, amount, currency, evidence], updateDirty, { deep: true })
 watch(() => props.savedVersion, () => {
   initialLines = editableLines()
   originalAttribution = JSON.stringify(attribution.value)
@@ -726,9 +729,7 @@ function save() {
     <StagePickerReview :busy="stage.busy.value" :message="stage.message.value" :count="stage.resolved.value.length"
       @accept="stage.accept" @cancel="stage.cancel" />
     <div class="stack">
-      <EditorEffectiveTime id="receipt-clock" v-model="clock" :disabled="disabled" :invalid="!!clock && !siteInstant(clock)">
-        <p v-if="clock && !siteInstant(clock)" class="error" role="status">请输入有效的纽约日期和时间。</p>
-      </EditorEffectiveTime>
+      <LoanCountTime id="receipt-clock" v-model:civil="clock" v-model:offset="clockOffset" label="生效时间" :disabled="disabled" />
       <h2>操作物资</h2>
       <p class="muted">登记每项物资的数量、批次与存放位置。</p>
       <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
@@ -800,7 +801,7 @@ function save() {
           </div>
           <ScanLookup v-if="allocationPicker === allocation.key" browse :item-id="row.line.itemId"
             :types="[tracking(row) === 'lot' ? 'lot' : 'unit']" :disabled="disabled" :begin="() => beginAllocationLookup(row, allocation)" />
-          <LotDates v-if="allocation.dates" v-model="allocation.dates" @input="changed(row)" @change="changed(row)" />
+          <LotDates v-if="allocation.dates" v-model="allocation.dates" :disabled="disabled" @update:model-value="changed(row)" />
           <FieldInput v-if="tracking(row) === 'lot'" :id="`allocation-qty-${allocation.key}`"
             v-model="allocation.qty" label="分配数量（基本单位）" inputmode="decimal" required
             :invalid="invalid(index, `allocations/${number}/qty`)" @update:model-value="changed(row)" />

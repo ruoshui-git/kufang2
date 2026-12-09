@@ -37,6 +37,7 @@ const props = defineProps<{
   catalogOptions?: CatalogOptions
   loanCountOptions?: LoanCountOptions
   recoverySource?: string
+  back?: string
   originalRecord?: EventRecord
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
@@ -71,7 +72,7 @@ const editorContext: Record<string, { icon: string; description: string; back: s
 }
 const heading = computed(() => ({
   ...(editorContext[kind] ?? { icon: 'i-lucide-arrow-right-left', back: destinations.movements.href }),
-  ...(currentDraft.value ? { back: '/drafts' } : {}),
+  ...(currentDraft.value ? { back: '/drafts' } : props.back ? { back: props.back } : {}),
 }))
 const [DefineActions, ReviewActions] = createReusableTemplate()
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
@@ -123,7 +124,7 @@ const fields = computed(() => {
   return { [error.value.field]: `第 ${Number(match[1]) + 1} 项 · ${names[match[2] as keyof typeof names]}` }
 })
 
-function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; newLots: NewDraftLot[] }) {
+function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; clockOffset: string; newLots: NewDraftLot[] }) {
   extraError.value = undefined
   const destination = localInput.destination || null
   requestedPreference = destination === remembered.value ? undefined : { placeId: destination }
@@ -241,7 +242,8 @@ async function propose() {
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
           :session="session" :stage="staged" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
           :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
-          :saved-version="saved?.version" :conflicted="!!conflict" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
+          :saved-version="saved?.version" :conflicted="!!conflict"
+          :recovered="(local as { destination: string; clock: string; clockOffset?: string; newLots: NewDraftLot[] } | undefined)"
           :save-draft="save" @validation="showError" @buffer="bufferReceipt">
           <template #actions><ReviewActions /></template>
         </ReceiptEditor>
@@ -312,6 +314,7 @@ async function propose() {
         <ReviewActions />
       </EditorActions>
       <template #summary>
+        <slot name="summary-context" />
         <p v-if="!rowCount" class="muted">尚未添加物品</p>
         <ul v-else-if="lines.length" class="stack" aria-label="明细摘要">
           <li v-for="(line, index) in lines" :key="index" class="break-anywhere">
@@ -320,7 +323,7 @@ async function propose() {
           </li>
         </ul>
         <p v-else class="muted">{{ rowCount }} 行</p>
-      <section v-if="currentDraft" class="stack" aria-label="草稿信息">
+        <section v-if="currentDraft" class="stack" aria-label="草稿信息">
         <dl class="details">
           <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
           <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
@@ -337,8 +340,7 @@ async function propose() {
             {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
           </li>
         </ul>
-      </section>
-
+        </section>
       </template>
     </EditorWorkspace>
   </Shell>

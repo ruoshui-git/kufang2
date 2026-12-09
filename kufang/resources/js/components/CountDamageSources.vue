@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
-import FieldInput from './FieldInput.vue'
+import FieldInput from './editors/EditorText.vue'
 import { useEditorPage, holdingIdentity } from '../loanCount'
 import type { EditorAsync } from '../editorAsync'
 import type { CountDraftInput, HoldingKey } from '../wire'

@@ -24,9 +24,9 @@ const initial: DraftInitial = {
 
 <template>
   <DraftReview :initial="initial" :session="session" :loan-count-options="{ places: placeOptions }"
-    :recovery-source="`checkout.${data.checkoutId}`">
-    <template #context>
-      <dl class="details panel">
+    :recovery-source="`checkout.${data.checkoutId}`" :back="`/loans/${data.checkoutId}`">
+    <template #summary-context>
+      <dl class="details">
         <dt>借用人</dt><dd>{{ loanContext?.memberName ?? data.memberId }}</dd>
         <template v-if="loanContext?.effectiveAt"><dt>借出时间</dt><dd>{{ siteTime(loanContext.effectiveAt) }}</dd></template>
         <template v-if="loanContext?.activity"><dt>活动</dt><dd>{{ loanContext.activity.label }}</dd></template>

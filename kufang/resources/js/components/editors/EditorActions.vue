@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { useWindowSize } from '@vueuse/core'
+
 defineProps<{ count: number }>()
+const { height: layoutHeight } = useWindowSize({ type: 'inner', includeScrollbar: false })
+const { height: visibleHeight } = useWindowSize({ type: 'visual' })
 </script>
 
 <template>
-  <div class="editor-actions" data-testid="editor-actions">
+  <div class="editor-actions" :class="{ 'editor-actions-obstructed': layoutHeight - visibleHeight > 120 }" data-testid="editor-actions">
     <span class="muted tabular-nums" aria-live="polite">{{ count }} 行</span>
     <div class="actions"><slot /></div>
   </div>
@@ -12,7 +16,7 @@ defineProps<{ count: number }>()
 <style scoped>
 .editor-actions {
   position: sticky;
-  bottom: calc(var(--operator-bottom-height) + env(safe-area-inset-bottom));
+  bottom: var(--operator-bottom-height);
   z-index: var(--layer-chrome);
   display: flex;
   flex-wrap: wrap;
@@ -26,6 +30,7 @@ defineProps<{ count: number }>()
   box-shadow: 0 -2px 12px rgb(0 0 0 / 6%);
 }
 @media (max-width: 599px) {
-  .editor-actions { justify-content: space-between; bottom: var(--operator-bottom-height); }
+  .editor-actions { justify-content: space-between; }
 }
+@media (pointer: coarse) { .editor-actions-obstructed { position: static; } }
 </style>
