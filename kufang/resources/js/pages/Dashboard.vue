@@ -17,22 +17,25 @@ const props = defineProps<{
   dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string> }
 }>()
 const initial = new URLSearchParams(location.search)
-const placeId = ref(initial.get('placeId'))
+const appliedPlace = initial.get('placeId')
+const appliedCategories = (initial.get('categoryIds') ?? '').split(',').filter(Boolean)
+const appliedUncategorized = initial.get('uncategorized') === 'true'
+const placeId = ref(appliedPlace)
 const selectedPlace = computed({
   get: () => placeId.value ? [placeId.value] : [],
   set: ids => { placeId.value = ids.at(-1) ?? null },
 })
-const categories = ref((initial.get('categoryIds') ?? '').split(',').filter(Boolean))
-const uncategorized = ref(initial.get('uncategorized') === 'true')
-const from = ref(initial.get('from') ?? '')
-const through = ref(initial.get('through') ?? '')
+const categories = ref([...appliedCategories])
+const uncategorized = ref(appliedUncategorized)
+const from = ref('')
+const through = ref('')
 const nowDay = computed(() => listDate(props.data.asOf))
 const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
 const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
 const scope = computed(() => [
   placeName.value,
-  [categoryName.value, initial.get('uncategorized') === 'true' ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
+  [categoryName.value, appliedUncategorized ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
 ].join(' · '))
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters }))
@@ -47,18 +50,32 @@ const more = [
   ...props.data.actions.filter(action => !quick.some(entry => entry.path === action.href))
     .map(action => ({ label: action.label, to: action.href, external: true })),
   ...Object.entries(views).map(([view, label]) => ({
-    label, to: reportPath(`/browse/${view}`, { profile: 'operator', placeId: initial.get('placeId') }), external: true,
+    label, to: reportPath(`/browse/${view}`, { profile: 'operator', placeId: appliedPlace }), external: true,
   })),
   { label: '已保存视图', to: '/saved-views', external: true },
 ]
 
 function apply(overrides: ReportQuery = {}) {
   location.assign(reportPath('/dashboard', {
-    profile: 'operator', placeId: initial.get('placeId'),
-    categoryIds: (initial.get('categoryIds') ?? '').split(',').filter(Boolean),
-    uncategorized: initial.get('uncategorized') === 'true' || null,
+    profile: 'operator', placeId: appliedPlace,
+    categoryIds: appliedCategories,
+    uncategorized: appliedUncategorized || null,
     from: initial.get('from'), through: initial.get('through'), ...overrides,
   }))
+}
+
+function resetScope(open: boolean) {
+  if (!open) return
+  placeId.value = appliedPlace
+  categories.value = [...appliedCategories]
+  uncategorized.value = appliedUncategorized
+}
+
+function resetPeriod(open: boolean) {
+  if (!open) return
+  const [start, end] = movementPeriod.value?.split(' 至 ', 2) ?? []
+  from.value = start ?? ''
+  through.value = end ?? ''
 }
 
 function pickPeriod(days: number | 'month') {
@@ -82,7 +99,7 @@ function pickPeriod(days: number | 'month') {
           <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-down">导出</UButton>
           <template #body><ExportQueue :session="session" view="stock" :query="exportQuery" /></template>
         </UModal>
-        <UPopover :content="{ align: 'end' }">
+        <UPopover :content="{ align: 'end' }" @update:open="resetScope">
           <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">总览范围</UButton>
           <template #content="{ close }">
             <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, categoryIds: categories, uncategorized: uncategorized || null })">
@@ -114,7 +131,7 @@ function pickPeriod(days: number | 'month') {
 
     <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels">
       <template #period>
-        <UPopover :content="{ align: 'start' }">
+        <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
           <UButton class="touch" color="neutral" variant="outline" type="button"
             trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementPeriod }}</UButton>
           <template #content>
