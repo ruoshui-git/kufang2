@@ -48,12 +48,17 @@ export function holdingIdentity(key: HoldingKey) {
 }
 
 export function editorTime(instant: string | null) {
-  return { civil: instant ? siteInput(instant) : '', offset: instant ? new Date(instant).toISOString() : '' }
+  const utc = instant ? new Date(instant).toISOString() : ''
+  return { civil: instant ? siteInput(instant) : '', offset: utc ? `${utc.slice(0, 19)}.000Z` : '' }
 }
 
 export function effectiveTime(civil: string, offset: string, original: string | null) {
   if (!civil) return null
-  if (original && civil === siteInput(original) && offset === new Date(original).toISOString()) return original
+  if (original) {
+    const stored = editorTime(original)
+    // The offset choices use whole seconds. Preserve the original wire precision when that choice is retained.
+    if (civil === stored.civil && (offset === stored.offset || offset === new Date(original).toISOString())) return original
+  }
   const matches = localInstants(civil)
   return matches.length === 1 ? matches[0] : matches.find(match => match === offset)
 }

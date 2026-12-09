@@ -5,9 +5,9 @@ const value = defineModel<string>({ required: true })
 </script>
 
 <template>
-  <UFormField :label="label" :required="required">
+  <UFormField :label="label" :required="required" :error="invalid || undefined">
     <UInput :id="id" v-model="value" v-bind="$attrs" :required="required" :disabled="disabled" size="lg" class="w-full"
-      :ui="{ base: 'touch text-base' }" :aria-invalid="invalid || undefined" />
+      :ui="{ base: 'touch text-base' }" />
     <slot />
   </UFormField>
 </template>

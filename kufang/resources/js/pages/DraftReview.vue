@@ -37,6 +37,7 @@ const props = defineProps<{
   catalogOptions?: CatalogOptions
   loanCountOptions?: LoanCountOptions
   recoverySource?: string
+  back?: string
   originalRecord?: EventRecord
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
@@ -71,7 +72,7 @@ const editorContext: Record<string, { icon: string; description: string; back: s
 }
 const heading = computed(() => ({
   ...(editorContext[kind] ?? { icon: 'i-lucide-arrow-right-left', back: destinations.movements.href }),
-  ...(currentDraft.value ? { back: '/drafts' } : {}),
+  ...(currentDraft.value ? { back: '/drafts' } : props.back ? { back: props.back } : {}),
 }))
 const [DefineActions, ReviewActions] = createReusableTemplate()
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
@@ -123,7 +124,7 @@ const fields = computed(() => {
   return { [error.value.field]: `第 ${Number(match[1]) + 1} 项 · ${names[match[2] as keyof typeof names]}` }
 })
 
-function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; newLots: NewDraftLot[] }) {
+function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; clockOffset: string; newLots: NewDraftLot[] }) {
   extraError.value = undefined
   const destination = localInput.destination || null
   requestedPreference = destination === remembered.value ? undefined : { placeId: destination }
@@ -213,7 +214,6 @@ async function propose() {
     <EditorHeader :title="title" v-bind="heading" />
     <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或当前账号的访问权限已变更。" />
     <EditorWorkspace v-else :count="rowCount">
-      <slot name="context" />
       <p v-if="error" id="draft-error" ref="draftError" tabindex="-1" class="error" role="alert">{{ errorMessage(error, fields) }}</p>
       <NavigationRetry :editor="editor" />
       <section v-if="recovery || conflict" class="panel stack" aria-label="草稿恢复">
@@ -241,7 +241,8 @@ async function propose() {
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
           :session="session" :stage="staged" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
           :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
-          :saved-version="saved?.version" :conflicted="!!conflict" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
+          :saved-version="saved?.version" :conflicted="!!conflict"
+          :recovered="(local as { destination: string; clock: string; clockOffset?: string; newLots: NewDraftLot[] } | undefined)"
           :save-draft="save" @validation="showError" @buffer="bufferReceipt">
           <template #actions><ReviewActions /></template>
         </ReceiptEditor>
@@ -312,6 +313,7 @@ async function propose() {
         <ReviewActions />
       </EditorActions>
       <template #summary>
+        <slot name="summary-context" />
         <p v-if="!rowCount" class="muted">尚未添加物品</p>
         <ul v-else-if="lines.length" class="stack" aria-label="明细摘要">
           <li v-for="(line, index) in lines" :key="index" class="break-anywhere">
@@ -320,25 +322,24 @@ async function propose() {
           </li>
         </ul>
         <p v-else class="muted">{{ rowCount }} 行</p>
-      <section v-if="currentDraft" class="stack" aria-label="草稿信息">
-        <dl class="details">
-          <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
-          <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
-          <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
-          <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
-          <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
-          <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
-          <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
-            <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
-          </template>
-        </dl>
-        <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
-          <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
-            {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
-          </li>
-        </ul>
-      </section>
-
+        <section v-if="currentDraft" class="stack" aria-label="草稿信息">
+          <dl class="details">
+            <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
+            <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
+            <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
+            <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
+            <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
+            <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
+            <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
+              <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
+            </template>
+          </dl>
+          <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
+            <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
+              {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
+            </li>
+          </ul>
+        </section>
       </template>
     </EditorWorkspace>
   </Shell>
