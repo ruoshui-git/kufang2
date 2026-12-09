@@ -27,6 +27,7 @@ test('legacy browser lists map only valid equivalent filters to marked lenses', 
     $stock = $redirect("/holdings?placeId={$place}&itemId={$item}&q=synthetic+item&sort=itemName&direction=desc&cursor=old&limit=1&expiry=expired");
     expect($stock)->toBe("/browse/stock?profile=operator&placeId={$place}&itemId={$item}&sort=itemName&direction=desc&q=synthetic%20item&searchFields=item&locationDetail=true");
     expect($redirect('/holdings?sort=qty&direction=desc&itemId=missing&q=one&q=two'))->toBe('/browse/stock?profile=operator');
+    expect($redirect('/holdings?q=invalid%00search'))->toBe('/browse/stock?profile=operator');
     expect($redirect("/events?placeId={$place}&kind=count&cursor=old"))->toBe("/browse/movements?profile=operator&placeId={$place}&layout=records");
     expect($redirect('/events?kind=receipt&unknown=drop'))->toBe('/browse/movements?profile=operator&kind=receipt&layout=records');
     expect($redirect("/loans?placeId={$place}&status=all&from=2026-10-15"))->toBe("/browse/loans?profile=operator&placeId={$place}&state=all&layout=records");

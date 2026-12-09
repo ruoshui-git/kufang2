@@ -28,7 +28,10 @@ final class LegacyBrowseRedirect
                 continue;
             }
             try {
-                $value = $key === 'q' ? OperatorReportQuery::search($raw[$key], '/q') : Wire::normalize($raw[$key], $rule);
+                $value = Wire::normalize($raw[$key], $rule);
+                if ($key === 'q') {
+                    $value = OperatorReportQuery::search($value, '/q');
+                }
             } catch (ApiError) {
                 continue;
             }
