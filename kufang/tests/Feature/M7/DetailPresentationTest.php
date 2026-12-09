@@ -60,8 +60,9 @@ test('item detail table queries preserve the item cut-off and readable place and
         line(ITEM, '2') + ['from' => uid(A), 'loanAllocationIds' => [uid(1911)]],
     ]])['eventId'];
     $item = get('/operator/items/'.uid(ITEM), actor: Fixture::WEST);
-    $scope = ['profile' => 'operator', 'itemId' => uid(ITEM), 'asOf' => $item['stock']['asOf'], 'limit' => 12];
-    $holdings = $scope + ['sort' => 'place', 'columns' => 'placeCodePath,available,loaned,damaged,placeLabel,baseUnit'];
+    $scope = ['profile' => 'operator', 'itemId' => uid(ITEM), 'limit' => 12];
+    $holdings = $scope + ['asOf' => $item['stock']['asOf'], 'sort' => 'place',
+        'columns' => 'placeCodePath,available,loaned,damaged,placeLabel,baseUnit'];
     $rows = get('/browse/locations', $holdings, Fixture::WEST)['rows'];
     expect(array_column($rows, 'cells'))->toBe([['placeCodePath' => 'P210/P211', 'available' => '6', 'loaned' => '2',
         'damaged' => '0', 'placeLabel' => 'M2 place 211', 'baseUnit' => 'm2ea']]);
@@ -70,7 +71,10 @@ test('item detail table queries preserve the item cut-off and readable place and
 
     $movementRows = get('/browse/movements', $scope + ['columns' => 'recordId,effectiveAt,kind,touched'], Fixture::WEST)['rows'];
     expect(array_column($movementRows, 'id'))->toEqualCanonicalizing([$west, $checkout])
-        ->and(array_column($movementRows, 'id'))->not->toContain($east);
+        ->and(array_column($movementRows, 'id'))->not->toContain($east)
+        ->and(array_column(array_column($movementRows, 'links'), 0))->toEqualCanonicalizing([
+            ['label' => '查看单据', 'href' => '/events/'.$west], ['label' => '查看单据', 'href' => '/events/'.$checkout],
+        ]);
     $loans = get('/browse/loans', $scope + ['state' => 'all', 'columns' => 'recordId,effectiveAt,member,state,lent,outstanding'], Fixture::WEST);
     expect(array_column($loans['rows'], 'id'))->toBe([$checkout])
         ->and($loans['rows'][0]['cells'])->toMatchArray(['lent' => '2', 'outstanding' => '2'])

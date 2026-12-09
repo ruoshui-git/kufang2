@@ -22,7 +22,8 @@ const props = defineProps<{ session: Session; canEditItem: boolean; data: {
   links: { label: string; href: string }[]
 } }>()
 const placeId = new URLSearchParams(window.location.search).get('placeId')
-const scope = computed(() => ({ profile: 'operator', itemId: props.data.item.id, placeId, asOf: props.data.stock.asOf }))
+const scope = computed(() => ({ profile: 'operator', itemId: props.data.item.id, placeId }))
+const stockScope = computed(() => ({ ...scope.value, asOf: props.data.stock.asOf }))
 const media = computed(() => props.data.links.find(link => link.href.startsWith(`/items/${props.data.item.id}/media`))?.href)
 const provenance = computed(() => props.data.links.filter(link => link.href.startsWith('/events/')))
 const tracking = { none: '不追踪', lot: '批次', serial: '序列号' }
@@ -31,7 +32,7 @@ const metrics = [{ key: 'available', label: '可用' }, { key: 'loaned', label: 
 const stock = computed(() => props.data.stock.totals.byUnit.length ? props.data.stock.totals.byUnit
   : [{ baseUnit: props.data.item.baseUnit, quantities: {} }])
 const stockAction = computed(() => ({ label: '查看库存', icon: 'i-lucide-package',
-  to: reportPath('/browse/stock', { ...scope.value, locationDetail: placeId ? true : null }), external: true }))
+  to: reportPath('/browse/stock', { ...stockScope.value, locationDetail: placeId ? true : null }), external: true }))
 const primary = computed(() => props.canEditItem
   ? { label: '编辑物品资料', to: `/admin/catalog/items/${props.data.item.id}`, icon: 'i-lucide-pencil' }
   : stockAction.value)
@@ -78,10 +79,10 @@ const actions = computed(() => [
         <p class="text-muted text-sm">库存截至 <ListDate :value="data.stock.asOf" show-time /></p>
       </div>
     </ItemDetailMedia>
-    <ItemDetailReport view="locations" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    <ItemDetailReport view="locations" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     <template v-if="data.item.tracking !== 'none'">
       <ItemTraceList v-if="!placeId" :item-id="data.item.id" :tracking="data.item.tracking" />
-      <ItemDetailReport v-else :view="data.item.tracking" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+      <ItemDetailReport v-else :view="data.item.tracking" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     </template>
     <ItemDetailReport view="movements" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     <ItemDetailReport view="loans" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
