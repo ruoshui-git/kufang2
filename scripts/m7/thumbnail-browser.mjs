@@ -74,12 +74,14 @@ function validate(view, scenario, data) {
 }
 
 async function waitForRows(page, count, total) {
-  await page.waitForFunction(({ count, total, clock }) => {
+  const layout = page.viewportSize().width === 390 ? 'list' : 'table'
+  await page.waitForFunction(({ count, total, clock, layout }) => {
     const current = document.querySelector('[data-m7-view-ready]')
     return current?.getAttribute('data-m7-as-of') === clock &&
       current?.getAttribute('data-m7-row-count') === String(total) &&
+      current?.getAttribute('data-m7-layout') === layout &&
       document.querySelectorAll('[data-m7-result-row]').length === count
-  }, { count, total, clock: config.clock })
+  }, { count, total, clock: config.clock, layout })
 }
 
 async function paint(page, thumbnail = false) {

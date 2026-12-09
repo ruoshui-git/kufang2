@@ -367,7 +367,7 @@ onBeforeUnmount(() => {
         </template>
       </UAlert>
       <div v-if="result" class="browse-result" :class="{ 'browse-result--pending': awaitingResult }" :aria-busy="busy"
-        :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''"
+        :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''" :data-m7-layout="layout"
         :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
         <div role="region" aria-label="查询合计">
           <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" />
