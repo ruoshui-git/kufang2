@@ -2,6 +2,7 @@
 import BrowseLightbox from './BrowseLightbox.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api'
+import ExportQueue from '../ExportQueue.vue'
 import BrowseItems from './BrowseItems.vue'
 import BrowseTable from './BrowseTable.vue'
 import BrowseTotals from './BrowseTotals.vue'
@@ -91,9 +92,18 @@ const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
 const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
 const createMenu = [{ label: '物品目录', to: '/admin/catalog', external: true, icon: 'i-lucide-library' }]
+const exportOpen = ref(false)
+const exportQuery = computed(() => {
+  if (!result.value || awaitingResult.value) return undefined
+  const query = result.value.query
+  const fields = visible.value.flatMap(key => registry.value[key].exportKeys)
+  const columns = [...new Set([...fields, ...(Array.isArray(query.groupBy) ? query.groupBy : [])])]
+  return columns.length ? { ...query, columns } : undefined
+})
 const moreMenu = computed(() => [
   { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0, onSelect: clearFilters },
   { label: '恢复默认', icon: 'i-lucide-rotate-ccw', disabled: !changed.value, onSelect: reset },
+  ...(props.stockUi?.export ? [{ label: '导出', icon: 'i-lucide-download', disabled: !exportQuery.value, onSelect: () => { exportOpen.value = true } }] : []),
 ])
 const sortMenu = computed(() => sortOptions.value.map(option => ({
   label: option.label, type: 'checkbox' as const, checked: (criteria.value.sort ?? reportDefaults(view).sort) === option.value,
@@ -224,6 +234,7 @@ function closePrivateOverlays() {
   lightbox.value = undefined
   detail.value = undefined
   scanOpen.value = false
+  exportOpen.value = false
 }
 watch(revision, () => {
   labels.value = {}
@@ -556,6 +567,11 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <BrowseLightbox v-model="lightbox" />
+    <UModal v-model:open="exportOpen" title="导出查询结果" description="导出当前查询的全部匹配记录。" :ui="{ content: 'max-w-4xl' }">
+      <template #body>
+        <ExportQueue v-if="exportOpen && exportQuery" :session="session" :view="view" :query="exportQuery" />
+      </template>
+    </UModal>
     <UModal :open="!!detail" :title="detail ? formatColumn(detail, identityColumn, layout, registry[identityColumn]) : '结果字段'" description="当前显示的字段。"
       @update:open="!$event && (detail = undefined)">
       <template #body>

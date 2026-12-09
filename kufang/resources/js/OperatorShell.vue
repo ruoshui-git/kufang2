@@ -4,6 +4,7 @@ import { usePage } from '@inertiajs/vue3'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { ApiError, api } from './api'
 import InboxBell from './components/InboxBell.vue'
+import JobTray from './components/JobTray.vue'
 import { csrfToken, refreshScope, requireLogin, takeAccessDenial } from './privacy'
 import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
 import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
@@ -126,10 +127,7 @@ async function signOut() {
       </nav>
       <div v-if="session" class="operator-shortcuts" role="group" aria-label="快捷入口">
         <InboxBell />
-        <UTooltip :text="moreLinks.exports.label">
-          <UButton :to="moreLinks.exports.href" external color="neutral" variant="ghost" icon="i-lucide-list-checks"
-            :aria-label="moreLinks.exports.label" class="touch operator-link" />
-        </UTooltip>
+        <JobTray :session="session" />
         <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
           <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy" aria-label="账户菜单">
             <UAvatar icon="i-lucide-user-round" size="xs" />

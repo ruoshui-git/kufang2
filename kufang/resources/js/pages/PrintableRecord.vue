@@ -3,12 +3,12 @@ import { Head } from '@inertiajs/vue3'
 import { computed, onScopeDispose, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, handleAccessError, useCommand } from '../api'
+import { rememberPrintJob, type PrintJob } from '../printJobs'
 import type { PrintDocument, Session } from '../wire'
 
-type Job = { id: string; status: 'queued' | 'ready' | 'failed'; errorCode?: string | null }
 const props = defineProps<{ document: PrintDocument; session: Session }>()
 const { busy, error, showError, submit } = useCommand(() => props.session)
-const job = ref<Job>()
+const job = ref<PrintJob>()
 let checkTimer: number | undefined
 // Split cells into rows that fit inside Letter's printable area. Keep
 // explicit line breaks in the size estimate and preserve the screen rows.
@@ -48,7 +48,7 @@ function print() { window.print() }
 async function check() {
   if (!job.value || job.value.status !== 'queued') return
   try {
-    job.value = await api<Job>(`/print-jobs/${job.value.id}`)
+    job.value = await api<PrintJob>(`/print-jobs/${job.value.id}`)
     if (job.value.status === 'queued') checkTimer = window.setTimeout(() => { void check() }, 1800)
   } catch (failure) {
     const problem = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
@@ -57,9 +57,10 @@ async function check() {
 }
 async function queue() {
   const { kind, id, version, reviewDigest } = props.document
-  const result = await submit<Job>('/print-jobs', { kind, id, expectedVersion: version, reviewDigest })
+  const result = await submit<PrintJob>('/print-jobs', { kind, id, expectedVersion: version, reviewDigest })
   if (result) {
     job.value = result
+    rememberPrintJob(props.session.accountId, result.id)
     void check()
   }
 }

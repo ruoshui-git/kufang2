@@ -34,10 +34,13 @@ export type ExportJob = {
 export type ExportListData = { rows: ExportJob[]; nextCursor: string | null }
 export type ExportPreview = {
   asOf: string
+  query: Record<string, string | boolean | number | string[] | null>
   columns: { key: string; label: string; type: string }[]
   restrictions: { key: string; label: string; value: unknown }[]
   rows: { id: unknown; cells: Record<string, string | boolean | number | null> }[]
   totals: ExportTotals
+  formatLimits?: Record<ExportFormat, number>
+  scopeNarrower?: boolean
 }
 export const exportStatuses: Record<ExportStatus, string> = {
   queued: '等待生成', running: '正在生成', ready: '可下载', failed: '生成失败',
@@ -47,6 +50,7 @@ export const exportMetrics: Record<string, string> = {
   lent: '借出', outstanding: '未归还', touched: '流动数量', netAvailable: '可用变化',
   difference: '盘点差异', opening: '期初', incoming: '入库', outgoing: '出库',
   adjustments: '调整', closing: '期末',
+  availableIn: '可用增加', availableOut: '可用减少', increase: '盘盈', decrease: '盘亏',
 }
 export const exportViews: Record<string, string> = {
   stock: '库存', expiry: '效期', locations: '库位', damage: '损坏', loans: '借用',

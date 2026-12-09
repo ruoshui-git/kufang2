@@ -74,6 +74,7 @@ final class PageController
                             $props['stockUi'] = [
                                 'catalog' => $catalog,
                                 'createItem' => $query === 'GET /browse/stock' && $catalog && $access->mode('catalog_write') === 'direct',
+                                'export' => array_any($access->readableStorablePlaces(), fn ($place) => $access->mode('report', $place) === 'direct'),
                                 'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
                             ];
                         }
