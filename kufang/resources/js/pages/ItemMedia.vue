@@ -118,7 +118,7 @@ async function detach(scope: MediaScope, id: string) {
       </div>
       <div v-if="scope.gallery.length" class="stack">
         <h3>图片库</h3>
-        <ol class="grid gap-4 sm:grid-cols-2">
+        <ol aria-label="图片库" class="grid gap-4 sm:grid-cols-2">
           <li v-for="(file, index) in scope.gallery" :key="file.id" class="panel stack min-w-0">
             <MediaPreview :file="file" thumbnail />
             <div v-if="scope.canEdit && ready" class="actions">

@@ -108,7 +108,7 @@ test('choose and reorder gallery images, retain a cover, then reauthorize browse
   const images = [png(41), png(142)]
   await add(page, '添加图片或附件', '合成一.png', 'image/png', images[0])
   await add(page, '添加图片或附件', '合成二.png', 'image/png', images[1])
-  const gallery = page.locator('ol').getByRole('listitem')
+  const gallery = page.getByRole('list', { name: '图片库' }).getByRole('listitem')
   await gallery.nth(1).getByRole('button', { name: '上移' }).click()
   await expect(gallery.first()).toContainText('合成二.png')
   await gallery.first().getByRole('button', { name: '设为封面' }).click()
