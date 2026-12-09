@@ -1,0 +1,43 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import type { Cover } from './stockRegistry'
+
+const props = defineProps<{ cover?: Cover | null; name: string; interactive?: boolean }>()
+const emit = defineEmits<{ open: [url: string] }>()
+const failed = ref(false)
+const url = computed(() => {
+  const path = props.cover?.url
+  return props.cover?.state === 'ready' && path && /^\/api\/v1\/attachments\/[0-9a-f-]+\/thumbnail$/i.test(path) ? path : ''
+})
+watch(() => props.cover, () => { failed.value = false })
+const ready = computed(() => Boolean(url.value && !failed.value))
+const label = computed(() => {
+  if (failed.value || props.cover?.state === 'failed') return '封面不可用'
+  if (props.cover?.state === 'pending') return '封面处理中'
+  return '无封面'
+})
+</script>
+
+<template>
+  <div class="browse-cover" :data-m7-thumbnail="ready ? url : undefined">
+    <UButton v-if="ready && interactive" class="cover-button" color="neutral" variant="ghost" type="button"
+      :aria-label="`查看封面：${name}`" @click="emit('open', url)">
+      <img :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
+    </UButton>
+    <img v-else-if="ready" :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
+    <div v-else class="cover-placeholder" role="img" :aria-label="label" :title="label">
+      <UIcon :name="cover?.state === 'pending' ? 'i-lucide-clock-3' : 'i-lucide-image-off'" aria-hidden="true" />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.browse-cover { inline-size: var(--browse-cover-size, var(--cell-thumbnail)); aspect-ratio: 1; overflow: hidden; border-radius: var(--radius-inner); background: var(--canvas); }
+.cover-button { display: block; padding: 0; border: 0; min-height: 0; width: 100%; height: 100%; border-radius: inherit; }
+.cover-button:focus-visible { outline-offset: -2px; }
+.browse-cover img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cover-placeholder { display: grid; width: 100%; height: 100%; place-items: center; color: var(--secondary); }
+@media (max-width: 599px), (pointer: coarse) {
+  .browse-cover { inline-size: max(var(--touch-size), var(--browse-cover-size, var(--cell-thumbnail))); }
+}
+</style>
