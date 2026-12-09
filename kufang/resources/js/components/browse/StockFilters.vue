@@ -5,6 +5,7 @@ import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
 import { reportPath } from '../../reportBrowse'
 import type { CatalogUnit, Category, PageRows } from '../../wire'
+import BrowseCutoff from './BrowseCutoff.vue'
 import BrowsePlaceTree from './BrowsePlaceTree.vue'
 import { groupsFor, sortsFor } from './stockQuery'
 import { grainFields, itemStatusOptions, searchFields, statusOptions, trackingOptions, type BrowseLayout, type StockQuery } from './stockRegistry'
@@ -18,7 +19,7 @@ const categories = ref<Category[]>([])
 const units = ref<CatalogUnit[]>([])
 const lookupStatus = ref({ categories: '', units: '' })
 const cursors = ref({ categories: '', units: '' })
-const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(new Date())
+const cutoffValid = ref(true)
 const mobile = useMediaQuery('(max-width: 599px)')
 const noGrouping = { value: '', label: '无' }
 let lookup: AbortController | undefined
@@ -30,6 +31,7 @@ function edit(value: boolean) {
     return
   }
   draft.value = { ...props.query }
+  cutoffValid.value = true
   labels.value = {}
   categories.value = []
   units.value = []
@@ -97,6 +99,7 @@ function chooseOptions(kind: 'categories' | 'units', values: string[]) {
 }
 
 function apply() {
+  if (!cutoffValid.value) return
   emit('apply', draft.value, labels.value)
   edit(false)
 }
@@ -162,10 +165,7 @@ onBeforeUnmount(() => lookup?.abort())
             :disabled="draft.stockless === true || (option.key === 'lotDetail' && !!draft.lotId) || (option.key === 'serialDetail' && !!draft.unitId)"
             @update:model-value="set(option.key, $event === true)" />
         </fieldset>
-        <UFormField label="截止日期（纽约）" hint="留空查看当前库存">
-          <UInput :model-value="draft.asOfDay ? String(draft.asOfDay) : ''" type="date" :max="today" class="w-full"
-            @update:model-value="set('asOfDay', $event); set('asOf', null)" />
-        </UFormField>
+        <BrowseCutoff v-if="open" v-model="draft" v-model:valid="cutoffValid" />
         <UFormField label="第一分组">
           <USelect :model-value="groupBy[0] ?? ''" :items="groupOptions" class="w-full" @update:model-value="group(0, $event)" />
         </UFormField>
@@ -186,7 +186,7 @@ onBeforeUnmount(() => lookup?.abort())
       </UForm>
     </template>
     <template #footer>
-      <UButton type="submit" form="stock-filter-form">应用</UButton>
+      <UButton type="submit" form="stock-filter-form" :disabled="!cutoffValid">应用</UButton>
       <UButton type="button" variant="ghost" color="neutral" @click="edit(false)">取消</UButton>
     </template>
   </USlideover>

@@ -60,7 +60,7 @@ function fixture(params: URLSearchParams, restarted = false): OperatorResult {
     query: {
       profile: 'operator', sort: params.get('sort') ?? 'itemCode', direction: params.get('direction') ?? 'asc',
       groupBy: grouped ? ['baseUnit', 'itemCode'] : [], columns: columns.map(column => column.key),
-      asOf: null, asOfDay: params.get('asOfDay'),
+      asOf: params.get('asOf'), asOfDay: params.get('asOfDay'),
     },
     asOf,
     restrictions: [],
@@ -270,6 +270,17 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   await expect.poll(() => params.at(-1)?.get('asOfDay')).toBe('2026-11-15')
   await page.getByRole('button', { name: '回到现在' }).click()
   await expect.poll(() => params.at(-1)?.has('asOfDay')).toBe(false)
+
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  await page.getByLabel('截止方式').click()
+  await page.getByRole('option', { name: '按纽约时间' }).click()
+  await page.getByLabel('截止时间（纽约）').fill('2026-11-01T01:30')
+  await expect(page.getByRole('button', { name: '应用', exact: true })).toBeDisabled()
+  await page.getByLabel('纽约时间偏移').click()
+  await page.getByRole('option', { name: 'UTC-05:00' }).click()
+  await page.getByRole('button', { name: '应用', exact: true }).click()
+  await expect.poll(() => params.at(-1)?.get('asOf')).toBe('2026-11-01T01:30:00-05:00')
+  await page.getByRole('button', { name: '回到现在' }).click()
 
   await page.getByRole('button', { name: '扫码', exact: true }).click()
   await page.getByRole('searchbox', { name: '扫描或输入编码' }).fill('ITEM')

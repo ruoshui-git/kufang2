@@ -192,7 +192,10 @@ defineExpose({
   selection: computed(() => ({
     query: result.value?.query, rowIds: result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [],
   })),
-  exportColumns: computed(() => [...new Set(visible.value.flatMap(key => stockColumns[key].exportKeys))]),
+  exportColumns: computed(() => [...new Set([
+    ...visible.value.flatMap(key => stockColumns[key].exportKeys),
+    ...(Array.isArray(criteria.value.groupBy) ? criteria.value.groupBy : []),
+  ])]),
 })
 watch(historical, value => { if (value) setSelectionMode(false) })
 onMounted(loadMissingProjection)
