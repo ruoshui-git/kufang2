@@ -133,9 +133,21 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ })).toHaveCount(0)
   await sources.getByRole('button', { name: '取消', exact: true }).click()
   await chooseStock(page, '合成批次库存', 'SYN-EXPIRED')
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  const issuePath = new URL(page.url()).pathname
+  async function autosaveIssue(edit: () => Promise<void>) {
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${issuePath}`
+      && response.request().method() === 'PUT')
+    await edit()
+    const response = await saved
+    expect(response.status()).toBe(200)
+    await expect(page.getByRole('button', { name: '确认入账', exact: true })).toBeEnabled()
+    return response.request().postDataJSON()
+  }
   await showSupplementaryRecords(page)
-  await page.getByLabel('发放用途或备注').fill('合成过期批发放')
-  await saveReview(page)
+  const issueNote = '合成过期批发放'
+  expect(await autosaveIssue(() => page.getByLabel('发放用途或备注').fill(issueNote)))
+    .toMatchObject({ input: { note: issueNote } })
   const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
   await page.getByRole('button', { name: '确认入账', exact: true }).click()
   expect(await (await rejection).json()).toEqual({
@@ -144,8 +156,8 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   const acknowledged = page.getByRole('checkbox', { name: '确认发放此明细中的已过期批次' })
   await expect(acknowledged).toBeVisible()
   await capture(page, 'issue-expiry-review')
-  await acknowledged.check()
-  await saveReview(page)
+  expect(await autosaveIssue(() => acknowledged.check()))
+    .toMatchObject({ input: { lines: [{ confirmExpired: true }] } })
   expect((await confirm(page)).kind).toBe('issue')
   const remaining = await wire<HoldingsData>(page.request, `/holdings?placeId=${seed.origin}&itemId=${lotItem}&lotId=${expired}`)
   expect(remaining.rows.map(row => [row.lotId, row.qty])).toEqual([[expired, '2']])
