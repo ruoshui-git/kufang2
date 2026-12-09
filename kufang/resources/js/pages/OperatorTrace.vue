@@ -42,7 +42,7 @@ const history = unit.value ? usePrivatePages<Posted>(`/units/tracked/${unit.valu
       </dl>
       <div class="flex flex-wrap gap-2 mt-3">
         <UButton :to="`/items/${data.itemId}`" external variant="outline" color="neutral">物品详情</UButton>
-        <UButton :to="reportPath('/browse/locations', { profile: 'operator', itemId: data.itemId, lotId: lot?.id, unitId: unit?.id, lotDetail: lot ? true : null, serialDetail: unit ? true : null })"
+        <UButton :to="reportPath('/browse/locations', { profile: 'operator', itemId: data.itemId, lotId: lot?.id ?? null, unitId: unit?.id ?? null, lotDetail: lot ? true : null, serialDetail: unit ? true : null })"
           external variant="outline" color="neutral">查看库存</UButton>
       </div>
     </UCard>

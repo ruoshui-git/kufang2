@@ -25,6 +25,9 @@ test('dashboard, all browse routes, historical filters and saved views work at t
 
   await page.goto(`/dashboard?placeId=${seed.origin}`)
   await expect(page.getByRole('heading', { name: '库房总览', exact: true })).toBeVisible()
+  for (const name of ['货物流动类型', '近期货物流动', '批次效期', '未归还借用', '库位分布']) {
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
   await evidence('m4-dashboard')
   await page.getByRole('heading', { name: '库存', exact: true }).getByRole('link').click()
   await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
