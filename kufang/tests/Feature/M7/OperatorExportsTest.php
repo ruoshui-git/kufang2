@@ -16,6 +16,7 @@ use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
+use function Tests\Feature\M4Blackbox\privateBytes;
 use function Tests\Feature\M4Blackbox\seed;
 use function Tests\Feature\M4Blackbox\workUntil;
 
@@ -69,6 +70,6 @@ test('M7 operator export preserves a readable prefix when a category is withheld
     $job = workUntil(fn () => get($jobPath, actor: Fixture::WEST), fn (array $job) => in_array($job['status'], ['ready', 'failed'], true));
     expect($job['status'])->toBe('ready')->and($job['totals']['rowCount'])->toBe('1');
 
-    [$status, $csv] = \sendRaw('GET', $jobPath.'/summary', actor: Fixture::WEST);
-    expect($status)->toBe(200)->and($csv)->toContain('分组小计', 'm2ea')->not->toContain('未指定');
+    $csv = privateBytes($jobPath.'/summary', Fixture::WEST);
+    expect($csv)->toContain('分组小计', 'm2ea')->not->toContain('未指定');
 });

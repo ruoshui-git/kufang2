@@ -29,7 +29,7 @@ const counts = computed(() => [
     <span v-if="available[0]">可用库存 {{ available[0].value }}</span>
     <UPopover v-if="available.length > 1">
       <UButton size="xs" variant="ghost" color="neutral" type="button" trailing-icon="i-lucide-chevron-right"
-        aria-label="按单位查看可用库存">+{{ available.length - 1 }} 单位</UButton>
+        :aria-label="`+${available.length - 1} 单位 · 按单位查看可用库存`">+{{ available.length - 1 }} 单位</UButton>
       <template #content>
         <dl class="totals-popover">
           <div v-for="part in available" :key="part.code"><dt>{{ unitLabel(part.code) }}</dt><dd>{{ part.value }}</dd></div>
