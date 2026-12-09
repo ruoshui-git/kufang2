@@ -661,7 +661,30 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 ## Thumbnail performance
 
-**Verified Phase 1 smoke.** The batched one-repeat run passed 560 total samples, including warmups, at `6c0447d`. At 1440×900 the median data request measured 127.5 ms for movements and 62.1 ms for loans, down from 1,291.8 ms and 369.3 ms respectively. The cover batch added exactly three SQL statements across all 18 view and page-size comparisons. The full three-repeat Phase 4 protocol is pending. [Smoke timings and fixture proof](../docs/project/reports/M7-Phase-1.md#one-repeat-performance-smoke) · [Performance contract](../docs/project/contracts/M7.md#thumbnail-performance-gate)
+**Verified Phase 1 smoke.** The batched one-repeat run passed 560 total samples, including warmups, at `6c0447d`. At 1440×900 the median data request measured 127.5 ms for movements and 62.1 ms for loans, down from 1,291.8 ms and 369.3 ms respectively. The cover batch added exactly three SQL statements across all 18 view and page-size comparisons. [Smoke timings and fixture proof](../docs/project/reports/M7-Phase-1.md#one-repeat-performance-smoke) · [Performance contract](../docs/project/contracts/M7.md#thumbnail-performance-gate)
+
+**Verified final protocol after M7UX4 at `4b1cf29`.** The production-test run completed three repeats, each with five warmups and 30 measured samples for all 16 viewport and scenario combinations. It recorded 1,440 timed samples and 240 warmups in **1,861.16 s** including fixture setup and cleanup. All timing distributions and hard checks passed, with zero failed samples and zero latency outliers. The table reports the median of the three nearest-rank p50s and p95s. [Fixture, command and controls](../docs/project/reports/M7-Phase-4.md#final-thumbnail-performance)
+
+| Viewport | Scenario | Data p50 / p95 (ms) | View p50 / p95 (ms) | Thumbnail p50 / p95 (ms) |
+| --- | --- | ---: | ---: | ---: |
+| 1440×900 | stock | 61.1 / 64.2 | 396.8 / 412.9 | 579.3 / 645.8 |
+| 1440×900 | locations | 69.4 / 73.5 | 514.3 / 547.0 | 594.7 / 645.0 |
+| 1440×900 | expiry | 48.7 / 54.4 | 580.0 / 613.6 | 678.2 / 790.7 |
+| 1440×900 | damage | 49.0 / 53.4 | 343.5 / 364.3 | 545.3 / 607.2 |
+| 1440×900 | movements | 146.9 / 174.4 | 514.3 / 536.6 | 711.2 / 793.6 |
+| 1440×900 | loans | 70.6 / 78.6 | 444.6 / 461.4 | 628.6 / 693.8 |
+| 1440×900 | stock-search | 43.1 / 46.0 | 443.3 / 459.7 | 476.6 / 493.1 |
+| 1440×900 | stock-page-two | 53.0 / 55.1 | 278.6 / 295.1 | 495.3 / 562.1 |
+| 390×844 | stock | 61.0 / 65.0 | 389.8 / 404.9 | 495.5 / 562.0 |
+| 390×844 | locations | 69.2 / 77.4 | 478.2 / 529.9 | 511.6 / 578.8 |
+| 390×844 | expiry | 48.7 / 55.9 | 479.5 / 563.0 | 559.9 / 612.1 |
+| 390×844 | damage | 48.5 / 52.6 | 333.2 / 376.4 | 461.7 / 494.1 |
+| 390×844 | movements | 151.8 / 168.4 | 493.0 / 512.0 | 610.1 / 642.8 |
+| 390×844 | loans | 70.1 / 75.4 | 410.3 / 428.9 | 511.6 / 558.7 |
+| 390×844 | stock-search | 41.7 / 43.5 | 409.0 / 409.8 | 442.3 / 443.1 |
+| 390×844 | stock-page-two | 63.5 / 118.1 | 263.1 / 313.1 | 295.0 / 345.6 |
+
+**Verified resource and access checks.** Maximum raw result JSON was 49,078 bytes, maximum transferred thumbnail bytes per sample were 56,755, and maximum CLS was 0.03792 rounded up. All 18 view and limit comparisons added three cover statements. The same-digest hidden association and revoked URL returned 404, pending returned 409, and failed returned 404. [Accepted budgets](../docs/project/contracts/M7.md#thumbnail-performance-gate)
 
 ## Browser layout and accessibility
 

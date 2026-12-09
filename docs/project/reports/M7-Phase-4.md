@@ -82,3 +82,19 @@
 **Verified diagnostic timings before M7UX4.** The three-repeat run at `7350cdc` passed all 1,680 observations with zero failures or outliers in 1,856.62 s. Movement first paint measured 517.3 / 533.6 ms at 1440×900 and 491.7 / 512.4 ms at 390×844. All cover batches added exactly three statements. The media controls passed. The final performance run uses the M7UX4 build. [Protocol](../contracts/M7.md#thumbnail-performance-gate)
 
 **Verified final visual matrix at `d510c05`.** The external `m7-shots/phase4/index.md` now indexes 79 desktop and 78 phone PNGs, all from this build, with 16 references checked directly against the original image hashes. The 157 states recorded zero serious or critical axe violations, page overflows, JavaScript errors, unexpected origins and interaction failures. The new dashboard and transfer-summary captures show the signed quantity, covered recent items and authorized unit labels. The capture stack is down. The publication scan at `4b1cf29` passed Gitleaks 8.24.3 with zero findings. [M7UX4 disposition](../REVIEW_FINDINGS.md#L597)
+
+## Final thumbnail performance
+
+**Verified on WSL2 at `4b1cf29`.** The benchmark built a fresh detached production-test clone and ran with its disposable PostgreSQL and media storage. The Intel Core i7-10700 app and database shared logical CPUs 0 and 1 with 768 MiB and 384 MiB caps. The derivation runner had a 512 MiB cap. Chromium 159.0.8154.6 (Playwright 1.65.2, Chromium revision 1255) ran outside the measured CPU set. Each sample used a fresh context with cache disabled and an established synthetic session. The observed app and database memory-event counters were zero. The command completed in 1,861.16 s and removed the stack. [Benchmark driver](../../../scripts/m7/thumbnail-bench) · [Browser harness](../../../scripts/m7/thumbnail-browser.mjs)
+
+```bash
+scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-final-bench \
+  --http-port 8340 --cpuset 0,1 --seed 7 --warmups 5 --samples 30 --repeats 3 \
+  --output "$M7_BENCH_OUTPUT"
+```
+
+**Verified fixture and controls.** The manifest checksum was `7889b3bf6034547f407dcef1d28f960e23bc99a235ac8e9d27a177ebb2b2522d`. It covered 560 items, 660 positive holding rows, 48 rooms, eight categories, 60 outstanding checkouts and 1,300 checksummed originals and derivatives. The preflight verified ordered row IDs, exact totals and response cutoff. All 18 statement comparisons verified a delta of three. Each stock projection used 2→5 statements, movements 63→66, and loans 22→25 at limits 1, 10 and 50. The same-digest hidden, pending, failed and revoked byte controls passed. [Performance contract](../contracts/M7.md#thumbnail-performance-gate)
+
+**Verified results.** The 1,680 samples recorded zero hard failures and zero latency outliers. The highest median per-scenario p50/p95 was 151.8/174.4 ms on data requests, 580.0/613.6 ms on settled view paint and 711.2/793.6 ms on visible thumbnails. The raw samples also verified the byte and CLS ceilings. The report retains all 48 distributions and three-run summaries. [Full timings](../../../kufang/RESULTS.md#thumbnail-performance)
+
+**Pending under D-085.4 and D-086.3.** The author-independent review of Phases 1–3 and resolution of its findings precede the fresh-clone milestone gate. [Review and gate ordering](../DECISIONS.md#L853)
