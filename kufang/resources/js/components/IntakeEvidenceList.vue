@@ -1,42 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ApiError, api, handleAccessError } from '../api'
+import { usePrivatePages } from '../privatePages'
 import ListDate from './ListDate.vue'
 
 type EvidenceRow = { observationId: string; revision: number; sourceClass: 'opening' | 'operation'; eventHref: string; effectiveAt: string }
-type EvidencePage = { rows: EvidenceRow[]; nextCursor: string | null }
 const props = defineProps<{ parentType: 'room' | 'event'; id: string }>()
-const busy = ref(false)
-const failed = ref(false)
-const rows = ref<EvidenceRow[]>([])
-const next = ref<string | null>(null)
-const request = new AbortController()
-
-async function load() {
-  if (busy.value) return
-  busy.value = true
-  failed.value = false
-  const cursor = next.value ? `?cursor=${encodeURIComponent(next.value)}` : ''
-  try {
-    const result = await api<EvidencePage>(`/operator/intake-evidence/${props.parentType}/${props.id}${cursor}`, { signal: request.signal })
-    rows.value = [...rows.value, ...result.rows]
-    next.value = result.nextCursor
-  } catch (error) {
-    if (request.signal.aborted) return
-    if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
-      rows.value = []
-      next.value = null
-      handleAccessError(error)
-    } else {
-      failed.value = true
-    }
-  } finally {
-    busy.value = false
-  }
-}
-
-onMounted(load)
-onBeforeUnmount(() => request.abort())
+const { rows, next, busy, failed, load } = usePrivatePages<EvidenceRow>(`/operator/intake-evidence/${props.parentType}/${props.id}`)
 </script>
 
 <template>

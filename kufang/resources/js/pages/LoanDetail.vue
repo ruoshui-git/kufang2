@@ -2,8 +2,10 @@
 import { Head } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
+import ListDate from '../components/ListDate.vue'
+import LoanHistory from '../components/LoanHistory.vue'
 import { placeName } from '../admin'
-import { siteTime, unitName } from '../locale'
+import { unitName } from '../locale'
 import type { LoanContext } from '../loanCount'
 import type { Display, Loan, Session } from '../wire'
 
@@ -13,17 +15,17 @@ const outstanding = computed(() => props.data.allocations.some(row => row.remain
 
 <template>
   <Head title="借出明细" />
-  <Shell :session="session">
+  <Shell :session="session" :title="`借出记录 ${data.checkoutId}`">
     <h1>借出记录 {{ data.checkoutId }}</h1>
     <div class="actions">
-      <a class="touch text-link" href="/loans">返回借用记录</a>
+      <a class="touch text-link" href="/browse/loans?profile=operator">返回借用记录</a>
       <a class="touch text-link" :href="`/events/${data.checkoutId}`">查看借出凭证</a>
       <a v-if="outstanding" class="touch text-link" :href="`/loans/${data.checkoutId}/settle`">结算此借用</a>
     </div>
     <dl class="panel details">
       <dt>借用人</dt><dd>{{ loanContext.memberName }}</dd>
       <dt>活动</dt><dd>{{ loanContext.activity?.label ?? '—' }}</dd>
-      <dt>借出时间</dt><dd>{{ siteTime(loanContext.effectiveAt) }}</dd>
+      <dt>借出时间</dt><dd><ListDate :value="loanContext.effectiveAt" show-time /></dd>
       <dt>应还日期</dt><dd><time v-if="data.dueOn" :datetime="data.dueOn">{{ data.dueOn }}</time><span v-else>未指定</span></dd>
       <dt>结算状态</dt><dd>{{ outstanding ? '待结算' : '已结算' }}</dd>
     </dl>
@@ -40,13 +42,6 @@ const outstanding = computed(() => props.data.allocations.some(row => row.remain
         </dl>
       </li>
     </ol>
-    <template v-if="loanContext.settlements.length">
-      <h2>结算凭证</h2>
-      <ul class="stack">
-        <li v-for="event in loanContext.settlements" :key="event.eventId">
-          <a class="touch text-link" :href="`/events/${event.eventId}`">结算凭证 {{ event.eventId }} · {{ siteTime(event.effectiveAt) }}</a>
-        </li>
-      </ul>
-    </template>
+    <LoanHistory :checkout-id="data.checkoutId" />
   </Shell>
 </template>

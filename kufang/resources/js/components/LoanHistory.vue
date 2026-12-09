@@ -1,0 +1,41 @@
+<script setup lang="ts">
+import type { TableColumn } from '@nuxt/ui'
+import { unitName } from '../locale'
+import { usePrivatePages } from '../privatePages'
+import ListDate from './ListDate.vue'
+
+type LoanHistoryRow = {
+  eventId: string; effectiveAt: string; lineNo: number; allocationNo: number; kind: string;
+  baseUnit: string; quantity: string; href: string;
+}
+const props = defineProps<{ checkoutId: string }>()
+const { rows, next, busy, failed, load } = usePrivatePages<LoanHistoryRow>(`/operator/loans/${props.checkoutId}/history`)
+const labels: Record<string, string> = {
+  returned: '已归还', damaged: '损坏归还', lost: '遗失', recovered_by_staff: '库房找回',
+  recovered_by_borrower: '借用人找回', reverse: '冲销', correction: '更正',
+}
+const columns: TableColumn<LoanHistoryRow>[] = [
+  { id: 'eventId', header: '凭证' },
+  { id: 'kind', header: '处理结果' },
+  { id: 'effectiveAt', header: '生效时间' },
+  { id: 'quantity', header: '数量', meta: { class: { th: 'text-end', td: 'text-end tabular-nums' } } },
+]
+</script>
+
+<template>
+  <UCard>
+    <template #header><h2>结算与找回记录</h2></template>
+    <USkeleton v-if="busy && !rows.length" class="h-10 w-full" role="status" aria-label="正在加载结算记录" />
+    <UTable v-if="rows.length" :data="rows" :columns="columns" caption="结算与找回记录">
+      <template #eventId-cell="{ row }"><ULink :to="row.original.href" external class="text-primary">{{ row.original.eventId }}</ULink></template>
+      <template #kind-cell="{ row }">{{ labels[row.original.kind] ?? '库存操作' }}</template>
+      <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
+      <template #quantity-cell="{ row }">{{ row.original.quantity }} {{ unitName(row.original.baseUnit) }}</template>
+    </UTable>
+    <UEmpty v-if="!rows.length && !busy && !failed" icon="i-lucide-clipboard-check" title="暂无可查看的结算记录" />
+    <UAlert v-if="failed" color="error" variant="soft" title="无法加载结算记录" role="alert" />
+    <UButton v-if="next || failed" color="neutral" variant="outline" class="mt-2" :loading="busy" @click="load">
+      {{ failed ? '重试' : '加载更多' }}
+    </UButton>
+  </UCard>
+</template>
