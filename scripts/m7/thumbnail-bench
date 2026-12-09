@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""Reset an isolated production-test stack and measure M7's native browse/thumbnail paths."""
+
+import argparse
+from contextlib import contextmanager, nullcontext
+from datetime import date, timedelta
+import fcntl
+import hashlib
+from http.cookies import SimpleCookie
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+CLOCK = "2026-12-01T17:00:00.000000Z"
+ITEMS, ROOMS, HOLDINGS, ORIGINALS = 560, 48, 660, 1300
+UNIT = "m7ea"
+MIB = 1 << 20
+EXPECTED = {
+    "stock": (560, {"available": "1096", "loaned": "60", "damaged": "224", "total": "1380"}),
+    "locations": (660, {"available": "1096", "loaned": "60", "damaged": "224", "total": "1380"}),
+    "expiry": (165, {"onHand": "330"}),
+    "damage": (112, {"damaged": "224"}),
+    "movements": (832, {"touched": "1664", "netAvailable": "1096"}),
+    "loans": (60, {"lent": "60", "outstanding": "60"}),
+}
+QUERIES = {
+    "stock": {},
+    "locations": {"groupBy": "place,baseUnit"},
+    "expiry": {},
+    "damage": {"locationDetail": "true"},
+    "movements": {"layout": "lines"},
+    "loans": {"layout": "lines"},
+}
+
+
+def check(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def command(*args, capture=False, input_text=None, env=None):
+    result = subprocess.run(args, check=True, text=True, input=input_text,
+                            stdout=subprocess.PIPE if capture else None, env=env)
+    return result.stdout.strip() if capture else None
+
+
+def fixture_id(space, index):
+    return f"00000000-0000-4000-8000-{space:04x}{index:08x}"
+
+
+def quote(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def insert(table, columns, rows):
+    values = ",\n".join("(" + ",".join("NULL" if value is None else quote(value) for value in row) + ")" for row in rows)
+    return f"INSERT INTO {table} ({','.join(columns)}) VALUES {values};"
+
+
+def master_sql(verifier):
+    full, restricted = fixture_id(1, 0), fixture_id(1, 1)
+    unit = insert("unit", ["code", "label", "quantity_scale"], [(UNIT, "Synthetic each", 0)])
+    accounts = insert("account", ["id", "login", "password_hash"], [
+        (full, "m7-full", verifier), (restricted, "m7-restricted", verifier),
+    ])
+    grants = insert("capability", ["account_id", "name", "place_id", "mode"], [
+        (full, name, None, "direct") for name in [
+            "read", "catalog_read", "catalog_write", "backdate", "receipt", "damage", "attach", "lend", "report",
+        ]
+    ] + [(restricted, "read", fixture_id(2, 0), "direct")])
+    places = insert("place", ["id", "parent_id", "room_id", "code", "label", "kind", "storable", "phase", "live_at"], [
+        (fixture_id(2, site), None, None, f"S{site}", f"Synthetic site {site}", "temple", False, None, None)
+        for site in range(2)
+    ] + [
+        (fixture_id(3, room), fixture_id(2, room // 24), fixture_id(3, room), f"R{room:02}",
+         f"Synthetic room {room:02}", "room", True, "live", "2026-11-01Z")
+        for room in range(ROOMS)
+    ])
+    # The scoped capability references the places, so it follows their insertion.
+    categories = insert("category", ["id", "label"], [(fixture_id(4, i), f"Synthetic category {i}") for i in range(8)])
+    items = insert("item", ["id", "name", "base_unit", "tracking", "category_id"], [
+        (fixture_id(5, i), f"Synthetic Item {i:03}", UNIT, "lot" if i % 4 == 0 else "none", fixture_id(4, i % 8))
+        for i in range(ITEMS)
+    ])
+    codes = insert("item_code", ["code", "item_id", "canonical"], [
+        (f"M7-ITEM-{i:03}", fixture_id(5, i), True) for i in range(ITEMS)
+    ])
+    lots = insert("lot", ["id", "item_id", "code"], [
+        (fixture_id(6, i), fixture_id(5, i), f"M7-LOT-{i:03}") for i in range(0, ITEMS, 4)
+    ])
+    revisions = insert("lot_revision", ["lot_id", "revision", "expiry_first", "expiry_last", "precision"], [
+        (fixture_id(6, i), 1, expiry, expiry, "day") for i in range(0, ITEMS, 4)
+        for expiry in [date(2026, 12, 2) + timedelta(days=(i // 4) % 30)]
+    ])
+    member = insert("member", ["id", "display_name", "active"], [(fixture_id(7, 0), "Synthetic member", True)])
+    return "\n".join(["BEGIN;", unit, accounts, places, grants, categories, items, codes, lots, revisions, member, "COMMIT;"])
+
+
+class Client:
+    def __init__(self, origin, login, password):
+        self.origin = origin
+        self.key_index = 0
+        self.headers = {"Origin": origin, "X-P3A-Clock": CLOCK}
+        status, data, headers = self.request("/session", {"login": login, "password": password})
+        check(status == 200, f"Fixture login failed: {status}")
+        cookie = SimpleCookie(headers["Set-Cookie"])
+        self.cookie = "kufang_session=" + cookie["kufang_session"].value
+        self.headers.update({"Cookie": self.cookie, "X-CSRF-Token": data["csrfToken"]})
+
+    def request(self, path, data=None, method=None):
+        headers = self.headers.copy()
+        body = None if data is None else json.dumps(data).encode()
+        if body is not None:
+            self.key_index += 1
+            headers.update({"Content-Type": "application/json", "Idempotency-Key": fixture_id(0xCAFE, self.key_index)})
+        request = urllib.request.Request(self.origin + "/api/v1" + path, data=body, headers=headers, method=method)
+        try:
+            response = urllib.request.urlopen(request, timeout=30)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            payload = response.read()
+            if response.headers.get_content_type() == "application/json":
+                payload = json.loads(payload)
+                payload = payload.get("data", payload)
+            return response.status, payload, response.headers
+
+    def post(self, path, body):
+        status, data, _ = self.request(path, body)
+        check(status == 201, f"Synthetic {path} failed: {status} {data}")
+
+    def browse(self, view, **query):
+        params = {"profile": "operator", "limit": 50, **QUERIES[view], **query}
+        status, data, _ = self.request(f"/browse/{view}?" + urllib.parse.urlencode(params))
+        check(status == 200, f"Synthetic {view} read failed: {status} {data}")
+        return data
+
+
+def post_history(client):
+    receipts = [[] for _ in range(ROOMS)]
+    damages = [[] for _ in range(ROOMS)]
+    checkout_items = [i for i in range(ITEMS) if i % 4 and i % 5][:60]
+
+    def line(item, quantity):
+        qty = str(quantity)
+        return {
+            "itemId": fixture_id(5, item), "entryUnit": UNIT, "qty": qty,
+            "allocations": [{"lotId": fixture_id(6, item) if item % 4 == 0 else None, "unitId": None, "qty": qty}],
+        }
+
+    for i in range(ITEMS):
+        primary = i % ROOMS
+        place = fixture_id(3, primary)
+        receipts[primary].append({**line(i, 3 if i in checkout_items else 2), "to": place})
+        if i < 100:
+            alternate = (i + 1) % ROOMS
+            receipts[alternate].append({**line(i, 2), "to": fixture_id(3, alternate)})
+        if i % 5 == 0:
+            damages[primary].append({**line(i, 2), "from": place, "to": place})
+    for lines in receipts:
+        client.post("/receipts", {"effectiveAt": "2026-11-29T15:00:00.000000Z", "lines": lines})
+    for lines in damages:
+        client.post("/damage", {"effectiveAt": "2026-11-30T15:00:00.000000Z", "lines": lines})
+    for index, item in enumerate(checkout_items):
+        client.post("/loans", {
+            "effectiveAt": "2026-11-30T16:00:00.000000Z", "memberId": fixture_id(7, 0), "dueOn": "2026-12-04",
+            "lines": [{**line(item, 1), "from": fixture_id(3, item % ROOMS), "loanAllocationIds": [fixture_id(8, index)]}],
+        })
+
+
+def verify_data(client):
+    for view, (row_count, quantities) in EXPECTED.items():
+        report = client.browse(view)
+        check(report["asOf"] == CLOCK and len(report["rows"]) == 50, f"Unexpected first page for {view}")
+        check(report["totals"]["rowCount"] == str(row_count)
+              and report["totals"]["byUnit"] == [{"baseUnit": UNIT, "quantities": quantities}], f"Fixture totals disagree for {view}")
+        check(all(row["operator"]["thumbnail"]["state"] == "ready" for row in report["rows"]),
+              f"Unexpected non-ready thumbnail in {view}")
+        check(report["nextCursor"] is not None, f"Missing second page for {view}")
+
+
+def controls(full, restricted, sql):
+    visible_item = fixture_id(5, 0)
+    hidden_item = fixture_id(5, 24)
+    visible_place = fixture_id(3, 0)
+    report = restricted.browse("locations", itemId=visible_item, placeId=visible_place, limit=1)
+    ready = report["rows"][0]["operator"]["thumbnail"]
+    check(ready["state"] == "ready", "Expected a restricted actor's authorized local override")
+    for limit in [1, 10, 50]:
+        first = restricted.browse("locations", limit=limit)["rows"][0]
+        check(first["id"][1] == visible_item and first["operator"]["thumbnail"] == ready, "Scoped page override differs by limit")
+    visible_attachment = ready["url"].split("/")[-2]
+    check(restricted.request(ready["url"].removeprefix("/api/v1"))[0] == 200, "Restricted actor's ready bytes denied")
+    same_digest, derivative = sql(f"""SELECT a.digest || ' ' || d.digest FROM attachment a JOIN derivative d
+        ON d.original_digest = a.digest AND d.profile = 'thumbnail' WHERE a.id = {quote(visible_attachment)};""").split()
+    hidden_attachment = fixture_id(9, 0)
+    sql(f"""UPDATE attachment SET detached=true WHERE item_id={quote(hidden_item)} AND role='cover' AND place_id IS NULL;
+        INSERT INTO attachment (id,item_id,digest,role,required,filename)
+        VALUES ({quote(hidden_attachment)},{quote(hidden_item)},{quote(same_digest)},'cover',false,'synthetic-control.jpg');""")
+    hidden, payload, _ = restricted.request(f"/attachments/{hidden_attachment}/thumbnail")
+    check(hidden == 404 and payload == {"error": {"code": "NOT_FOUND", "field": None}}, "Shared digest exposed a hidden attachment")
+    hidden, payload, _ = restricted.request(f"/browse/stock?profile=operator&itemId={hidden_item}")
+    check(hidden == 404 and payload == {"error": {"code": "NOT_FOUND", "field": None}}, "Shared digest exposed a hidden item")
+    url = ready["url"].removeprefix("/api/v1")
+    sql(f"DELETE FROM derivative WHERE original_digest={quote(same_digest)} AND profile='thumbnail';")
+    for limit in [1, 10, 50]:
+        pending = restricted.browse("locations", limit=limit)
+        check(pending["rows"][0]["operator"]["thumbnail"] == {"state": "pending", "url": None}, "Pending state differs by limit")
+    check(restricted.request(url)[0] == 409, "Pending byte endpoint did not return 409")
+    failed_job = sql(f"""INSERT INTO outbox (topic,schema_version,effect_key,actor_id,payload,state,run_after)
+        VALUES ('m4_media_derivative',1,'m7-negative-control',{quote(fixture_id(1, 0))},'{{}}','ready',{quote(CLOCK)}) RETURNING id;""")
+    sql(f"""UPDATE outbox SET state='leased', tries=1, lease_token={quote(fixture_id(9, 1))},
+            lease_until='2026-12-01T17:01:00Z' WHERE id={failed_job};
+        UPDATE outbox SET state='failed', lease_token=NULL, lease_until=NULL, error_code='FILE_REQUIRED' WHERE id={failed_job};
+        INSERT INTO m4_media_derivation (original_digest,profile,outbox_id)
+        VALUES ({quote(same_digest)},'thumbnail',{failed_job});""")
+    for limit in [1, 10, 50]:
+        failed = restricted.browse("locations", limit=limit)
+        check(failed["rows"][0]["operator"]["thumbnail"] == {"state": "failed", "url": None}, "Failed state differs by limit")
+    check(restricted.request(url)[0] == 404, "Failed byte endpoint did not return 404")
+    sql(f"INSERT INTO derivative (original_digest,profile,digest) VALUES ({quote(same_digest)},'thumbnail',{quote(derivative)});")
+    report = full.browse("locations", itemId=visible_item, placeId=visible_place, limit=1)
+    check(report["rows"][0]["operator"]["thumbnail"] == ready, "Pre-revocation URL changed")
+    sql(f"UPDATE attachment SET detached=true WHERE id={quote(visible_attachment)};")
+    status, payload, _ = full.request(url)
+    check(status == 404 and payload == {"error": {"code": "NOT_FOUND", "field": None}}, "Stale thumbnail URL survived revocation")
+    return {"visible": "ready", "sameDigestHidden": "404/404", "pending": "409", "failed": "404", "revoked": "404"}
+
+
+@contextmanager
+def browser_slot():
+    directory = Path(os.environ.get("XDG_RUNTIME_DIR", f"/tmp/kufang-gates-{os.getuid()}"))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / "kufang-browser.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("The shared Kufang browser/benchmark slot is occupied.") from error
+        yield
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=["production-test"], required=True)
+    parser.add_argument("--stack", required=True)
+    parser.add_argument("--http-port", type=int, required=True)
+    parser.add_argument("--cpuset", required=True, help="Two comma-separated available logical CPU IDs")
+    parser.add_argument("--seed", type=int, choices=[7], default=7)
+    parser.add_argument("--warmups", type=int, default=5)
+    parser.add_argument("--samples", type=int, default=30)
+    parser.add_argument("--repeats", type=int, choices=[1, 3], default=3)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--fixture-only", action="store_true", help="Prepare and validate the fixture and SQL costs without browser timing")
+    args = parser.parse_args()
+    check(re.fullmatch(r"kufang2-m7-[a-z0-9_-]+", args.stack) and not args.stack.endswith(("-disposable", "_disposable")),
+          "Use a fresh kufang2-m7-* stack name.")
+    check(8300 <= args.http_port <= 8398 and args.http_port % 10 <= 8, "HTTP and database ports must fit the assigned 83x0–83x9 block.")
+    check(re.fullmatch(r"[0-9]+,[0-9]+", args.cpuset), "Specify two comma-separated CPU IDs.")
+    cpus = set(map(int, args.cpuset.split(",")))
+    available = os.sched_getaffinity(0)
+    check(len(cpus) == 2 and cpus < available, "Use two available CPUs and leave at least one CPU for Chromium.")
+    check(args.warmups >= 0 and args.samples > 0 and (args.repeats == 1 or (args.warmups, args.samples) == (5, 30)),
+          "The three-repeat protocol requires five warmups and thirty samples.")
+    output = args.output.resolve()
+    check(not output.is_relative_to(ROOT), "Write the benchmark artifacts outside the checkout.")
+    check(not command("git", "-C", str(ROOT), "status", "--porcelain", capture=True), "Run from a clean committed checkout.")
+    output.mkdir(mode=0o700, parents=True, exist_ok=True)
+    check(not any(output.iterdir()), "Use an empty output directory.")
+    project = args.stack + "-disposable"
+    match_label = "label=com.docker.compose.project=" + project
+    check(not command("docker", "ps", "-aq", "--filter", match_label, capture=True)
+          and not command("docker", "volume", "ls", "-q", "--filter", match_label, capture=True),
+          "A container or volume already exists under the requested stack name.")
+    commit = command("git", "-C", str(ROOT), "rev-parse", "HEAD", capture=True)
+    origin = f"http://127.0.0.1:{args.http_port}"
+    summary = {
+        "commit": commit, "command": shlex.join(sys.argv), "profile": args.profile, "cpuset": sorted(cpus),
+        "memoryCapsMiB": {"app": 768, "db": 384, "runner": 512}, "cpu": platform_cpu(),
+        "memoryBefore": memory(), "portBlock": [args.http_port // 10 * 10, args.http_port // 10 * 10 + 9],
+        "definition": "Warm services and OS caches, fresh browser context and cache disabled per sample.",
+    }
+    def terminate(_number, _frame):
+        raise InterruptedError("Benchmark interrupted.")
+
+    signal.signal(signal.SIGTERM, terminate)
+    slot = nullcontext() if args.fixture_only else browser_slot()
+    with slot, tempfile.TemporaryDirectory(prefix="kufang2-m7-thumb-") as scratch:
+        checkout = Path(scratch) / "checkout"
+        command("git", "clone", "--quiet", "--shared", "--no-hardlinks", str(ROOT), str(checkout))
+        command("git", "-C", str(checkout), "checkout", "--quiet", "--detach", commit)
+        launcher = str(checkout / "kufang/run")
+        environment = {**os.environ, "P3B_PROFILE": args.profile, "KUFANG_STACK": args.stack, "KUFANG_DISPOSABLE": "1",
+                       "P3A_HTTP_PORT": str(args.http_port), "P3A_DB_PORT": str(args.http_port + 1),
+                       "KUFANG_PUBLIC_ORIGIN": origin, "KUFANG_GATE_MIN_AVAILABLE_MIB": "1536"}
+        for name in ["KUFANG_SECRETS_FILE", "KUFANG_USE_EXISTING_IMAGE", "KUFANG_NETWORK_PREFIX", "KUFANG_TRUSTED_PROXIES"]:
+            environment.pop(name, None)
+        environment["XDG_CACHE_HOME"] = str(Path(scratch) / "cache")
+
+        app, db = project + "-app-1", project + "-db-1"
+
+        def sql(statement):
+            return command("docker", "exec", "-i", db, "sh", "-eu", "-c",
+                           'export PGPASSWORD="$POSTGRES_PASSWORD"; exec psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d kufang',
+                           capture=True, input_text="SET search_path TO kufang, public;\n" + statement)
+
+        script = str(checkout / "scripts/m7/thumbnail-fixture.php")
+
+        def fixture(action, input_text=None):
+            return command("docker", "exec", "-i", app, "php", "/tmp/thumbnail-fixture.php", action,
+                           capture=True, input_text=input_text)
+
+        try:
+            command(launcher, "up", env=environment)
+            check(sql("SELECT to_regnamespace('kufang_disposable') IS NOT NULL;") == "t", "Missing disposable fixture boundary.")
+            command("docker", "update", "--cpuset-cpus", args.cpuset, app, db, capture=True)
+            command("docker", "stop", project + "-push-mock-1", capture=True)
+            command("docker", "cp", script, app + ":/tmp/thumbnail-fixture.php")
+            summary["containers"] = {
+                service: json.loads(command("docker", "inspect", "-f",
+                    '{"image":{{json .Image}},"cpuSet":{{json .HostConfig.CpusetCpus}},"memory":{{.HostConfig.Memory}}}',
+                    container, capture=True)) for service, container in [("app", app), ("db", db)]
+            }
+            check(summary["containers"]["app"]["memory"] <= 768 * MIB and summary["containers"]["db"]["memory"] <= 384 * MIB,
+                  "Unexpected app or database memory configuration.")
+            password = secrets.token_urlsafe(27)
+            sql(master_sql(fixture("password-hash", password)))
+            full = Client(origin, "m7-full", password)
+            restricted = Client(origin, "m7-restricted", password)
+            post_history(full)
+            media = json.loads(fixture("seed-media"))
+            media["jpegPackage"] = command("docker", "exec", app, "dpkg-query", "-W", "libjpeg62-turbo", capture=True)
+            credentials = Path(scratch) / "cache/kufang/m1" / project / "credentials"
+            worker_password = next(line.split("=", 1)[1] for line in credentials.read_text().splitlines()
+                                   if line.startswith("KUFANG_WORKER_DB_PASSWORD="))
+            worker_env = Path(scratch) / "derive.env"
+            worker_env.touch(mode=0o600)
+            worker_env.write_text("P3B_PROFILE=production-test\nKUFANG_DISPOSABLE=1\nDB_HOST=db\nDB_DATABASE=kufang\n"
+                                  f"DB_USERNAME=kufang_worker_runtime\nDB_PASSWORD={worker_password}\n")
+            published = json.loads(command(
+                "docker", "run", "--rm", "--name", args.stack + "-derive", "--network", project + "_default",
+                "--cpuset-cpus", args.cpuset, "--memory", "512m", "--memory-swap", "512m", "--env-file", str(worker_env),
+                "--mount", f"type=volume,source={project}_media,target=/var/lib/kufang/private",
+                "--mount", f"type=bind,source={script},target=/tmp/thumbnail-fixture.php,readonly",
+                args.stack + "-app:production-test", "php", "/tmp/thumbnail-fixture.php", "derive", capture=True))
+            worker_env.unlink()
+            check(len(published) == ORIGINALS and len(media["checksums"]) == ORIGINALS, "Wrong media cardinality")
+            for entry in media["checksums"]:
+                entry.update(published[entry["original"]])
+            counts = sql("""SELECT (SELECT count(*) FROM item), (SELECT count(*) FROM holding WHERE qty>0),
+                (SELECT count(*) FROM place WHERE kind='room' AND phase='live' AND storable),
+                (SELECT count(*) FROM category), (SELECT count(*) FROM loan_allocation WHERE remaining>0),
+                (SELECT count(*) FROM attachment WHERE role='cover' AND place_id IS NULL AND NOT detached),
+                (SELECT count(*) FROM attachment WHERE role='cover' AND place_id IS NOT NULL AND NOT detached),
+                (SELECT count(*) FROM attachment WHERE role='gallery' AND NOT detached);""")
+            check(counts == f"{ITEMS}|{HOLDINGS}|{ROOMS}|8|60|560|100|640", f"Unexpected master and ledger counts: {counts}")
+            manifest = {"seed": args.seed, "cutoff": CLOCK, **media, "expected": EXPECTED}
+            fixture_bytes = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+            (output / "fixture.json").write_bytes(fixture_bytes)
+            summary["fixtureSha256"] = hashlib.sha256(fixture_bytes).hexdigest()
+            verify_data(full)
+            summary["sql"] = json.loads(fixture("sql-counts"))
+            sql("ANALYZE;")
+            browser_status = 0
+            if not args.fixture_only:
+                config = Path(scratch) / "browser.json"
+                config.touch(mode=0o600)
+                config.write_text(json.dumps({
+                    "origin": origin, "cookie": full.cookie.split("=", 1)[1], "clock": CLOCK,
+                    "warmups": args.warmups, "samples": args.samples, "repeats": args.repeats,
+                    "expected": EXPECTED, "queries": QUERIES, "output": str(output),
+                }))
+                cpulist = ",".join(map(str, sorted(available - cpus)))
+                command("taskset", "-c", cpulist, "pnpm", "--dir", str(checkout / "kufang"), "install", "--frozen-lockfile")
+                command("taskset", "-c", cpulist, "pnpm", "--dir", str(checkout / "kufang"), "exec", "playwright", "install", "chromium")
+                completed = subprocess.run(["taskset", "-c", cpulist, "node", str(checkout / "scripts/m7/thumbnail-browser.mjs"), str(config)])
+                summary["browser"] = json.loads((output / "browser.json").read_text())
+                browser_status = completed.returncode
+            summary["controls"] = controls(full, restricted, sql)
+            check(browser_status == 0, "Browser samples or performance budgets failed. See samples.csv and browser.json.")
+            summary["passed"] = True
+        except Exception as error:
+            summary.update(passed=False, failure=str(error))
+            raise
+        finally:
+            summary["memoryAfter"] = memory()
+            summary["containerMemoryEvents"] = {
+                service: optional_command("docker", "exec", container, "sh", "-c",
+                    "cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.failcnt 2>/dev/null")
+                for service, container in [("app", app), ("db", db)]
+            }
+            (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+            command(launcher, "down", env=environment)
+
+
+def optional_command(*args):
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def platform_cpu():
+    for row in Path("/proc/cpuinfo").read_text().splitlines():
+        if row.startswith("model name"):
+            return row.split(":", 1)[1].strip()
+    return "unknown"
+
+
+def memory():
+    keys = {"MemTotal", "MemAvailable", "SwapTotal", "SwapFree"}
+    return {key: value.strip() for line in Path("/proc/meminfo").read_text().splitlines()
+            for key, value in [line.split(":", 1)] if key in keys}
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+        print(f"thumbnail-bench: {error}", file=sys.stderr)
+        sys.exit(1)

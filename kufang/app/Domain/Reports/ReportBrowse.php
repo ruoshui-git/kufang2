@@ -3,6 +3,7 @@
 namespace App\Domain\Reports;
 
 use App\Domain\Access\Access;
+use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
@@ -27,7 +28,8 @@ final class ReportBrowse
      */
     public static function httpQuery(string $view, array $query): array
     {
-        return ReportQuery::http($view, $query);
+        return array_key_exists('profile', $query) ? OperatorReportQuery::normalize($view, $query, http: true)
+            : ReportQuery::http($view, $query);
     }
 
     /** @param array<string,mixed> $query */
@@ -53,9 +55,10 @@ final class ReportBrowse
      * @param  array<array-key,mixed>|null  $scope  Export leaf intersection and optional frozen document envelope
      * @return array<string,mixed>
      */
-    public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false, ?string $spillPath = null): array
+    public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false, ?string $spillPath = null, bool $thumbnails = true): array
     {
-        $query = self::normalize($view, $query);
+        $operator = array_key_exists('profile', $query);
+        $query = $operator ? OperatorReportQuery::normalize($view, $query) : self::normalize($view, $query);
         $historical = $query['asOf'] !== null || $query['asOfDay'] !== null;
         $visibility = new ReportAccess($store, $access, $now, $scope);
         // Export still checks explicit selectors with the ordinary read authorizers.
@@ -65,8 +68,14 @@ final class ReportBrowse
         $query = ReportQuery::periodDefaults($view, $query, $cutoff);
 
         $paging = $query + ['cursor' => null, 'limit' => 50];
-        $resource = 'm4-browse:'.$view;
+        $resource = ($operator ? 'operator-browse:' : 'm4-browse:').$view;
+        if ($operator && ! $all) {
+            $paging['_authRevision'] = $access->authorizationRevision();
+        }
         $cursor = $all ? null : PageCursor::position($access, $resource, $paging);
+        if ($query['stockless'] ?? false) {
+            ApiError::require($access->mode('catalog_read') === 'direct' && $visibility->places($query) !== [], 'FORBIDDEN');
+        }
         ReportQuery::cutoff($query, $now);
         ReportQuery::validatePeriod($view, $query, $cutoff);
         unset($query['limit'], $query['cursor']);
@@ -78,6 +87,7 @@ final class ReportBrowse
             static fn (array $a, array $b): int => self::compare($a, $b, $query, $sortType), $scope['textLimit']);
         $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical, $budget, $rowMode === 'sources');
         $rollup = new ReportTotals($view);
+        $prefixes = $operator ? new ReportPrefixes($view) : null;
         $groupTotals = $rows = $sources = [];
         $sourceFields = ($scope['collectItems'] ?? true) ? self::SOURCE_FIELDS : ['placeIds', 'eventIds', 'activityIds'];
         $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
@@ -115,14 +125,27 @@ final class ReportBrowse
             }
             $group = array_map(static fn ($key) => $row['groupKeys'][$key] ?? $row['cells'][$key] ?? null, $query['groupBy']);
             $row['_position'] = [...$group, $sort, ...$row['orderId']];
-            if ($query['groupBy'] !== []) {
+            $labels = array_map(static fn ($key) => $row['groupLabels'][$key] ?? match ($row['cells'][$key] ?? null) {
+                true => '是',
+                false => '否',
+                null => '未指定',
+                default => $row['cells'][$key],
+            }, $query['groupBy']);
+            if ($prefixes !== null) {
+                $depth = count($group);
+                foreach ($query['groupBy'] as $index => $key) {
+                    if (isset($row['_withheld'][$key])) {
+                        $depth = $index;
+                        break;
+                    }
+                }
+                $authorizedGroup = array_slice($group, 0, $depth);
+                $prefixes->add($row, $authorizedGroup, $labels);
+                if ($authorizedGroup !== []) {
+                    $row['_operatorGroup'] = $authorizedGroup;
+                }
+            } elseif ($group !== []) {
                 $groupKey = Wire::canonical($group);
-                $labels = array_map(static fn ($key) => match ($row['cells'][$key] ?? null) {
-                    true => '是',
-                    false => '否',
-                    null => '未指定',
-                    default => $row['cells'][$key],
-                }, $query['groupBy']);
                 if ($spill !== null) {
                     $row['_groupLabels'] = $labels;
                 } else {
@@ -142,6 +165,11 @@ final class ReportBrowse
                     continue;
                 }
                 $projected['_position'] = $row['_position'];
+                if ($operator) {
+                    $projected['_coverKey'] = count($row['itemIds'] ?? []) === 1
+                        ? ['itemId' => array_key_first($row['itemIds']), 'placeId' => $row['_coverPlace'] ?? null]
+                        : null;
+                }
                 if (isset($row['_group'])) {
                     $projected['_group'] = $row['_group'];
                 }
@@ -166,14 +194,20 @@ final class ReportBrowse
             $next = PageCursor::token($access, $resource, $paging, end($rows)['_position']);
         }
         $groups = [];
-        foreach ($rows as &$row) {
+        $operatorPage = $prefixes?->page($rows, count($query['groupBy']));
+        $covers = $operator && $thumbnails && ! $all && $scope === null
+            ? ItemCoverBatch::project($store, $access, array_column($rows, '_coverKey')) : [];
+        foreach ($rows as $index => &$row) {
             if (isset($row['_group']) && ! isset($groups[$row['_group']])) {
                 $group = $groupTotals[$row['_group']];
                 $group['totals'] = $group['totals']->result();
                 $groups[$row['_group']] = $group;
                 unset($groupTotals[$row['_group']]);
             }
-            unset($row['_position'], $row['_group']);
+            if ($operator && ! $all && $scope === null) {
+                $row['operator'] = ['thumbnail' => $covers[$index] ?? null, 'links' => $row['links']];
+            }
+            unset($row['_position'], $row['_group'], $row['_coverKey']);
         }
         unset($row);
         $result = [
@@ -181,8 +215,11 @@ final class ReportBrowse
             'columns' => array_map(static fn ($key) => ReportColumns::column($view, $key), $query['columns']),
             'restrictions' => ReportRestrictions::list($store, $access, $view, $query, $cutoff, $historical, $scope !== null),
             'rows' => $rows,
-            'totals' => $totals, 'groups' => array_values($groups), 'nextCursor' => $next,
+            'totals' => $totals, 'groups' => $operatorPage['groups'] ?? array_values($groups), 'nextCursor' => $next,
         ];
+        if ($operatorPage !== null) {
+            $result['operator'] = $operatorPage['operator'];
+        }
         if ($spill !== null) {
             $result['spill'] = $spill;
         }
@@ -199,7 +236,7 @@ final class ReportBrowse
     private static function relation(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, bool $historical, ?ReportExportBudget $budget = null, bool $sourcesOnly = false): iterable
     {
         $places = $visibility->places($query);
-        if ($view === 'locations' && $query['q'] !== null) {
+        if ($view === 'locations' && $query['q'] !== null && ! isset($query['profile'])) {
             $labels = new Places($store, $access);
             $places = array_values(array_filter($places, fn ($id) => str_contains(mb_strtolower($labels->codePath($id)), mb_strtolower($query['q']))
                 || str_contains(mb_strtolower($access->places[$id]->label), mb_strtolower($query['q']))));
@@ -267,7 +304,9 @@ final class ReportBrowse
         if (! $export) {
             $result = ['id' => $row['id']] + $result + ['links' => $row['links'] ?? []];
         }
-        if (isset($row['_group'])) {
+        if (isset($row['_operatorGroup'])) {
+            $result['groupKey'] = $row['_operatorGroup'];
+        } elseif (isset($row['_group'])) {
             $result['groupKey'] = array_slice($row['_position'], 0, count($row['_position']) - count($row['orderId']) - 1);
         }
         if ($export) {

@@ -48,7 +48,17 @@ final class ReportAccess
             return array_values($leaves);
         }
 
-        return array_values(array_intersect($this->access->readableStorablePlaces(), $this->access->descendants($query['placeId'] ?? null)));
+        $readable = $this->access->readableStorablePlaces();
+        if (isset($query['placeIds'])) {
+            $selected = [];
+            foreach ($query['placeIds'] as $root) {
+                $selected += array_fill_keys($this->access->descendants($root), true);
+            }
+
+            return array_values(array_intersect($readable, array_keys($selected)));
+        }
+
+        return array_values(array_intersect($readable, $this->access->descendants($query['placeId'] ?? null)));
     }
 
     /** @return list<string> */
@@ -62,6 +72,13 @@ final class ReportAccess
     {
         if (isset($query['placeId'])) {
             $this->access->visiblePlace($query['placeId']);
+        }
+        foreach ($query['placeIds'] ?? [] as $root) {
+            $this->access->visiblePlace($root);
+        }
+        if (isset($query['categoryIds'])) {
+            ApiError::require($this->access->mode('catalog_read') === 'direct'
+                && $this->store->table('category')->whereIn('id', $query['categoryIds'])->count() === count($query['categoryIds']), 'NOT_FOUND');
         }
         if (isset($query['itemId'])) {
             $this->access->visibleItem($query['itemId']);

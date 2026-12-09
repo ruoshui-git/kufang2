@@ -3,6 +3,7 @@
 namespace App\Domain\Reports;
 
 use App\Domain\Access\Access;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\ItemSearch;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Shared\ApiError;
@@ -10,11 +11,15 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\InventoryRead;
 use Brick\Math\BigDecimal;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\Query\Builder;
 use stdClass;
 
 final class ReportStock
 {
+    private readonly ?OperatorStockFacts $operator;
+
     /** @param array<string,mixed> $query
      * @param  list<string>  $places
      */
@@ -27,17 +32,21 @@ final class ReportStock
         private readonly array $places,
         private readonly ?ReportExportBudget $budget = null,
         private readonly bool $sourcesOnly = false,
-    ) {}
+    ) {
+        $this->operator = ($query['profile'] ?? null) === 'operator'
+            ? new OperatorStockFacts($store, $access, $view, $query, $places) : null;
+    }
 
     /** @return iterable<array<string,mixed>> */
     public function rows(): iterable
     {
         $reconcile = $this->view === 'reconciliation';
         $bounds = $reconcile ? [ReportQuery::start($this->query['from']), min($this->cutoff, ReportQuery::end($this->query['through']))] : null;
-        $ledger = $this->stock($bounds);
+        $stockless = $this->query['stockless'] ?? false;
+        $ledger = $stockless ? $this->stockless() : $this->stock($bounds);
         if ($reconcile) {
             $ledger->unionAll($this->matchedCounts($bounds));
-        } elseif (in_array($this->view, ['stock', 'locations'], true)) {
+        } elseif (! $stockless && in_array($this->view, ['stock', 'locations'], true)) {
             $ledger->unionAll($this->loans());
         }
         $day = Wire::siteDate($this->cutoff);
@@ -56,6 +65,15 @@ final class ReportStock
                 }
                 $row['groupKeys']['expiry'] = $state;
                 $row['cells']['expiry'] = ReportColumns::VALUES[$state];
+                if ($this->operator !== null) {
+                    $first = $cells['first'];
+                    $last = $cells['last'];
+                    $month = $first !== null && $last !== null && substr($first, 0, 7) === substr($last, 0, 7)
+                        ? substr($first, 0, 7) : null;
+                    $row['cells']['expiryMonth'] = $month;
+                    $row['groupLabels']['expiryMonth'] = $month ?? '跨月或未知';
+                    $row['cells']['remainingDays'] = self::remainingDays($day, $first, $last);
+                }
             } elseif ($this->view === 'damage') {
                 if (! $qty['damaged']->isPositive()) {
                     continue;
@@ -71,6 +89,9 @@ final class ReportStock
                     $row['populatedPlace'] = $row['id'][0];
                 }
             }
+            if ($this->operator !== null) {
+                $row['_coverPlace'] = count($row['placeIds']) === 1 ? array_key_first($row['placeIds']) : null;
+            }
             $row['byUnit'] = [$cells['baseUnit'] => $qty];
             unset($row['quantities']);
 
@@ -79,7 +100,7 @@ final class ReportStock
     }
 
     /** @param array{string,string}|null $bounds */
-    private function stock(?array $bounds): Builder
+    private function stock(?array $bounds, bool $presence = false): Builder
     {
         $stock = $this->store->table('holding as h')->join('stock_delta as d', 'd.holding_id', '=', 'h.id')
             ->whereIn('h.place_id', $this->places)->where('d.effective_at', '<=', $bounds[1] ?? $this->cutoff)
@@ -103,6 +124,10 @@ final class ReportStock
             $stock->whereNotNull('h.lot_id');
         }
 
+        if ($presence) {
+            return $stock->havingRaw('sum(d.qty) > 0');
+        }
+
         return $this->attributes($stock, 'h');
     }
 
@@ -118,7 +143,7 @@ final class ReportStock
         return $this->attributes($observations, 'h');
     }
 
-    private function loans(): Builder
+    private function loans(bool $presence = false): Builder
     {
         $loans = $this->store->table('loan_allocation as la')->join('allocation as a', static fn ($join) => $join
             ->on('a.event_id', 'la.checkout_id')->on('a.line_no', 'la.line_no')->on('a.allocation_no', 'la.allocation_no'))
@@ -130,7 +155,43 @@ final class ReportStock
             ->selectRaw('0 AS available, 0 AS damaged, 0 AS "onHand", sum(d.qty) AS loaned, 0 AS total')
             ->havingRaw('sum(d.qty) > 0');
 
-        return $this->attributes($loans, 'a');
+        return $presence ? $loans : $this->attributes($loans, 'a');
+    }
+
+    private function stockless(): Builder
+    {
+        // Presence is computed at the selected cutoff and scope before catalog and search predicates.
+        $held = $this->stock(null, true)->whereColumn('h.item_id', 'i.id');
+        $lent = $this->loans(true)->whereColumn('a.item_id', 'i.id');
+        $items = $this->store->table('item as i')
+            ->join('item_code as code', static fn ($join) => $join->on('code.item_id', 'i.id')->where('code.canonical', true))
+            ->whereNotExists($held)->whereNotExists($lent)
+            ->selectRaw('i.id AS item_id, NULL::uuid AS place_id, NULL::uuid AS lot_id, NULL::uuid AS tracked_unit_id,
+                    0 AS available, 0 AS damaged, 0 AS "onHand", 0 AS loaned, 0 AS total');
+        if (isset($this->query['itemId'])) {
+            $items->where('i.id', $this->query['itemId']);
+        }
+        $this->text($items, 'i.name', 'name');
+        $this->text($items, 'i.base_unit', 'base_unit');
+        $this->text($items, 'i.description', 'description');
+        $this->text($items, 'code.code', 'code');
+        $this->operator?->items($items);
+        $this->operator?->search($items, stockless: true);
+
+        return $items;
+    }
+
+    /** @return array{first:int,last:int}|int|null */
+    private static function remainingDays(string $day, ?string $first, ?string $last): array|int|null
+    {
+        if ($first === null || $last === null) {
+            return null;
+        }
+        $zone = new DateTimeZone('UTC');
+        $base = new DateTimeImmutable($day, $zone);
+        $days = static fn (string $date): int => (int) $base->diff(new DateTimeImmutable($date, $zone))->format('%r%a');
+
+        return $first === $last ? $days($last) : ['first' => $days($first), 'last' => $days($last)];
     }
 
     private function attributes(Builder $input, string $key): Builder
@@ -141,15 +202,10 @@ final class ReportStock
             }
         }
         if ($this->query['lotDetail'] && $this->access->mode('catalog_read') !== 'direct') {
-            $readable = $this->access->readableStorablePlaces();
-            $held = $this->store->table('holding as current_stock')->whereColumn('current_stock.lot_id', $key.'.lot_id')
-                ->where('current_stock.qty', '>', 0)->whereIn('current_stock.place_id', $readable);
-            $lent = $this->store->table('loan_allocation as current_loan')->join('allocation as trace', static fn ($join) => $join
-                ->on('trace.event_id', 'current_loan.checkout_id')->on('trace.line_no', 'current_loan.line_no')
-                ->on('trace.allocation_no', 'current_loan.allocation_no'))
-                ->whereColumn('trace.lot_id', $key.'.lot_id')->where('current_loan.remaining', '>', 0)
-                ->whereIn('current_loan.source_place_id', $readable);
-            $input->where(fn (Builder $where) => $where->whereNull($key.'.lot_id')->orWhereExists($held)->orWhereExists($lent));
+            $identifiers = new Identifiers($this->store, $this->access);
+            $column = $key.'.lot_id';
+            $input->where(fn (Builder $where) => $where->whereNull($column)
+                ->orWhere(fn (Builder $visible) => $identifiers->applyLotVisibility($visible, $column)));
         }
         if ($this->query['serialDetail']) {
             $units = new UnitVisibility($this->store, $this->access);
@@ -180,7 +236,10 @@ final class ReportStock
             $query->leftJoinLateral($this->store->table('lot_revision as r')->whereColumn('r.lot_id', 'k.lot_id')
                 ->orderByDesc('r.revision')->limit(1), 'r')->addSelect('r.expiry_first', 'r.expiry_last');
         }
-        if ($this->view !== 'locations' && isset($this->query['q'])) {
+        if ($this->operator !== null) {
+            $this->operator->items($query);
+            $this->operator->search($query);
+        } elseif ($this->view !== 'locations' && isset($this->query['q'])) {
             ItemSearch::apply($this->store, $query, $this->query['q']);
         }
 
@@ -202,14 +261,14 @@ final class ReportStock
         // Consume adjacent physical and loan entries for each selected grain.
         $entries = $this->store->db->query()->fromSub($ledger, 'entries')->orderBy('item_id');
         foreach (['locationDetail' => 'place_id', 'lotDetail' => 'lot_id', 'serialDetail' => 'tracked_unit_id'] as $filter => $column) {
-            if ($this->query[$filter]) {
+            if ($this->query[$filter] ?? false) {
                 $entries->orderBy($column);
             }
         }
         $row = [];
         foreach ($this->budget === null ? $entries->cursor() : ReportExportBudget::fetch($entries) as $entry) {
-            $id = [$this->query['locationDetail'] ? $entry->place_id : null, $entry->item_id,
-                $this->query['lotDetail'] ? $entry->lot_id : null, $this->query['serialDetail'] ? $entry->tracked_unit_id : null];
+            $id = [($this->query['locationDetail'] ?? false) ? $entry->place_id : null, $entry->item_id,
+                ($this->query['lotDetail'] ?? false) ? $entry->lot_id : null, ($this->query['serialDetail'] ?? false) ? $entry->tracked_unit_id : null];
             if ($row !== [] && $row['id'] !== $id) {
                 yield $row;
                 $row = [];
@@ -241,8 +300,14 @@ final class ReportStock
                 'groupKeys' => ['place' => $place, 'itemCode' => $entry->item_id, 'lot' => $lot],
                 'placeIds' => [], 'itemIds' => [$entry->item_id => true],
             ];
+            if ($this->operator !== null) {
+                $row['cells']['category'] = $entry->category_label ?? null;
+                $this->operator->project($row, $place, $entry->category_id ?? null);
+            }
         }
-        $row['placeIds'][$entry->place_id] = true;
+        if ($entry->place_id !== null) {
+            $row['placeIds'][$entry->place_id] = true;
+        }
         foreach (ReportColumns::metrics($this->view) as $name) {
             $row['quantities'][$name] = ($row['quantities'][$name] ?? BigDecimal::zero())->plus($entry->$name);
         }

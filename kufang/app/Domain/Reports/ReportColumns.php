@@ -28,7 +28,8 @@ final class ReportColumns
         'movementCount' => '流动记录数', 'loanCount' => '借用记录数', 'opening' => '期初',
         'incoming' => '入库', 'outgoing' => '出库', 'adjustments' => '调整', 'closing' => '期末',
         'line' => '行号', 'allocation' => '分配号', 'siteDay' => '业务日期', 'dueState' => '到期状态',
-        'note' => '备注',
+        'note' => '备注', 'placeCodePath' => '库位路径', 'placeLabel' => '库位名称',
+        'category' => '类别', 'remainingDays' => '剩余天数', 'expiryMonth' => '效期月份',
     ];
 
     public const VALUES = [
@@ -90,10 +91,47 @@ final class ReportColumns
     /** @param array<string,mixed> $query
      * @return list<string>
      */
+    public static function operatorDefaults(string $view, array $query): array
+    {
+        $place = $query['locationDetail'] ? ['place'] : [];
+        $lot = $query['lotDetail'] ? ['lot'] : [];
+        $serial = $query['serialDetail'] ? ['serial'] : [];
+
+        return match ($view) {
+            'stock' => ['itemName', 'itemCode', 'available', 'baseUnit', 'category', ...$place, ...$lot, ...$serial],
+            'locations' => ['itemName', 'itemCode', 'place', ...$lot, ...$serial, 'total', 'baseUnit'],
+            'expiry' => ['itemName', 'itemCode', 'category', 'lot', ...$serial, 'first', 'last', 'remainingDays', 'onHand', 'baseUnit', ...$place],
+            'damage' => ['itemName', 'itemCode', 'damaged', 'baseUnit', ...$lot, ...$serial, ...$place],
+            default => self::defaults($view, $query),
+        };
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
+    private static function operatorColumns(string $view, array $query): array
+    {
+        if (($query['profile'] ?? null) !== 'operator' || ! in_array($view, self::STOCK, true)) {
+            return [];
+        }
+
+        return [
+            'category',
+            ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []),
+            ...($view === 'expiry' ? ['remainingDays', 'expiryMonth', ...($query['serialDetail'] ? ['serial'] : [])] : []),
+        ];
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
     public static function groups(string $view, array $query): array
     {
         if (in_array($view, self::STOCK, true)) {
-            return array_values(array_intersect(['place', 'itemCode', 'lot', 'baseUnit', 'expiry'], self::defaults($view, $query)));
+            return [
+                ...array_values(array_intersect(['place', 'itemCode', 'lot', 'baseUnit', 'expiry'], self::defaults($view, $query))),
+                ...array_values(array_diff(self::operatorColumns($view, $query), ['remainingDays', 'serial'])),
+            ];
         }
         $groups = match ($view) {
             'loans' => ['siteDay', 'state', 'dueState'],
@@ -118,7 +156,7 @@ final class ReportColumns
             default => [],
         };
 
-        return [...self::defaults($view, $query), ...$optional];
+        return [...self::defaults($view, $query), ...$optional, ...self::operatorColumns($view, $query)];
     }
 
     /** @param array<string,mixed> $query

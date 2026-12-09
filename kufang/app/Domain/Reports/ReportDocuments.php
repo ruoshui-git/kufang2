@@ -126,6 +126,18 @@ final class ReportDocuments
         if (isset($this->query['purpose'])) {
             $allocations->where('l.purpose', $this->query['purpose']);
         }
+        if (($this->query['profile'] ?? null) === 'operator') {
+            // The whole event is readable. Include all physical endpoints and retained loan origins
+            // at this allocation coordinate, even when the quantity query selects only one side.
+            $allocations->selectRaw('(SELECT CASE WHEN count(DISTINCT place_id) = 1 THEN min(place_id::text) END
+                FROM (
+                    SELECT h.place_id FROM kufang.stock_delta d JOIN kufang.holding h ON h.id = d.holding_id
+                    WHERE (d.event_id, d.line_no, d.allocation_no) = (k.event_id, k.line_no, k.allocation_no)
+                    UNION ALL
+                    SELECT la.source_place_id FROM kufang.loan_delta d JOIN kufang.loan_allocation la ON la.id = d.loan_allocation_id
+                    WHERE (d.event_id, d.line_no, d.allocation_no) = (k.event_id, k.line_no, k.allocation_no)
+                ) AS endpoints) AS cover_place');
+        }
 
         $selected = array_keys($this->placeSet);
         $coordinate = static fn (stdClass $row): string => $row->line_no.':'.$row->allocation_no;
@@ -168,6 +180,9 @@ final class ReportDocuments
                 'netAvailable' => BigDecimal::of($legs->net ?? 0),
             ];
             $detail = $this->line($base, $allocation, $metrics);
+            if (($this->query['profile'] ?? null) === 'operator') {
+                $detail['_coverPlace'] = $allocation->cover_place;
+            }
             if ($this->query['layout'] === 'lines') {
                 yield $detail;
             } else {
@@ -217,11 +232,14 @@ final class ReportDocuments
             $base['placeIds'] += array_fill_keys($activityScope, true);
         }
         $allocations = $this->items($allocations->whereIn('la.source_place_id', array_keys($this->placeSet))
-            ->where('balance.lent', '>', 0)->select('k.*', 'balance.lent', 'balance.outstanding'));
+            ->where('balance.lent', '>', 0)->select('k.*', 'balance.lent', 'balance.outstanding', 'la.source_place_id'));
         foreach ($this->read($allocations) as $allocation) {
             $detail = $this->line($base, $allocation, [
                 'lent' => BigDecimal::of($allocation->lent), 'outstanding' => BigDecimal::of($allocation->outstanding),
             ]);
+            if (($this->query['profile'] ?? null) === 'operator') {
+                $detail['_coverPlace'] = $allocation->source_place_id;
+            }
             if ($this->query['layout'] === 'lines') {
                 yield $detail;
             } else {
@@ -339,7 +357,11 @@ final class ReportDocuments
             }
         }
         if (isset($this->query['q'])) {
-            ItemSearch::apply($this->store, $query, $this->query['q']);
+            if (($this->query['profile'] ?? null) === 'operator') {
+                ItemSearch::operator($this->store, $query, $this->query['q']);
+            } else {
+                ItemSearch::apply($this->store, $query, $this->query['q']);
+            }
         }
 
         return $query;
@@ -424,6 +446,10 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
+        if (array_key_exists('_coverPlace', $detail)) {
+            $base['_coverPlace'] = ! array_key_exists('_coverPlace', $base) || $base['_coverPlace'] === $detail['_coverPlace']
+                ? $detail['_coverPlace'] : null;
+        }
         foreach ($detail['byUnit'] as $unit => $metrics) {
             foreach ($metrics as $metric => $qty) {
                 $base['byUnit'][$unit][$metric] = ($base['byUnit'][$unit][$metric] ?? BigDecimal::zero())->plus($qty);
