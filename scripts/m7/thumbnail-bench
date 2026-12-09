@@ -33,7 +33,9 @@ EXPECTED = {
     "damage": (112, {"damaged": "224"}),
     "movements": (832, {"touched": "1664", "netAvailable": "1096"}),
     "loans": (60, {"lent": "60", "outstanding": "60"}),
+    "stock-search": (100, {"available": "360", "loaned": "60", "damaged": "40", "total": "460"}),
 }
+SEARCH = "Synthetic Item 0"
 QUERIES = {
     "stock": {},
     "locations": {"groupBy": "place,baseUnit"},
@@ -179,15 +181,43 @@ def post_history(client):
         })
 
 
+def first_page_keys():
+    def stock_key(item, room=None, lot=False):
+        return [None if room is None else fixture_id(3, room), fixture_id(5, item),
+                fixture_id(6, item) if lot else None, None]
+
+    places = sorted((room, item) for item in range(ITEMS)
+                    for room in ([item % ROOMS, (item + 1) % ROOMS] if item < 100 else [item % ROOMS]))
+    expiry = sorted(((item // 4) % 30, room, item) for room, item in places if item % 4 == 0)
+    checkout = [f"{event}:1:1" for event in range(97, 147)]
+    return {
+        "stock": [stock_key(item) for item in range(50)],
+        "stock-search": [stock_key(item) for item in range(50)],
+        "stock-page-two": [stock_key(item) for item in range(50, 100)],
+        "locations": [stock_key(item, room) for room, item in places[:50]],
+        "expiry": [stock_key(item, room, lot=True) for _, room, item in expiry[:50]],
+        "damage": [stock_key(item, item % ROOMS) for item in range(0, 250, 5)],
+        "movements": checkout,
+        "loans": checkout,
+    }
+
+
 def verify_data(client):
-    for view, (row_count, quantities) in EXPECTED.items():
-        report = client.browse(view)
-        check(report["asOf"] == CLOCK and len(report["rows"]) == 50, f"Unexpected first page for {view}")
+    keys = first_page_keys()
+    for scenario, (row_count, quantities) in EXPECTED.items():
+        view = "stock" if scenario == "stock-search" else scenario
+        report = client.browse(view, **({"q": SEARCH} if scenario == "stock-search" else {}))
+        check(report["asOf"] == CLOCK and [row["id"] for row in report["rows"]] == keys[scenario],
+              f"Unexpected first page for {scenario}")
         check(report["totals"]["rowCount"] == str(row_count)
               and report["totals"]["byUnit"] == [{"baseUnit": UNIT, "quantities": quantities}], f"Fixture totals disagree for {view}")
         check(all(row["operator"]["thumbnail"]["state"] == "ready" for row in report["rows"]),
               f"Unexpected non-ready thumbnail in {view}")
         check(report["nextCursor"] is not None, f"Missing second page for {view}")
+        if scenario == "stock":
+            after = client.browse(view, cursor=report["nextCursor"])
+            check([row["id"] for row in after["rows"]] == keys["stock-page-two"] and after["totals"] == report["totals"],
+                  "Unexpected stock continuation")
 
 
 def controls(full, restricted, sql):
@@ -212,6 +242,8 @@ def controls(full, restricted, sql):
     check(hidden == 404 and payload == {"error": {"code": "NOT_FOUND", "field": None}}, "Shared digest exposed a hidden attachment")
     hidden, payload, _ = restricted.request(f"/browse/stock?profile=operator&itemId={hidden_item}")
     check(hidden == 404 and payload == {"error": {"code": "NOT_FOUND", "field": None}}, "Shared digest exposed a hidden item")
+    restricted_json = json.dumps(restricted.browse("locations"))
+    check(hidden_attachment not in restricted_json and hidden_item not in restricted_json, "Restricted page exposed hidden metadata")
     url = ready["url"].removeprefix("/api/v1")
     sql(f"DELETE FROM derivative WHERE original_digest={quote(same_digest)} AND profile='thumbnail';")
     for limit in [1, 10, 50]:
@@ -378,7 +410,7 @@ def main():
                 config.write_text(json.dumps({
                     "origin": origin, "cookie": full.cookie.split("=", 1)[1], "clock": CLOCK,
                     "warmups": args.warmups, "samples": args.samples, "repeats": args.repeats,
-                    "expected": EXPECTED, "queries": QUERIES, "output": str(output),
+                    "expected": EXPECTED, "keys": first_page_keys(), "queries": QUERIES, "search": SEARCH, "output": str(output),
                 }))
                 cpulist = ",".join(map(str, sorted(available - cpus)))
                 command("taskset", "-c", cpulist, "pnpm", "--dir", str(checkout / "kufang"), "install", "--frozen-lockfile")
