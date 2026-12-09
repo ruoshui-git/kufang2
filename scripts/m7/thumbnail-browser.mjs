@@ -45,24 +45,27 @@ async function payload(page, response) {
   const headers = response.headers()
   assert(headers['cache-control']?.includes('private') && headers['cache-control']?.includes('no-store'), 'Browse cache policy changed')
   if (headers['content-type']?.includes('application/json')) {
-    const body = await response.json()
-    return body.props?.data ?? body.data
+    const raw = await response.text()
+    const body = JSON.parse(raw)
+    return { data: body.props?.data ?? body.data, jsonBytes: Buffer.byteLength(raw) }
   }
-  return page.evaluate(html => {
+  const embedded = await page.evaluate(html => {
     const document = new DOMParser().parseFromString(html, 'text/html')
     for (const node of document.querySelectorAll('[data-page]')) {
       const attribute = node.getAttribute('data-page')
       const raw = attribute?.startsWith('{') ? attribute : node.textContent?.trim()
-      if (raw?.startsWith('{')) return JSON.parse(raw).props.data
+      if (raw?.startsWith('{')) return raw
     }
     throw new Error('Expected initial Inertia page data')
   }, await response.text())
+  return { data: JSON.parse(embedded).props.data, jsonBytes: Buffer.byteLength(embedded) }
 }
 
-function validate(view, data) {
-  const [rows, metrics] = config.expected[view]
+function validate(view, scenario, data) {
+  const [rows, metrics] = config.expected[scenario === 'stock-search' ? scenario : view]
   assert(data.view === view && data.asOf === config.clock && data.query.profile === 'operator', `Unexpected applied query for ${view}`)
   assert(data.rows.length === 50 && data.totals.rowCount === String(rows), `Unexpected row counts for ${view}`)
+  assert(JSON.stringify(data.rows.map(row => row.id)) === JSON.stringify(config.keys[scenario]), `Unexpected row IDs for ${scenario}`)
   const unit = data.totals.byUnit
   assert(unit.length === 1 && unit[0].baseUnit === 'm7ea' && Object.entries(metrics).every(([key, value]) => unit[0].quantities[key] === value),
     `Unexpected unit totals for ${view}`)
@@ -113,20 +116,28 @@ async function networkObservation(context, page) {
   await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
   const requests = new Map()
   const errors = []
+  page.on('pageerror', error => errors.push(error.message))
   cdp.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
     if (type === 'Image' && request.url.startsWith(config.origin + '/api/v1/attachments/')) {
       requests.set(requestId, { url: request.url, size: 0, status: null })
     }
     if (type === 'Fetch' || type === 'XHR') {
       const pathname = new URL(request.url).pathname
-      if (/^\/api\/v1\/(?:catalog\/)?items\/[^/]+(?:\/media)?$/.test(pathname) || pathname === '/api/v1/operator/items') {
+      if (/^\/api\/v1\/(?:(?:catalog|operator)\/)?items\/[^/]+(?:\/media)?$/.test(pathname) || pathname === '/api/v1/operator/items') {
         errors.push('Per-item JSON or media lookup observed.')
       }
     }
   })
   cdp.on('Network.responseReceived', ({ requestId, response }) => {
     const request = requests.get(requestId)
-    if (request) request.status = response.status
+    if (request) {
+      request.status = response.status
+      request.size = response.encodedDataLength ?? 0
+    }
+  })
+  cdp.on('Network.dataReceived', ({ requestId, encodedDataLength }) => {
+    const request = requests.get(requestId)
+    if (request) request.size += encodedDataLength
   })
   cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
     const request = requests.get(requestId)
@@ -137,10 +148,11 @@ async function networkObservation(context, page) {
 
 async function measure(context, page, scenario, result) {
   const view = scenario.startsWith('stock') ? 'stock' : scenario
-  const [total] = config.expected[view]
+  const [initialTotal] = config.expected[view]
+  const [total] = config.expected[scenario === 'stock-search' ? scenario : view]
   const net = await networkObservation(context, page)
   let response = await page.goto(url(view), { waitUntil: 'commit' })
-  await waitForRows(page, 50, total)
+  await waitForRows(page, 50, initialTotal)
   let t0 = 0
   let loaded = 50
   let warmImages = new Set()
@@ -149,22 +161,24 @@ async function measure(context, page, scenario, result) {
     warmImages = new Set([...net.requests.values()].filter(request => request.size > 0).map(request => request.url))
     net.requests.clear()
     const pending = readResponseFor(page, view, scenario)
-    t0 = await page.evaluate(() => performance.now())
+    await page.evaluate(() => { window.m7Action = null })
     if (scenario === 'stock-search') {
-      await page.locator('[data-m7-search]').fill('Synthetic')
+      await page.locator('[data-m7-search]:is(input, textarea, [contenteditable=true]), [data-m7-search] input').fill(config.search)
       response = await pending
     } else {
       await page.locator('[data-m7-load-more]').click()
       response = await pending
       loaded = 100
     }
+    t0 = await page.evaluate(() => window.m7Action)
+    assert(Number.isFinite(t0), 'Missing search or page-two action timestamp')
     await waitForRows(page, loaded, total)
     if (loaded === 100) await page.locator('[data-m7-result-row]').nth(50).scrollIntoViewIfNeeded()
   }
   const viewReady = await paint(page)
   const thumbnailReady = await paint(page, true)
-  const data = await payload(page, response)
-  validate(view, data)
+  const { data, jsonBytes } = await payload(page, response)
+  validate(view, scenario, data)
   const entry = await page.evaluate(({ url, initial }) => {
     const entries = initial ? performance.getEntriesByType('navigation') : performance.getEntriesByName(url, 'resource')
     const latest = entries.at(-1)
@@ -181,12 +195,25 @@ async function measure(context, page, scenario, result) {
       const image = marker.matches('img') ? marker : marker.querySelector('img')
       return image?.currentSrc && (rect.bottom < -300 || rect.top > innerHeight + 300) ? [image.currentSrc] : []
     })
-    const cls = window.m7Shifts.filter(shift => start <= shift.time && shift.time <= end).reduce((sum, shift) => sum + shift.value, 0)
+    let cls = 0
+    let sessionScore = 0
+    let firstShift = -Infinity
+    let priorShift = -Infinity
+    for (const shift of window.m7Shifts) {
+      if (shift.time < start || shift.time > end) continue
+      if (shift.time - priorShift >= 1000 || shift.time - firstShift >= 5000) {
+        sessionScore = 0
+        firstShift = shift.time
+      }
+      sessionScore += shift.value
+      priorShift = shift.time
+      cls = Math.max(cls, sessionScore)
+    }
     return { aboveBand, cls }
   }, { start: t0, end: thumbnailReady })
   Object.assign(result, {
     dataMs: entry[2] - entry[0], bodyMs: entry[2] - entry[1], viewMs: viewReady - t0, thumbnailMs: thumbnailReady - t0,
-    jsonBytes: Buffer.byteLength(JSON.stringify(data)), thumbnailBytes: sizes.reduce((sum, request) => sum + request.size, 0),
+    jsonBytes, thumbnailBytes: sizes.reduce((sum, request) => sum + request.size, 0),
     distinctImages: allowed.size, ready, pending: images.filter(image => image.state === 'pending').length,
     failed: images.filter(image => image.state === 'failed').length, imageRequests: sizes.length, cls: visibility.cls,
     rowCount: data.totals.rowCount, asOf: data.asOf,
@@ -217,7 +244,7 @@ const browserSummary = {
   playwright: require('@playwright/test/package.json').version,
   browserRevision: JSON.parse(readFileSync(browsers, 'utf8'))
     .browsers.find(browser => browser.name === 'chromium')?.revision,
-  runs: [], summary: [], failures: [],
+  runs: [], summary: [], outliers: [], failures: [],
 }
 try {
   for (let repeat = 1; repeat <= config.repeats; repeat++) {
@@ -237,6 +264,12 @@ try {
           try {
             await context.addInitScript(() => {
               window.m7Shifts = []
+              window.m7Action = null
+              for (const [type, selector] of [['input', '[data-m7-search]'], ['click', '[data-m7-load-more]']]) {
+                document.addEventListener(type, event => {
+                  if (event.target.closest?.(selector)) window.m7Action = event.timeStamp
+                }, true)
+              }
               new PerformanceObserver(list => {
                 for (const entry of list.getEntries()) {
                   if (!entry.hadRecentInput) window.m7Shifts.push({ time: entry.startTime, value: entry.value })
@@ -257,7 +290,14 @@ try {
             await context.close()
             append(result)
           }
-          if (!result.warmup && !result.error) timings.push(result)
+          if (!result.warmup) {
+            if (!result.error) timings.push(result)
+            for (const [metric, [, threshold]] of Object.entries(limits)) {
+              if (result[metric] > threshold) browserSummary.outliers.push({
+                repeat, viewport: name, scenario, sample: result.sample, metric, value: result[metric], threshold,
+              })
+            }
+          }
           if (repeat === 1 && name === '1440x900' && scenario === 'stock' && index === -config.warmups && !result.asOf) {
             throw new Error('Initial browser check failed. Verify integrated OperatorBrowse routes and benchmark markers.')
           }
@@ -275,13 +315,16 @@ try {
     for (const scenario of scenarios) {
       const runs = browserSummary.runs.filter(run => run.viewport === name && run.scenario === scenario)
       const metrics = {}
-      for (const [metric, budget] of Object.entries(limits)) {
+      for (const metric of [...Object.keys(limits), 'bodyMs', 'jsonBytes', 'thumbnailBytes', 'cls']) {
+        const budget = limits[metric]
         const distribution = runs.filter(run => run.validSamples === config.samples).map(run => run.metrics[metric])
         if (distribution.length !== config.repeats) continue
         const p50 = median(distribution.map(run => run.p50))
         const p95 = median(distribution.map(run => run.p95))
         metrics[metric] = { p50, p95, budget }
-        if (p50 > budget[0] || p95 > budget[1]) browserSummary.failures.push({ viewport: name, scenario, metric, p50, p95, budget })
+        if (budget && (p50 > budget[0] || p95 > budget[1])) {
+          browserSummary.failures.push({ viewport: name, scenario, metric, p50, p95, budget })
+        }
       }
       browserSummary.summary.push({ viewport: name, scenario, metrics })
     }
