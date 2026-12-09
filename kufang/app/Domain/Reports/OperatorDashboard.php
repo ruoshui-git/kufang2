@@ -79,7 +79,7 @@ final class OperatorDashboard
         $expiry = $view === 'expiry';
         $relation = $expiry
             ? (new ReportStock($this->store, $this->access, $view, $query, $this->now, $places))->rows()
-            : (new ReportDocuments($this->store, $this->access, $this->visibility, $view, $query, $this->now, false))->rows();
+            : (new ReportDocuments($this->store, $this->access, $this->visibility, $view, $query, $this->now, $places, false))->rows();
         $rows = [];
         $order = match ($view) {
             'expiry' => static fn ($row): array => [$row['cells']['last'], $row['id'][2], $row['id'][0]],
@@ -100,8 +100,11 @@ final class OperatorDashboard
                 array_pop($rows);
             }
         }
-        $covers = ItemCoverBatch::project($this->store, $this->access, array_map(static fn ($row) =>
-            count($row['itemIds'] ?? []) === 1 ? ['itemId' => (string) array_key_first($row['itemIds']), 'placeId' => $row['_coverPlace'] ?? null] : null, $rows));
+        $covers = ItemCoverBatch::project($this->store, $this->access, array_map(static function ($row): ?array {
+            return count($row['itemIds'] ?? []) === 1
+                ? ['itemId' => (string) array_key_first($row['itemIds']), 'placeId' => $row['_coverPlace'] ?? null]
+                : null;
+        }, $rows));
 
         return array_map(static function (int $index, array $row) use ($view, $covers): array {
             $id = $row['id'];
