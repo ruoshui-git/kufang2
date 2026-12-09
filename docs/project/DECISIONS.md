@@ -764,3 +764,41 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   3. **Default columns follow the original.** Each lens's default visible columns and order, per layout, follow the original app's defaults where an equivalent exists. Record them in a registry table in `UI_UX.md` during Phase 1.
   4. **Performance gate.** Accepted as written. Phase 1 runs a one-repeat smoke; Phase 4 runs the full protocol.
 - **Approved by:** root under D-046.
+
+## D-082: M7 spec review dispositions — root decision under D-046 (2026-12-08)
+- **Evidence:** the independent review M7SR (personal account; spec at `integration/m7` `bfa894c`) recommended freezing with amendments: 2 blockers, 9 high, 6 medium (REVIEW_FINDINGS "Review M7SR"). Where a finding offered a choice, root prefers cutting scope over specifying more machinery. M7 serves a single site with about 560 items and a few operators.
+- **Rulings** (each amends `contracts/M7.md` and the UI docs):
+  1. **M7SR-01:** R03 covers **active item cover images only**, served through the existing item-media authorization and byte route. There is no evidence-thumbnail projection in M7; event and count attachments stay on their native pages and routes, unchanged. Tests cover a missing derivative row, missing derivative bytes, a revocation between metadata and bytes, and the same digest on visible and hidden items.
+  2. **M7SR-02:** export stays **single-root** in M7. `placeIds` with more than one root is a browse-only selector; the export dialog and `POST /exports` refuse it (422 at `/query/placeIds`), and the UI shows the reason and offers a single-root scope.
+  3. **M7SR-03:** `query` stays round-trippable with the original cutoff selectors. The resolved instant goes only in top-level `asOf`, with its label in restrictions. Historical links and queued exports pin it deliberately. Test live page two and live selection using the exact echoed query.
+  4. **M7SR-04, -11:** **drop `groupKey` and the group explorer.** Groups use per-prefix accumulators in the existing single pass, with global pagination and local collapse. On a `/cursor` rejection the UI clears rows, groups, images and selection, then restarts. Drill-down parity is promised only for unchanged committed history and authority.
+  5. **M7SR-05:** the R02 tree, search, ranking and child counts use contiguous readable edges only. R01 stock totals keep the separately authorized physical relation. `active` is the node's own retirement state; inherited state from a hidden ancestor is omitted.
+  6. **M7SR-06:**
+     - Search fields are limited to `item` (name/code/alias), `lot`, `place`, `barcode` and `serial` (exact), and `record` where the dataset shows document identity. Category and activity are filters only. Member search and the attribution filter (`attributionRole/attributionId`) are deferred.
+     - The contract gets a view × grain × field matrix naming the native authorizer and omission rule for each fact. Search, sort, grouping and facets derive only from those authorized facts.
+     - Facets lift only their own predicate, keep the whole-record fence and count distinct documents.
+  7. **M7SR-07:** the contract gets a per-action table for R09/R13: source keys, target and destination requirements, grant mode, and 404/403/unavailable outcomes. Destination validation stays in the editor. Allocation-only settlement visibility and the count baseline's requested scope and pinned cutoff are preserved. `placeIds,observedAt` join the declared picker shape.
+  8. **M7SR-08:** R11 intake evidence covers **room** (opening lineage) and **event** (pinned operation lineage) parents, using the pinned observation and collection revisions and the existing intake scope check. The item page lists the item's events that carry lineage, through the event rule; there is no separate item join. Accepted verify or reference-only evidence with no event is out of M7. The cursor tie-breaker is stable.
+  9. **M7SR-09:**
+     - A legacy `PUT /preferences/display` updates only its two legacy fields and **keeps** the `displayDensity` override.
+     - Effective density = override if set, otherwise the old mapping.
+     - A saved view's stored `query.profile:"operator"` is its opt-in. Legacy list/detail/run return stored definitions unchanged, so an operator view shows its own keys to its owner.
+  10. **M7SR-10:** the contract adds a precedence table: transport → syntax → visibility → token → action → time. Duplicate JSON members stay `400 BAD_JSON`. Operator requests use strict raw query parsing.
+  11. **M7SR-12:** set-based thumbnail batch over the page's authorized (item, place) pairs. The Phase 1 smoke runs the movement and loan scenarios early, including restricted, pending and failed fixtures at page sizes 1/10/50.
+  12. **M7SR-13:**
+      - Endpoint cells are flattened to scalar text for export.
+      - Loan history seeks by event-line coordinates.
+      - Reversals and both recovery paths (`custody_recovery` and loan delta) are defined.
+  13. **M7SR-14:**
+      - **Panels:** the dashboard ships quick actions, kind counts, recent movements, the expiry preview and outstanding loans, plus a top-ten distribution per dimension computed in one authorized stock pass.
+      - **Drill-downs:** there is no "other" bucket drill-down. Empty-place rows link to the place detail page.
+      - **Predicates:** predicates are stated per panel.
+  14. **M7SR-15:**
+      - D-081 redirects replace the compatibility adapter in `UI_UX.md` and `M7-slices.md`, with frozen-API regression tests.
+      - **Deferred:** mixed-unit quantity sort, the proxy scrollbar and the group explorer.
+      - **Export:** the export entry stays wherever it is today (no new desktop-only rule). Phone export remains outside acceptance per D-012.
+  15. **M7SR-16:**
+      - The inventory adds `UDashboardSidebar`/`UDashboardPanel`, `UCollapsible`, `UFieldGroup`, `UCalendar` (range), `USlideover` and `UChart`, used where they fit. Any new dependency `UChart` pulls in needs a D-013 check.
+      - The table is a thin adapter on `UTable`. Phase 1B first proves grouped rows and roving focus on `UTable`, using `body-top`/`expanded`/cell slots, and may build a custom renderer only with recorded evidence of a gap.
+  16. **M7SR-17:** acceptance assertions are tightened as listed, with exact outcomes per surface. R14's tray shows only fields in the native job DTO.
+- **Approved by:** root under D-046.

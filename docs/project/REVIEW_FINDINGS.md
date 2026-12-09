@@ -505,3 +505,24 @@ The staging bootstrap showed that the media checkpoint re-copied and re-read eve
 | M6M-08 | Low | The post-repair digest check, S3 single-PUT/no-HEAD flags and the scrub count limit had no regression tests | Fixed in `1b54dd1`: each removal fails a targeted test |
 | M6M-09 | Low | Staging: two checkpoint attempts that ran out of deadline returned `media: failed` with no reason in the proof or container logs | Open, before production: record deadline vs error in the proof |
 | M6M-10 | Low | The supervised `backup.py schedule` window (02:00–04:00 UTC) is evening in `America/New_York` | Open, before production: make the window per installation; staging timers already use 07:02 UTC (D-077) |
+
+## Review M7SR — M7 spec pre-freeze (personal account, `bfa894c`, 2026-12-08)
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7SR-01 | Blocker | Evidence thumbnail metadata vs legacy byte policy differ | D-082.1: item covers only |
+| M7SR-02 | Blocker | Multi-root export fence unspecified | D-082.2: single-root export |
+| M7SR-03 | High | Resolved cutoff echoed into query turns live → historical | D-082.3 |
+| M7SR-04 | High | groupKey token/revocation | D-082.4: dropped |
+| M7SR-05 | High | Place tree across hidden intermediates; inherited `active` | D-082.5 |
+| M7SR-06 | High | Field-level auth for search/sort/facets | D-082.6: narrowed + matrix |
+| M7SR-07 | High | R09/R13 per-action rules | D-082.7 |
+| M7SR-08 | High | R11 lineage joins | D-082.8: room + event only |
+| M7SR-09 | High | Legacy pref write clears override; saved-view opt-in | D-082.9 |
+| M7SR-10 | Medium | Error precedence and duplicate handling | D-082.10 |
+| M7SR-11 | High | Group explorer infeasible; snapshot parity | D-082.4 |
+| M7SR-12 | High | Thumbnail batch + document lens latency | D-082.11 |
+| M7SR-13 | Medium | Export endpoint cells, loan history seek, recovery paths | D-082.12 |
+| M7SR-14 | Medium | Dashboard drill-down overreach | D-082.13 |
+| M7SR-15 | Medium | Staging-only compat; first-release cuts | D-082.14 |
+| M7SR-16 | Medium | Inventory missed library primitives; UTable first | D-082.15 |
+| M7SR-17 | Medium | Acceptance assertions too broad | D-082.16 |
