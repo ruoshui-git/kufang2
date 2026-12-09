@@ -755,7 +755,14 @@ function save() {
 
       <UFormField label="物品" :error="invalid(index, 'itemId') ? '请选择物品。' : undefined">
         <component :is="phone ? UDrawer : UModal" :open="selectedRow === row.key" title="选择入库物品"
-          description="可按物品名称或编码查找。" :ui="phone ? { content: 'h-[calc(100dvh-env(safe-area-inset-top))]' } : { body: 'stack' }"
+          description="可按物品名称或编码查找。" :ui="{
+            overlay: 'z-[var(--layer-overlay)]',
+            ...(phone ? {
+              content: 'z-[var(--layer-overlay)] w-dvw max-w-full h-[calc(100dvh-env(safe-area-inset-top))]',
+              container: 'min-h-0 min-w-0 flex-1 overflow-hidden', body: 'min-h-0 overflow-auto',
+              footer: 'relative z-10 shrink-0 bg-default pb-[env(safe-area-inset-bottom)]',
+            } : { content: 'z-[var(--layer-overlay)]', body: 'stack' }),
+          }"
           @update:open="openPicker(row, $event)">
           <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere">
             {{ findOption(row)?.name || display?.items[row.line.itemId]?.name || '选择物品' }}

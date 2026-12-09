@@ -11,7 +11,10 @@ const desktop = useMediaQuery('(min-width: 1024px)')
   <div class="editor-workspace" data-testid="editor-workspace">
     <UDrawer v-if="$slots.summary && !desktop" v-model:open="summaryOpen" :title="summaryTitle ?? '操作摘要'"
       description="查看作业明细和已保存的记录"
-      :ui="{ content: 'max-h-[calc(100dvh-env(safe-area-inset-top))]', body: 'stack overflow-auto' }">
+      :ui="{
+        overlay: 'z-[var(--layer-overlay)]', content: 'z-[var(--layer-overlay)] max-h-[calc(100dvh-env(safe-area-inset-top))]',
+        body: 'stack overflow-auto',
+      }">
       <UButton type="button" color="neutral" variant="outline" icon="i-lucide-list" class="touch w-full justify-start"
         data-testid="editor-summary-trigger">
         {{ count ? (summaryTitle ?? '操作摘要') + ' · ' + count + ' 行' : summaryTitle ?? '操作摘要' }}

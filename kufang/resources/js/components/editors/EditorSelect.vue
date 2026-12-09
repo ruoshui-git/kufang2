@@ -15,9 +15,9 @@ function select(next: string | undefined) {
 </script>
 
 <template>
-  <UFormField :label="label" :error="error" :required="required" :description="description">
+  <UFormField :label="label" :error="error" :required="required" :description="description" class="min-w-0">
     <USelectMenu :id="id" :model-value="value" :items="options" @update:model-value="select" value-key="value" :disabled="disabled" :required="required"
-      :placeholder="placeholder" v-bind="$attrs" class="touch w-full"
+      :placeholder="placeholder" v-bind="$attrs" class="touch w-full min-w-0"
       :ui="{ content: 'z-[calc(var(--layer-overlay)+1)]', base: 'text-base' }" />
   </UFormField>
 </template>
