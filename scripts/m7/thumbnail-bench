@@ -33,7 +33,7 @@ GRAND_TOTALS = {
     "locations": (660, {"available": "1096", "loaned": "60", "damaged": "224", "total": "1380"}),
     "expiry": (165, {"onHand": "330"}),
     "damage": (112, {"damaged": "224"}),
-    "movements": (832, {"touched": "1664", "netAvailable": "1096"}),
+    "movements": (832, {"touched": "1664", "netAvailable": "1096", "availableIn": "1380", "availableOut": "284"}),
     "loans": (60, {"lent": "60", "outstanding": "60"}),
     "stock-search": (100, {"available": "360", "loaned": "60", "damaged": "40", "total": "460"}),
 }
@@ -84,7 +84,8 @@ def expected_totals():
         quantities = {"available": available, "loaned": loaned, "damaged": damaged, "total": stock + loaned}
         add("stock", unit, **quantities)
         add("locations", unit, **quantities)
-        add("movements", unit, touched=stock + damaged + 2 * loaned, netAvailable=available)
+        add("movements", unit, touched=stock + damaged + 2 * loaned, netAvailable=available,
+            availableIn=stock + loaned, availableOut=damaged + loaned)
         if item < 100:
             add("stock-search", unit, **quantities)
         if item % 4 == 0:
@@ -256,8 +257,8 @@ def verify_data(client):
         report = client.browse(view, **({"q": SEARCH} if scenario == "stock-search" else {}))
         check(report["asOf"] == CLOCK and [row["id"] for row in report["rows"]] == keys[scenario],
               f"Unexpected first page for {scenario}")
-        check(report["totals"]["rowCount"] == str(row_count)
-              and report["totals"]["byUnit"] == quantities, f"Fixture totals disagree for {view}")
+        check(report["totals"]["rowCount"] == str(row_count) and report["totals"]["byUnit"] == quantities,
+              f"Fixture totals disagree for {view}: expected {row_count} rows and {quantities}; got {report['totals']}")
         check(all(row["operator"]["thumbnail"]["state"] == "ready" for row in report["rows"]),
               f"Unexpected non-ready thumbnail in {view}")
         check(report["nextCursor"] is not None, f"Missing second page for {view}")
