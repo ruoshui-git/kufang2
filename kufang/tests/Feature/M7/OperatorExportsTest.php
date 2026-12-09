@@ -56,3 +56,19 @@ test('M7 operator export preview and render share one root and the frozen cutoff
         404, 'NOT_FOUND');
     error(request('GET', path('/exports/preview', ['view' => 'stock'] + $flat), actor: Fixture::WEST), 403, 'FORBIDDEN');
 });
+
+test('M7 operator export preserves a readable prefix when a category is withheld', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::WEST, ['report'], Fixture::WEST_TEMPLE);
+    post('/receipts', receipt(A, qty: '5'), BASELINE);
+    $query = ['profile' => 'operator', 'placeId' => uid(A),
+        'columns' => ['baseUnit', 'category', 'available'], 'groupBy' => ['baseUnit', 'category']];
+    $queued = post('/exports', ['view' => 'stock', 'format' => 'csv', 'query' => (object) $query,
+        'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
+    $jobPath = '/exports/'.$queued['id'];
+    $job = workUntil(fn () => get($jobPath, actor: Fixture::WEST), fn (array $job) => in_array($job['status'], ['ready', 'failed'], true));
+    expect($job['status'])->toBe('ready')->and($job['totals']['rowCount'])->toBe('1');
+
+    [$status, $csv] = \sendRaw('GET', $jobPath.'/summary', actor: Fixture::WEST);
+    expect($status)->toBe(200)->and($csv)->toContain('分组小计', 'm2ea')->not->toContain('未指定');
+});

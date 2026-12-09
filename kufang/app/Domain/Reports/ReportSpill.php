@@ -31,10 +31,10 @@ final class ReportSpill
         ));
         $this->db->exec('CREATE TABLE detail (position TEXT COLLATE report_order, sequence INTEGER, row BLOB, stats BLOB, groupOrder TEXT,
                 PRIMARY KEY (position, sequence)) WITHOUT ROWID;
-            CREATE TABLE rollup (coordinate TEXT UNIQUE, value BLOB, leaf INTEGER)');
+            CREATE TABLE rollup (coordinate TEXT UNIQUE, value BLOB, leaf INTEGER, firstPosition TEXT COLLATE report_order)');
         $this->db->beginTransaction();
         $this->insert = $this->db->prepare('INSERT INTO detail VALUES (?, ?, ?, ?, ?)');
-        $this->appendGroup = $this->db->prepare('INSERT INTO rollup VALUES (?, ?, ?)');
+        $this->appendGroup = $this->db->prepare('INSERT INTO rollup VALUES (?, ?, ?, ?)');
     }
 
     /** @param array<string, mixed> $row
@@ -70,17 +70,18 @@ final class ReportSpill
             // Operator rows can stop at a readable ancestor. Order prefixes
             // together even when rows with a suppressed child sort between them.
             $order = $operator ? 'groupOrder, position, sequence' : 'position, sequence';
-            $cursor = $this->db->query('SELECT stats FROM detail WHERE stats IS NOT NULL ORDER BY '.$order);
-            $previous = $labels = $totals = $leaves = [];
-            while (($value = $cursor->fetchColumn()) !== false) {
-                [$key, $nextLabels, $row] = self::decode($value);
+            $cursor = $this->db->query('SELECT stats, position FROM detail WHERE stats IS NOT NULL ORDER BY '.$order);
+            $previous = $labels = $totals = $leaves = $positions = [];
+            while (($entry = $cursor->fetch(Sqlite::FETCH_ASSOC)) !== false) {
+                [$key, $nextLabels, $row] = self::decode($entry['stats']);
                 $row['byUnit'] = array_map(
                     static fn (array $metrics): array => array_map(BigDecimal::of(...), $metrics), $row['byUnit'],
                 );
-                $common = $this->finishGroups($previous, $key, $labels, $totals, $leaves);
+                $common = $this->finishGroups($previous, $key, $labels, $totals, $leaves, $positions);
                 for ($index = $common; $index < count($key); $index++) {
                     $totals[$index] = new ReportTotals($view);
                     $leaves[$index] = true;
+                    $positions[$index] = $entry['position'];
                 }
                 foreach ($totals as $index => $total) {
                     $leaves[$index] = $leaves[$index] && $index === count($key) - 1;
@@ -90,7 +91,7 @@ final class ReportSpill
                 $labels = $nextLabels;
             }
             $cursor->closeCursor();
-            $this->finishGroups($previous, [], $labels, $totals, $leaves);
+            $this->finishGroups($previous, [], $labels, $totals, $leaves, $positions);
         }
         $this->db->commit();
     }
@@ -100,8 +101,9 @@ final class ReportSpill
      * @param  list<mixed>  $labels
      * @param  array<int, ReportTotals>  $totals
      * @param  array<int, bool>  $leaves
+     * @param  array<int, string>  $positions
      */
-    private function finishGroups(array $previous, array $current, array $labels, array &$totals, array &$leaves): int
+    private function finishGroups(array $previous, array $current, array $labels, array &$totals, array &$leaves, array &$positions): int
     {
         $common = 0;
         while ($common < count($previous) && array_key_exists($common, $current) && $previous[$common] === $current[$common]) {
@@ -110,8 +112,8 @@ final class ReportSpill
         for ($index = count($previous) - 1; $index >= $common; $index--) {
             $key = array_slice($previous, 0, $index + 1);
             $group = ['key' => $key, 'labels' => array_slice($labels, 0, $index + 1), 'totals' => $totals[$index]->result()];
-            $this->appendGroup->execute([Wire::canonical($key), self::encode($group), (int) $leaves[$index]]);
-            unset($totals[$index], $leaves[$index]);
+            $this->appendGroup->execute([Wire::canonical($key), self::encode($group), (int) $leaves[$index], $positions[$index]]);
+            unset($totals[$index], $leaves[$index], $positions[$index]);
         }
 
         return $common;
@@ -126,7 +128,7 @@ final class ReportSpill
     /** @return Generator<int, array<string, mixed>> */
     public function groups(): Generator
     {
-        yield from $this->read('SELECT value FROM rollup WHERE leaf = 1 ORDER BY rowid');
+        yield from $this->read('SELECT value FROM rollup WHERE leaf = 1 ORDER BY firstPosition, rowid');
     }
 
     /** @param list<mixed> $key
