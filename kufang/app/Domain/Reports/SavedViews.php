@@ -42,7 +42,9 @@ final class SavedViews
                 && ! isset($raw['from']) && ! isset($raw['through']) && ! isset($raw['asOf']) && ! isset($raw['asOfDay']),
                 'INVALID_FIELD', '/relativePeriod');
         }
-        $input['query'] = ReportQuery::normalize($input['view'], $raw, '/query');
+        $input['query'] = array_key_exists('profile', $raw)
+            ? OperatorReportQuery::normalize($input['view'], $raw, path: '/query')
+            : ReportQuery::normalize($input['view'], $raw, '/query');
 
         return $input;
     }
@@ -163,6 +165,9 @@ final class SavedViews
             foreach (['itemId' => 'item', 'lotId' => 'lot', 'unitId' => 'tracked_unit', 'memberId' => 'member',
                 'activityId' => 'activity', 'typeId' => 'activity_type'] as $name => $table) {
                 $lock->master($table, $definition['query'][$name] ?? null);
+            }
+            foreach ($definition['query']['categoryIds'] ?? [] as $category) {
+                $lock->master('category', $category);
             }
         }
         $lock->guardMasters();
