@@ -7,6 +7,7 @@ use const Tests\Feature\M4Blackbox\B;
 use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
+use const Tests\Feature\M4Blackbox\WEIGHT;
 
 use Tests\Feature\M2Blackbox\Fixture;
 
@@ -22,6 +23,7 @@ use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\quantities;
 use function Tests\Feature\M4Blackbox\seed;
+use function Tests\Feature\M4Blackbox\weightedItem;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
 
@@ -211,6 +213,37 @@ test('M7 syntax precedes reference visibility, which precedes cursor, action and
     error(request('GET', path(STOCK, array_replace($next, ['direction' => 'desc']))), 422, 'INVALID_FIELD', '/cursor');
     grants(Fixture::ADMIN, [0 => ['read', 'catalog_read', 'manage_grants']]);
     error(request('GET', path(STOCK, $next)), 422, 'INVALID_FIELD', '/cursor');
+});
+
+test('M7IR-10 rejects an unknown base unit before checking a cursor', function (array $paging): void {
+    seed();
+    post('/receipts', receipt(A, qty: '5'));
+
+    error(request('GET', path(STOCK, OP + ['baseUnits' => 'm2ea,unknown-unit'] + $paging),
+        actor: Fixture::WEST), 404, 'NOT_FOUND');
+})->with([
+    'first page' => [[]],
+    'forged cursor' => [['cursor' => 'broken']],
+]);
+
+test('M7 base-unit filters preserve scoped quantities without catalog read', function (): void {
+    $fixture = seed();
+    weightedItem($fixture);
+    post('/receipts', receipt(A, qty: '5'));
+    post('/receipts', receipt(B, qty: '9'));
+    post('/receipts', ['lines' => [line(WEIGHT, '2.5', entryUnit: 'm4kg') + ['to' => uid(B)]]]);
+    $fixture->grant(Fixture::GRANTEE, ['read'], A);
+
+    $query = OP + ['baseUnits' => 'm2ea'];
+    $local = get(STOCK, $query, Fixture::GRANTEE);
+    expect(array_column($local['rows'], 'id'))->toBe([[null, uid(ITEM), null, null]])
+        ->and(quantities($local['totals']))->toBe(['m2ea' => [
+            'available' => '5', 'loaned' => '0', 'damaged' => '0', 'total' => '5',
+        ]]);
+    error(request('GET', path(STOCK, $query + ['cursor' => 'broken']), actor: Fixture::GRANTEE),
+        422, 'INVALID_FIELD', '/cursor');
+    expect(get(STOCK, OP + ['baseUnits' => 'm4kg'], Fixture::WEST)['rows'])->toBe([]);
+    expect(quantities(get(STOCK, OP + ['baseUnits' => 'm4kg'])['totals'])['m4kg']['total'])->toBe('2.5');
 });
 
 test('M7 place tree stops at denied edges while the physical read includes an independently readable shelf', function (): void {

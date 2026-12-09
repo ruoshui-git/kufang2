@@ -150,6 +150,11 @@ final class ReportAccess
             ApiError::require($this->access->mode('catalog_read') === 'direct'
                 && $this->store->table('category')->whereIn('id', $query['categoryIds'])->count() === count($query['categoryIds']), 'NOT_FOUND');
         }
+        if (isset($query['baseUnits'])) {
+            // Scoped report metrics expose base-unit codes independently of catalog labels.
+            ApiError::require($this->store->table('unit')->whereIn('code', $query['baseUnits'])->count()
+                === count($query['baseUnits']), 'NOT_FOUND');
+        }
         if (isset($query['itemId'])) {
             $this->access->visibleItem($query['itemId']);
         }

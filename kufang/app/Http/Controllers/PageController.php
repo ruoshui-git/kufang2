@@ -81,7 +81,7 @@ final class PageController
                     try {
                         $data = match ($component) {
                             'Dashboard' => (new OperatorDashboard($store, $access, $now))
-                                ->read(InventoryQueries::query($request) + ['profile' => 'operator'], forPage: true),
+                                ->page(InventoryQueries::query($request) + ['profile' => 'operator']),
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
                             'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
@@ -91,6 +91,8 @@ final class PageController
                                 && $access->mode('catalog_write') === 'direct';
                         }
                         if ($component === 'Dashboard') {
+                            $recentMovementDisplay = $data['recentMovementDisplay'];
+                            $data = $data['data'];
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $scope = $access->descendants($data['cards'][0]['filters']['placeId']);
                             $props['dashboardUi'] = [
@@ -98,6 +100,7 @@ final class PageController
                                 'export' => array_any(array_intersect($scope, $access->readableStorablePlaces()),
                                     fn ($place) => $access->mode('report', $place) === 'direct'),
                                 'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
+                                'recentMovementDisplay' => $recentMovementDisplay,
                             ];
                         }
                         if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
