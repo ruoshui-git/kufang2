@@ -47,7 +47,11 @@ test('operator tables fit their default columns and document metadata uses the s
         const row = rows.first()
         await expect(row.locator('.item-amount')).toHaveCount(1)
         await expect(row.locator('.item-amount')).toHaveAttribute('aria-label', '未归还')
-        await expect(row.locator('.item-metadata')).toContainText('借出 3 个')
+        const metadata = row.locator('.item-metadata')
+        await expect(metadata).toContainText('借出 3 个')
+        const metadataBounds = await metadata.boundingBox()
+        const dateBounds = await metadata.locator('time').boundingBox()
+        expect(dateBounds!.x + dateBounds!.width).toBeLessThanOrEqual(metadataBounds!.x + metadataBounds!.width)
       }
       if (lens === 'movements' && grain === 'lines') {
         const facets = page.locator('.browse-movement-types')

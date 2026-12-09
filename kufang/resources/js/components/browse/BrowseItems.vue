@@ -20,9 +20,12 @@ const cellText = (row: OperatorRow, key: K) => formatColumn(row, key, props.layo
 const hasCover = computed(() => props.visible.includes(props.coverColumn))
 const primary = computed(() => props.visible.filter(key => props.registry[key].roles[props.layout] === 'amount'))
 const meta = computed(() => props.visible.filter(key => props.registry[key].roles[props.layout] === 'meta'))
-const fields = computed(() => props.visible
-  .filter(key => props.registry[key].roles[props.layout] === 'field')
-  .slice(0, props.layout === 'card' ? 8 : 6))
+const fields = computed(() => {
+  const visible = props.visible.filter(key => props.registry[key].roles[props.layout] === 'field')
+  if (props.layout === 'card') return visible.slice(0, 8)
+  const timestamp = visible.find(key => key === 'effectiveAt')
+  return (timestamp ? [timestamp, ...visible.filter(key => key !== timestamp)] : visible).slice(0, 6)
+})
 function secondaryAmount(row: OperatorRow) {
   if (!props.loanQuantities || props.layout !== 'list' || primary.value.length < 2) return undefined
   const outstanding = row.cells.outstanding
