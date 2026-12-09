@@ -53,10 +53,12 @@ final class ExportJobs
         }
         $input = self::decode($row->request);
         ExportDependencies::check($this->store, $this->access, self::decode($row->scope), $input['view'], $sets, $guard);
+        // A ready artifact must prove which readable search facts were used.
+        ApiError::require($row->state !== 'done' || ($published['searchFacts'] ?? false)
+            || ! ExportReadDependencies::needsSearchEvidence($input['view'], $input['query']), 'NOT_FOUND');
         if (($input['query']['profile'] ?? null) === 'operator') {
-            // A pre-release file cannot prove which readable paths or barcode facts were used.
             ApiError::require($row->state !== 'done' || ($published['operatorFacts'] ?? false)
-                || ! OperatorExportDependencies::needsRetainedEvidence($input['view'], $input['query']), 'NOT_FOUND');
+                || ! ExportReadDependencies::needsProjectionEvidence($input['query']), 'NOT_FOUND');
             ExportQuery::authorize($this->store, $this->access, $input);
         }
     }

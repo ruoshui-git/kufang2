@@ -4,7 +4,6 @@ namespace App\Domain\Reports;
 
 use App\Domain\Access\Access;
 use App\Domain\Media\ItemCoverBatch;
-use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -253,16 +252,31 @@ final class ReportBrowse
     private static function relation(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, bool $historical, ?ReportExportBudget $budget = null, bool $sourcesOnly = false): iterable
     {
         $places = $visibility->places($query);
+        $locationMatches = [];
         if ($view === 'locations' && $query['q'] !== null && ! isset($query['profile'])) {
-            $labels = new Places($store, $access);
-            $places = array_values(array_filter($places, fn ($id) => str_contains(mb_strtolower($labels->codePath($id)), mb_strtolower($query['q']))
-                || str_contains(mb_strtolower($access->places[$id]->label), mb_strtolower($query['q']))));
+            $locationMatches = ReportPlaceSearch::matches($store, $access, $places, $query['q'], operator: false);
+            $places = array_keys($locationMatches);
         }
         if (in_array($view, ReportColumns::STOCK, true)) {
-            return (new ReportStock($store, $access, $view, $query, $cutoff, $places, $budget, $sourcesOnly))->rows();
+            return (new ReportStock($store, $access, $view, $query, $cutoff, $places, $budget, $sourcesOnly,
+                $budget === null ? [] : $locationMatches))->rows();
         }
 
         return (new ReportDocuments($store, $access, $visibility, $view, $query, $cutoff, $places, $historical, $budget, $sourcesOnly))->rows();
+    }
+
+    /**
+     * The preview already validated the query. Compare only counts at its resolved cutoff.
+     *
+     * @param  array<string,mixed>  $query
+     * @param  array<string,mixed>  $exportTotals
+     */
+    public static function exceedsExportScope(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, array $exportTotals): bool
+    {
+        $documents = new ReportDocuments($store, $access, $visibility, $view, $query, $cutoff, $visibility->places($query),
+            historical: false, countOnly: true);
+
+        return $documents->exceeds($exportTotals);
     }
 
     /** @param list<int|string|bool|null> $a

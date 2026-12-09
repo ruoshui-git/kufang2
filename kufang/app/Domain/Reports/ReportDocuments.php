@@ -35,10 +35,12 @@ final class ReportDocuments
         private readonly bool $historical,
         private readonly ?ReportExportBudget $budget = null,
         private readonly bool $sourcesOnly = false,
+        private readonly bool $countOnly = false,
     ) {
         $this->placeSet = array_fill_keys($places, true);
         $this->operator = ($query['profile'] ?? null) === 'operator';
-        $this->facts = $this->operator && $view !== 'activities' ? new OperatorStockFacts($store, $access, $view, $query, $places) : null;
+        $this->facts = $this->operator && $view !== 'activities'
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
         $this->endpoints = $this->operator ? new ReportEndpointsProjection($store, $access) : null;
     }
 
@@ -75,6 +77,75 @@ final class ReportDocuments
                 default => throw new \LogicException('Unknown document report view'),
             };
         }
+    }
+
+    /** @param array<string,mixed> $exportTotals */
+    public function exceeds(array $exportTotals): bool
+    {
+        $limit = (int) $exportTotals['rowCount'];
+        if ($this->view === 'activities') {
+            return $this->activitiesExceed($limit, (int) $exportTotals['movementCount']);
+        }
+        if ($this->placeSet === []) {
+            return false;
+        }
+        $rows = 0;
+        foreach ($this->events()->lazyById(100, 'e.id', 'id')->chunk(100) as $batch) {
+            $events = $batch->keyBy('id')->all();
+            $scopes = $this->visibility->documentScopes(array_map(strval(...), array_keys($events)));
+            $rows += $this->countDocuments(array_intersect_key($events, $scopes), $scopes);
+            if ($rows > $limit) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<array-key,stdClass>  $events
+     * @param  array<array-key,list<string>>  $scopes
+     */
+    private function countDocuments(array $events, array $scopes): int
+    {
+        if ($this->view === 'movements') {
+            $events = array_filter($events, fn (stdClass $event): bool => $this->matchesKind($event)
+                && (! $this->groupsByActivity() || $event->activity_id === null || $this->visibility->activity($event->activity_id) !== null));
+        }
+        if ($events === []) {
+            return 0;
+        }
+        $ids = array_map(strval(...), array_keys($events));
+        if ($this->view === 'loans') {
+            $balances = $this->loanBalances($ids);
+            $outstanding = array_fill_keys((clone $balances)->where('balance.outstanding', '>', 0)->distinct()->pluck('k.event_id')->all(), true);
+            $ids = array_values(array_filter($ids, function (string $id) use ($events, $outstanding): bool {
+                [$state, $due] = $this->loanStates($events[$id], isset($outstanding[$id]));
+
+                return ($this->query['state'] === 'all' || $this->query['state'] === $state) && $this->matchesDue($events[$id], $due);
+            }));
+            $allocations = $this->loanAllocations($balances)->whereIn('k.event_id', $ids);
+
+            return $this->query['layout'] === 'lines' ? $allocations->count() : $allocations->distinct()->count('k.event_id');
+        }
+        if ($this->view === 'counts') {
+            $matched = $this->countObservations(array_column($events, 'count_id'))
+                ->select('k.count_id')->distinct()->pluck('count_id')->all();
+            $matched = array_fill_keys($matched, 1);
+        } else {
+            $matched = $this->countMovementAllocations($ids)->select('k.event_id')->selectRaw('count(*) as matched')
+                ->groupBy('k.event_id')->pluck('matched', 'event_id')->all();
+        }
+        $rows = $this->view === 'movements' && $this->query['layout'] === 'lines' ? array_sum($matched) : count($matched);
+        foreach ($events as $id => $event) {
+            $emptyEligible = $this->view === 'counts' ? ! isset($matched[$event->count_id])
+                : ($event->kind === 'provenance' && ! isset($matched[$id]));
+            if ($emptyEligible && $this->emptyRecordMatches($event) && array_any($scopes[$id], fn (string $place): bool => isset($this->placeSet[$place]))) {
+                $rows++;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -172,9 +243,12 @@ final class ReportDocuments
             $events->where('a.activity_id', $this->query['activityId']);
         }
         if ($this->view === 'loans') {
-            $events->join('loan as l', 'l.checkout_id', '=', 'e.id')->join('member as m', 'm.id', '=', 'l.member_id')
+            $events->join('loan as l', 'l.checkout_id', '=', 'e.id')
                 ->addSelect('l.member_id', 'l.due_on');
-            $this->text($events, 'm.display_name', 'display_name');
+            if (! $this->countOnly) {
+                $events->join('member as m', 'm.id', '=', 'l.member_id');
+                $this->text($events, 'm.display_name', 'display_name');
+            }
             if (isset($this->query['memberId'])) {
                 $events->where('l.member_id', $this->query['memberId']);
             }
@@ -201,6 +275,28 @@ final class ReportDocuments
         }
 
         return $allocations;
+    }
+
+    /** @param list<string> $ids */
+    private function countMovementAllocations(array $ids): Builder
+    {
+        $physical = $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id');
+        $loans = $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id');
+        foreach (['h.place_id' => $physical, 'la.source_place_id' => $loans] as $column => $leg) {
+            $leg->selectRaw('1')->whereIn($column, array_keys($this->placeSet));
+            foreach (['event_id', 'line_no', 'allocation_no'] as $coordinate) {
+                $leg->whereColumn('d.'.$coordinate, 'k.'.$coordinate);
+            }
+        }
+
+        return $this->movementAllocations($ids)->where(fn (Builder $eligible) => $eligible->whereExists($physical)->orWhereExists($loans));
+    }
+
+    private function matchesKind(stdClass $event): bool
+    {
+        $kinds = $this->query['kinds'] ?? (isset($this->query['kind']) ? [$this->query['kind']] : null);
+
+        return $kinds === null || in_array($event->kind, $kinds, true);
     }
 
     /** @param list<string> $ids */
@@ -265,8 +361,7 @@ final class ReportDocuments
         if ($this->operator) {
             $base['cells'] += ['sourcePlace' => [], 'destinationPlace' => []];
             $base['_facet'] = $event->kind;
-            $kinds = $this->query['kinds'] ?? (isset($this->query['kind']) ? [$this->query['kind']] : null);
-            $base['_matchesFacet'] = $kinds === null || in_array($event->kind, $kinds, true);
+            $base['_matchesFacet'] = $this->matchesKind($event);
         }
         $matched = false;
         foreach ($allocations ?? $this->read($this->movementAllocations($ids)) as $allocation) {
@@ -334,6 +429,23 @@ final class ReportDocuments
             ->where('balance.lent', '>', 0)->select('k.*', 'balance.lent', 'balance.outstanding', 'la.source_place_id'));
     }
 
+    /** @return array{string,string} */
+    private function loanStates(stdClass $event, bool $outstanding): array
+    {
+        return [$outstanding ? 'outstanding' : 'settled', match (true) {
+            $event->due_on === null => 'undated',
+            $outstanding && $event->due_on < Wire::siteDate($this->cutoff) => 'overdue',
+            default => 'dated',
+        }];
+    }
+
+    private function matchesDue(stdClass $event, string $due): bool
+    {
+        $required = $this->query['due'];
+
+        return $required === 'all' || ($required === 'dated' ? $event->due_on !== null : $required === $due);
+    }
+
     /** @param list<string> $scope
      * @param  iterable<stdClass>|null  $allocations
      * @param  array<string,true>|null  $selection
@@ -346,16 +458,10 @@ final class ReportDocuments
             $outstanding ??= (clone $balances)->where('balance.outstanding', '>', 0)->exists();
             $allocations ??= $this->read($this->loanAllocations($balances));
         }
-        $state = $outstanding ? 'outstanding' : 'settled';
-        $due = match (true) {
-            $event->due_on === null => 'undated',
-            $state === 'outstanding' && $event->due_on < Wire::siteDate($this->cutoff) => 'overdue',
-            default => 'dated',
-        };
+        [$state, $due] = $this->loanStates($event, $outstanding);
         $requiredState = $this->query['state'];
-        $requiredDue = $this->query['due'];
         if ((! $this->operator && $requiredState !== 'all' && $requiredState !== $state)
-            || ($requiredDue !== 'all' && ($requiredDue === 'dated' ? $event->due_on === null : $requiredDue !== $due))) {
+            || ! $this->matchesDue($event, $due)) {
             return;
         }
         $base = $this->record($event, $scope);
@@ -412,14 +518,9 @@ final class ReportDocuments
     private function counts(stdClass $event, array $scope): iterable
     {
         $base = $this->record($event, $scope);
-        $query = $this->store->table('count_row as k')->where('k.count_id', $event->count_id)
-            ->whereNotNull('k.observed')->whereIn('k.place_id', array_keys($this->placeSet))->select('k.*');
-        if ($this->operator && in_array('record', $this->query['searchFields'] ?? [], true)) {
-            $query->join('count_session as c', 'c.id', '=', 'k.count_id');
-        }
-        $query = $this->items($query, false);
         $places = [];
-        foreach ($this->read($query) as $row) {
+        foreach ($this->read($this->countObservations([$event->count_id])) as $row) {
+            $this->facts?->retainSearch($base, $row);
             $this->budget?->charge(192 + strlen((string) $row->base_unit));
             $base['_oversizedText'] = $base['_oversizedText'] || ($row->_over_base_unit ?? false);
             $unit = $row->base_unit;
@@ -452,8 +553,19 @@ final class ReportDocuments
         }
     }
 
-    /** @return iterable<array<string,mixed>> */
-    private function activities(): iterable
+    /** @param list<string> $ids */
+    private function countObservations(array $ids): Builder
+    {
+        $query = $this->store->table('count_row as k')->whereIn('k.count_id', $ids)->whereNotNull('k.observed')
+            ->whereIn('k.place_id', array_keys($this->placeSet))->select('k.*');
+        if ($this->operator && in_array('record', $this->query['searchFields'] ?? [], true)) {
+            $query->join('count_session as c', 'c.id', '=', 'k.count_id');
+        }
+
+        return $this->items($query, false);
+    }
+
+    private function activityQuery(): Builder
     {
         $activities = $this->store->table('activity as a')->join('activity_type as t', 't.id', '=', 'a.type_id')
             ->select('a.id', 'a.type_id', 'a.archived', 'a.starts_on', 'a.ends_on');
@@ -474,7 +586,14 @@ final class ReportDocuments
         if (isset($this->query['through'])) {
             $activities->where(fn ($q) => $q->whereNull('a.starts_on')->orWhere('a.starts_on', '<=', $this->query['through']));
         }
-        $scoped = isset($this->query['placeId']) || isset($this->query['placeIds']);
+
+        return $activities;
+    }
+
+    /** @return iterable<array<string,mixed>> */
+    private function activities(): iterable
+    {
+        $activities = $this->activityQuery();
         foreach ($this->budget === null ? $activities->lazyById(100, 'a.id', 'id')
             : $this->read($activities->orderBy('a.id')) as $activity) {
             $places = $this->visibility->activity($activity->id);
@@ -482,16 +601,9 @@ final class ReportDocuments
                 continue;
             }
             $scope = array_fill_keys($places, true);
-            $linked = $this->attribution($this->store->table('event as e')->select('e.id', 'e.kind'))
-                ->where('a.activity_id', $activity->id)
-                ->whereIn('e.kind', explode('|', ReportColumns::KINDS));
             $events = $movements = $loans = [];
-            foreach ($this->read($this->period($linked)->select('e.id', 'e.kind')) as $event) {
+            foreach ($this->activityEvents([$activity->id]) as [$event, $endpoints]) {
                 $id = (string) $event->id;
-                $endpoints = $this->visibility->event($id);
-                if ($endpoints === null || ($scoped && array_intersect_key($this->placeSet, array_fill_keys($endpoints, true)) === [])) {
-                    continue;
-                }
                 $this->budget?->charge(192);
                 $scope += array_fill_keys($endpoints, true);
                 $events[$id] = true;
@@ -514,12 +626,71 @@ final class ReportDocuments
         }
     }
 
+    /** @param list<string> $ids
+     * @return iterable<array{stdClass,list<string>}>
+     */
+    private function activityEvents(array $ids): iterable
+    {
+        foreach ($this->read($this->activityEventQuery($ids)->select('e.id', 'e.kind')) as $event) {
+            $scope = $this->visibility->event((string) $event->id);
+            if ($scope !== null && $this->activityEventInPlaces($scope)) {
+                yield [$event, $scope];
+            }
+        }
+    }
+
+    /** @param list<string> $ids */
+    private function activityEventQuery(array $ids): Builder
+    {
+        return $this->period($this->store->table('event_attribution as a')->join('event as e', 'e.id', '=', 'a.event_id')
+            ->where('a.role', 'activity')->whereIn('a.activity_id', $ids)->whereIn('e.kind', explode('|', ReportColumns::KINDS)));
+    }
+
+    /** @param list<string> $scope */
+    private function activityEventInPlaces(array $scope): bool
+    {
+        return (! isset($this->query['placeId']) && ! isset($this->query['placeIds']))
+            || array_any($scope, fn (string $place): bool => isset($this->placeSet[$place]));
+    }
+
+    private function activitiesExceed(int $rowLimit, int $linkLimit): bool
+    {
+        $rows = $links = 0;
+        foreach ($this->activityQuery()->select('a.id')->lazyById(100, 'a.id', 'id')->chunk(100) as $batch) {
+            $activityIds = [];
+            foreach ($batch as $activity) {
+                $scope = $this->visibility->activity($activity->id);
+                if ($scope !== null && $this->visibility->activityInPlaces($scope, $this->query)) {
+                    $activityIds[] = $activity->id;
+                }
+            }
+            $rows += count($activityIds);
+            if ($rows > $rowLimit) {
+                return true;
+            }
+            if ($activityIds === []) {
+                continue;
+            }
+            // Checkout links are included in movementCount. Any lost link decreases it.
+            $events = $this->activityEventQuery($activityIds)->select('e.id')->lazyById(100, 'e.id', 'id');
+            foreach ($events->chunk(100) as $eventBatch) {
+                $scopes = $this->visibility->documentScopes(array_map(strval(...), $eventBatch->pluck('id')->all()));
+                $links += count(array_filter($scopes, $this->activityEventInPlaces(...)));
+                if ($links > $linkLimit) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function items(Builder $query, bool $trace = true): Builder
     {
         $query->join('item as i', 'i.id', '=', 'k.item_id');
         $this->text($query, 'i.name', 'item_name');
         $this->text($query, 'i.base_unit', 'base_unit');
-        if ($trace) {
+        if ($trace && ! $this->countOnly) {
             $query->join('item_code as ic', static fn ($join) => $join->on('ic.item_id', 'i.id')->where('ic.canonical', true))
                 ->leftJoin('tracked_unit as serial', 'serial.id', '=', 'k.tracked_unit_id');
             if ($this->facts === null) {
@@ -554,6 +725,9 @@ final class ReportDocuments
 
     private function text(Builder $query, string $column, string $alias): void
     {
+        if ($this->countOnly) {
+            return;
+        }
         if ($this->budget === null) {
             $query->addSelect($column.' as '.$alias);
         } else {
@@ -621,6 +795,7 @@ final class ReportDocuments
         $base['byUnit'] = [$entry->base_unit => $quantities];
         $base['lineIds'] = [$id.':'.$entry->line_no => true];
         $base['itemIds'] = [$entry->item_id => true];
+        $this->facts?->retainSearch($base, $entry);
         if ($this->operator) {
             $this->categoryFact($base, $entry);
         }
@@ -632,7 +807,7 @@ final class ReportDocuments
     private function activityFact(array &$row, stdClass $event): bool
     {
         $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id);
-        if ($event->activity_id !== null && $scope === null && in_array('activity', $this->query['groupBy'], true)) {
+        if ($event->activity_id !== null && $scope === null && $this->groupsByActivity()) {
             if ($this->view === 'movements') {
                 return false;
             }
@@ -652,6 +827,11 @@ final class ReportDocuments
         }
 
         return true;
+    }
+
+    private function groupsByActivity(): bool
+    {
+        return in_array('activity', $this->query['groupBy'], true);
     }
 
     /** @param array<string,mixed> $row */
@@ -725,6 +905,12 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
+        if (isset($detail['_searchReadPlaces'])) {
+            $base['_searchReadPlaces'] = ($base['_searchReadPlaces'] ?? []) + $detail['_searchReadPlaces'];
+        }
+        if (isset($detail['_barcodeTarget'])) {
+            $base['_barcodeTarget'] = $detail['_barcodeTarget'];
+        }
         if (array_key_exists('category', $detail['cells'])) {
             $base['cells']['category'] = $detail['cells']['category'];
         }

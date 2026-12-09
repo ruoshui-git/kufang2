@@ -3,6 +3,7 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Media\Media;
 use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
@@ -43,10 +44,16 @@ final class ExportDependencies
             $resultDependencies['catalogRead'] = true;
         }
         if (isset($result['readPlaceDependencies'])) {
-            $resultDependencies['operatorFacts'] = true;
+            $resultDependencies['searchFacts'] = true;
+            if (($result['query']['profile'] ?? null) === 'operator') {
+                $resultDependencies['operatorFacts'] = true;
+            }
             if ($result['readPlaceDependencies'] !== []) {
                 $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
             }
+        }
+        if (isset($result['barcodeTarget'])) {
+            $resultDependencies['barcodeTarget'] = $result['barcodeTarget'];
         }
 
         return $resultDependencies;
@@ -109,7 +116,7 @@ final class ExportDependencies
     /** @param list<array<string, mixed>> $sets */
     public static function guard(Store $store, array $sets, bool $custody = false): void
     {
-        $events = $activities = $attachments = [];
+        $events = $activities = $attachments = $lots = $units = [];
         foreach ($sets as $set) {
             foreach ($set['events'] ?? [] as $id) {
                 $events[$id] = true;
@@ -120,10 +127,20 @@ final class ExportDependencies
             foreach ($set['attachments'] as $row) {
                 $attachments[$row['id']] = $row;
             }
+            $target = $set['barcodeTarget'] ?? null;
+            if (($target['kind'] ?? null) === 'lot') {
+                $lots[$target['id']] = true;
+            } elseif (($target['kind'] ?? null) === 'unit') {
+                $units[$target['id']] = true;
+            }
         }
         if ($custody) {
-            // Ledger writers take tracked-unit guards before activity and blob guards.
-            ReportAccess::guardEventCustody($store, array_keys($events));
+            // Follow the ledger's lock order. Lot stock writers share the lot guard.
+            ksort($lots, SORT_STRING);
+            foreach (array_keys($lots) as $lot) {
+                $store->guard('lot', $lot);
+            }
+            ReportAccess::guardEventCustody($store, array_keys($events), array_keys($units));
         }
         $ids = array_keys($activities);
         sort($ids, SORT_STRING);
@@ -176,6 +193,17 @@ final class ExportDependencies
             }
             foreach ($set['readPlaces'] ?? [] as $place) {
                 $access->visiblePlace($place);
+            }
+            if (isset($set['barcodeTarget'])) {
+                ['id' => $id, 'kind' => $kind] = $set['barcodeTarget'];
+                $visible = match ($kind) {
+                    'item' => $access->mode('catalog_read') === 'direct',
+                    'place' => $access->placeVisible($id),
+                    'lot' => (new Identifiers($store, $access))->lotVisible($id),
+                    'unit' => $access->unitVisible($id),
+                    default => false,
+                };
+                ApiError::require($visible, 'NOT_FOUND');
             }
             foreach ($set['activities'] as $id) {
                 ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');

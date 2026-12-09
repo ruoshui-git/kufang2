@@ -18,9 +18,11 @@ use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
+use function Tests\Feature\M4Blackbox\countAt;
 use function Tests\Feature\M4Blackbox\finishWorker;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\grants;
+use function Tests\Feature\M4Blackbox\observation;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\privateBytes;
@@ -119,7 +121,13 @@ test('M7 operator export preserves a readable prefix when a category is withheld
 /** @param array<string, mixed> $query */
 function readyOperatorCsv(Fixture $fixture, string $view, array $query, int $actor = Fixture::ADMIN): string
 {
-    $queued = post('/exports', ['view' => $view, 'format' => 'csv', 'query' => (object) (['profile' => 'operator'] + $query),
+    return readyExport($fixture, $view, ['profile' => 'operator'] + $query, $actor);
+}
+
+/** @param array<string, mixed> $query */
+function readyExport(Fixture $fixture, string $view, array $query, int $actor, string $format = 'csv'): string
+{
+    $queued = post('/exports', ['view' => $view, 'format' => $format, 'query' => (object) $query,
         'paper' => null, 'archive' => null], actor: $actor, status: 202);
     $path = '/exports/'.$queued['id'];
     $outboxId = (string) $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$queued['id']])[0]['outbox_id'];
@@ -189,10 +197,11 @@ test('M7IR-01 and M7IR-02 hide pre-release ready artifacts without evidence for 
         WITH prior AS (DELETE FROM m4_export_job WHERE id IN (?, ?) RETURNING *)
         INSERT INTO m4_export_job
         SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
-            'admission', admission - ARRAY['operatorFacts', 'readPlaces', 'catalogRead'],
-            'published_dependencies', published_dependencies - ARRAY['operatorFacts', 'readPlaces', 'catalogRead']
+            'admission', admission - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[],
+            'published_dependencies', published_dependencies - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[]
         ))).* FROM prior
-        SQL, [basename($affected), basename($plain)]);
+        SQL, [basename($affected), basename($plain), $use === 'path projection' ? '{operatorFacts}' : '{}',
+        $use === 'path projection' ? '{operatorFacts}' : '{}']);
     expect(privateBytes($plain.'/download'))->toContain('"'.$event.'"');
     [$status, $body] = \sendRaw('GET', '/api/v1'.$affected.'/download', actor: Fixture::ADMIN, headers: clock());
     expect($status)->toBe(404)
@@ -253,3 +262,170 @@ test('M7IR-09 expiry export rejects an explicit display-only field at :dataset',
         : request('POST', '/exports', ['view' => 'expiry', 'format' => 'csv', 'query' => (object) $query, 'paper' => null, 'archive' => null], headers: clock());
     error($response, 422, 'INVALID_FIELD', $method === 'GET' ? '/columns/1' : '/query/columns/1');
 })->with(['GET', 'POST']);
+
+test('M7IR-R01 location search retains the exact matching path in the :dataset profile', function (string $profile): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [Fixture::WEST_TEMPLE => ['read'], A => ['read'], Fixture::SHELF => ['read', 'report']]);
+    post('/receipts', receipt(Fixture::SHELF), BASELINE);
+    $query = ['placeId' => uid(Fixture::SHELF), 'columns' => ['itemCode']];
+    if ($profile === 'operator') {
+        $query['profile'] = $profile;
+    }
+    $path = readyExport($fixture, 'locations', $query + ['q' => 'p210/p211'], Fixture::WEST);
+    $parent = readyExport($fixture, 'locations', $query + ['q' => 'p211'], Fixture::WEST);
+    $leaf = readyExport($fixture, 'locations', $query + ['q' => 'p212'], Fixture::WEST);
+    $before = privateBytes($path.'/download', Fixture::WEST);
+    expect($before)->toContain('M2-ITEM-'.ITEM)->toBe(privateBytes($leaf.'/download', Fixture::WEST));
+
+    $fixture->sql("UPDATE capability SET mode = 'deny' WHERE account_id = ? AND name = 'read' AND place_id = ?",
+        [uid(Fixture::WEST), uid(Fixture::WEST_TEMPLE)]);
+    expect(privateBytes($parent.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+
+    $fixture->sql("UPDATE capability SET mode = 'deny' WHERE account_id = ? AND name = 'read' AND place_id = ?",
+        [uid(Fixture::WEST), uid(A)]);
+    expect(privateBytes($leaf.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $parent.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+})->with(['unmarked', 'operator']);
+
+function exportActivity(Fixture $fixture, int $key, int ...$places): string
+{
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    post('/activities/types', ['id' => uid($key), 'label' => 'Synthetic export type '.$key, 'position' => 0, 'active' => true]);
+    $id = uid($key + 1);
+    post('/activities', ['id' => $id, 'label' => 'Synthetic export activity '.$key, 'typeId' => uid($key),
+        'startsOn' => null, 'endsOn' => null, 'archived' => false, 'placeIds' => array_map(uid(...), $places)]);
+
+    return $id;
+}
+
+test('M7IR-R02 movement search ignores paths that belong only to activity scope', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [Fixture::WEST_TEMPLE => ['read'], Fixture::SHELF => ['read', 'report'], B => ['read', 'report']]);
+    $activity = exportActivity($fixture, 780, B, Fixture::SHELF);
+    // The event ID also appears in A's code, which is an ancestor of the activity's shelf only.
+    $fixture->sql("SELECT setval(pg_get_serial_sequence('event', 'id'), ?, false)", [A]);
+    $event = post('/receipts', receipt(B) + ['activityId' => $activity], BASELINE)['eventId'];
+    $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(B)]);
+    $path = readyOperatorCsv($fixture, 'movements', ['placeId' => uid(B), 'recordId' => $event, 'columns' => ['recordId'],
+        'q' => $event, 'searchFields' => ['record', 'place']], Fixture::WEST);
+    $before = privateBytes($path.'/download', Fixture::WEST);
+    expect($before)->toContain('"'.$event.'"');
+
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toBe($before);
+});
+
+test('M7IR-R02 a group-only :dataset heading retains its ancestor read dependencies', function (string $format): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [Fixture::WEST_TEMPLE => ['read'], Fixture::SHELF => ['read', 'report']]);
+    post('/receipts', receipt(Fixture::SHELF), BASELINE);
+    $path = readyExport($fixture, 'movements', ['profile' => 'operator', 'placeId' => uid(Fixture::SHELF),
+        'layout' => 'lines', 'columns' => ['recordId'], 'groupBy' => ['destinationPlace']], Fixture::WEST, $format);
+    $bytes = privateBytes($path.'/download', Fixture::WEST);
+    $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($path)])[0];
+    expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['readPlaces'])
+        ->toBe([uid(Fixture::WEST_TEMPLE), uid(A)]);
+    if ($format === 'xlsx') {
+        $file = tempnam(sys_get_temp_dir(), 'm7-group-');
+        expect($file)->not->toBeFalse();
+        try {
+            file_put_contents($file, $bytes);
+            $book = new \ZipArchive;
+            expect($book->open($file))->toBeTrue();
+            expect($book->getFromName('xl/sharedStrings.xml'))->toContain('P210/P211/P212');
+            $book->close();
+        } finally {
+            unlink($file);
+        }
+    } else {
+        expect($bytes)->toStartWith('%PDF-');
+    }
+
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+})->with(['xlsx', 'pdf']);
+
+test('M7IR-R03 movement lot barcode matches require current lot visibility', function (): void {
+    $fixture = seed();
+    post('/lots', lot(782, null, null, 'unknown'), BASELINE);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7-IR-LOT','lot',?,'barcode',true)", [uid(782)]);
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', 782)]), BASELINE)['eventId'];
+    $query = ['placeId' => uid(A), 'recordId' => $event, 'columns' => ['recordId']];
+    $path = readyOperatorCsv($fixture, 'movements', $query + ['q' => 'M7-IR-LOT', 'searchFields' => ['barcode']], Fixture::WEST);
+    $plain = readyOperatorCsv($fixture, 'movements', $query, Fixture::WEST);
+    $before = privateBytes($path.'/download', Fixture::WEST);
+    expect($before)->toContain('"'.$event.'"');
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toBe($before);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', [allocation('1', 782)]) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expect(privateBytes($plain.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+});
+
+test('M7IR-R03 historical stock unit barcode matches require current custody visibility', function (): void {
+    $fixture = seed();
+    post('/units/tracked', ['id' => uid(783), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'M7-IR-TAG', 'manufacturerSerial' => null], BASELINE);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7-IR-UNIT','unit',?,'barcode',true)", [uid(783)]);
+    $trace = [allocation('1', unit: 783)];
+    post('/receipts', receipt(A, Fixture::SERIAL, '1', $trace), BASELINE);
+    $query = ['placeId' => uid(A), 'asOf' => BASELINE, 'itemId' => uid(Fixture::SERIAL), 'columns' => ['itemCode']];
+    $path = readyOperatorCsv($fixture, 'stock', $query + ['q' => 'M7-IR-UNIT', 'searchFields' => ['barcode']], Fixture::WEST);
+    $plain = readyOperatorCsv($fixture, 'stock', $query, Fixture::WEST);
+    $before = privateBytes($path.'/download', Fixture::WEST);
+    expect($before)->toContain('M2-ITEM-'.Fixture::SERIAL);
+
+    post('/transfers', ['lines' => [line(Fixture::SERIAL, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expect(privateBytes($plain.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+});
+
+test('M7IR-R08 activity preview detects fenced linked events with the same activity and leaf counts', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    $activity = exportActivity($fixture, 786, A, B);
+    post('/receipts', receipt(A, qty: '3') + ['activityId' => $activity], BASELINE);
+    post('/receipts', receipt(B) + ['activityId' => $activity], BASELINE);
+    post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+        line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(784)]],
+        line(ITEM, '1') + ['from' => uid(B), 'loanAllocationIds' => [uid(785)]],
+    ]]);
+    $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(B)]);
+    $query = ['profile' => 'operator', 'placeId' => uid(A), 'columns' => 'activity,movementCount,loanCount'];
+    $screen = get('/browse/activities', $query, Fixture::WEST);
+    $preview = get('/exports/preview', ['view' => 'activities'] + $query, Fixture::WEST);
+    expect($screen['totals']['rowCount'])->toBe('1')->and($preview['totals']['rowCount'])->toBe('1');
+    expect($screen['rows'][0]['cells'])->toMatchArray(['movementCount' => '2', 'loanCount' => '1']);
+    expect($preview['rows'][0]['cells'])->toMatchArray(['movementCount' => '1', 'loanCount' => '0']);
+    expect(get('/exports/preview', ['view' => 'activities'] + $query)['scopeNarrower'])->toBeFalse();
+    expect($preview['scopeNarrower'])->toBeTrue();
+});
+
+test('M7IR-R08 preview counts only matching :dataset behind the document fence', function (string $view, array $filters): void {
+    seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    post('/receipts', receipt(A, qty: '5'), BASELINE);
+    post('/receipts', receipt(B, qty: '5'), BASELINE);
+    if ($view === 'loans') {
+        $id = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
+            line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(788)]],
+            line(ITEM, '1') + ['from' => uid(B), 'loanAllocationIds' => [uid(789)]],
+        ]])['eventId'];
+    } else {
+        $id = countAt(790, [observation(A, '5'), observation(B, '5')], [A, B], '2026-10-15T14:00:00.000000Z')['eventId'];
+    }
+    $query = ['profile' => 'operator', 'placeId' => uid(A), 'columns' => 'recordId', 'recordId' => $id] + $filters;
+    $screen = get('/browse/'.$view, $query, Fixture::WEST);
+    expect($screen['totals']['rowCount'])->toBe('1');
+    $preview = get('/exports/preview', ['view' => $view] + $query, Fixture::WEST);
+    expect($preview['totals']['rowCount'])->toBe('0')->and($preview['scopeNarrower'])->toBeTrue();
+    $empty = get('/exports/preview', ['view' => $view, 'q' => 'no matching item'] + $query, Fixture::WEST);
+    expect($empty['scopeNarrower'])->toBeFalse();
+})->with([
+    'checkout records' => ['loans', ['layout' => 'records', 'state' => 'outstanding', 'due' => 'undated']],
+    'checkout lines' => ['loans', ['layout' => 'lines', 'state' => 'outstanding', 'due' => 'undated']],
+    'count records' => ['counts', []],
+]);

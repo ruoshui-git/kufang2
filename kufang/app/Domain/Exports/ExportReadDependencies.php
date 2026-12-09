@@ -1,0 +1,115 @@
+<?php
+
+namespace App\Domain\Exports;
+
+use App\Domain\Access\Access;
+use App\Domain\Places\Places;
+use App\Domain\Shared\Store;
+
+final class ExportReadDependencies
+{
+    private const ENDPOINT_COLUMNS = ['sourcePlace', 'destinationPlace', 'origin'];
+
+    private readonly Places $places;
+
+    /** @var list<string> */
+    private readonly array $endpointColumns;
+
+    private readonly bool $placeCodePath;
+
+    private readonly bool $catalogRead;
+
+    /** @var array{kind:string,id:string}|null */
+    private ?array $barcodeTarget = null;
+
+    /** @var array<string,true> */
+    private array $readPlaces = [];
+
+    /** @var array<string,true> */
+    private array $recordedPaths = [];
+
+    /** @param array<string,mixed> $query */
+    public function __construct(Store $store, Access $access, array $query)
+    {
+        $this->places = new Places($store, $access);
+        $fields = self::projectionFields($query);
+        $this->endpointColumns = array_values(array_intersect(self::ENDPOINT_COLUMNS, $fields));
+        $this->placeCodePath = in_array('placeCodePath', $fields, true);
+        $this->catalogRead = $access->mode('catalog_read') === 'direct' && (isset($query['categoryIds']) || ($query['stockless'] ?? false)
+            || ($query['uncategorized'] ?? false) || in_array('category', $fields, true));
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function needsProjectionEvidence(array $query): bool
+    {
+        return array_intersect([...self::ENDPOINT_COLUMNS, 'placeCodePath'], self::projectionFields($query)) !== [];
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function needsSearchEvidence(string $view, array $query): bool
+    {
+        return isset($query['q']) && (($query['profile'] ?? null) === 'operator'
+            ? array_intersect(['place', 'barcode'], $query['searchFields'] ?? [$view === 'locations' ? 'place' : 'item']) !== []
+            : $view === 'locations');
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
+    private static function projectionFields(array $query): array
+    {
+        return [...$query['columns'], ...$query['groupBy'], $query['sort']];
+    }
+
+    /** @param array<string,mixed> $row */
+    public function observe(array $row): void
+    {
+        $this->barcodeTarget ??= $row['_barcodeTarget'] ?? null;
+        $this->readPlaces += $row['_searchReadPlaces'] ?? [];
+        foreach ($this->endpointColumns as $column) {
+            foreach ($row['cells'][$column] ?? [] as $endpoint) {
+                if ($endpoint['placeId'] !== null) {
+                    $this->recordPath($endpoint['placeId']);
+                }
+            }
+        }
+        if ($this->placeCodePath && isset($row['cells']['placeCodePath'])) {
+            $place = $row['_pathPlace'] ?? $row['groupKeys']['placeCodePath'] ?? $row['_coverPlace'] ?? null;
+            if ($place !== null) {
+                $this->recordPath($place);
+            }
+        }
+    }
+
+    private function recordPath(string $place): void
+    {
+        if (isset($this->recordedPaths[$place])) {
+            return;
+        }
+        $this->recordedPaths[$place] = true;
+        // Report authority applies to the source. The path can also use read-only ancestors.
+        foreach (array_slice($this->places->visiblePath($place), 1) as $ancestor) {
+            $this->readPlaces[$ancestor] = true;
+        }
+    }
+
+    public function catalogRead(): bool
+    {
+        return $this->catalogRead;
+    }
+
+    /** @return array{kind:string,id:string}|null */
+    public function barcodeTarget(): ?array
+    {
+        return $this->barcodeTarget;
+    }
+
+    /** @return list<string> */
+    public function readPlaces(): array
+    {
+        $places = array_keys($this->readPlaces);
+        sort($places, SORT_STRING);
+
+        return $places;
+    }
+}

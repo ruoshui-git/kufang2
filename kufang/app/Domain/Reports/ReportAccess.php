@@ -310,10 +310,12 @@ final class ReportAccess
         return $scopes;
     }
 
-    /** @param list<int|string> $events */
-    public static function guardEventCustody(Store $store, array $events): void
+    /** @param list<int|string> $events
+     * @param  list<string>  $additionalUnits
+     */
+    public static function guardEventCustody(Store $store, array $events, array $additionalUnits = []): void
     {
-        $units = [];
+        $units = array_fill_keys($additionalUnits, true);
         foreach (array_chunk($events, 1_000) as $ids) {
             // These are the immutable unit references checked by WriteScope::wholeEvent.
             $allocations = $store->table('allocation')->whereIn('event_id', $ids)

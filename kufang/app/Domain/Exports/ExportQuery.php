@@ -128,8 +128,8 @@ final class ExportQuery
             $scope['rowMode'] = $admission ? 'sources' : 'export';
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
-            if ($operator) {
-                $dependencies = new OperatorExportDependencies($store, $access, $input['view'], $input['query']);
+            if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])) {
+                $dependencies = new ExportReadDependencies($store, $access, $input['query']);
                 $scope['observeRow'] = $dependencies->observe(...);
             }
         }
@@ -137,6 +137,7 @@ final class ExportQuery
         if ($dependencies !== null) {
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
+            $result['barcodeTarget'] = $dependencies->barcodeTarget();
         }
         if ($admission) {
             return $result;
@@ -157,17 +158,18 @@ final class ExportQuery
         $result['restrictions'] = array_values($restrictions);
         if ($operator && ! $all) {
             $result['formatLimits'] = ['xlsx' => self::maxRows('xlsx'), 'csv' => self::maxRows('csv'), 'pdf' => self::maxRows('pdf')];
-            $result['scopeNarrower'] = self::scopeNarrower($store, $access, $input['view'], $input['query'], $scope, $now, $result['totals']['rowCount']);
+            $result['scopeNarrower'] = self::scopeNarrower($store, $access, $input['view'], $result, $scope, $now);
         }
 
         return $result;
     }
 
-    /** @param array<string, mixed> $query
+    /** @param array<string, mixed> $result
      * @param  array<string, mixed>  $scope
      */
-    private static function scopeNarrower(Store $store, Access $access, string $view, array $query, array $scope, string $now, string $exportRows): bool
+    private static function scopeNarrower(Store $store, Access $access, string $view, array $result, array $scope, string $now): bool
     {
+        $query = $result['query'];
         $readable = new ReportAccess($store, $access, $now);
         if (array_diff($readable->places($query), $scope['places']) !== []) {
             return true;
@@ -180,10 +182,8 @@ final class ExportQuery
         if (! $restrictedDocuments && ! $restrictedActivities) {
             return false;
         }
-        // Equal leaf sets can still exclude whole records with an endpoint outside the report envelope.
-        $screen = ReportBrowse::result($store, $access, $view, $query + ['limit' => 1], $now, thumbnails: false);
 
-        return $screen['totals']['rowCount'] !== $exportRows;
+        return ReportBrowse::exceedsExportScope($store, $access, $readable, $view, $query, $result['asOf'], $result['totals']);
     }
 
     public static function maxRows(string $format): int

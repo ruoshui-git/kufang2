@@ -24,6 +24,7 @@ final class ReportStock
 
     /** @param array<string,mixed> $query
      * @param  list<string>  $places
+     * @param  array<string,list<string>>  $locationMatches
      */
     public function __construct(
         private readonly Store $store,
@@ -34,11 +35,12 @@ final class ReportStock
         private readonly array $places,
         private readonly ?ReportExportBudget $budget = null,
         private readonly bool $sourcesOnly = false,
+        private readonly array $locationMatches = [],
     ) {
         $this->operator = ($query['profile'] ?? null) === 'operator'
-            ? new OperatorStockFacts($store, $access, $view, $query, $places) : null;
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
         $this->projectCounts = ReportColumns::stockItemGrain($view, $query)
-            && array_intersect($query['columns'], ReportColumns::STOCK_COUNTS) !== [];
+            && array_intersect([...$query['columns'], ...$query['groupBy'], $query['sort']], ReportColumns::STOCK_COUNTS) !== [];
     }
 
     /** @param array<string,true>|null $selection Canonical stock row identities
@@ -339,6 +341,9 @@ final class ReportStock
         }
         if ($entry->place_id !== null) {
             $row['placeIds'][$entry->place_id] = true;
+            foreach ($this->locationMatches[$entry->place_id] ?? [] as $ancestor) {
+                $row['_searchReadPlaces'][$ancestor] = true;
+            }
             if ($this->projectCounts && BigDecimal::of($entry->onHand)->isPositive()) {
                 $row['_positivePlaces'][$entry->place_id] = true;
                 if ($entry->lot_id !== null) {
@@ -346,6 +351,7 @@ final class ReportStock
                 }
             }
         }
+        $this->operator?->retainSearch($row, $entry);
         foreach (ReportColumns::metrics($this->view) as $name) {
             $row['quantities'][$name] = ($row['quantities'][$name] ?? BigDecimal::zero())->plus($entry->$name);
         }
