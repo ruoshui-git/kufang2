@@ -4,9 +4,10 @@ import FieldInput from './FieldInput.vue'
 import LoanCountTime from './LoanCountTime.vue'
 import ScanLookup from './ScanLookup.vue'
 import CountDamageSources from './CountDamageSources.vue'
+import { readPickerHoldings } from '../operatorPicker'
 import { placeName, queryPath } from '../admin'
 import { ApiError, api, errorMessage, handleAccessError } from '../api'
-import { conditions, unitName } from '../locale'
+import { conditions, siteTime, unitName } from '../locale'
 import { editorTime, effectiveTime, holdingIdentity, holdingKey, quantityLessThan, useEditorPage, validQuantity } from '../loanCount'
 import type { EditorHolding, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { ScanSession } from '../editorAsync'
@@ -39,10 +40,17 @@ const size = ref('50')
 const scan = ref<Partial<Record<'placeId' | 'itemId' | 'unitId' | 'lotId', string>>>({})
 const selectedRows = computed(() => [...edits.value.values()].filter(row => row.qty !== ''))
 const { locked, blocking } = workflow.editor
-const { page, busy, message, load } = useEditorPage<EditorHolding>('/counts/holdings', () => ({
-  placeIds: placeIds.value.join(','), placeId: selectedPlace.value,
+const baselineTime = ref<string>()
+const { page, busy, message, load } = useEditorPage<EditorHolding>('/operator/picker', () => ({
+  mode: 'count', placeIds: placeIds.value.join(','), placeId: selectedPlace.value,
   observedAt: after.value, q: q.value, limit: size.value, ...scan.value,
-}), workflow.editor)
+}), workflow.editor, {
+  async read(url, signal) {
+    const result = await readPickerHoldings(url, signal)
+    if (!signal.aborted) baselineTime.value = result.observedAt
+    return result
+  },
+})
 const visibleRows = computed(() => [...page.value.rows, ...findings.value.filter(row =>
   !page.value.rows.some(current => holdingIdentity(current) === holdingIdentity(row)))])
 watch(page, () => {
@@ -203,7 +211,7 @@ onMounted(() => {
   <fieldset class="stack" :disabled="locked">
     <section v-if="!started" class="panel stack">
       <h2>设置盘点范围</h2>
-      <p v-if="!options.places.length" role="status">当前没有可盘点的库位。</p>
+      <UEmpty v-if="!options.places.length" title="当前没有可盘点的库位" />
       <ul class="stack" aria-label="盘点库位">
         <li v-for="place in options.places" :key="place.id">
           <label class="touch flex items-center gap-3">
@@ -220,6 +228,7 @@ onMounted(() => {
         <h2>本次盘点范围</h2>
         <p>{{ placeIds.map(id => placeName(options.places.find(place => place.id === id))).join('、') }}</p>
         <p>{{ civil || '生成审核时确定盘点时间' }}</p>
+        <p v-if="baselineTime">账面基准 <time :datetime="baselineTime">{{ siteTime(baselineTime) }}</time></p>
         <p>仅把已填写的数量交给审核。留空表示未盘点，输入 0 表示实盘为零。</p>
       </section>
       <section class="panel stack">

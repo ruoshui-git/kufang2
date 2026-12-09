@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { siteTime } from '../locale'
 import DraftReview from './DraftReview.vue'
 import type { LoanContext, LoanCountOptions } from '../loanCount'
 import type { DraftInitial, Loan, Session } from '../wire'
@@ -27,12 +28,14 @@ const initial: DraftInitial = {
     <template #context>
       <dl class="details panel">
         <dt>借用人</dt><dd>{{ loanContext?.memberName ?? data.memberId }}</dd>
+        <template v-if="loanContext?.effectiveAt"><dt>借出时间</dt><dd>{{ siteTime(loanContext.effectiveAt) }}</dd></template>
+        <template v-if="loanContext?.activity"><dt>活动</dt><dd>{{ loanContext.activity.label }}</dd></template>
         <dt>应还日期</dt><dd>{{ data.dueOn ?? '未指定' }}</dd>
       </dl>
       <a class="touch text-link" :href="`/loans/${data.checkoutId}`">查看借出记录</a>
     </template>
     <template v-if="!allocation" #editor>
-      <p>{{ outstanding.length ? '当前没有可办理结算的借用明细。' : '此借用记录已全部结算。' }}</p>
+      <UEmpty :title="outstanding.length ? '当前没有可办理结算的借用明细' : '此借用记录已全部结算'" />
     </template>
   </DraftReview>
 </template>

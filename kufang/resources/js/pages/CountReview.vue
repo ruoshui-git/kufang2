@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
+import { useMediaQuery } from '@vueuse/core'
 import { computed, nextTick, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import ScanLookup from '../components/ScanLookup.vue'
 import { useEditorAsync, type ScanSession } from '../editorAsync'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
+import { traceLabel } from '../movement'
 import { conditions, siteTime, unitName } from '../locale'
 import NavigationRetry from '../components/NavigationRetry.vue'
 import type { CountContext } from '../loanCount'
@@ -26,6 +28,20 @@ function difference(index: number) {
   const delta = countContext?.differences[index]
   return delta && delta !== '0' && !delta.startsWith('-') ? '+' + delta : delta ?? '—'
 }
+const phone = useMediaQuery('(max-width: 599px)')
+const filter = ref('')
+const varianceOnly = ref(false)
+const reviewedRows = computed(() => {
+  const search = filter.value.trim().toLocaleLowerCase()
+  return data.rows.flatMap((row, index) => {
+    if (varianceOnly.value && (row.observed === null || row.observed === row.baseline)) return []
+    const item = display?.items[row.key.itemId]
+    const place = placeName(display?.places[row.key.placeId])
+    const trace = display ? traceLabel(display, row.key) : ''
+    return !search || [item?.name, item?.code, place, trace].some(value => value?.toLocaleLowerCase().includes(search))
+      ? [{ row, index, name: item?.name ?? '物品', place, trace }] : []
+  })
+})
 let renewalId: string | undefined
 let proposalId: string | undefined
 
@@ -44,6 +60,8 @@ function beginScan(): ScanSession | undefined {
 
 async function focusRow(index: number) {
   if (busy.value) return
+  filter.value = ''
+  varianceOnly.value = false
   focusedRow.value = index
   await nextTick()
   document.getElementById(`count-row-${index}`)?.focus()
@@ -128,7 +146,38 @@ function requestApproval() {
       </ul>
     </details>
     <p v-if="scanMessage" class="muted" role="status">{{ scanMessage }}</p>
-    <div v-if="data.rows.length" class="table-scroll"  tabindex="0" role="region" aria-label="盘点明细">
+    <div v-if="data.rows.length" class="fields">
+      <UFormField label="筛选审核明细">
+        <UInput v-model="filter" type="search" class="w-full" :ui="{ base: 'touch' }" />
+      </UFormField>
+      <UCheckbox v-model="varianceOnly" label="只显示数量差异" />
+    </div>
+    <ul v-if="phone && reviewedRows.length" class="stack" aria-label="盘点明细">
+      <li v-for="{ row, index, name, place, trace } in reviewedRows" :id="`count-row-${index}`" :key="index" tabindex="-1">
+        <UCard>
+          <template #header><h2>{{ name }}</h2></template>
+          <div class="stack">
+            <p>{{ place }} · {{ conditions[row.key.condition] }}<template v-if="trace"> · {{ trace }}</template></p>
+            <dl class="details">
+              <dt>账面数量</dt><dd>{{ row.baseline }} {{ unitName(display?.items[row.key.itemId]?.baseUnit ?? '') }}</dd>
+              <dt>实盘数量</dt><dd>{{ row.observed ?? '未盘点' }}</dd>
+              <template v-if="countContext">
+                <dt>差异</dt><dd>{{ difference(index) }}
+                  <span v-if="countContext.serialChanges[index]">{{ countContext.serialChanges[index] === 'found' ? '发现单件' : '缺少单件' }}</span>
+                </dd>
+              </template>
+              <template v-if="row.reason"><dt>原因</dt><dd class="verbatim">{{ row.reason }}</dd></template>
+              <template v-if="row.damageFrom.length">
+                <dt>损坏库存来源</dt><dd>
+                  <ul><li v-for="source in row.damageFrom" :key="source.deltaId">数量 {{ source.qty }}，来源 {{ source.deltaId }}</li></ul>
+                </dd>
+              </template>
+            </dl>
+          </div>
+        </UCard>
+      </li>
+    </ul>
+    <div v-else-if="reviewedRows.length" class="table-scroll" tabindex="0" role="region" aria-label="盘点明细">
       <table>
         <thead>
           <tr>
@@ -144,17 +193,17 @@ function requestApproval() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, index) in data.rows" :id="`count-row-${index}`" :key="JSON.stringify(row.key)" tabindex="-1" :class="{ 'bg-emerald-50': focusedRow === index }">
-            <th scope="row" class="identifier">{{ display?.items[row.key.itemId]?.name ?? '—' }}</th>
+          <tr v-for="{ row, index, name, place, trace } in reviewedRows" :id="`count-row-${index}`" :key="JSON.stringify(row.key)" tabindex="-1" :class="{ 'bg-emerald-50': focusedRow === index }">
+            <th scope="row" class="identifier">{{ name }}</th>
             <td class="numeric">{{ row.baseline }}</td>
             <td class="numeric">{{ row.observed ?? '未盘点' }}</td>
             <td v-if="countContext" class="numeric">
               {{ difference(index) }}
               <span v-if="countContext.serialChanges[index]">{{ countContext.serialChanges[index] === 'found' ? '发现单件' : '缺少单件' }}</span>
             </td>
-            <td class="identifier">{{ placeName(display?.places[row.key.placeId]) }}</td>
+            <td class="identifier">{{ place }}</td>
             <td>{{ conditions[row.key.condition] }}</td>
-            <td>{{ (row.key.lotId ? display?.lots[row.key.lotId] : row.key.unitId ? display?.units[row.key.unitId] : null) ?? '—' }}</td>
+            <td>{{ trace || '—' }}</td>
             <td class="verbatim">{{ row.reason ?? '—' }}</td>
             <td>
               <ul v-if="row.damageFrom.length">
@@ -168,7 +217,7 @@ function requestApproval() {
         </tbody>
       </table>
     </div>
-    <p v-else>此盘点没有库存明细。</p>
+    <UEmpty v-else :title="data.rows.length ? '没有符合条件的盘点明细' : '此盘点没有库存明细'" />
     <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error) }}</p>
     <NavigationRetry :editor="editor" />
     <div v-if="countContext?.eventId" class="actions">
@@ -183,7 +232,7 @@ function requestApproval() {
       <a v-else class="text-link touch" :href="`/counts/${data.id}`">重新加载审核</a>
     </div>
     <div v-else-if="approvalId" class="stack">
-      <p role="status">已提交审批，编号 {{ approvalId }}。</p>
+      <UBadge color="warning" variant="subtle" class="w-fit">待审批</UBadge>
       <a class="text-link touch" :href="`/approvals/${approvalId}`">查看盘点审批</a>
     </div>
     <div v-else class="actions">

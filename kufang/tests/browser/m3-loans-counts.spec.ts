@@ -72,7 +72,7 @@ test('a count lookup handles a received 401 after its search changes', async ({ 
   await page.addInitScript(() => {
     const parse = Response.prototype.json
     Response.prototype.json = async function () {
-      if (this.status === 401 && new URL(this.url).pathname === '/api/v1/counts/holdings') {
+      if (this.status === 401 && new URL(this.url).pathname === '/api/v1/operator/picker') {
         // Pause after Fetch has received the status, before api() processes it.
         await new Promise<void>(resolve => {
           window.addEventListener('release-count-response', () => resolve(), { once: true })
@@ -82,7 +82,7 @@ test('a count lookup handles a received 401 after its search changes', async ({ 
       return parse.call(this)
     }
   })
-  await page.route(url => url.pathname === '/api/v1/counts/holdings' && url.searchParams.get('q') === '旧查询',
+  await page.route(url => url.pathname === '/api/v1/operator/picker' && url.searchParams.get('mode') === 'count' && url.searchParams.get('q') === '旧查询',
     route => route.fulfill({ status: 401, json: { error: { code: 'UNAUTHENTICATED', field: null } } }))
   await page.goto('/counts/new')
   await page.getByRole('checkbox', { name: /合成起始库位/ }).check()

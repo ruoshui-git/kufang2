@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
+import { Head, usePage } from '@inertiajs/vue3'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import CorrectionEditor from '../components/CorrectionEditor.vue'
@@ -9,6 +9,7 @@ import ReceiptEditor from '../components/ReceiptEditor.vue'
 import TransferEditor from '../components/TransferEditor.vue'
 import { placeName } from '../admin'
 import { api, ApiError, errorMessage, handleAccessError, useCommand } from '../api'
+import { takeStageHandoff } from '../stageHandoff'
 import { useDraftEditor } from '../draftEditor'
 import type { EditorNavigate } from '../editorAsync'
 import { conditions, kindName, siteTime, unitName } from '../locale'
@@ -40,6 +41,9 @@ const { error: extraError, showError, submit } = useCommand(() => props.session)
 const { editor, saved, id, input, conflict, recovery, unavailable, ready, local, hasSaveToRetry } = workflow
 const { locked: busy, blocking, notice } = editor
 const kind = workflow.kind
+const stageAction = kind === 'receipt' ? 'receipt' : kind === 'checkout' ? 'lend' : kind === 'settlement' ? 'settle' : null
+const stage = !props.data && stageAction ? takeStageHandoff(usePage().url, stageAction) : null
+const staged = computed(() => !saved.value && !local.value && !recovery.value && !conflict.value ? stage : null)
 const countEditor = computed(() => kind === 'count' && !!props.loanCountOptions)
 const currentDraft = computed(() => saved.value)
 const editorInput = ref(input.value)
@@ -172,7 +176,7 @@ async function propose() {
   <Head title="审核草稿" />
   <Shell :session="session">
     <h1>{{ title }}</h1>
-    <p v-if="unavailable" class="error" role="alert">此草稿不可用，或当前账号的访问权限已变更。</p>
+    <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或当前账号的访问权限已变更。" />
     <template v-else>
       <slot name="context" />
       <section v-if="currentDraft" class="panel stack" aria-label="草稿信息">
@@ -219,7 +223,7 @@ async function propose() {
         <slot v-if="$slots.editor" name="editor" :draft="workflow" />
         <ReceiptEditor v-else-if="kind === 'receipt' && currentDraft?.status !== 'posted'" :id="id" :key="editorRevision"
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
-          :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
+          :session="session" :stage="staged" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
           :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
           :saved-version="saved?.version" :conflicted="!!conflict" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
           :save-draft="save" @validation="showError" @buffer="bufferReceipt" />
@@ -228,7 +232,7 @@ async function propose() {
           :remembered="rememberedDestination" :editor="editor" :saved-version="saved?.version" @save="saveTransfer"
           @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
         <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
-          :workflow="workflow" :options="loanCountOptions" :display="display" />
+          :workflow="workflow" :options="loanCountOptions" :display="display" :stage="staged" />
         <template v-else-if="originalId">
           <template v-if="correctionRecord">
             <a class="touch text-link" :href="`/events/${originalId}`">查看原始凭证</a>

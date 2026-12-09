@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
+import StagePickerReview from './editors/StagePickerReview.vue'
 import FieldInput from './FieldInput.vue'
 import LoanCountTime from './LoanCountTime.vue'
+import type { StageHandoff } from './browse/stageSelection'
+import { pickerError, readPicker, useStagedOptions } from '../operatorPicker'
 import { placeName, queryPath } from '../admin'
 import { api, ApiError, handleAccessError } from '../api'
 import { unitName } from '../locale'
-import { editorTime, effectiveTime, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
+import { editorTime, effectiveTime, quantityLessThan, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
 import type { LoanAllocationOption, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { PageRows, SettlementInput } from '../wire'
 
-const { workflow, options } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions }>()
+const { workflow, options, stage } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; stage?: StageHandoff | null }>()
 type Line = SettlementInput['lines'][number]
 type Row = { key: string; id: string; line?: Line; option?: LoanAllocationOption; message?: string; loading?: boolean }
 type Recovery = { civil: string; offset: string; selected: { id: string; line?: Line }[] }
@@ -27,10 +30,20 @@ const q = ref('')
 const placeId = ref('')
 const lookups = new Map<string, (message?: string) => void>()
 const { page, busy, message, load } = useEditorPage<LoanAllocationOption>('/loans/eligible', () => ({ q: q.value, placeId: placeId.value }), workflow.editor)
+const staged = useStagedOptions(stage ?? null, () => true, async (choice, signal) => {
+  if (typeof choice.key !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
+  return readAllocation(choice.key, signal)
+}, allocations => {
+  for (const option of allocations) rows.value.push({
+    id: option.id, key: crypto.randomUUID(), option, line: allocationLine(option, null),
+  })
+  buffer()
+})
 const lines = computed(() => rows.value.flatMap(row => row.line ? [row.line] : []))
 const valid = computed(() => after.value !== undefined && lines.value.length > 0 && lines.value.length === rows.value.length
     && rows.value.every(row => row.option?.eligible && row.line?.memberId === row.option.memberId
-      && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId)
+      && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId
+      && !quantityLessThan(row.option.remaining, row.line.qty))
     && lines.value.every(line => validQuantity(line.qty) && (!line.unitId || Number(line.qty) === 1)
       && (line.outcome === 'lost' || !!line.to)))
 
@@ -46,6 +59,20 @@ function save() {
   return workflow.save()
 }
 
+async function readAllocation(id: string, signal: AbortSignal) {
+  const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: id }), { signal })
+  const option = response.rows[0]
+  if (!option?.eligible) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+  return option
+}
+
+function allocationLine(option: LoanAllocationOption, destination: string | null): Line {
+  return {
+    loanAllocationId: option.id, memberId: option.memberId, lotId: option.lotId, unitId: option.unitId,
+    outcome: 'returned', qty: option.remaining, to: destination,
+  }
+}
+
 async function resolve(row: Row, bufferWhenLoaded = true) {
   const controller = new AbortController()
   const binding = workflow.editor.bind(() => rows.value.some(existing => existing.key === row.key)
@@ -55,22 +82,18 @@ async function resolve(row: Row, bufferWhenLoaded = true) {
   row.loading = true
   row.message = undefined
   try {
-    const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: row.id }), { signal: controller.signal })
+    const { signal } = controller
+    const current = await readPicker({ mode: 'settle', allocationId: row.id }, signal)
+    if (!current.rows.length) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    const option = await readAllocation(row.id, signal)
     if (!binding.valid()) return
-    const option = response.rows[0]
     row.option = option
-    if (option?.eligible && !row.line) {
-      row.line = { loanAllocationId: row.id, memberId: option.memberId, lotId: option.lotId, unitId: option.unitId,
-        outcome: 'returned', qty: option.remaining, to: options.places.some(place => place.id === option.origin.id) ? option.origin.id : null }
-    } else if (!option?.eligible) {
-      row.message = '此明细已不能结算，请移除后选择当前借用明细。'
-    }
+    if (!row.line) row.line = allocationLine(option, options.places.some(place => place.id === option.origin.id) ? option.origin.id : null)
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
     if (!binding.valid()) return
     row.option = undefined
-    row.message = failure instanceof ApiError && failure.status === 404
-      ? '此明细已不可查看，请移除后重新选择。' : '未能载入明细，可以重试。'
+    row.message = pickerError(failure)
   } finally {
     row.loading = false
     lookups.delete(row.key)
@@ -110,7 +133,9 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
 </script>
 
 <template>
-  <fieldset class="stack" :disabled="locked">
+  <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
+        @accept="staged.accept" @cancel="staged.cancel" />
+  <fieldset class="stack" :disabled="locked || staged.busy.value">
     <section class="panel stack">
       <h2>查找待结算明细</h2>
       <div class="fields">

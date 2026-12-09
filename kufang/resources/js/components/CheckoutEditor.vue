@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import StagePickerReview from './editors/StagePickerReview.vue'
 import FieldInput from './FieldInput.vue'
 import LoanCountTime from './LoanCountTime.vue'
+import type { StageHandoff } from './browse/stageSelection'
+import { pickerHolding, readPickerHoldings, useStagedOptions } from '../operatorPicker'
 import { placeName } from '../admin'
 import { unitName } from '../locale'
-import { editorTime, effectiveTime, useEditorPage, validQuantity } from '../loanCount'
+import { editorTime, effectiveTime, quantityLessThan, useEditorPage, validQuantity } from '../loanCount'
 import type { EditorHolding, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { Activity, CheckoutInput, Display, Member } from '../wire'
 
-const { workflow, options, display } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; display?: Display }>()
+const { workflow, options, display, stage } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; display?: Display; stage?: StageHandoff | null }>()
 type Line = CheckoutInput['lines'][number]
 type Recovery = { civil: string; offset: string; destination: string }
 const original = workflow.input.value as CheckoutInput
@@ -27,7 +30,11 @@ const activity = ref('')
 const after = computed(() => effectiveTime(civil.value, offset.value, original.effectiveAt))
 const scope = computed(() => [...new Set(rows.value.map(row => row.line.from))].sort().join(','))
 const { locked, blocking } = workflow.editor
-const stock = useEditorPage<EditorHolding>('/checkout/holdings', () => ({ placeId: origin.value, q: q.value }), workflow.editor)
+const stock = useEditorPage<EditorHolding>('/operator/picker', () => ({ mode: 'lend', placeId: origin.value, q: q.value }),
+  workflow.editor, { read: readPickerHoldings })
+const staged = useStagedOptions(stage ?? null, () => true, pickerHolding, rows => {
+  for (const row of rows) add(row)
+})
 const members = useEditorPage<Member>('/people/members', () => ({
   placeId: rows.value[0]?.line.from ?? origin.value, q: borrower.value,
 }), workflow.editor)
@@ -58,7 +65,7 @@ function alreadySelected(stock: EditorHolding) {
 }
 function add(holding: EditorHolding) {
   if (locked.value || alreadySelected(holding) || rows.value.length >= 1000) return
-  const qty = Number(holding.qty) < 1 ? holding.qty : '1'
+  const qty = quantityLessThan(holding.qty, '1') ? holding.qty : '1'
   rows.value.push({ holding, line: {
     itemId: holding.itemId, from: holding.placeId, entryUnit: holding.baseUnit, qty,
     allocations: [{ lotId: holding.lotId, unitId: holding.unitId, qty }], loanAllocationIds: [crypto.randomUUID()],
@@ -84,7 +91,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <fieldset class="stack" :disabled="locked">
+  <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
+        @accept="staged.accept" @cancel="staged.cancel" />
+  <fieldset class="stack" :disabled="locked || staged.busy.value">
     <p v-if="!options.places.length" role="status">当前没有可办理借出的库位。</p>
     <section v-else class="panel stack">
       <h2>借出库存</h2>

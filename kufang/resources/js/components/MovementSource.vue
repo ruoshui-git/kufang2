@@ -5,6 +5,9 @@ import ScanLookup from './ScanLookup.vue'
 import { placeName, queryPath } from '../admin'
 import { ApiError, api, errorMessage, handleAccessError } from '../api'
 import type { EditorAsync } from '../editorAsync'
+import { pickerPath } from '../operatorPicker'
+import type { PickerMode, PickerPage } from '../operatorPicker'
+import { siteInput } from '../movement'
 import { conditions, expiries, unitName } from '../locale'
 import type { Arrival, MovementOptions, MovementSourceRow as Source } from '../movement'
 import type { HoldingKey, HoldingRow, PageRows, ReceiptItem, ScanMatch } from '../wire'
@@ -13,6 +16,7 @@ const props = defineProps<{
   places: MovementOptions['places']
   condition: HoldingKey['condition']
   allowDamaged: boolean
+  mode: PickerMode | 'loss'
   fefo: boolean
   asOf: string | null
   editor: EditorAsync
@@ -82,19 +86,37 @@ async function search(cursor?: string | null, fefoItem?: string, scan?: ScanMatc
       }))
       more = result.nextCursor
     } else {
-      const result = await api<PageRows<HoldingRow>>(
-        fefoItem
-          ? queryPath('/fefo', { ...params, asOf: props.asOf })
-          : queryPath('/holdings', {
-            ...params, q: target ? null : query.value, cursor, limit: '20', condition: 'fit', asOf: props.asOf,
-            lotId: target?.type === 'lot' ? target.id : undefined, unitId: target?.type === 'unit' ? target.id : undefined,
-          }),
-        { signal },
-      )
-      options = await Promise.all(result.rows.filter(matches).slice(0, 20).map(async row => ({
-        ...row, remaining: row.qty, trace: await describe(row, signal),
-      })))
-      more = result.nextCursor ?? null
+      if (!fefoItem && !props.asOf && props.mode !== 'loss') {
+        const result = await api<PickerPage>(pickerPath({
+          ...params, mode: props.mode, q: target ? undefined : query.value, cursor, limit: '20',
+          lotId: target?.type === 'lot' ? target.id : undefined, unitId: target?.type === 'unit' ? target.id : undefined,
+        }), { signal })
+        options = await Promise.all(result.rows.flatMap(row => typeof row.key === 'string' || row.key.condition !== 'fit'
+          || !matches(row.key) || row.remaining === null ? [] : [{
+            ...row.key, itemName: row.item.name, itemCode: row.item.code, remaining: row.remaining, baseUnit: row.baseUnit,
+          }]).map(async row => {
+          const lot = row.lotId ? await api<{ code: string; last: string | null }>(`/lots/${row.lotId}`, { signal }) : null
+          return {
+            ...row, trace: lot?.code ?? await describe(row, signal),
+            expiry: lot?.last && lot.last < siteInput(new Date().toISOString()).slice(0, 10) ? 'expired' : 'none',
+          }
+        }))
+        more = result.nextCursor
+      } else {
+        const result = await api<PageRows<HoldingRow>>(
+          fefoItem
+            ? queryPath('/fefo', { ...params, asOf: props.asOf })
+            : queryPath('/holdings', {
+              ...params, q: target ? null : query.value, cursor, limit: '20', condition: 'fit', asOf: props.asOf,
+              lotId: target?.type === 'lot' ? target.id : undefined, unitId: target?.type === 'unit' ? target.id : undefined,
+            }),
+          { signal },
+        )
+        options = await Promise.all(result.rows.filter(matches).slice(0, 20).map(async row => ({
+          ...row, remaining: row.qty, trace: await describe(row, signal),
+        })))
+        more = result.nextCursor ?? null
+      }
     }
     if (signal.aborted || !binding.valid()) return false
     rows.value = options

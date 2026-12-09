@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { router, usePage } from '@inertiajs/vue3'
+import UDrawer from '@nuxt/ui/components/Drawer.vue'
+import UModal from '@nuxt/ui/components/Modal.vue'
+import { useMediaQuery } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import StagePickerReview from './editors/StagePickerReview.vue'
 import FieldInput from './FieldInput.vue'
 import PlacePicker from './PlacePicker.vue'
 import DestinationDefault from './DestinationDefault.vue'
+import OperatorPickerMenu from './editors/OperatorPickerMenu.vue'
+import type { StageHandoff } from './browse/stageSelection'
+import { pickerError, readPicker, useStagedOptions, type PickerRow } from '../operatorPicker'
 import ItemForm from './ItemForm.vue'
 import OperationAttribution from './OperationAttribution.vue'
 import LotDates from './LotDates.vue'
@@ -21,6 +28,7 @@ import type {
 
 const props = defineProps<{
   id: string
+  stage?: StageHandoff | null
   input: ReceiptInput
   session: Session
   display?: Display
@@ -117,12 +125,21 @@ let initialLines = editableLines()
 const dirty = defineModel<boolean>('dirty', { required: true })
 const selectedRow = ref<number>()
 const page = usePage()
-const itemQ = ref(new URL(page.url, window.location.origin).searchParams.get('itemQ') ?? '')
+const itemQ = new URL(page.url, window.location.origin).searchParams.get('itemQ') ?? ''
+const phone = useMediaQuery('(max-width: 599px)')
+const lookup = ref<AbortController>()
+const stage = useStagedOptions(props.stage ?? null, () => true, async (choice, signal) => {
+  const item = await api<ReceiptItem>(`/items/${choice.item.id}`, { signal })
+  if (item.retired || item.baseUnit !== choice.baseUnit) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+  return item
+}, items => {
+  for (const item of items) selectItem(addRow(), item)
+})
 const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
 const { locked: busy, blocking, notice: scanStatus } = props.editor
-const disabled = computed(() => busy.value || searching.value || preparing.value)
+const disabled = computed(() => busy.value || searching.value || preparing.value || stage.busy.value)
 const makingItemFor = ref<number>()
 const creatingItem = ref(false)
 const createdItems = ref<ItemOption[]>([])
@@ -138,7 +155,7 @@ const places = computed(() => props.placeOptions ?? [])
 onMounted(() => {
   if (props.itemOptions === undefined || props.placeOptions === undefined) search()
 })
-onBeforeUnmount(() => evidenceBinding?.finish())
+onBeforeUnmount(() => { evidenceBinding?.finish(); lookup.value?.abort() })
 
 function recoveredDates(lineIndex: number, allocationIndex: number) {
   const date = props.recovered?.newLots.find(lot => lot.lineIndex === lineIndex && lot.allocationIndex === allocationIndex)
@@ -222,14 +239,13 @@ function tracking(row: Row) {
   return 'none'
 }
 
-function search(row?: Row) {
-  if (disabled.value) return
+function search() {
+  if (busy.value) return
   const lookup = props.editor.bind()
   if (!lookup) return
-  if (row) selectedRow.value = row.key
   lookupError.value = ''
   const params = new URLSearchParams()
-  if (itemQ.value !== '') params.set('itemQ', itemQ.value)
+  if (itemQ !== '') params.set('itemQ', itemQ)
   const url = props.savedVersion === undefined ? '/movements/new/receipt' : `/drafts/${props.id}`
   router.get(`${url}${params.size ? `?${params}` : ''}`, {}, {
     only: ['session', 'itemOptions', 'placeOptions'],
@@ -297,23 +313,39 @@ async function getItem(id: string, signal?: AbortSignal) {
   }
 }
 
-async function chooseItem(row: Row, event: Event) {
-  if (disabled.value) return
-  const picker = event.target as HTMLSelectElement
-  const option = items.value.find(item => item.id === picker.value)
-  if (!option || option.id === row.line.itemId) return
+function openPicker(row: Row, open: boolean) {
+  if (open) {
+    activeRow.value = row.key
+    selectedRow.value = row.key
+    lookupError.value = ''
+  } else if (selectedRow.value === row.key) {
+    selectedRow.value = undefined
+    lookup.value?.abort()
+  }
+}
 
+async function chooseItem(row: Row, option: PickerRow) {
+  if (disabled.value || option.item.id === row.line.itemId) return
   const binding = bindTarget(row)
   if (!binding) return
+  const controller = new AbortController()
+  lookup.value = controller
   preparing.value = true
+  lookupError.value = ''
   try {
-    const item = await getItem(option.id)
-    if (!binding.valid() || !item) {
-      picker.value = row.line.itemId
-      return
+    const { signal } = controller
+    const current = await readPicker({ mode: 'receipt', itemId: option.item.id, placeId: destinationFor(row) }, signal)
+    if (!current.rows.length) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    const item = await api<ReceiptItem>(`/items/${option.item.id}`, { signal })
+    if (item.retired) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    if (!signal.aborted && binding.valid()) {
+      selectItem(row, item)
+      openPicker(row, false)
     }
-    selectItem(row, item, option)
+  } catch (failure) {
+    if (!controller.signal.aborted && binding.valid()) lookupError.value = pickerError(failure)
   } finally {
+    lookup.value = undefined
     preparing.value = false
     binding.finish()
   }
@@ -339,7 +371,6 @@ function addRow() {
     line: { itemId: '', entryUnit: '', to: '', qty: '1', allocations: [newAllocation()] },
   }
   rows.value.push(row)
-  selectedRow.value = row.key
   activeRow.value = row.key
   updateDirty()
   return rows.value[rows.value.length - 1]!
@@ -691,6 +722,8 @@ function save() {
 <template>
   <div class="stack">
   <h2>入库明细</h2>
+  <StagePickerReview :busy="stage.busy.value" :message="stage.message.value" :count="stage.resolved.value.length"
+        @accept="stage.accept" @cancel="stage.cancel" />
   <details class="panel stack">
     <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
     <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
@@ -731,35 +764,23 @@ function save() {
     <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" @focusin="activeRow = row.key">
       <legend>第 {{ index + 1 }} 项</legend>
 
-      <div class="field">
-        <span class="font-semibold">物品</span>
-        <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere"
-          :aria-expanded="selectedRow === row.key" :aria-controls="`item-lookup-${row.key}`"
-          @click="activeRow = row.key; selectedRow = selectedRow === row.key ? undefined : row.key">
-          {{ findOption(row)?.name || display?.items[row.line.itemId]?.name || '选择物品' }}
-        </UButton>
-        <div v-show="selectedRow === row.key" :id="`item-lookup-${row.key}`" class="stack">
-          <FieldInput :id="`item-query-${row.key}`" v-model="itemQ" type="search" label="按名称或编码搜索物品"
-            :disabled="disabled" @keydown.enter.prevent="search(row)" />
-          <div class="actions">
-            <UButton class="touch" type="button" :disabled="disabled" @click="search(row)">搜索物品</UButton>
-          </div>
-          <p v-if="lookupError" class="error" role="alert">{{ lookupError }}</p>
-          <p v-else class="muted" role="status">
-            {{ searching ? '正在搜索…' : items.length ? `找到 ${items.length} 个可选物品` : '没有符合条件的物品。' }}
-          </p>
-          <label :for="`item-${row.key}`">搜索结果</label>
-          <select :id="`item-${row.key}`" class="touch" :value="row.line.itemId"
-            :aria-invalid="invalid(index, 'itemId') || undefined"
-            :aria-describedby="invalid(index, 'itemId') ? 'draft-error' : undefined" @change="chooseItem(row, $event)">
-            <option v-if="!row.line.itemId" value="" disabled>选择物品</option>
-            <option v-else-if="!items.some(item => item.id === row.line.itemId)" :value="row.line.itemId">
-              {{ row.option?.name ?? display?.items[row.line.itemId]?.name ?? '已选物品' }}
-            </option>
-            <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option>
-          </select>
-        </div>
-      </div>
+      <UFormField label="物品" :error="invalid(index, 'itemId') ? '请选择物品。' : undefined">
+        <component :is="phone ? UDrawer : UModal" :open="selectedRow === row.key" title="选择入库物品"
+          description="可按物品名称或编码查找。" :ui="phone ? { content: 'h-[calc(100dvh-var(--safe-area-top))]' } : { body: 'stack' }"
+          @update:open="openPicker(row, $event)">
+          <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere">
+            {{ findOption(row)?.name || display?.items[row.line.itemId]?.name || '选择物品' }}
+          </UButton>
+          <template #body>
+            <OperatorPickerMenu v-if="selectedRow === row.key" mode="receipt" :place-id="destinationFor(row)"
+              :initial-query="itemQ" :disabled="preparing" @select="chooseItem(row, $event)" />
+            <UAlert v-if="lookupError" color="warning" :title="lookupError" />
+          </template>
+          <template #footer>
+            <UButton type="button" color="neutral" variant="outline" class="touch" @click="openPicker(row, false)">取消</UButton>
+          </template>
+        </component>
+      </UFormField>
 
       <PlacePicker :model-value="destinationFor(row)" :field-name="`place-${row.key}`" :places="places"
         :fallback="display?.places[destinationFor(row)]?.label"

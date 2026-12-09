@@ -171,18 +171,21 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     const qty = page.getByLabel('数量', { exact: true })
     await qty.fill('3.')
     await page.getByRole('button', { name: lampName }).click()
-    await page.getByLabel('按名称或编码搜索物品').fill(fixtureCode('BOWL'))
-    const response = page.waitForResponse(result => isResponse(result, view, 'GET'))
-    await page.getByRole('button', { name: '搜索物品' }).click()
-    const lookup = await response
-    await assertPartial(lookup, 'DraftReview', ['session', 'itemOptions', 'placeOptions'])
-    const lookupProps = (await lookup.json()).props
-    expect(lookupProps.data).toBeUndefined()
-    expect(lookupProps.itemOptions).toEqual([expect.objectContaining({ id: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]) })])
-    expect(new URL(lookup.url()).searchParams.get('itemQ')).toBe(fixtureCode('BOWL'))
+    const picker = page.getByRole('dialog', { name: '选择入库物品' })
+    const lookup = page.waitForResponse(result => {
+      const url = new URL(result.url())
+      return url.pathname === '/api/v1/operator/picker' && url.searchParams.get('q') === fixtureCode('BOWL')
+    })
+    await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(fixtureCode('BOWL'))
+    const response = await lookup
+    expect(response.status()).toBe(200)
+    expect((await response.json()).data.rows).toEqual([expect.objectContaining({
+      key: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]),
+    })])
+    await picker.getByRole('option', { name: new RegExp(bowlName) }).click()
+    await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
     await expect(page.getByText(receiptNote)).toBeVisible()
-    await page.getByLabel('搜索结果').selectOption(seed.bowl)
     await expect(page.getByLabel('录入单位').locator(`option[value="${boxUnit}"]`)).toHaveCount(1)
     await page.getByLabel('录入单位').selectOption(boxUnit)
     await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()

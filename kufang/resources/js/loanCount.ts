@@ -65,7 +65,7 @@ export function validQuantity(quantity: string, allowZero = false) {
 
 export function useEditorPage<Row>(
   path: string, params: () => Record<string, string | null | undefined>, editor: EditorAsync,
-  options: { cancelOnDispose?: string } = {},
+  options: { cancelOnDispose?: string; read?: (url: string, signal: AbortSignal) => Promise<PageRows<Row>> } = {},
 ) {
   const page = shallowRef<PageRows<Row>>({ rows: [], nextCursor: null })
   const busy = ref(false)
@@ -94,7 +94,8 @@ export function useEditorPage<Row>(
     busy.value = true
     message.value = ''
     try {
-      const result = await api<PageRows<Row>>(queryPath(path, { ...params(), cursor }), { signal: controller.signal })
+      const url = queryPath(path, { ...params(), cursor })
+      const result = options.read ? await options.read(url, controller.signal) : await api<PageRows<Row>>(url, { signal: controller.signal })
       if (!binding.valid()) return
       page.value = result
       if (!result.rows.length) message.value = '没有符合条件的记录。'

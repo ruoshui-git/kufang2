@@ -9,7 +9,8 @@ import BrowseTable from './BrowseTable.vue'
 import BrowseTotals from './BrowseTotals.vue'
 import SaveBrowseView from './SaveBrowseView.vue'
 import StageSelection from './StageSelection.vue'
-import { selectionLabels, type SelectionRowId, type StageHandoff } from './stageSelection'
+import { type SelectionRowId } from './stageSelection'
+import { visitStageHandoff } from '../../stageHandoff'
 import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
@@ -140,7 +141,6 @@ const lightbox = ref<{ url: string; name: string }>()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const selectionActions = computed(() => (props.stockUi?.selection ?? []).filter(action => !criteria.value.stockless || action === 'receipt'))
-const stagedSelection = ref<StageHandoff>()
 const selectedIds = computed(() => result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [])
 const searchSession = ref(false)
 const browse = ref<HTMLElement>()
@@ -268,14 +268,12 @@ watch(revision, () => {
   focusedRow = null
   if (position) position.saved.focus = null
   selectionMode.value = false
-  stagedSelection.value = undefined
   columnOpen.value = false
   closePrivateOverlays()
 }, { flush: 'sync' })
 watch(criteria, next => {
   search.value = String(next.q ?? '')
   focusedRow = null
-  stagedSelection.value = undefined
   closePrivateOverlays()
 }, { flush: 'sync' })
 watch(criteria, () => void initializePosition(false), { flush: 'post' })
@@ -407,12 +405,10 @@ function select(row: OperatorRow) {
   if (set.has(key)) set.delete(key)
   else set.add(key)
   selected.value = set
-  stagedSelection.value = undefined
 }
 function setSelectionMode(enabled: boolean) {
   selectionMode.value = enabled && !historical.value && !!result.value
   if (!selectionMode.value) selected.value = new Set()
-  stagedSelection.value = undefined
 }
 
 function removeSelected(rowIds: SelectionRowId[]) {
@@ -425,17 +421,8 @@ function selectionInvalid(error: ApiError) {
   if (!handleAccessError(error)) void request()
 }
 
-function stageSelection(handoff: StageHandoff) {
-  if (handoff.kind === 'exact-entry') {
-    window.location.assign(handoff.href)
-    return
-  }
-  stagedSelection.value = handoff
-}
-
 defineExpose({
   setSelectionMode,
-  stagedSelection,
   selection: computed(() => awaitingResult.value ? { query: undefined, rowIds: [] } : ({
     query: result.value?.query, rowIds: selectedIds.value,
   })),
@@ -604,9 +591,8 @@ onBeforeUnmount(() => {
             <div v-if="selectionMode" class="browse-selection">
               <StageSelection :session="session" :view="view" :query="awaitingResult ? undefined : result.query"
                 :row-ids="selectedIds" :allowed-actions="selectionActions" @cancel="setSelectionMode(false)"
-                @remove="removeSelected" @invalidated="selectionInvalid" @stage="stageSelection" />
-              <UAlert v-if="stagedSelection" color="success" variant="soft"
-                :title="`${selectionLabels[stagedSelection.action]} · 已核对 ${stagedSelection.options.length} 条明细`" />
+                @remove="removeSelected" @invalidated="selectionInvalid" @stage="visitStageHandoff" />
+
             </div>
           </div>
         </div>

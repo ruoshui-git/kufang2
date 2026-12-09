@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
+import { Head, usePage } from '@inertiajs/vue3'
 import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import DestinationDefault from '../components/DestinationDefault.vue'
+import StagePickerReview from '../components/editors/StagePickerReview.vue'
 import FieldInput from '../components/FieldInput.vue'
 import MovementSource from '../components/MovementSource.vue'
 import OperationAttribution from '../components/OperationAttribution.vue'
+import { quantityLessThan } from '../loanCount'
+import { movementPickerSources } from '../movementPicker'
+import { useStagedOptions } from '../operatorPicker'
+import { takeStageHandoff } from '../stageHandoff'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { useDraftEditor } from '../draftEditor'
@@ -44,6 +49,14 @@ const operation = initialInput.purpose === 'loss' || initialInput.purpose === 'd
 const title = movementTitle[operation]
 const isIssue = operation === 'issue'
 const canPropose = operation === 'loss' || operation === 'dispose'
+const seed = !props.data && (operation === 'issue' || operation === 'transfer')
+  ? takeStageHandoff(usePage().url, operation) : null
+const staged = useStagedOptions(seed, () => ready.value, movementPickerSources, groups => {
+  if (saved.value || recovery.value || conflict.value || unavailable.value) return
+  for (const entries of groups) {
+    for (const { source, item, expiry } of entries) add(source, item, expiry, true)
+  }
+})
 const attribution = ref(operationAttribution(initialInput))
 const receiptPlaces = props.movementOptions.places
 const condition = ref<HoldingKey['condition']>(kind === 'repair' ? 'damaged' : 'fit')
@@ -62,7 +75,7 @@ const display = reactive({
 const conversions = reactive({ ...props.movementOptions.conversions })
 const lotExpiries = reactive({ ...props.movementOptions.lotExpiries })
 const rows = ref(initialInput.lines.map(makeRow))
-const disabled = computed(() => !ready.value || locked.value || !!conflict.value || !!recovery.value || !!saved.value?.eventId)
+const disabled = computed(() => !ready.value || staged.busy.value || locked.value || !!conflict.value || !!recovery.value || !!saved.value?.eventId)
 const instants = computed(() => effective.value ? localInstants(effective.value) : [])
 const timeValid = computed(() => !effective.value || !!wireTime())
 const attached = ref(props.review?.approval)
@@ -192,8 +205,8 @@ function allDestinations(line: MovementLine) {
   return choices
 }
 
-function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null) {
-  if (disabled.value) return
+function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null, rechecked = false) {
+  if ((!rechecked && disabled.value) || rows.value.length >= 1000) return
   const { itemId, placeId, lotId, unitId, baseUnit: entryUnit, arrivalId } = source
   display.items[itemId] = { name: item.name, code: item.code, baseUnit: entryUnit }
   const place = receiptPlaces.find(option => option.id === placeId)
@@ -204,7 +217,7 @@ function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null
   }
   if (unitId) display.units[unitId] = source.trace
   conversions[itemId] = item.conversions
-  const qty = '1'
+  const qty = quantityLessThan(source.remaining, '1') ? source.remaining : '1'
   const line: MovementLine = {
     itemId, from: placeId, entryUnit, qty,
     allocations: [{ lotId, unitId, qty, ...(arrivalId ? { damageFrom: [{ deltaId: arrivalId, qty }] } : {}) }],
@@ -285,8 +298,10 @@ const errorText = computed(() => {
   <Head :title="`审核${title}草稿`" />
   <Shell :session="session">
     <h1>{{ saved ? `审核${title}草稿` : title }}</h1>
-    <p v-if="unavailable" role="alert" class="error">找不到此草稿，或您已失去查看权限。</p>
+    <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或您已失去查看权限。" />
     <template v-else>
+      <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
+        @accept="staged.accept" @cancel="staged.cancel" />
       <section v-if="saved?.eventId" class="panel stack">
         <p>此草稿已入账。</p>
         <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印凭证</a>
@@ -368,7 +383,7 @@ const errorText = computed(() => {
             :disabled="disabled || !!blocking || !canSave">保存草稿</UButton>
         </form>
         <MovementSource v-if="!disabled" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
-          :fefo="isIssue" :as-of="wireTime()" :editor="editor" @condition="condition = $event" @select="add" />
+          :mode="operation" :fefo="isIssue" :as-of="wireTime()" :editor="editor" @condition="condition = $event" @select="(source, item, expiry) => add(source, item, expiry)" />
         <section v-if="saved" class="panel stack" aria-labelledby="review-version">
           <h2 id="review-version">入账审核 · 版本 {{ saved.version }}</h2>
           <p v-if="(saved.input as Input).note" class="break-anywhere">{{ (saved.input as Input).note }}</p>
