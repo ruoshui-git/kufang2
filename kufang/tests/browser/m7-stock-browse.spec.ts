@@ -82,11 +82,13 @@ async function openProof(page: Page, origin: string, query: string, wide = false
   })
   if (wide) {
     await page.addInitScript(accountId => {
-      const key = `kufang.browse.display.${accountId}.stock.locationDetail-lotDetail-serialDetail`
-      localStorage.setItem(key, JSON.stringify({
-        widths: { itemCode: 260, category: 260, place: 300, lot: 200, serial: 200 },
-        layout: null,
-      }))
+      for (const formFactor of ['phone', 'wide']) {
+        const key = `kufang.browse.display.${accountId}.stock.locationDetail-lotDetail-serialDetail.${formFactor}`
+        localStorage.setItem(key, JSON.stringify({
+          widths: { itemCode: 260, category: 260, place: 300, lot: 200, serial: 200 },
+          layout: null,
+        }))
+      }
     }, seed.principal.accountId)
   }
   // The worker owns the component only. Mount it through the real resolver and
@@ -280,6 +282,23 @@ test('stock keeps the previous result inert during a refresh and supports retry 
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('[data-m7-view-ready]')).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('stock remembers layout independently at phone and desktop widths', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await openProof(page, fixtureOrigin(baseURL), '')
+  const table = page.getByRole('tab', { name: '表格' })
+  const list = page.getByRole('tab', { name: '列表' })
+  const cards = page.getByRole('tab', { name: '卡片' })
+  await expect(table).toHaveAttribute('aria-selected', 'true')
+  await cards.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(list).toHaveAttribute('aria-selected', 'true')
+  await table.click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(cards).toHaveAttribute('aria-selected', 'true')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(table).toHaveAttribute('aria-selected', 'true')
 })
 
 test('stock stages hierarchy and history, resolves exact scan, switches layouts and clears denied data', async ({ page, baseURL, isMobile }) => {

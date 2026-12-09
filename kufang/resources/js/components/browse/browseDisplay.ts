@@ -33,7 +33,8 @@ function read(key: string): DisplayPreference {
 
 export function useBrowseDisplay(account: () => string, grain: () => string) {
   const phone = useMediaQuery('(max-width: 599px)')
-  const key = computed(() => `kufang.browse.display.${account()}.stock.${grain()}`)
+  // The single-site deployment already partitions localStorage by origin.
+  const key = computed(() => `kufang.browse.display.${account()}.stock.${grain()}.${phone.value ? 'phone' : 'wide'}`)
   const display = ref(read(key.value))
   const layout = computed({
     get: () => display.value.layout ?? (phone.value ? 'list' : 'table'),
