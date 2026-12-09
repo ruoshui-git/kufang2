@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
+import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
 import ActivityTypes from '../components/ActivityTypes.vue'
 import FieldInput from '../components/FieldInput.vue'
@@ -17,6 +18,11 @@ const q = ref(original.q ?? '')
 const from = ref(original.from ?? '')
 const through = ref(original.through ?? '')
 const includeArchived = ref(original.includeArchived === 'true')
+const chips = computed(() => [
+  ...(original.from ? [{ key: 'from', label: '起始日期', text: `起始 ${original.from}` }] : []),
+  ...(original.through ? [{ key: 'through', label: '结束日期', text: `截止 ${original.through}` }] : []),
+  ...(original.includeArchived === 'true' ? [{ key: 'includeArchived', label: '归档活动筛选', text: '包含已归档活动' }] : []),
+])
 const editing = ref(false)
 const row = ref<Activity>()
 const label = ref('')
@@ -28,8 +34,14 @@ const placeIds = ref<string[]>([])
 const placeToAdd = ref('')
 const columns: TableColumn<Activity>[] = [{ id: 'name', header: '活动名称' }, { id: 'status', header: '状态' }]
 let id = ''
+function search() {
+  location.assign(queryPath(path, { ...original, q: q.value }))
+}
 function filter() {
   location.assign(queryPath(path, { q: q.value, from: from.value, through: through.value, includeArchived: includeArchived.value || null }))
+}
+function removeFilter(key: string) {
+  location.assign(queryPath(path, { ...original, q: q.value, [key]: null }))
 }
 function open(activity?: Activity) {
   row.value = activity
@@ -60,19 +72,19 @@ async function remove() {
 
 <template>
   <AdminShell title="活动管理" :session="session">
+    <template #actions>
+      <UButton class="touch" type="button" icon="i-lucide-plus" @click="open()">新建活动</UButton>
+    </template>
+    <AdminSearch v-model="q" label="活动名称" submit-label="搜索活动" :chips="chips"
+      @submit="search" @apply="filter" @remove="removeFilter"
+      @open-filters="from = original.from ?? ''; through = original.through ?? ''; includeArchived = original.includeArchived === 'true'">
+      <template #filters>
+        <UFormField label="筛选起始日期"><UInput v-model="from" type="date" class="w-full" /></UFormField>
+        <UFormField label="筛选结束日期"><UInput v-model="through" type="date" :min="from || undefined" class="w-full" /></UFormField>
+        <UCheckbox v-model="includeArchived" label="包含已归档活动" />
+      </template>
+    </AdminSearch>
     <ActivityTypes :session="session" :types="data.types" />
-    <form class="panel stack" aria-label="筛选活动" @submit.prevent="filter">
-      <div class="fields">
-        <FieldInput id="activity-q" v-model="q" label="活动名称" type="search" />
-        <FieldInput id="activity-from" v-model="from" label="筛选起始日期" type="date" />
-        <FieldInput id="activity-through" v-model="through" label="筛选结束日期" type="date" :min="from || undefined" />
-      </div>
-      <div class="actions">
-        <label class="place-choice touch"><input v-model="includeArchived" type="checkbox" /> 包含已归档活动</label>
-        <UButton class="touch" type="submit">搜索活动</UButton>
-        <UButton class="touch" type="button" color="neutral" variant="outline" @click="open()">新建活动</UButton>
-      </div>
-    </form>
     <form v-if="editing" class="panel stack" aria-labelledby="edit-activity" @submit.prevent="save">
       <h2 id="edit-activity">{{ row ? '编辑活动' : '新建活动' }}</h2>
       <fieldset class="stack" :disabled="busy">
@@ -113,7 +125,8 @@ async function remove() {
         </div>
       </fieldset>
     </form>
-    <UTable v-if="data.activities.rows.length" :data="data.activities.rows" :columns="columns" caption="活动">
+    <UTable v-if="data.activities.rows.length" :data="data.activities.rows" :columns="columns" caption="活动"
+      class="table-scroll" :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
       <template #name-cell="{ row: { original: activity } }">
         <UButton class="touch break-anywhere" type="button" color="neutral" variant="ghost" @click="open(activity)">{{ activity.label }}</UButton>
       </template>
@@ -122,6 +135,7 @@ async function remove() {
       </template>
     </UTable>
     <UEmpty v-else icon="i-lucide-calendar" title="没有符合条件的活动。" />
-    <a v-if="data.activities.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.activities.nextCursor })">下一页</a>
+    <UButton v-if="data.activities.nextCursor" :to="queryPath(path, { ...original, cursor: data.activities.nextCursor })"
+      external color="neutral" variant="outline" class="touch">下一页</UButton>
   </AdminShell>
 </template>
