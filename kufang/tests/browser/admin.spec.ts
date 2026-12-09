@@ -147,7 +147,7 @@ test('catalog, quantities and barcodes through admin pages', async ({ page, base
   await page.getByRole('button', { name: '保存分类' }).click()
   await page.getByRole('button', { name: '新建物品', exact: true }).click()
   const form = page.getByRole('form', { name: '新建物品' })
-  await expect(form.getByLabel('分类', { exact: true }).getByRole('option', { name: category })).toHaveCount(1)
+  await expect(form.getByLabel('分类', { exact: true }).locator('option', { hasText: category })).toHaveCount(1)
   const code = `UI-${seed.tag.toUpperCase()}`
   await form.getByLabel('物品编码').fill(code)
   await form.getByLabel('物品名称').fill(simpleItem.name)
