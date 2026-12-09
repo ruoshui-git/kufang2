@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from './editors/editorUnitName'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EditorActions from './editors/EditorActions.vue'
 import EditorDisclosure from './editors/EditorDisclosure.vue'
@@ -10,11 +11,13 @@ import CountDamageSources from './CountDamageSources.vue'
 import { readPickerHoldings } from '../operatorPicker'
 import { placeName, queryPath } from '../admin'
 import { ApiError, api, errorMessage, handleAccessError } from '../api'
-import { conditions, siteTime, unitName } from '../locale'
+import { conditions, siteTime } from '../locale'
 import { editorTime, effectiveTime, holdingIdentity, holdingKey, quantityLessThan, useEditorPage, validQuantity } from '../loanCount'
 import type { EditorHolding, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { ScanSession } from '../editorAsync'
 import type { CountDraftInput, Display, HoldingKey, PageRows, ReceiptItem, ScanMatch } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const { workflow, options, display } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; display?: Display }>()
 type Observation = CountDraftInput['observations'][number]

@@ -9,10 +9,12 @@ import type { StageHandoff } from './browse/stageSelection'
 import { pickerError, readPicker, useStagedOptions } from '../operatorPicker'
 import { placeName, queryPath } from '../admin'
 import { api, ApiError, handleAccessError } from '../api'
-import { unitName } from '../locale'
+import { useEditorUnitName } from './editors/editorUnitName'
 import { editorTime, effectiveTime, quantityLessThan, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
 import type { LoanAllocationOption, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { PageRows, SettlementInput } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const { workflow, options, stage } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; stage?: StageHandoff | null }>()
 type Line = SettlementInput['lines'][number]

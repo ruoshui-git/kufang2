@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from '../components/editors/editorUnitName'
 import { Head, usePage } from '@inertiajs/vue3'
 import { createReusableTemplate } from '@vueuse/core'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
@@ -17,12 +18,14 @@ import { api, ApiError, errorMessage, handleAccessError, useCommand } from '../a
 import { takeStageHandoff } from '../stageHandoff'
 import { useDraftEditor } from '../draftEditor'
 import type { EditorNavigate } from '../editorAsync'
-import { conditions, kindName, siteTime, unitName } from '../locale'
+import { conditions, kindName, siteTime } from '../locale'
 import type { LoanCountOptions } from '../loanCount'
 import type {
   ApprovalDraftReview, CatalogOptions, CountDraftReview, Display, Draft, DraftInitial, EventRecord, GeneratedLotGroup, ItemOption,
   NewDraftLot, PlaceOption, PlaceSummary, ReceiptInput, Session, TransferInput,
 } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{
   data?: Draft

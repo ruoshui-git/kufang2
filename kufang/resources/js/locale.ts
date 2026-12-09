@@ -50,7 +50,8 @@ export const kinds: Record<string, string> = {
   provenance: '凭证更正', custody_recovery: '收回物品', distribution: '发放', dispose: '处置', loss: '盘亏',
 }
 
-export function unitName(code: string) {
+export function unitName(code: string, labels?: Record<string, string>) {
+  if (labels && Object.hasOwn(labels, code)) return labels[code]
   return Object.hasOwn(units, code) ? units[code] : code
 }
 

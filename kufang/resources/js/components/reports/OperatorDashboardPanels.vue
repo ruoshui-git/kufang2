@@ -91,7 +91,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters })"
           external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
       </div>
-      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" movement />
+      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" />
     </UCard>
 
     <UCard class="dashboard-distribution">
@@ -162,12 +162,9 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
 .dashboard-panels { display: grid; align-items: start; gap: 1rem; min-width: 0; }
 .dashboard-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .dashboard-panel-heading h2 { margin: 0; }
-.dashboard-stats-grid { display: grid; gap: .7rem; }
+.dashboard-stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
 .dashboard-kinds { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
 .distribution-row { min-height: 2.4rem; display: grid; align-items: center; gap: .75rem; grid-template-columns: minmax(0, 1fr) 2fr minmax(2rem, auto) auto; }
-@media (min-width: 600px) {
-  .dashboard-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 @media (min-width: 1024px) {
   .dashboard-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

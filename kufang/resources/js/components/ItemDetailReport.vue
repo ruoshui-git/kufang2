@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
+import { numericColumn } from './tableColumns'
 import ListDate from './ListDate.vue'
 import DetailPageState from './DetailPageState.vue'
 import { decimal, stockColumns, type OperatorRow } from './browse/stockRegistry'
@@ -9,19 +10,17 @@ import { reportPath, type ReportQuery } from '../reportBrowse'
 
 const props = defineProps<{ view: 'locations' | 'movements' | 'loans' | 'lot' | 'serial'; scope: ReportQuery;
   unitLabels: Record<string, string>; baseUnit: string }>()
-const quantityClass = { th: 'text-end whitespace-nowrap', td: 'text-end tabular-nums whitespace-nowrap' }
-const quantity = (id: string, header: string) => ({ id, header, meta: { class: quantityClass } })
 const place = { id: 'placeCodePath', header: '库位' }
 const record = { id: 'recordId', header: '单号' }
 const date = { id: 'effectiveAt', header: '时间' }
-const stock = [quantity('available', '可用'), quantity('loaned', '借出'), quantity('damaged', '损坏')]
+const stock = [numericColumn('available', '可用'), numericColumn('loaned', '借出'), numericColumn('damaged', '损坏')]
 const configuration: Record<typeof props.view, { title: string; columns: (TableColumn<OperatorRow> & { id: string })[]; query?: ReportQuery }> = {
   locations: { title: '库存分布', columns: [place, ...stock], query: { sort: 'place' } },
   lot: { title: '库位批次', columns: [{ id: 'lot', header: '批次' }, place, ...stock], query: { lotDetail: true, sort: 'place' } },
   serial: { title: '库位单件', columns: [{ id: 'serial', header: '单件编号' }, place, ...stock], query: { serialDetail: true, sort: 'place' } },
-  movements: { title: '相关货物流动', columns: [record, date, { id: 'kind', header: '类型' }, quantity('touched', '流动数量')] },
+  movements: { title: '相关货物流动', columns: [record, date, { id: 'kind', header: '类型' }, numericColumn('touched', '流动数量')] },
   loans: { title: '相关借用', columns: [record, date, { id: 'member', header: '借用人' }, { id: 'state', header: '状态' },
-    quantity('lent', '借出'), quantity('outstanding', '待结算')], query: { state: 'all' } },
+    numericColumn('lent', '借出'), numericColumn('outstanding', '待结算')], query: { state: 'all' } },
 }
 const { title, columns, query } = configuration[props.view]
 const byPlace = !['movements', 'loans'].includes(props.view)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from './editors/editorUnitName'
 import { computed, ref, watch } from 'vue'
 import OperationAttribution from './OperationAttribution.vue'
 import EditorActions from './editors/EditorActions.vue'
@@ -6,9 +7,11 @@ import EditorSelect from './editors/EditorSelect.vue'
 import { operationAttribution } from '../trace'
 import DestinationDefault from './DestinationDefault.vue'
 import { placeName } from '../admin'
-import { conditions, unitName } from '../locale'
+import { conditions } from '../locale'
 import type { EditorAsync } from '../editorAsync'
 import type { Display, PlaceOption, PlaceSummary, TransferInput } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{ input: TransferInput; display?: Display; places: PlaceOption[]; remembered?: PlaceSummary | null;
   editor: EditorAsync; savedVersion?: number }>()

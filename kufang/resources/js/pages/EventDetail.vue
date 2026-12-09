@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import type { TableColumn } from '@nuxt/ui'
+import { numericColumn } from '../components/tableColumns'
 import { computed, ref, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import DetailHeader from '../components/DetailHeader.vue'
@@ -55,17 +56,15 @@ function place(id: string) {
 }
 const title = computed(() => `${kindName(props.data.posted.kind)}凭证 ${props.data.posted.eventId}`)
 const unit = (code: string) => detailUnitName(code, props.unitLabels)
-const quantityClass = { th: 'text-end whitespace-nowrap', td: 'text-end tabular-nums whitespace-nowrap' }
-const quantity = (id: string, header: string) => ({ id, header, meta: { class: quantityClass } })
 const allocationColumns: TableColumn<EventRecord['lines'][number]['allocations'][number]>[] = [
-  { id: 'trace', header: '批次 / 单件' }, { id: 'legs', header: '库位与变化' }, quantity('qty', '数量'),
+  { id: 'trace', header: '批次 / 单件' }, { id: 'legs', header: '库位与变化' }, numericColumn('qty', '数量'),
 ]
 const countColumns: TableColumn<NonNullable<EventRecord['count']>['rows'][number]>[] = [
   { accessorKey: 'itemName', header: '物品', meta: { class: { td: 'whitespace-normal min-w-28' } } }, { id: 'place', header: '库位' },
-  quantity('baseline', '账面'), quantity('observed', '实存'), quantity('difference', '差异'), { id: 'reason', header: '原因' },
+  numericColumn('baseline', '账面'), numericColumn('observed', '实存'), numericColumn('difference', '差异'), { id: 'reason', header: '原因' },
 ]
 const openingColumns: TableColumn<NonNullable<EventRecord['opening']>['before'][number]>[] = [
-  { id: 'item', header: '物品' }, { id: 'place', header: '库位' }, { id: 'condition', header: '状态' }, quantity('qty', '数量'),
+  { id: 'item', header: '物品' }, { id: 'place', header: '库位' }, { id: 'condition', header: '状态' }, numericColumn('qty', '数量'),
 ]
 const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
   { id: 'id', header: '凭证' }, { id: 'effectiveAt', header: '生效时间' }, { accessorKey: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },

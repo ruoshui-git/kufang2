@@ -66,8 +66,8 @@ const definitions = computed<TableColumn<BrowseEntry>[]>(() => [
       size: widthOf(key), minSize: props.registry[key].min, maxSize: props.registry[key].max,
       meta: {
         class: {
-          th: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number-heading'].filter(Boolean).join(' '),
-          td: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number'].filter(Boolean).join(' '),
+          th: [isPinned && 'browse-pin', props.registry[key].numeric && 'table-cell-numeric'].filter(Boolean).join(' '),
+          td: [isPinned && 'browse-pin', props.registry[key].numeric && 'table-cell-numeric'].filter(Boolean).join(' '),
         },
         style: { th: { width: headerWidth(key) } },
       },
@@ -175,7 +175,7 @@ defineExpose({ focus })
     <div class="browse-scroll-frame" :class="{ 'browse-overflow-start': !atStart, 'browse-overflow-end': !atEnd }">
       <UTable :data="rows" :columns="definitions" :get-row-id="rowId" :meta="meta" :expanded="expanded"
         :expanded-options="expandable" :sorting="sorting" :sorting-options="manualSort" sticky="header" :caption="caption"
-        :ui="{ root: 'browse-scroller', base: 'browse-native-table', caption: 'sr-only', separator: 'hidden' }">
+        :ui="{ root: 'browse-scroller', base: 'browse-native-table', caption: 'sr-only', separator: 'hidden', td: 'table-cell-middle' }">
         <template #body-top>
           <tr v-if="leading?.group" class="browse-first-band" :data-level="leading.group.parentKey ? 2 : 1">
             <td :colspan="visible.length + Number(selection)">
@@ -255,7 +255,6 @@ defineExpose({ focus })
   padding: var(--cell-pad-block) var(--cell-pad-inline);
   border-bottom: 1px solid var(--separator);
 }
-.browse-table-frame :deep(td) { vertical-align: middle; }
 .browse-table-frame :deep(tbody > tr:not(.browse-band-anchor):not(:has(.browse-group-band))) { height: var(--table-row-height); }
 .browse-table-frame :deep(.browse-pin) { position: sticky; left: var(--browse-identity-left); z-index: 7; background: var(--surface); }
 .browse-pin-selection :deep(th:first-child), .browse-pin-selection :deep(tbody > tr:not(:has(.browse-group-band)) > td:first-child) {
@@ -277,9 +276,7 @@ defineExpose({ focus })
 .browse-identity { font-weight: 650; }
 .browse-identity a { color: var(--brand); }
 .browse-identity a:hover { text-decoration: underline; }
-.browse-table-frame :deep(.browse-number) { text-align: end; }
-.browse-table-frame :deep(.browse-number-heading) { text-align: end; }
-.browse-table-frame :deep(.browse-number-heading .browse-column-header) { justify-content: flex-end; padding-inline-end: 0; }
+.browse-table-frame :deep(th.table-cell-numeric .browse-column-header) { justify-content: flex-end; padding-inline-end: 0; }
 .browse-available { font-weight: 750; }
 .browse-identity:focus-visible { outline-offset: -2px; }
 @media (max-width: 599px), (pointer: coarse) {

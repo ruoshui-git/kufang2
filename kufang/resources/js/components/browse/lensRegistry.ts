@@ -1,7 +1,7 @@
 import { listDate, unitName } from '../../locale'
 import { reportDefaults, type ReportQuery, type View } from '../../reportBrowse'
 import type { ColumnPreference } from './browseDisplay'
-import { column, decimal, quantity, stockColumns, type BrowseColumn, type BrowseLayout, type OperatorEndpoint, type OperatorRow } from './stockRegistry'
+import { column, decimal, movementQuantity, quantity, stockColumns, type BrowseColumn, type BrowseLayout, type OperatorEndpoint, type OperatorRow } from './stockRegistry'
 
 type Lens = Exclude<View, 'stock'>
 type LayoutFields = Record<BrowseLayout, string[]>
@@ -179,13 +179,8 @@ export function lensCell(row: OperatorRow, definition: BrowseColumn, layout: Bro
   const value = row.cells[key]
   if (key === 'baseUnit' && typeof value === 'string') return units[value] ?? unitName(value)
   if (key === 'netAvailable') {
-    const directed = (quantity: string, code?: string) => {
-      const amount = `${decimal(quantity)}${code ? ` ${units[code] ?? unitName(code)}` : ''}`
-      if (/^-/.test(quantity)) return `${amount} ↓`
-      return quantity === '0' ? `${amount} →` : `+${amount} ↑`
-    }
-    if (Array.isArray(value) && value.every(part => 'quantity' in part)) return value.map(part => directed(part.quantity, part.baseUnit)).join('、')
-    if (typeof value === 'string') return directed(value, typeof row.cells.baseUnit === 'string' ? row.cells.baseUnit : undefined)
+    if (Array.isArray(value) && value.every(part => 'quantity' in part)) return value.map(part => movementQuantity(part.quantity, part.baseUnit, units)).join('、')
+    if (typeof value === 'string') return movementQuantity(value, typeof row.cells.baseUnit === 'string' ? row.cells.baseUnit : undefined, units)
   }
   if (Array.isArray(value) && value.every(part => 'quantity' in part)) return value.map(part => `${decimal(part.quantity)} ${units[part.baseUnit] ?? unitName(part.baseUnit)}`).join('、')
   if (typeof value === 'boolean') return value ? '是' : '否'

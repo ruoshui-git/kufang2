@@ -30,6 +30,12 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   }
   await expect(page.getByRole('navigation', { name: '快捷作业' }).getByRole('link', { name: '入库', exact: true })).toBeVisible()
   await expect(page.locator('.dashboard-scope')).toContainText('合成起始库位')
+  expect(await page.locator('.dashboard-stats-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(2)
+  const recent = page.locator('[data-dashboard-movement]').first()
+  await expect(recent.getByRole('link')).toHaveText(/^(入库|借出) · \d+$/)
+  await expect(recent).toContainText(/合成|\d+ 种物品/)
+  await expect(recent.locator('[data-dashboard-movement-quantity]')).toHaveText(/^[+−]\d+(\.\d+)? 个 [↑↓]$/)
+  await expect(recent).not.toContainText(/库存操作|可用增加|可用减少/)
   const scope = page.getByRole('button', { name: '总览范围', exact: true })
   await scope.click()
   const scopeDraft = page.getByRole('form', { name: '总览范围' })

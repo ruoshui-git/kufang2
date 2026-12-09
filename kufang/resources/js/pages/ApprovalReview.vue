@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { useEditorUnitName } from '../components/editors/editorUnitName'
 import { Head } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { useEditorAsync } from '../editorAsync'
-import { conditions, siteTime, unitName } from '../locale'
+import { conditions, siteTime } from '../locale'
 import { approvalCommands, traceLabel } from '../movement'
 import type { ApprovalDetail, ApprovalReviewData } from '../movement'
 import type { Session } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{ session: Session; data: ApprovalDetail; review: ApprovalReviewData }>()
 const { error, submit } = useCommand(() => props.session)

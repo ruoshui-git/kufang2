@@ -2,8 +2,10 @@
 import { computed, shallowRef, ref, watch } from 'vue'
 import BrowseCover from '../browse/BrowseCover.vue'
 import { placeName } from '../../admin'
-import { unitName } from '../../locale'
+import { useEditorUnitName } from './editorUnitName'
 import { pickerError, readPicker, type PickerMode, type PickerRow } from '../../operatorPicker'
+
+const unitName = useEditorUnitName()
 
 type Page<T> = { rows: T[]; nextCursor: string | null }
 const props = defineProps<{

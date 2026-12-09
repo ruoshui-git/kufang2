@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
+import { numericColumn } from './tableColumns'
 import { computed, ref } from 'vue'
 import AdminSearch from './AdminSearch.vue'
 import { reportPath } from '../reportBrowse'
@@ -31,8 +32,8 @@ const columns: TableColumn<UnitUsage>[] = [
   { accessorKey: 'label', header: '单位名称' },
   { accessorKey: 'code', header: '编码' },
   { id: 'categoryCode', header: '类别' },
-  { accessorKey: 'scale', header: '小数位', meta: { class: { th: 'text-end', td: 'text-end tabular-nums' } } },
-  { accessorKey: 'usageCount', header: '物品数', meta: { class: { th: 'text-end', td: 'text-end tabular-nums' } } },
+  { ...numericColumn('scale', '小数位'), accessorKey: 'scale' },
+  { ...numericColumn('usageCount', '物品数'), accessorKey: 'usageCount' },
 ]
 </script>
 

@@ -56,6 +56,12 @@ export function decimal(value: string) {
   return value.replace(/^-/, '−')
 }
 
+export function movementQuantity(value: string, code?: string, labels?: Record<string, string>) {
+  const amount = `${decimal(value)}${code ? ` ${unitName(code, labels)}` : ''}`
+  if (value.startsWith('-')) return `${amount} ↓`
+  return value === '0' ? `${amount} →` : `+${amount} ↑`
+}
+
 function amount(value: OperatorCell | undefined, unit: OperatorCell | undefined, withUnit: boolean): string {
   if (Array.isArray(value)) return value.flatMap(part => 'quantity' in part ? [`${decimal(part.quantity)} ${unitName(part.baseUnit)}`] : []).join('、')
   if (typeof value !== 'string') return '—'

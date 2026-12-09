@@ -60,6 +60,8 @@ select.touch:disabled { color: var(--muted); background: var(--paper); }
 .table-scroll { overflow: auto; background: #fff; border: 1px solid #dce7e1; border-radius: 0.75rem; }
 table { width: 100%; border-collapse: collapse; }
 th, td { vertical-align: top; height: var(--table-row-height); padding: var(--cell-pad-block) var(--cell-pad-inline); text-align: start; border-bottom: 1px solid #e0e9e3; }
+.table-cell-numeric { text-align: end; font-variant-numeric: tabular-nums; }
+.table-cell-middle { vertical-align: middle; }
 thead th { background: #eaf3ee; font-weight: 700; }
 tbody tr:last-child > * { border-bottom: 0; }
 td.identifier { min-width: 10rem; overflow-wrap: anywhere; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from './editors/editorUnitName'
 import UDrawer from '@nuxt/ui/components/Drawer.vue'
 import UModal from '@nuxt/ui/components/Modal.vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -13,9 +14,11 @@ import type { EditorAsync } from '../editorAsync'
 import { pickerError, readPicker } from '../operatorPicker'
 import type { PickerMode, PickerRow } from '../operatorPicker'
 import { siteInput } from '../movement'
-import { conditions, expiries, unitName } from '../locale'
+import { conditions, expiries } from '../locale'
 import type { Arrival, MovementOptions, MovementSourceRow as Source } from '../movement'
 import type { HoldingKey, HoldingRow, PageRows, ReceiptItem, ScanMatch } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{
   places: MovementOptions['places']

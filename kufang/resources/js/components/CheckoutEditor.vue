@@ -10,11 +10,13 @@ import LoanCountTime from './LoanCountTime.vue'
 import type { StageHandoff } from './browse/stageSelection'
 import { pickerHolding, useStagedOptions } from '../operatorPicker'
 import { placeName } from '../admin'
-import { unitName } from '../locale'
+import { useEditorUnitName } from './editors/editorUnitName'
 import { editorTime, effectiveTime, quantityLessThan, useEditorPage, validQuantity } from '../loanCount'
 import type { EditorHolding, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { MovementSourceRow } from '../movement'
 import type { Activity, CheckoutInput, Display, Member } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const { workflow, options, display, stage } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; display?: Display; stage?: StageHandoff | null }>()
 type Line = CheckoutInput['lines'][number]

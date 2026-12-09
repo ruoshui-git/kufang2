@@ -21,7 +21,7 @@ final class OperatorDashboard
     /** @param array<string,mixed> $raw
      * @return array<string,mixed>
      */
-    public function read(array $raw): array
+    public function read(array $raw, bool $forPage = false): array
     {
         $period = Wire::normalize((object) array_intersect_key($raw, ['from' => true, 'through' => true]),
             ['from' => '?date', 'through' => '?date']);
@@ -51,7 +51,7 @@ final class OperatorDashboard
         $places = $this->visibility->places($stockQuery);
         $movement = OperatorReportQuery::normalize('movements', ['from' => $from, 'through' => $through] + $base);
         $facets = new ReportDocumentFacets('movements');
-        $recent = $this->preview('movements', $movement, $places, $facets);
+        $recent = $this->preview('movements', $movement, $places, $facets, includeMovementLabels: $forPage);
         $kinds = [];
         foreach (((array) $facets->result())['kinds'] as $kind) {
             $kinds[] = ['kind' => $kind['key'], 'count' => $kind['count'], 'href' => self::link('movements',
@@ -74,7 +74,7 @@ final class OperatorDashboard
      * @param  list<string>  $places
      * @return list<array<string,mixed>>
      */
-    private function preview(string $view, array $query, array $places, ?ReportDocumentFacets $facets = null): array
+    private function preview(string $view, array $query, array $places, ?ReportDocumentFacets $facets = null, bool $includeMovementLabels = false): array
     {
         $expiry = $view === 'expiry';
         $relation = $expiry
@@ -100,13 +100,17 @@ final class OperatorDashboard
                 array_pop($rows);
             }
         }
-        $covers = ItemCoverBatch::project($this->store, $this->access, array_map(static function ($row): ?array {
+        $subjects = array_map(static function ($row): ?array {
             return count($row['itemIds'] ?? []) === 1
                 ? ['itemId' => (string) array_key_first($row['itemIds']), 'placeId' => $row['_coverPlace'] ?? null]
                 : null;
-        }, $rows));
+        }, $rows);
+        $covers = ItemCoverBatch::project($this->store, $this->access, $subjects);
+        $itemNames = $includeMovementLabels
+            ? $this->store->table('item')->whereIn('id', array_unique(array_column($subjects, 'itemId')))->pluck('name', 'id')->all()
+            : [];
 
-        return array_map(static function (int $index, array $row) use ($view, $covers): array {
+        return array_map(static function (int $index, array $row) use ($view, $covers, $subjects, $itemNames, $includeMovementLabels): array {
             $id = $row['id'];
             $cells = $row['cells'];
             [$title, $href] = match ($view) {
@@ -115,10 +119,19 @@ final class OperatorDashboard
                 default => [$cells['kind'].' · '.$id, '/events/'.$id],
             };
 
-            return ['id' => $id, 'title' => $title, 'href' => $href,
+            $preview = ['id' => $id, 'title' => $title, 'href' => $href,
                 'effectiveAt' => $cells['effectiveAt'] ?? null, 'dueOn' => $cells['dueOn'] ?? null,
                 'expiryLast' => $cells['last'] ?? null, 'byUnit' => ReportTotals::quantities($row['byUnit']),
                 'thumbnail' => $covers[$index]];
+            if ($includeMovementLabels) {
+                $preview['movement'] = [
+                    'kind' => $row['groupKeys']['kind'],
+                    'itemCount' => (string) count($row['itemIds'] ?? []),
+                    'itemName' => $itemNames[$subjects[$index]['itemId'] ?? ''] ?? null,
+                ];
+            }
+
+            return $preview;
         }, array_keys($rows), $rows);
     }
 

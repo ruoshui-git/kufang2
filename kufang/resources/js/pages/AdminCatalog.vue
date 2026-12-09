@@ -86,7 +86,7 @@ const columns: TableColumn<CatalogItem>[] = [
       <ItemForm :session="session" :options="catalogOptions" @saved="openItem" />
     </div>
     <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="物品目录" class="table-scroll"
-      :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
+      :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal table-cell-middle' }">
       <template #name-cell="{ row: { original: item } }">
         <div class="flex min-w-32 items-center gap-2">
           <BrowseCover v-if="thumbnails?.[item.id]" :cover="thumbnails[item.id]" :name="item.name" class="shrink-0" />

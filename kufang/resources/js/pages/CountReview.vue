@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from '../components/editors/editorUnitName'
 import { Head } from '@inertiajs/vue3'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, nextTick, ref } from 'vue'
@@ -12,10 +13,12 @@ import { useEditorAsync, type ScanSession } from '../editorAsync'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { traceLabel } from '../movement'
-import { conditions, siteTime, unitName } from '../locale'
+import { conditions, siteTime } from '../locale'
 import NavigationRetry from '../components/NavigationRetry.vue'
 import type { CountContext } from '../loanCount'
 import type { Count, Display, Posted, ScanMatch, Session } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const { data, session, display, countContext } = defineProps<{
   data: Count; session: Session; display?: Display; countContext?: CountContext

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from '../components/editors/editorUnitName'
 import { Head, usePage } from '@inertiajs/vue3'
 import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
@@ -21,13 +22,14 @@ import { takeStageHandoff } from '../stageHandoff'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { useDraftEditor } from '../draftEditor'
-import { conditions, siteTime, unitName } from '../locale'
+import { conditions, siteTime } from '../locale'
 import { localInstants, movementTitle, siteInput, traceLabel } from '../movement'
 import type { MovementKind, MovementLine, MovementOptions, MovementSourceRow } from '../movement'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
 import { operationAttribution } from '../trace'
 import type { ApprovalDraftReview, Draft, DraftInitial, DraftInput, HoldingKey, OperationAttribution as Attribution, PlaceSummary, ReceiptItem, Session } from '../wire'
 
+const unitName = useEditorUnitName()
 const props = defineProps<{
   session: Session
   initial?: DraftInitial

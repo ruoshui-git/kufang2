@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import type { TableColumn } from '@nuxt/ui'
+import { numericColumn } from '../components/tableColumns'
 import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
 import DetailHeader from '../components/DetailHeader.vue'
@@ -24,14 +25,13 @@ const sections = computed(() => [
   { id: 'outstanding', title: '待结算物品', rows: outstanding.value, showRemaining: true },
   { id: 'settled', title: '已结算物品', rows: settled.value, showRemaining: false },
 ])
-const quantityClass = { th: 'text-end whitespace-nowrap', td: 'text-end tabular-nums whitespace-nowrap' }
 const columns: TableColumn<Loan['allocations'][number]>[] = [
   { id: 'item', header: '物品', meta: { class: { td: 'whitespace-normal min-w-28' } } },
   { id: 'origin', header: '原库位' },
   { id: 'trace', header: '批次 / 单件' },
-  { id: 'lent', header: '借出', meta: { class: quantityClass } },
+  numericColumn('lent', '借出'),
 ]
-const outstandingColumns: typeof columns = [...columns, { id: 'remaining', header: '待结算', meta: { class: quantityClass } }]
+const outstandingColumns: typeof columns = [...columns, numericColumn('remaining', '待结算')]
 function unit(itemId: string) {
   const code = props.display?.items[itemId]?.baseUnit ?? ''
   return detailUnitName(code, props.unitLabels)

@@ -72,11 +72,16 @@ final class PageController
                     'adminSections' => $sections,
                     'displayPreferences' => (new DisplayPreferences($store, $access))->operator(),
                 ];
+                if (in_array($component, ['DraftReview', 'MovementDraft', 'LoanSettlement', 'CountReview', 'ApprovalReview'], true)) {
+                    $props['editorUnitLabels'] = Inertia::always((object) ($access->mode('catalog_read') === 'direct'
+                        ? $store->table('unit')->pluck('label', 'code')->all() : []));
+                }
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
                     try {
                         $data = match ($component) {
-                            'Dashboard' => (new OperatorDashboard($store, $access, $now))->read(InventoryQueries::query($request) + ['profile' => 'operator']),
+                            'Dashboard' => (new OperatorDashboard($store, $access, $now))
+                                ->read(InventoryQueries::query($request) + ['profile' => 'operator'], forPage: true),
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
                             'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),

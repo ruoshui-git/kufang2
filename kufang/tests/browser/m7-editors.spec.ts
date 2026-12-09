@@ -104,8 +104,24 @@ test('rechecks a staged stock selection before adding it to the native receipt e
 })
 
 test('transfer picks exact source stock and keeps the action bar in view', async ({ page, baseURL, isMobile }) => {
-  const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
-  await login(page, seed.principal)
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const item = randomUUID()
+  const code = `SYN-UNIT-ITEM-${seed.tag.toUpperCase()}`
+  const unitCode = `m7pack${seed.tag}`
+  const db = await connectFixtureDb()
+  try {
+    await db.query('INSERT INTO kufang.unit (code,label,quantity_scale) VALUES ($1,$2,0)', [unitCode, '合成包'])
+    await db.query("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES ($1,$2,$3,'none')", [item, '合成袋装用品', unitCode])
+    await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [code, item])
+  } finally {
+    await db.end()
+  }
+  const { csrfToken } = await login(page, seed.principal)
+  await wire(page.request, '/receipts', {
+    method: 'POST', origin, csrf: csrfToken, status: 201,
+    data: { lines: [{ itemId: item, entryUnit: unitCode, to: seed.origin, qty: '4', allocations: [{ lotId: null, unitId: null, qty: '4' }] }] },
+  })
   await page.goto('/movements/new/transfer')
   await expect(page.getByRole('heading', { name: '调拨', exact: true })).toBeVisible()
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
@@ -116,13 +132,27 @@ test('transfer picks exact source stock and keeps the action bar in view', async
     const viewport = page.viewportSize()!
     await expect.poll(() => picker.evaluate(element => element.clientHeight)).toBeGreaterThan(viewport.height * 0.85)
   }
-  const code = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(code)
   await expectFooterClear(picker)
-  await picker.getByRole('option', { name: new RegExp(code) }).click()
+  const source = picker.getByRole('option', { name: new RegExp(code) })
+  await expect(source).toContainText('4 合成包')
+  await expect(picker).not.toContainText(unitCode)
+  await source.click()
   await picker.getByRole('button', { name: '加入明细', exact: true }).click()
   await expect(picker).toBeHidden()
+  const unit = page.getByRole('button', { name: '录入单位', exact: true })
+  await expect(unit).toContainText('合成包')
+  await unit.click()
+  await expect(page.getByRole('option', { name: '合成包', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('查找时可用 4 合成包')).toBeVisible()
+  await expect(page.getByTestId('editor-workspace')).not.toContainText(unitCode)
   await page.getByLabel('录入数量').fill('2')
+  if (isMobile) await page.getByTestId('editor-summary-trigger').click()
+  const summary = page.getByRole(isMobile ? 'dialog' : 'complementary', { name: '操作摘要' })
+  await expect(summary).toContainText('合成袋装用品 · 2 合成包')
+  await expect(summary).not.toContainText(unitCode)
+  if (isMobile) await summary.getByRole('button', { name: '关闭', exact: true }).last().click()
   await page.evaluate(() => window.scrollTo(0, 0))
   const actions = page.getByTestId('editor-actions')
   await expect(actions).toBeInViewport()
@@ -131,7 +161,7 @@ test('transfer picks exact source stock and keeps the action bar in view', async
   await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
   const path = new URL(page.url()).pathname
   await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({
-    lines: [{ itemId: seed.lamp, from: seed.origin, to: seed.destination, qty: '2', allocations: [{ lotId: null, unitId: null, qty: '2' }] }],
+    lines: [{ itemId: item, entryUnit: unitCode, from: seed.origin, to: seed.destination, qty: '2', allocations: [{ lotId: null, unitId: null, qty: '2' }] }],
   })
 })
 

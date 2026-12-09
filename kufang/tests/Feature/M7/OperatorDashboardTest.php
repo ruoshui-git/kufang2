@@ -12,7 +12,9 @@ use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\seed;
 
@@ -35,7 +37,16 @@ test('operator dashboard shares whole-report predicates and excludes hidden plac
     $panels = $dashboard['operator'];
     expect(array_column($panels['recentEvents'], 'id'))->toBe([$visible])
         ->and($panels['recentEvents'][0]['byUnit'][0]['quantities']['touched'])->toBe('5')
+        ->and($panels['recentEvents'][0])->not->toHaveKey('movement')
         ->and(array_column($panels['kindCounts'], 'count', 'kind'))->toMatchArray(['receipt' => '1', 'transfer' => '0']);
+    [$status, $body] = \sendRaw('GET', path('/dashboard', $query), actor: Fixture::WEST,
+        headers: clock(Fixture::LATER) + ['X-Inertia' => 'true']);
+    $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props']['data']['operator']['recentEvents'];
+    expect($status)->toBe(200)
+        ->and($page)->toBe([$panels['recentEvents'][0] + ['movement' => [
+            'kind' => 'receipt', 'itemCount' => '1',
+            'itemName' => get('/items/'.uid(ITEM), actor: Fixture::WEST)['name'],
+        ]]]);
     $receipts = array_column($panels['kindCounts'], 'href', 'kind')['receipt'];
     $browse = get($receipts, actor: Fixture::WEST, time: Fixture::LATER);
     expect(array_column($browse['rows'], 'id'))->toBe([$visible]);

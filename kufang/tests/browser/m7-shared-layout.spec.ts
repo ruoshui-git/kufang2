@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect } from '@playwright/test'
-import { fixtureOrigin, seedScenario, synthetic, wire } from './fixtures.ts'
+import { fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 import { test } from './worker-fixture.ts'
 import type { LoginResult } from '../../resources/js/wire.ts'
 
@@ -104,6 +104,21 @@ test('operator tables fit their default columns and document metadata uses the s
       release()
     }
   }
+
+  await page.goto(`/items/${seed.lamp}`)
+  const stockDetail = page.locator('[data-detail-item-report="locations"]')
+  await expect(stockDetail.getByRole('columnheader', { name: '可用' })).toHaveCSS('text-align', 'end')
+  await expect(stockDetail.locator('td.table-cell-numeric').first()).toHaveCSS('font-variant-numeric', 'tabular-nums')
+  await page.goto(`/loans/${workflows!.loan.checkoutId}`)
+  const loanDetail = page.locator('[data-detail-loan-allocations="outstanding"]')
+  await expect(loanDetail.getByRole('columnheader', { name: '借出' })).toHaveCSS('text-align', 'end')
+  await expect(loanDetail.getByRole('columnheader', { name: '待结算' })).toHaveCSS('text-align', 'end')
+  await expect(loanDetail.locator('td.table-cell-numeric').first()).toHaveCSS('text-align', 'end')
+  await page.goto(`/admin/catalog?q=SYN-LAMP-${seed.tag.toUpperCase()}`)
+  const catalog = page.getByRole('table', { name: '物品目录' })
+  const catalogCells = catalog.getByRole('row').filter({ has: page.getByRole('link', { name: lampName, exact: true }) }).getByRole('cell')
+  await expect(catalogCells).toHaveCount(4)
+  for (const cell of await catalogCells.all()) await expect(cell).toHaveCSS('vertical-align', 'middle')
 
   const { csrfToken } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
   await wire(page.request, `/counts/${workflows!.count.id}/confirm`, {

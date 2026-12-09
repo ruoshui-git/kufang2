@@ -61,6 +61,7 @@ export interface DashboardData {
 export type DashboardRow = {
   id: ReportRow['id']; title: string; href: string; effectiveAt: string | null; dueOn: string | null; expiryLast: string | null;
   byUnit: UnitTotals[]; thumbnail: { state: 'ready' | 'pending' | 'failed'; url: string | null } | null
+  movement?: { kind: string; itemCount: string; itemName: string | null }
 }
 export interface SavedView {
   id: string

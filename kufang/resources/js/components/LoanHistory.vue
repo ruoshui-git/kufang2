@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
+import { numericColumn } from './tableColumns'
 import { detailUnitName } from './detailLabels'
 import { usePrivatePages } from '../privatePages'
 import ListDate from './ListDate.vue'
@@ -19,7 +20,7 @@ const columns: TableColumn<LoanHistoryRow>[] = [
   { id: 'kind', header: '处理结果' },
   { id: 'trackedUnit', header: '单件编号' },
   { id: 'effectiveAt', header: '生效时间' },
-  { id: 'quantity', header: '数量', meta: { class: { th: 'text-end', td: 'text-end tabular-nums whitespace-nowrap' } } },
+  numericColumn('quantity', '数量'),
 ]
 </script>
 

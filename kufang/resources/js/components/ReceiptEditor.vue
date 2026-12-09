@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorUnitName } from './editors/editorUnitName'
 import { router, usePage } from '@inertiajs/vue3'
 import UDrawer from '@nuxt/ui/components/Drawer.vue'
 import UModal from '@nuxt/ui/components/Modal.vue'
@@ -22,7 +23,7 @@ import ScanLookup from './ScanLookup.vue'
 import type { EditorAsync, EditorNavigate, ScanSession } from '../editorAsync'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
-import { siteInstant, unitName } from '../locale'
+import { siteInstant } from '../locale'
 import { editorTime, effectiveTime } from '../loanCount'
 import { stagedImage } from '../recordEvidence'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
@@ -30,6 +31,8 @@ import type {
   CatalogItem, CatalogOptions, Display, GeneratedLotGroup, ItemOption, LotEvidence, NewDraftLot,
   PlaceOption, PlaceSummary, ReceiptInput, ReceiptItem, ReceiptLine, ScanMatch, Session,
 } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{
   id: string

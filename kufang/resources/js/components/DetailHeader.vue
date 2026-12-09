@@ -9,7 +9,8 @@ defineProps<{ title: string; back?: Action; primary?: Action; actions?: Dropdown
   <header class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" data-detail-header>
     <div class="flex min-w-0 items-center gap-2">
       <UButton v-if="back" :to="back.to" external color="neutral" variant="ghost" icon="i-lucide-chevron-left" class="touch"
-        :aria-label="`返回${back.label}`" data-detail-back><span class="hidden sm:inline">返回</span></UButton>
+        :aria-label="back.label.startsWith('返回') ? back.label : `返回${back.label}`"
+        data-detail-back><span class="hidden sm:inline">返回</span></UButton>
       <h1 class="break-anywhere">{{ title }}</h1>
     </div>
     <div v-if="primary || actions?.length" class="flex flex-wrap items-center gap-2">
