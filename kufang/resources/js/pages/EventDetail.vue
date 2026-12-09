@@ -10,7 +10,8 @@ import EventMedia from '../components/media/EventMedia.vue'
 import type { EventMediaData } from '../media'
 import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { stagedImage } from '../recordEvidence'
-import { conditions, kindName, recordStates, unitName } from '../locale'
+import { conditions, kindName, recordStates } from '../locale'
+import { detailUnitName } from '../components/detailLabels'
 import type { Display, EventRecord, Session } from '../wire'
 
 const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null; display?: Display; unitLabels: Record<string, string> }>()
@@ -52,21 +53,21 @@ function place(id: string) {
   return props.data.places.find(row => row.id === id)?.path.join(' / ') ?? id
 }
 const title = computed(() => `${kindName(props.data.posted.kind)}凭证 ${props.data.posted.eventId}`)
-const unit = (code: string) => props.unitLabels[code] ?? unitName(code)
+const unit = (code: string) => detailUnitName(code, props.unitLabels)
 const quantityClass = { th: 'text-end whitespace-nowrap', td: 'text-end tabular-nums whitespace-nowrap' }
 const quantity = (id: string, header: string) => ({ id, header, meta: { class: quantityClass } })
 const allocationColumns: TableColumn<EventRecord['lines'][number]['allocations'][number]>[] = [
   { id: 'trace', header: '批次 / 单件' }, { id: 'legs', header: '库位与变化' }, quantity('qty', '数量'),
 ]
 const countColumns: TableColumn<NonNullable<EventRecord['count']>['rows'][number]>[] = [
-  { id: 'itemName', header: '物品', meta: { class: { td: 'whitespace-normal min-w-28' } } }, { id: 'place', header: '库位' },
+  { accessorKey: 'itemName', header: '物品', meta: { class: { td: 'whitespace-normal min-w-28' } } }, { id: 'place', header: '库位' },
   quantity('baseline', '账面'), quantity('observed', '实存'), quantity('difference', '差异'), { id: 'reason', header: '原因' },
 ]
 const openingColumns: TableColumn<NonNullable<EventRecord['opening']>['before'][number]>[] = [
   { id: 'item', header: '物品' }, { id: 'place', header: '库位' }, { id: 'condition', header: '状态' }, quantity('qty', '数量'),
 ]
 const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
-  { id: 'id', header: '凭证' }, { id: 'effectiveAt', header: '生效时间' }, { id: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },
+  { id: 'id', header: '凭证' }, { id: 'effectiveAt', header: '生效时间' }, { accessorKey: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },
 ]
 </script>
 
@@ -107,7 +108,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
               × {{ line.factor }} = {{ line.baseQty }} {{ unit(line.baseUnit) }}
             </template></p>
           </div>
-          <UTable v-if="line.allocations.length" :data="line.allocations" :columns="allocationColumns" :caption="line.itemName">
+          <UTable v-if="line.allocations.length" :data="line.allocations" :columns="allocationColumns" :caption="line.itemName" :ui="{ caption: 'sr-only' }">
             <template #trace-cell="{ row }">
               <p v-if="row.original.lotCode">批次 {{ row.original.lotCode }} · 版本 {{ row.original.lotRevision }}</p>
               <p v-if="row.original.assetTag">单件 {{ row.original.assetTag }}</p>
@@ -130,7 +131,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
     <UCard v-if="data.count">
       <template #header><h2>盘点结果</h2></template>
       <p class="mb-2 text-muted"><ListDate :value="data.count.observedAt" show-time /></p>
-      <UTable v-if="data.count.rows.length" :data="data.count.rows" :columns="countColumns" caption="盘点结果">
+      <UTable v-if="data.count.rows.length" :data="data.count.rows" :columns="countColumns" caption="盘点结果" :ui="{ caption: 'sr-only' }">
         <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
         <template #baseline-cell="{ row }">{{ row.original.baseline }} {{ unit(row.original.baseUnit) }}</template>
         <template #observed-cell="{ row }">{{ row.original.observed === null ? '—' : `${row.original.observed} ${unit(row.original.baseUnit)}` }}</template>
@@ -144,7 +145,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
       <div class="stack">
         <section v-for="(rows, name) in { '替换前': data.opening.before, '替换后': data.opening.target }" :key="name" class="stack">
           <h3>{{ name }}</h3>
-          <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name">
+          <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name" :ui="{ caption: 'sr-only' }">
             <template #item-cell="{ row }">{{ display?.items[row.original.key.itemId]?.name ?? row.original.key.itemId }}</template>
             <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
             <template #condition-cell="{ row }">{{ conditions[row.original.key.condition] }}</template>
@@ -156,7 +157,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
     </UCard>
     <UCard v-if="data.links.length">
       <template #header><h2>关联凭证</h2></template>
-      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证">
+      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证" :ui="{ caption: 'sr-only' }">
         <template #id-cell="{ row }"><ULink :to="`/events/${row.original.id}`" external class="text-link">{{ relationship[row.original.relation] ?? '关联凭证' }} {{ row.original.id }}</ULink></template>
         <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
         <template #reason-cell="{ row }">{{ row.original.reason ?? '—' }}</template>
@@ -177,7 +178,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
       <template #header><h2>签署副本</h2></template>
       <form class="stack" @submit.prevent="attach">
         <label for="signed-copy" class="sr-only">附加签署副本（JPEG 或 PNG）</label>
-        <UFileUpload id="signed-copy" v-model="file" accept="image/jpeg,image/png" label="选择签署副本" description="JPEG 或 PNG" :disabled="uploading" />
+        <UFileUpload id="signed-copy" v-model="file" accept="image/jpeg,image/png" label="选择签署副本" description="JPEG 或 PNG"
+          layout="list" position="outside" :disabled="uploading" />
         <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ errorMessage(error) }}</p>
         <UButton class="w-fit" type="submit" :disabled="!file" :loading="uploading">添加签署副本</UButton>
       </form>

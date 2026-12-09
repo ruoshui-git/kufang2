@@ -9,7 +9,7 @@ import { kinds } from '../admin'
 import { reportPath } from '../reportBrowse'
 import type { PlaceKind, Session } from '../wire'
 
-const props = defineProps<{ session: Session; data: {
+const props = defineProps<{ session: Session; canManagePlace: boolean; roomStatusHref: string | null; data: {
   id: string; code: string; label: string; kind: PlaceKind; retired: boolean; storable: boolean;
   phase: 'commissioning' | 'live' | null; liveAt: string | null; parentId: string | null; roomId: string | null
 } }>()
@@ -20,6 +20,8 @@ const actions = computed(() => {
   return [
     ...(parentId ? [{ label: '上级库位', to: `/places/${parentId}`, external: true, icon: 'i-lucide-corner-left-up' }] : []),
     ...(roomId && roomId !== id && roomId !== parentId ? [{ label: '所属库房', to: `/places/${roomId}`, external: true, icon: 'i-lucide-warehouse' }] : []),
+    ...(props.roomStatusHref ? [{ label: '库房启用状态', to: props.roomStatusHref, external: true, icon: 'i-lucide-clipboard-check' }] : []),
+    ...(props.canManagePlace ? [{ label: '管理库位', to: '/admin/places', external: true, icon: 'i-lucide-settings' }] : []),
   ]
 })
 </script>

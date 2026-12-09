@@ -8,7 +8,7 @@ import ItemDetailReport from '../components/ItemDetailReport.vue'
 import ItemTraceList from '../components/ItemTraceList.vue'
 import ItemDetailMedia from '../components/media/ItemDetailMedia.vue'
 import { decimal, type Cover } from '../components/browse/stockRegistry'
-import { unitName } from '../locale'
+import { detailUnitName } from '../components/detailLabels'
 import { reportPath, type Totals } from '../reportBrowse'
 import type { Session } from '../wire'
 
@@ -26,7 +26,7 @@ const scope = computed(() => ({ profile: 'operator', itemId: props.data.item.id,
 const media = computed(() => props.data.links.find(link => link.href.startsWith(`/items/${props.data.item.id}/media`))?.href)
 const provenance = computed(() => props.data.links.filter(link => link.href.startsWith('/events/')))
 const tracking = { none: '不追踪', lot: '批次', serial: '序列号' }
-const unit = (code: string) => props.data.unitLabels[code] ?? unitName(code)
+const unit = (code: string) => detailUnitName(code, props.data.unitLabels)
 const metrics = [{ key: 'available', label: '可用' }, { key: 'loaned', label: '借出' }, { key: 'damaged', label: '损坏' }]
 const stock = computed(() => props.data.stock.totals.byUnit.length ? props.data.stock.totals.byUnit
   : [{ baseUnit: props.data.item.baseUnit, quantities: {} }])

@@ -54,7 +54,7 @@ const columns: TableColumn<Posted>[] = [{ id: 'eventId', header: '凭证' }, { i
     </UCard>
     <UCard v-if="history" data-detail-trace-history>
       <template #header><h2>保管历史</h2></template>
-      <UTable v-if="history.rows.value.length" :data="history.rows.value" :columns="columns" caption="保管历史">
+      <UTable v-if="history.rows.value.length" :data="history.rows.value" :columns="columns" caption="保管历史" :ui="{ caption: 'sr-only' }">
         <template #eventId-cell="{ row }"><ULink :to="`/events/${row.original.eventId}`" external class="text-link">{{ row.original.eventId }}</ULink></template>
         <template #kind-cell="{ row }">{{ kindName(row.original.kind) }}</template>
         <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>

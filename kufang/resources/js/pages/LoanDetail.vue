@@ -7,7 +7,7 @@ import DetailHeader from '../components/DetailHeader.vue'
 import ListDate from '../components/ListDate.vue'
 import LoanHistory from '../components/LoanHistory.vue'
 import { placeName } from '../admin'
-import { unitName } from '../locale'
+import { detailUnitName } from '../components/detailLabels'
 import type { LoanContext } from '../loanCount'
 import type { Display, Loan, Session } from '../wire'
 
@@ -34,7 +34,7 @@ const columns: TableColumn<Loan['allocations'][number]>[] = [
 const outstandingColumns: typeof columns = [...columns, { id: 'remaining', header: '待结算', meta: { class: quantityClass } }]
 function unit(itemId: string) {
   const code = props.display?.items[itemId]?.baseUnit ?? ''
-  return props.unitLabels[code] ?? unitName(code)
+  return detailUnitName(code, props.unitLabels)
 }
 </script>
 
@@ -56,7 +56,7 @@ function unit(itemId: string) {
     </UCard>
     <UCard v-for="section in sections.filter(group => group.rows.length)" :key="section.id" :data-detail-loan-allocations="section.id">
       <template #header><h2>{{ section.title }}</h2></template>
-      <UTable :data="section.rows" :columns="section.showRemaining ? outstandingColumns : columns" :caption="section.title">
+      <UTable :data="section.rows" :columns="section.showRemaining ? outstandingColumns : columns" :caption="section.title" :ui="{ caption: 'sr-only' }">
         <template #item-cell="{ row }">
           <ULink v-if="visibleItems.includes(row.original.itemId)" :to="`/items/${row.original.itemId}`" external class="text-link">{{ display?.items[row.original.itemId]?.name }}</ULink>
           <span v-else>{{ display?.items[row.original.itemId]?.name ?? '物品' }}</span>

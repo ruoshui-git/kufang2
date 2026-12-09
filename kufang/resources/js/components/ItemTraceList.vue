@@ -24,7 +24,7 @@ const columns: TableColumn<Trace>[] = lots ? [
 <template>
   <UCard :data-detail-item-trace="tracking">
     <template #header><h2>{{ title }}</h2></template>
-    <UTable v-if="rows.length" :data="rows" :columns="columns" :caption="title">
+    <UTable v-if="rows.length" :data="rows" :columns="columns" :caption="title" :ui="{ caption: 'sr-only' }">
       <template #identity-cell="{ row }"><ULink :to="`${path}/${row.original.id}`" external class="text-link">{{ row.original.code ?? row.original.assetTag }}</ULink></template>
       <template #manufactured-cell="{ row }"><ListDate v-if="row.original.manufacturedOn" :value="row.original.manufacturedOn" /><span v-else>—</span></template>
       <template #expiry-cell="{ row }">

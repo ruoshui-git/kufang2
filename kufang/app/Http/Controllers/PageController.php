@@ -7,6 +7,7 @@ use App\Domain\Access\AccountQueries;
 use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Commissioning\GoLiveQueries;
 use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
@@ -170,6 +171,11 @@ final class PageController
                 $props += ['data' => $data, 'display' => $display];
                 if ($component === 'OperatorTrace') {
                     $props['canViewItem'] = $this->detailItemVisible($access, $data['itemId']);
+                }
+                if ($component === 'OperatorPlace') {
+                    $props['canManagePlace'] = in_array('places', $sections, true)
+                        && $access->mode('manage_places', $data['id']) === 'direct';
+                    $props['roomStatusHref'] = $this->roomStatusHref($store, $access, $data['roomId']);
                 }
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
@@ -340,6 +346,24 @@ final class PageController
             }
 
             return false;
+        }
+    }
+
+    private function roomStatusHref(Store $store, Access $access, ?string $room): ?string
+    {
+        if ($room === null) {
+            return null;
+        }
+        try {
+            (new GoLiveQueries($store, $access))->status($room);
+
+            return '/admin/places/rooms/'.$room.'/go-live';
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return null;
         }
     }
 

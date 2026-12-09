@@ -60,6 +60,7 @@ async function load() {
   failed.value = false
   try {
     data.value = await api<ItemMediaData>(props.href, { signal: request.signal })
+    failedThumbnails.value = new Set()
   } catch (error) {
     if (request.signal.aborted) return
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {

@@ -3,7 +3,7 @@ import type { TableColumn } from '@nuxt/ui'
 import ListDate from './ListDate.vue'
 import DetailPageState from './DetailPageState.vue'
 import { decimal, stockColumns, type OperatorRow } from './browse/stockRegistry'
-import { unitName } from '../locale'
+import { detailUnitName } from './detailLabels'
 import { usePrivatePages } from '../privatePages'
 import { reportPath, type ReportQuery } from '../reportBrowse'
 
@@ -38,7 +38,7 @@ function cell(row: OperatorRow, key: string) {
 }
 function amount(row: OperatorRow, key: string) {
   const value = row.cells[key]
-  const label = (code: string) => props.unitLabels[code] ?? unitName(code)
+  const label = (code: string) => detailUnitName(code, props.unitLabels)
   if (Array.isArray(value)) return value.flatMap(part => 'quantity' in part ? [`${decimal(part.quantity)} ${label(part.baseUnit)}`] : []).join('、')
   if (typeof value !== 'string') return '—'
   return `${decimal(value)} ${label(props.baseUnit)}`
@@ -53,7 +53,7 @@ function amount(row: OperatorRow, key: string) {
         <UButton v-if="!byPlace" :to="browse" external color="neutral" variant="outline" size="sm">{{ view === 'loans' ? '查看物品借用' : '查看物品流动' }}</UButton>
       </div>
     </template>
-    <UTable v-if="rows.length" :data="rows" :columns="columns" :caption="title">
+    <UTable v-if="rows.length" :data="rows" :columns="columns" :caption="title" :ui="{ caption: 'sr-only' }">
       <template #placeCodePath-cell="{ row }">
         <ULink :to="stockColumns.place.href?.(row.original)" external class="text-link">{{ stockColumns.place.format?.(row.original, 'table') }}</ULink>
       </template>

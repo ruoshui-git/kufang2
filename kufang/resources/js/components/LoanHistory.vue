@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
-import { unitName } from '../locale'
+import { detailUnitName } from './detailLabels'
 import { usePrivatePages } from '../privatePages'
 import ListDate from './ListDate.vue'
 
@@ -27,7 +27,7 @@ const columns: TableColumn<LoanHistoryRow>[] = [
   <UCard data-detail-loan-history>
     <template #header><h2>结算与找回记录</h2></template>
     <USkeleton v-if="busy && !rows.length" class="h-10 w-full" role="status" aria-label="正在加载结算记录" />
-    <UTable v-if="rows.length" :data="rows" :columns="columns" caption="结算与找回记录">
+    <UTable v-if="rows.length" :data="rows" :columns="columns" caption="结算与找回记录" :ui="{ caption: 'sr-only' }">
       <template #eventId-cell="{ row }"><ULink :to="row.original.href" external class="text-link">结算凭证 {{ row.original.eventId }}</ULink></template>
       <template #kind-cell="{ row }">{{ labels[row.original.kind] ?? '库存操作' }}</template>
       <template #trackedUnit-cell="{ row }">
@@ -35,7 +35,7 @@ const columns: TableColumn<LoanHistoryRow>[] = [
         <span v-else>—</span>
       </template>
       <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
-      <template #quantity-cell="{ row }">{{ row.original.quantity }} {{ unitLabels[row.original.baseUnit] ?? unitName(row.original.baseUnit) }}</template>
+      <template #quantity-cell="{ row }">{{ row.original.quantity }} {{ detailUnitName(row.original.baseUnit, unitLabels) }}</template>
     </UTable>
     <UEmpty v-if="!rows.length && !busy && !failed" icon="i-lucide-clipboard-check" title="暂无可查看的结算记录" data-detail-loan-history-empty />
     <UAlert v-if="failed" color="error" variant="soft" title="无法加载结算记录" role="alert" />

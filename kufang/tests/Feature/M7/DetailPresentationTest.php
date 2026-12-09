@@ -36,6 +36,9 @@ test('detail pages attach readable unit labels only to authorized browser record
         expect($status)->toBe(200)
             ->and($props['unitLabels'])->toBe(['m2ea' => '合成件'])
             ->and(get($api))->not->toHaveKey('unitLabels');
+        if (str_starts_with($browser, '/loans/')) {
+            expect($props['canSettle'])->toBeTrue();
+        }
         [$denied, $response] = \sendRaw('GET', $browser, actor: Fixture::EAST, headers: $headers);
         expect($denied)->toBe(404)->and($response)->not->toContain('合成件');
     }
@@ -72,4 +75,25 @@ test('item detail table queries preserve the item cut-off and readable place and
     expect(array_column($loans['rows'], 'id'))->toBe([$checkout])
         ->and($loans['rows'][0]['cells'])->toMatchArray(['lent' => '2', 'outstanding' => '2'])
         ->and($loans['rows'][0]['links'][0]['href'])->toBe('/loans/'.$checkout);
+});
+
+
+test('place detail offers management and room status only with the applicable authority', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::ADMIN, ['manage_places']);
+    $fixture->sql("INSERT INTO capability (account_id, name, place_id, mode) VALUES (?, 'read', ?, 'deny')",
+        [uid(Fixture::WEST), uid(Fixture::SHELF)]);
+    $url = '/places/'.uid(A);
+    $headers = clock() + ['X-Inertia' => 'true'];
+    [$allowed, $body] = \sendRaw('GET', $url, actor: Fixture::ADMIN, headers: $headers);
+    $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+    expect($allowed)->toBe(200)
+        ->and($props['roomStatusHref'])->toBe('/admin/places/rooms/'.uid(A).'/go-live')
+        ->and($props['canManagePlace'])->toBeTrue();
+    [$restricted, $body] = \sendRaw('GET', $url, actor: Fixture::WEST, headers: $headers);
+    $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+    expect($restricted)->toBe(200)
+        ->and($props['roomStatusHref'])->toBeNull()
+        ->and($props['canManagePlace'])->toBeFalse();
+    error(request('GET', '/rooms/'.uid(A).'/go-live-status', actor: Fixture::WEST), 404, 'NOT_FOUND');
 });
