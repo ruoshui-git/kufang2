@@ -157,7 +157,7 @@ function pickPeriod(days: number | 'month') {
 <style scoped>
 .dashboard-header {
   display: grid; align-items: center; gap: .5rem;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(9rem, 1fr) auto auto minmax(0, max-content);
   grid-template-areas: "title controls scope range" "quick quick quick quick";
 }
 .dashboard-header h1 { grid-area: title; margin: 0; }
@@ -165,14 +165,14 @@ function pickPeriod(days: number | 'month') {
 .dashboard-controls { grid-area: controls; }
 .dashboard-quick { grid-area: quick; }
 .dashboard-scope-picker { grid-area: scope; }
-.dashboard-scope { grid-area: range; color: var(--secondary); font-size: var(--text-label); }
+.dashboard-scope { grid-area: range; color: var(--secondary); font-size: var(--text-label); max-width: 38vw; overflow-wrap: anywhere; }
 .dashboard-popover { width: min(22rem, calc(100vw - 2rem)); max-height: min(70vh, 40rem); overflow: auto; padding: .9rem; }
 @media (max-width: 800px) {
   .dashboard-header {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "title scope" "range range" "quick quick" "controls controls";
   }
-  .dashboard-scope { text-align: end; }
+  .dashboard-scope { text-align: end; max-width: none; }
   .dashboard-controls { justify-content: flex-end; }
 }
 @media (max-width: 599px) {

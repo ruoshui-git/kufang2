@@ -32,11 +32,12 @@ const movementHref = computed(() => {
   return url.pathname + url.search
 })
 
-function amounts(metric: string) {
-  return (stock.value?.totals.byUnit ?? []).flatMap(({ baseUnit, quantities }) => quantities[metric] === undefined ? [] : [{
-    baseUnit, text: `${decimal(quantities[metric])} ${props.unitLabels?.[baseUnit] ?? unitName(baseUnit)}`,
-  }])
-}
+const stockTiles = computed(() => stockMetrics.map(metric => ({
+  ...metric,
+  amounts: (stock.value?.totals.byUnit ?? []).flatMap(({ baseUnit, quantities }) => quantities[metric.key] === undefined ? [] : [{
+    baseUnit, text: `${decimal(quantities[metric.key])} ${props.unitLabels?.[baseUnit] ?? unitName(baseUnit)}`,
+  }]),
+})))
 </script>
 
 <template>
@@ -50,18 +51,18 @@ function amounts(metric: string) {
       </template>
       <p v-if="categoryFiltered" class="mb-3 text-xs text-muted">库存概览仅按库位统计</p>
       <div class="dashboard-stats-grid">
-        <UCard v-for="metric in stockMetrics" :key="metric.key" class="bg-elevated/50" :ui="{ body: 'p-3 sm:p-3' }">
+        <UCard v-for="metric in stockTiles" :key="metric.key" class="bg-elevated/50" :ui="{ body: 'p-3 sm:p-3' }">
           <h3 class="text-sm text-muted">{{ metric.label }}</h3>
-          <ul v-if="amounts(metric.key).length" class="mt-2 grid gap-1 font-semibold tabular-nums">
-            <li v-for="unit in amounts(metric.key).slice(0, 3)" :key="unit.baseUnit">{{ unit.text }}</li>
+          <ul v-if="metric.amounts.length" class="mt-2 grid gap-1 font-semibold tabular-nums">
+            <li v-for="unit in metric.amounts.slice(0, 3)" :key="unit.baseUnit">{{ unit.text }}</li>
           </ul>
           <p v-else class="mt-2 text-muted">暂无数量</p>
-          <UPopover v-if="amounts(metric.key).length > 3">
+          <UPopover v-if="metric.amounts.length > 3">
             <UButton class="touch" color="neutral" variant="ghost" type="button" trailing-icon="i-lucide-chevron-right"
-              :aria-label="`查看${metric.label}的全部单位`">+{{ amounts(metric.key).length - 3 }} 单位</UButton>
+              :aria-label="`查看${metric.label}的全部单位`">+{{ metric.amounts.length - 3 }} 单位</UButton>
             <template #content>
               <ul class="grid gap-1 p-3">
-                <li v-for="unit in amounts(metric.key)" :key="unit.baseUnit">{{ unit.text }}</li>
+                <li v-for="unit in metric.amounts" :key="unit.baseUnit">{{ unit.text }}</li>
               </ul>
             </template>
           </UPopover>
