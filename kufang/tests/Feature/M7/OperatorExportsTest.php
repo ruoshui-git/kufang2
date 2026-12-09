@@ -69,6 +69,8 @@ test('M7 operator export preview and render share one root and the frozen cutoff
 
 test('M7 operator export preserves a readable prefix when a category is withheld', function (): void {
     $fixture = seed();
+    $fixture->sql("INSERT INTO category (id, label) VALUES (?, 'Synthetic withheld category')", [uid(797)]);
+    $fixture->sql('UPDATE item SET category_id = ? WHERE id = ?', [uid(797), uid(ITEM)]);
     $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
     post('/receipts', receipt(A, qty: '5'), BASELINE);
     $query = ['profile' => 'operator', 'placeId' => uid(A),
@@ -83,5 +85,7 @@ test('M7 operator export preserves a readable prefix when a category is withheld
     expect($job['status'])->toBe('ready')->and($job['totals']['rowCount'])->toBe('1');
 
     $csv = privateBytes($jobPath.'/summary', Fixture::WEST);
-    expect($csv)->toContain('分组小计', 'm2ea')->not->toContain('未指定');
+    expect($csv)->toContain('分组小计', 'm2ea');
+    expect(str_contains($csv, '未指定'))->toBeFalse();
+    expect(str_contains($csv, 'Synthetic withheld category'))->toBeFalse();
 });

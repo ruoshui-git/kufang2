@@ -49,7 +49,7 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-phase1-b
   --http-port 8340 --cpuset 0,1 --seed 7 --warmups 5 --samples 30 --repeats 1 --output "$results"
 ```
 
-**Pending.** D-083 defers independent Phase 1 review until an author-independent account has credits and permits Phase 2 to start. The M7UX1 disposition holds Phase 2 UI adoption for root's screenshot review. [D-083](../DECISIONS.md#L806) · [M7UX1 findings](../REVIEW_FINDINGS.md#L530)
+**Verified.** D-083 deferred independent Phase 1 review and permitted Phase 2 backend work. Root accepted the M7UX1 visual recheck and authorized Phase 2 UI adoption in D-084. [D-083](../DECISIONS.md#L806) · [D-084](../DECISIONS.md#L816) · [M7UX1 findings](../REVIEW_FINDINGS.md#L530)
 
 ## M7UX1 visual recheck
 
@@ -59,4 +59,4 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-phase1-b
 
 **Verified.** The browser recheck at `0ad2e69` passed 10 desktop and phone cases covering the shell, inbox, saved views, grouped table and staged stock filters. The earlier runs exposed stale test selectors, clipped menus, a phone dialog visibility regression and insufficient contrast on a Nuxt placeholder. The recheck exercised the corrected menu, thumbnail dialog, save dialog and inbox. [Navigation test](../../../kufang/tests/browser/m3-navigation.spec.ts) · [Inbox test](../../../kufang/tests/browser/m4-notifications.spec.ts) · [Stock tests](../../../kufang/tests/browser/m7-stock-browse.spec.ts)
 
-**Pending.** Applied filter chips are removable. The live cutoff and the native positive-stock or outstanding-loan predicate are fixed page restrictions. The stock aggregate shows item-grain facts. The location and lot detail columns appear when their grain is enabled. The proposed aggregate location and batch counts await a contract ruling. [M7 stock grain](../contracts/M7.md#r01--stock-grain-and-cutoff) · [Filter authorization](../contracts/M7.md#r05--explicit-filters-and-facets)
+**Verified.** Applied filter chips are removable. The live cutoff and the native positive-stock or outstanding-loan predicate are fixed page restrictions. D-084 adds distinct authorized positive-holding location and lot counts at item grain. The detail columns remain available at their respective grains. [M7 stock grain](../contracts/M7.md#r01--stock-grain-and-cutoff) · [D-084 tests](../../../kufang/tests/Feature/M7/OperatorStockTest.php) · [Filter authorization](../contracts/M7.md#r05--explicit-filters-and-facets)
