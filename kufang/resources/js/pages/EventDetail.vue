@@ -52,8 +52,8 @@ function place(id: string) {
 </script>
 
 <template>
-  <Head title="业务凭证" />
-  <Shell :session="session">
+  <Head :title="`${kindName(data.posted.kind)}凭证 ${data.posted.eventId}`" />
+  <Shell :session="session" :title="`${kindName(data.posted.kind)}凭证 ${data.posted.eventId}`">
     <h1>{{ kindName(data.posted.kind) }}凭证 {{ data.posted.eventId }}</h1>
     <div class="actions">
       <a class="touch text-link" :href="historyPath">业务记录</a>

@@ -529,7 +529,7 @@ test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same pla
 
   await scanReceipt(page, code)
   await expect(receiptRow(page, 3).getByLabel('数量', { exact: true })).toHaveValue('1')
-  await receiptRow(page, 2).getByRole('button', { name: bowlName, exact: true }).click()
+  await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, code)
   await expect(receiptRow(page, 4).getByLabel('数量', { exact: true })).toHaveValue('1')
   await expect(receiptRow(page, 3).getByLabel('数量', { exact: true })).toHaveValue('1')
@@ -570,7 +570,7 @@ test('M2R2-02 scans leave whole and fractional box rows intact and add one base 
   const code = `SYN-BOWL-${seed.tag.toUpperCase()}`
   await scanReceipt(page, code)
   await expect(receiptRow(page, 3).getByLabel('数量', { exact: true })).toHaveValue('1')
-  await receiptRow(page, 2).getByRole('button', { name: bowlName, exact: true }).click()
+  await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, code)
   await expect(receiptRow(page, 4).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [1, 2]) await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
@@ -945,7 +945,7 @@ test('M2R2-05 serial scans follow the source destination mode through save and r
   await receiptRow(page, 1).getByRole('button', { name: '此项使用默认库位' }).click()
   await scanReceipt(page, defaultTag)
   await expect(receiptRow(page, 3).getByText(defaultTag, { exact: true })).toBeVisible()
-  await receiptRow(page, 2).getByRole('button', { name: bowlName, exact: true }).click()
+  await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, explicitTag)
   await expect(receiptRow(page, 4).getByText(explicitTag, { exact: true })).toBeVisible()
   const common = page.getByLabel('默认目标库位')

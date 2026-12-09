@@ -29,7 +29,7 @@ async function approve() {
 
 <template>
   <Head :title="`审核${approvalCommands[data.command]}`" />
-  <Shell :session="session">
+  <Shell :session="session" :title="`审核${approvalCommands[data.command]}`">
     <h1>审核{{ approvalCommands[data.command] }}</h1>
     <section class="panel stack">
       <dl class="details">

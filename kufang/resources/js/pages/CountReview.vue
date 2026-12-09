@@ -112,7 +112,7 @@ function requestApproval() {
 
 <template>
   <Head title="审核盘点" />
-  <Shell :session="session">
+  <Shell :session="session" title="审核盘点">
     <h1>审核盘点</h1>
     <dl class="details panel">
       <dt>盘点编号</dt><dd>{{ data.id }}</dd>

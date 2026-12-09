@@ -173,8 +173,8 @@ async function propose() {
 </script>
 
 <template>
-  <Head title="审核草稿" />
-  <Shell :session="session">
+  <Head :title="title" />
+  <Shell :session="session" :title="title">
     <h1>{{ title }}</h1>
     <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或当前账号的访问权限已变更。" />
     <template v-else>

@@ -295,8 +295,8 @@ const errorText = computed(() => {
 </script>
 
 <template>
-  <Head :title="`审核${title}草稿`" />
-  <Shell :session="session">
+  <Head :title="saved ? `审核${title}草稿` : title" />
+  <Shell :session="session" :title="saved ? `审核${title}草稿` : title">
     <h1>{{ saved ? `审核${title}草稿` : title }}</h1>
     <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或您已失去查看权限。" />
     <template v-else>
