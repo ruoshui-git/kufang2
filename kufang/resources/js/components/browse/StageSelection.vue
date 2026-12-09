@@ -40,6 +40,7 @@ const ready = computed(() => rows.value && action.value && unavailable.value.len
   ? stageHandoff(action.value, rows.value.values()) : undefined)
 const message = computed(() => failure.value?.status === 413 ? '所选范围过大，请缩小范围后重试。'
   : failure.value ? errorMessage(failure.value) : '')
+const confirmButtonUi = { base: 'hover:bg-[var(--brand-hover)] active:bg-[var(--brand-hover)]' }
 
 function clear() {
   pending?.abort()
@@ -118,8 +119,8 @@ function proceed() {
         </template>
       </template>
       <template #footer>
-        <UButton v-if="unavailable.length" type="button" @click="removeUnavailable">移除不可用项目</UButton>
-        <UButton v-else type="button" :disabled="!ready?.options.length" @click="proceed">继续填写</UButton>
+        <UButton v-if="unavailable.length" type="button" :ui="confirmButtonUi" @click="removeUnavailable">移除不可用项目</UButton>
+        <UButton v-else type="button" :ui="confirmButtonUi" :disabled="!ready?.options.length" @click="proceed">继续填写</UButton>
         <UButton type="button" color="neutral" variant="ghost" @click="clear">返回</UButton>
       </template>
     </UModal>
