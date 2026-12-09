@@ -6,6 +6,7 @@ import BrowseItems from './BrowseItems.vue'
 import BrowseTable from './BrowseTable.vue'
 import BrowseTotals from './BrowseTotals.vue'
 import SaveBrowseView from './SaveBrowseView.vue'
+import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
@@ -13,13 +14,13 @@ import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPos
 import { identity, sortsFor, stockUrl, useStockBrowse } from './stockQuery'
 import {
   arrangeColumns, cellText, columnsFor, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
-  type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery,
+  type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
 import { siteTime, unitName } from '../../locale'
-import type { ScanMatch, Session } from '../../wire'
+import type { Category, ScanMatch, Session } from '../../wire'
 
-const props = defineProps<{ session: Session; data: OperatorResult }>()
+const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
 const state = useStockBrowse(() => props.data, projection, rememberPosition)
 const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
   focusKey, pages, request } = state
@@ -27,9 +28,36 @@ const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].fil
 const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, () => grain.value)
 const visible = computed(() => arrangeColumns(layout.value, appliedCriteria.value, display.value.columns[layout.value] ?? defaultColumns()))
 const availableColumns = computed(() => columnsFor(criteria.value))
-const entries = computed(() => result.value ? browseEntries(result.value, collapsed.value) : [])
+const unitLabels = computed(() => props.stockUi?.unitLabels ?? {})
+const registry = computed(() => ({
+  ...stockColumns,
+  baseUnit: { ...stockColumns.baseUnit, format: (row: OperatorRow) => unitLabel(String(row.cells.baseUnit ?? '—')) },
+  ...Object.fromEntries((['available', 'loaned', 'damaged', 'total'] as const).map(key => [key, {
+    ...stockColumns[key],
+    format: (row: OperatorRow, style: typeof layout.value) => style === 'table' ? cellText(row, key, style)
+      : [cellText(row, key, 'table'), unitLabel(String(row.cells.baseUnit ?? ''))].filter(Boolean).join(' '),
+  }])),
+}))
+const entries = computed(() => {
+  if (!result.value) return []
+  const groupBy = result.value.query.groupBy
+  return browseEntries(result.value, collapsed.value).map(entry => {
+    if (!entry.group || !Array.isArray(groupBy) || groupBy[entry.group.key.length - 1] !== 'baseUnit') return entry
+    return { ...entry, group: { ...entry.group, label: unitLabel(entry.group.label) } }
+  })
+})
 const sortable = computed(() => sortsFor(criteria.value).map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
+const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
+const createMenu = [{ label: '物品目录', to: '/admin/catalog', external: true, icon: 'i-lucide-library' }]
+const moreMenu = computed(() => [
+  { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0, onSelect: clearFilters },
+  { label: '恢复默认', icon: 'i-lucide-rotate-ccw', disabled: !changed.value, onSelect: reset },
+])
+const sortMenu = computed(() => sortsFor(criteria.value).map(option => ({
+  label: option.label, type: 'checkbox' as const, checked: (criteria.value.sort ?? 'itemCode') === option.value,
+  onSelect: () => sort(option.value),
+})))
 const labels = ref<Record<string, string>>({})
 const columnOpen = ref(false)
 const columnDraft = ref<ColumnKey[]>([])
@@ -48,6 +76,19 @@ let debounce: ReturnType<typeof setTimeout> | undefined
 function projection() {
   const selectedColumns = layoutOptions.flatMap(option => arrangeColumns(option.value, criteria.value, display.value.columns[option.value] ?? defaultColumns()))
   return [...new Set([...selectedColumns.flatMap(key => stockColumns[key].fields), ...(criteria.value.columns as string[] ?? [])])]
+}
+
+function unitLabel(code: string) {
+  return unitLabels.value[code] ?? unitName(code)
+}
+
+function rowHref(row: OperatorRow) {
+  const item = Array.isArray(row.id) ? row.id[1] : null
+  return itemLink(row)?.href ?? (props.stockUi?.catalog && item ? `/admin/catalog/items/${encodeURIComponent(item)}` : undefined)
+}
+
+function chooseCategory(ids: string[], category: Category) {
+  applyFilters({ ...criteria.value, categoryIds: ids.length ? ids : null }, { [category.id]: category.label })
 }
 
 function resultScroller() {
@@ -298,100 +339,136 @@ onBeforeUnmount(() => {
     <section ref="browse" class="operator-browse" aria-labelledby="operator-browse-title" @scroll.capture="queuePosition" @focusin="rememberFocus">
       <div class="browse-toolbar">
         <h1 id="operator-browse-title">库存</h1>
-        <div class="browse-controls">
-          <UFieldGroup class="browse-search">
-            <UInput v-model="search" data-m7-search aria-label="搜索库存" type="search" placeholder="搜索物品名称、编号或别名"
-              icon="i-lucide-search" class="min-w-0 flex-1" @update:model-value="debounceSearch" @keydown.enter.prevent="submitSearch(true)" />
-            <UButton v-if="search || criteria.q" type="button" color="neutral" variant="outline" icon="i-lucide-x" aria-label="清除搜索" @click="clearSearch" />
+        <UInput v-model="search" data-m7-search aria-label="搜索库存" type="search" placeholder="搜索库存"
+          variant="none" class="browse-search"
+          :ui="{ root: 'browse-search-root', base: 'browse-search-input', leading: 'browse-search-leading', trailing: 'browse-search-trailing' }"
+          @update:model-value="debounceSearch" @keydown.enter.prevent="submitSearch(true)">
+          <template #leading>
+            <div class="browse-chips" aria-label="生效筛选条件">
+              <UBadge v-if="!historical" color="neutral" variant="soft" class="browse-chip">截至：现在</UBadge>
+              <UBadge v-if="!criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
+              <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
+                {{ chip.text }}
+                <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
+                  :aria-label="`移除${stockFilterLabels[chip.key]}`" @click="removeFilter(chip.key)" />
+              </UBadge>
+            </div>
+          </template>
+          <template #trailing>
+            <UButton v-if="search || criteria.q" type="button" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="清除搜索" @click="clearSearch" />
+            <UModal v-model:open="scanOpen" title="扫码查找" description="扫码或输入完整编码。">
+              <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
+              <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
+            </UModal>
+            <StockFilters :key="revision" :query="criteria" :layout="layout" icon-only @apply="applyFilters" />
+          </template>
+        </UInput>
+
+        <div class="browse-toolbar-actions">
+          <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }">
+            <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" aria-label="库存操作" />
+          </UDropdownMenu>
+          <UButton v-if="!historical && result?.rows.length" type="button" variant="outline" color="neutral"
+            icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
+            @click="setSelectionMode(!selectionMode)">选择</UButton>
+          <UFieldGroup v-if="stockUi?.createItem && !historical" class="stock-create">
+            <UButton to="/admin/catalog#new-item" external icon="i-lucide-package-plus">新建物品</UButton>
+            <UDropdownMenu :items="createMenu" :content="{ align: 'end' }" :external-icon="false">
+              <UButton type="button" icon="i-lucide-chevron-down" aria-label="更多新建选项" />
+            </UDropdownMenu>
           </UFieldGroup>
-          <UModal v-model:open="scanOpen" title="扫码查找" description="扫码或输入完整编码。">
-            <UButton type="button" variant="outline" color="neutral" icon="i-lucide-scan-line">扫码</UButton>
-            <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
-          </UModal>
-          <StockFilters :key="revision" :query="criteria" :layout="layout" @apply="applyFilters" />
-        </div>
-        <div class="browse-chips" aria-label="生效筛选条件">
-          <UBadge v-if="!criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft">有库存或借用</UBadge>
-          <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
-            {{ chip.text }}
-            <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
-              :aria-label="`移除${stockFilterLabels[chip.key]}`" @click="removeFilter(chip.key)" />
-          </UBadge>
-          <UButton v-if="chips.length" type="button" variant="ghost" color="neutral" size="xs" @click="clearFilters">清除筛选</UButton>
-          <UButton v-if="changed" type="button" variant="ghost" color="neutral" size="xs" @click="reset">恢复默认</UButton>
         </div>
       </div>
 
-      <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" title="历史库存">
-        <template #description>
-          <span v-if="result">截至 {{ siteTime(result.asOf) }}（纽约时间）</span>
-          <UButton type="button" color="neutral" variant="ghost" @click="applyFilters({ ...criteria, asOf: null, asOfDay: null })">回到现在</UButton>
-        </template>
-      </UAlert>
+      <div class="browse-frame" :class="{ 'browse-frame--rail': stockUi?.catalog }">
+        <StockCategoryRail v-if="stockUi?.catalog" :selected="categoryIds" @change="chooseCategory" />
+        <div class="browse-body">
+          <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" title="历史库存">
+            <template #description>
+              <span v-if="result">截至 {{ siteTime(result.asOf) }}（纽约时间）</span>
+              <UButton type="button" color="neutral" variant="ghost" @click="applyFilters({ ...criteria, asOf: null, asOfDay: null })">回到现在</UButton>
+            </template>
+          </UAlert>
 
-      <div class="browse-layout-bar">
-        <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm" />
-        <SaveBrowseView :key="revision" :session="session" view="stock" :query="awaitingResult ? undefined : result?.query" />
-        <UModal :open="columnOpen" title="显示字段" description="调整字段顺序和可见性。" @update:open="editColumns">
-          <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-columns-3">字段</UButton>
-          <template #body>
-            <ul class="browse-column-options">
-              <li v-for="key in chooseOrder" :key="key">
-                <UCheckbox :label="stockColumns[key].label" :model-value="columnDraft.includes(key)"
-                  :disabled="key === 'itemName' || (key === 'serial' && criteria.serialDetail === true)"
-                  @update:model-value="toggleColumn(key, $event === true)" />
-                <div v-if="columnDraft.includes(key)" class="browse-column-actions">
-                  <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-up"
-                    :aria-label="`上移${stockColumns[key].label}`" :disabled="columnDraft[0] === key" @click="shiftColumn(key, -1)" />
-                  <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-down"
-                    :aria-label="`下移${stockColumns[key].label}`" :disabled="columnDraft.at(-1) === key" @click="shiftColumn(key, 1)" />
-                </div>
-              </li>
-            </ul>
-          </template>
-          <template #footer>
-            <UButton type="button" @click="saveColumns()">应用</UButton>
-            <UButton type="button" variant="ghost" color="neutral" @click="saveColumns(true)">恢复默认字段</UButton>
-          </template>
-        </UModal>
-      </div>
+          <div class="browse-layout-bar">
+            <div v-if="result" role="region" aria-label="查询合计">
+              <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" :unit-labels="unitLabels" summary />
+            </div>
+            <div class="browse-layout-actions">
+              <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm"
+                :ui="{ label: 'sr-only', trigger: 'layout-switch' }" />
+              <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }">
+                <UButton type="button" color="neutral" variant="outline" icon="i-lucide-arrow-down-up" aria-label="排序" title="排序" />
+              </UDropdownMenu>
+              <SaveBrowseView :key="revision" :session="session" view="stock" :query="awaitingResult ? undefined : result?.query" />
+              <UModal :open="columnOpen" title="显示字段" description="调整字段顺序和可见性。" @update:open="editColumns">
+                <UButton type="button" variant="outline" color="neutral" icon="i-lucide-columns-3" aria-label="字段" title="字段" />
+                <template #body>
+                  <ul class="browse-column-options">
+                    <li v-for="key in chooseOrder" :key="key">
+                      <UCheckbox :label="stockColumns[key].label" :model-value="columnDraft.includes(key)"
+                        :disabled="key === 'itemName' || (key === 'serial' && criteria.serialDetail === true)"
+                        @update:model-value="toggleColumn(key, $event === true)" />
+                      <div v-if="columnDraft.includes(key)" class="browse-column-actions">
+                        <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-up"
+                          :aria-label="`上移${stockColumns[key].label}`" :disabled="columnDraft[0] === key" @click="shiftColumn(key, -1)" />
+                        <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-down"
+                          :aria-label="`下移${stockColumns[key].label}`" :disabled="columnDraft.at(-1) === key" @click="shiftColumn(key, 1)" />
+                      </div>
+                    </li>
+                  </ul>
+                </template>
+                <template #footer>
+                  <UButton type="button" @click="saveColumns()">应用</UButton>
+                  <UButton type="button" variant="ghost" color="neutral" @click="saveColumns(true)">恢复默认字段</UButton>
+                </template>
+              </UModal>
+              <UPopover v-if="result" :content="{ align: 'end' }">
+                <UButton type="button" color="neutral" variant="outline" icon="i-lucide-chart-no-axes-column" aria-label="分析结果" title="分析结果" />
+                <template #content>
+                  <div class="p-3">
+                    <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" :unit-labels="unitLabels" />
+                  </div>
+                </template>
+              </UPopover>
+            </div>
+          </div>
 
-      <p v-if="restarted" role="status" class="browse-notice">结果已更新，已从第一页重新加载。</p>
-      <p v-if="busy && result" role="status" class="browse-notice">正在更新筛选条件，仍显示上次查询结果。</p>
-      <div v-if="busy && !result" role="status" aria-label="正在加载库存" class="browse-loading">
-        <USkeleton v-for="line in 4" :key="line" class="browse-skeleton" />
-      </div>
-      <UAlert v-if="failure" color="error" variant="soft" icon="i-lucide-circle-alert"
-        :title="failure.status === 403 ? '无权查看库存' : failure.status === 404 ? '库存范围不可用' : '库存加载失败'"
-        :description="result ? `仍显示上次查询结果。 ${errorMessage(failure)}` : errorMessage(failure)" role="alert">
-        <template v-if="failure.status !== 403 && failure.status !== 404" #actions>
-          <UButton type="button" color="neutral" variant="outline" @click="request()">重试</UButton>
-        </template>
-      </UAlert>
-      <div v-if="result" class="browse-result" :class="{ 'browse-result--pending': awaitingResult }" :aria-busy="busy"
-        :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''" :data-m7-layout="layout"
-        :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
-        <div role="region" aria-label="查询合计">
-          <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" />
-        </div>
-        <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" title="没有匹配的库存" description="可修改搜索内容或筛选条件。" />
-        <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
-          :registry="stockColumns" identity-column="itemName" cover-column="cover" caption="库存结果"
-          :row-href="row => itemLink(row)?.href" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
-          :sort="String(criteria.sort ?? 'itemCode')" :direction="criteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable"
-          @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
-        <BrowseItems v-else :registry="stockColumns" identity-column="itemName" cover-column="cover" :row-href="row => itemLink(row)?.href"
-          :layout="layout" :visible="visible" :entries="entries" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
-          @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
-        <p v-if="selectionMode" role="status" class="browse-notice">已选择 {{ selected.size }} 项
-          <UButton type="button" variant="ghost" color="neutral" @click="setSelectionMode(false)">取消</UButton>
-        </p>
-        <div v-if="result.nextCursor" class="browse-pagination">
-          <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
-          <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
-            {{ moreFailure ? '重试加载更多' : '加载更多' }}
-          </UButton>
-          <p v-if="moreFailure" role="alert">{{ errorMessage(moreFailure) }}</p>
+          <p v-if="restarted" role="status" class="browse-notice">结果已更新，已从第一页重新加载。</p>
+          <p v-if="busy && result" role="status" class="browse-notice">正在更新筛选条件，仍显示上次查询结果。</p>
+          <div v-if="busy && !result" role="status" aria-label="正在加载库存" class="browse-loading">
+            <USkeleton v-for="line in 4" :key="line" class="browse-skeleton" />
+          </div>
+          <UAlert v-if="failure" color="error" variant="soft" icon="i-lucide-circle-alert"
+            :title="failure.status === 403 ? '无权查看库存' : failure.status === 404 ? '库存范围不可用' : '库存加载失败'"
+            :description="result ? `仍显示上次查询结果。 ${errorMessage(failure)}` : errorMessage(failure)" role="alert">
+            <template v-if="failure.status !== 403 && failure.status !== 404" #actions>
+              <UButton type="button" color="neutral" variant="outline" @click="request()">重试</UButton>
+            </template>
+          </UAlert>
+          <div v-if="result" class="browse-result" :class="{ 'browse-result--pending': awaitingResult }" :aria-busy="busy"
+            :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''" :data-m7-layout="layout"
+            :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
+            <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" title="没有匹配的库存" description="可修改搜索内容或筛选条件。" />
+            <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
+              :registry="registry" identity-column="itemName" cover-column="cover" caption="库存结果"
+              :row-href="rowHref" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
+              :sort="String(criteria.sort ?? 'itemCode')" :direction="criteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable" :unit-labels="unitLabels"
+              @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
+            <BrowseItems v-else :registry="registry" identity-column="itemName" cover-column="cover" :row-href="rowHref"
+              :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
+              @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
+            <p v-if="selectionMode" role="status" class="browse-notice">已选择 {{ selected.size }} 项
+              <UButton type="button" variant="ghost" color="neutral" @click="setSelectionMode(false)">取消</UButton>
+            </p>
+            <div v-if="result.nextCursor" class="browse-pagination">
+              <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
+              <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
+                {{ moreFailure ? '重试加载更多' : '加载更多' }}
+              </UButton>
+              <p v-if="moreFailure" role="alert">{{ errorMessage(moreFailure) }}</p>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -411,16 +488,33 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.operator-browse, .browse-result { display: grid; gap: .8rem; min-width: 0; }
+.operator-browse, .browse-body, .browse-result { display: grid; gap: .7rem; min-width: 0; }
 .browse-result--pending { opacity: .6; }
-.browse-toolbar { position: sticky; top: var(--operator-header-height); z-index: var(--layer-chrome); background: var(--canvas); display: grid; gap: .45rem; padding-block: .35rem; }
-.browse-toolbar h1 { margin: 0; font-size: var(--text-heading); }
-.browse-controls, .browse-layout-bar, .browse-pagination { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.browse-toolbar {
+  position: sticky; top: var(--operator-header-height); z-index: var(--layer-chrome); background: var(--canvas);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem;
+  padding-block: .4rem; margin-block-end: .7rem;
+}
+.browse-toolbar h1 { margin: 0; font-size: var(--text-heading); white-space: nowrap; }
+.browse-toolbar-actions, .browse-layout-actions, .browse-layout-bar, .browse-pagination { display: flex; gap: .4rem; align-items: center; }
+.browse-layout-bar, .browse-pagination { flex-wrap: wrap; }
 .browse-layout-bar { justify-content: space-between; }
-.browse-search { flex: 1 1 12rem; min-width: 0; max-width: 34rem; }
-.browse-chips { display: flex; gap: .3rem .5rem; align-items: center; flex-wrap: wrap; min-width: 0; }
-.browse-chip { min-width: 0; overflow-wrap: anywhere; }
+.browse-layout-actions { flex-wrap: wrap; justify-content: end; margin-inline-start: auto; }
+.browse-search {
+  display: flex; align-items: center; min-width: 0; min-height: 3.05rem; gap: .2rem; padding-inline: .35rem;
+  border: 1px solid var(--control-boundary); border-radius: var(--radius-control); background: var(--surface);
+}
+.browse-search:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.browse-search :deep(.browse-search-input) { flex: 1; width: auto; min-width: 5rem; padding-inline: .45rem; border: 0; outline: 0; }
+.browse-search :deep(.browse-search-leading), .browse-search :deep(.browse-search-trailing) {
+  position: static; padding: 0; pointer-events: auto;
+}
+.browse-search :deep(.browse-search-leading) { order: -1; min-width: 0; max-width: 60%; }
+.browse-search :deep(.browse-search-trailing) { flex-shrink: 0; }
+.browse-chips { display: flex; gap: .25rem; align-items: center; overflow: auto; scrollbar-width: thin; }
+.browse-chip { flex-shrink: 0; min-height: 1.85rem; border-radius: var(--radius-pill); background: var(--brand-tint); color: var(--ink); }
 .browse-chip-remove { flex-shrink: 0; }
+.browse-frame { display: grid; min-width: 0; gap: .8rem; }
 .browse-loading { display: grid; gap: .35rem; }
 .browse-skeleton { height: var(--table-row-height); }
 .browse-notice { color: var(--secondary); }
@@ -430,10 +524,33 @@ onBeforeUnmount(() => {
 .browse-field-details { display: grid; gap: .7rem; }
 .browse-field-details dt { color: var(--secondary); }
 .browse-field-details dd { overflow-wrap: anywhere; }
+@media (min-width: 1024px) {
+  .browse-frame--rail { grid-template-columns: clamp(12rem, 20vw, 17rem) minmax(0, 1fr); }
+  .browse-frame--rail:has(> [data-collapsed="true"]) { grid-template-columns: 2.25rem minmax(0, 1fr); }
+}
 @media (max-width: 599px), (pointer: coarse) {
-  .browse-controls { gap: .35rem; }
-  .browse-search { flex-basis: 8rem; }
-  .browse-controls :deep(button), .browse-layout-bar :deep(button), .browse-chip-remove, .browse-pagination :deep(button) { min-height: var(--touch-size); }
+  .browse-toolbar { grid-template-columns: minmax(0, 1fr) auto; margin-block-end: 0; gap: .35rem; }
+  .browse-toolbar-actions { grid-column: 2; grid-row: 1; }
+  .browse-search { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: .2rem .35rem; }
+  .browse-search :deep(.browse-search-input) { font-size: max(16px, var(--text-body)); padding-inline: .45rem; width: 100%; }
+  .browse-search :deep(.browse-search-leading) { grid-column: 1 / -1; grid-row: 2; max-width: 100%; }
+  .browse-search :deep(.browse-search-trailing) { grid-row: 1; grid-column: 2; }
+  .browse-chips { gap: .25rem; }
+  .browse-search :deep(button), .browse-layout-actions :deep(button), .browse-pagination :deep(button) { min-height: var(--touch-size); }
+  .browse-chip { min-height: 2.35rem; }
+  .browse-chip :deep(button.browse-chip-remove) { min-height: var(--touch-size); }
   .browse-chip-remove { min-width: var(--touch-size); justify-content: center; }
+  .browse-layout-bar { display: grid; gap: .3rem; }
+  .browse-layout-actions { justify-content: start; margin-inline-start: 0; }
+  .browse-layout-actions :deep(.layout-switch) { min-width: var(--touch-size); }
+  .stock-create {
+    position: fixed; inset-inline-end: max(1rem, env(safe-area-inset-right));
+    inset-block-end: calc(var(--operator-bottom-height) + .75rem); z-index: var(--layer-fab);
+    box-shadow: 0 3px 12px var(--separator); border-radius: var(--radius-pill);
+  }
+  .stock-create :deep(a), .stock-create :deep(button) { min-height: 48px; border-radius: var(--radius-pill); }
+  .stock-create :deep(button) { min-width: 44px; }
+  .browse-toolbar:has(.browse-search-input:focus) .stock-create,
+  :global(body:has([role="dialog"][data-state="open"])) .stock-create { visibility: hidden; }
 }
 </style>

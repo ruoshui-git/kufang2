@@ -10,7 +10,7 @@ import BrowsePlaceTree from './BrowsePlaceTree.vue'
 import { groupsFor, sortsFor } from './stockQuery'
 import { grainFields, itemStatusOptions, searchFields, statusOptions, trackingOptions, type BrowseLayout, type StockQuery } from './stockRegistry'
 
-const props = defineProps<{ query: StockQuery; layout: BrowseLayout }>()
+const props = defineProps<{ query: StockQuery; layout: BrowseLayout; iconOnly?: boolean }>()
 const emit = defineEmits<{ apply: [query: StockQuery, labels: Record<string, string>] }>()
 const open = ref(false)
 const draft = ref<StockQuery>({})
@@ -111,7 +111,8 @@ onBeforeUnmount(() => lookup?.abort())
 <template>
   <USlideover :open="open" :side="mobile ? 'bottom' : 'right'" title="筛选库存" description="应用后更新库存结果。"
     :ui="{ content: mobile ? 'max-h-[85dvh]' : 'max-w-lg' }" @update:open="edit">
-    <UButton icon="i-lucide-sliders-horizontal" variant="outline" color="neutral" type="button">筛选</UButton>
+    <UButton icon="i-lucide-filter" :variant="iconOnly ? 'ghost' : 'outline'" color="neutral" type="button"
+      aria-label="筛选" :title="iconOnly ? '筛选' : undefined"><template v-if="!iconOnly">筛选</template></UButton>
     <template #body>
       <UForm id="stock-filter-form" class="browse-filter-form" @submit="apply">
         <UFormField v-if="query.q" label="搜索范围">

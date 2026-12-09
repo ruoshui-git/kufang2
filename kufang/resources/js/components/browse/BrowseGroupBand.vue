@@ -2,7 +2,7 @@
 import BrowseTotals from './BrowseTotals.vue'
 import type { PrefixGroup } from './stockRegistry'
 
-defineProps<{ group: PrefixGroup; collapsed: boolean; focusId?: string; tab?: number }>()
+defineProps<{ group: PrefixGroup; collapsed: boolean; focusId?: string; tab?: number; unitLabels?: Record<string, string> }>()
 const emit = defineEmits<{ toggle: []; focus: [] }>()
 </script>
 
@@ -14,7 +14,7 @@ const emit = defineEmits<{ toggle: []; focus: [] }>()
       <span class="group-name" :title="group.label">{{ group.label }}</span>
     </UButton>
     <span class="group-count">{{ group.childCount }} {{ group.parentKey ? '行' : '项' }}</span>
-    <BrowseTotals :totals="group.totals" group />
+    <BrowseTotals :totals="group.totals" :unit-labels="unitLabels" group />
   </div>
 </template>
 

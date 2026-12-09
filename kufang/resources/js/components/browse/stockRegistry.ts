@@ -23,6 +23,7 @@ export type OperatorResult = Omit<BrowseResult, 'rows'> & {
   operator: { prefixGroups: PrefixGroup[]; matchedItemCount: string | null; facets: Record<string, unknown> }
 }
 export type StockQuery = ReportQuery
+export type StockUi = { catalog: boolean; createItem: boolean; unitLabels: Record<string, string> }
 type Role = 'cover' | 'identity' | 'amount' | 'meta' | 'field'
 export type BrowseColumn = {
   label: string
@@ -32,6 +33,7 @@ export type BrowseColumn = {
   max: number
   exportKeys: string[]
   fields: string[]
+  numeric?: boolean
   pin?: boolean
   sortable?: boolean
   group?: string
@@ -61,13 +63,14 @@ export function quantity(key: string, primary = false) {
   const roles = primary ? { table: 'field', list: 'amount', card: 'amount' } as const : field
   return column(key, {
     roles,
+    numeric: true,
     fields: [key, 'baseUnit'],
     format: (row, layout) => amount(row.cells[key], row.cells.baseUnit, layout !== 'table'),
   })
 }
 
 export const stockColumns = {
-  cover: column('cover', { label: '封面', roles: { table: 'cover', list: 'cover', card: 'cover' }, width: 66, min: 56, max: 124, exportKeys: [], fields: [] }),
+  cover: column('cover', { label: '图片', roles: { table: 'cover', list: 'cover', card: 'cover' }, width: 44, min: 32, max: 72, exportKeys: [], fields: [] }),
   itemName: column('itemName', { roles: { table: 'identity', list: 'identity', card: 'identity' }, width: 152, min: 112, max: 420, pin: true, sortable: true }),
   itemCode: column('itemCode', { roles: { table: 'field', list: 'field', card: 'meta' }, sortable: true, group: 'itemCode' }),
   available: quantity('available', true),
@@ -77,7 +80,7 @@ export const stockColumns = {
   }),
   category: column('category', { label: '分类', roles: { table: 'field', list: 'field', card: 'meta' }, sortable: true, group: 'category' }),
   place: column('place', {
-    fields: ['placeCodePath', 'placeLabel'], exportKeys: ['placeCodePath', 'placeLabel'],
+    label: '位置', fields: ['placeCodePath', 'placeLabel'], exportKeys: ['placeCodePath', 'placeLabel'],
     sortable: true, group: 'place', grain: 'locationDetail', width: 190,
     format: row => String(row.cells.placeCodePath ?? row.cells.placeLabel ?? row.cells.place ?? '—'),
   }),

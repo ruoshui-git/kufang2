@@ -7,6 +7,13 @@ test.skip(synthetic, 'The operations menu uses current native grants.')
 
 test('operation navigation uses current grants and works with keyboard and touch', async ({ page, baseURL }) => {
   const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+  const externalRequests: string[] = []
+  await page.route('**/*', route => {
+    const origin = new URL(route.request().url()).origin
+    if (origin === new URL(fixtureOrigin(baseURL)).origin) return route.continue()
+    externalRequests.push(origin)
+    return route.abort()
+  })
   await page.goto('/operations')
   await expect(page).toHaveURL(/\/login$/)
   if (process.env.KUFANG_UI_ENVIRONMENT === 'development') {
@@ -22,6 +29,12 @@ test('operation navigation uses current grants and works with keyboard and touch
 
   const primary = page.getByRole('navigation', { name: '主导航' })
   await expect(primary.getByRole('link')).toHaveText(['首页', '库存', '货物流动', '借用', '更多'])
+  for (const name of ['首页', '库存', '货物流动', '借用', '更多']) {
+    const icon = primary.getByRole('link', { name, exact: true }).locator('svg')
+    await expect(icon).toBeVisible()
+    await expect(icon.locator('path, rect, circle, line').first()).toBeAttached()
+  }
+  await expect(page.getByRole('button', { name: '收件箱' }).locator('svg')).toBeVisible()
   const stockMenu = primary.getByRole('button', { name: '展开库存导航' })
   if (test.info().project.name === 'mobile') {
     await expect(stockMenu).toHaveCount(0)
@@ -58,10 +71,15 @@ test('operation navigation uses current grants and works with keyboard and touch
   await expect(page.locator('html')).toHaveAttribute('data-text-size', 'large')
   await page.reload()
   await expect(settings.getByRole('combobox', { name: '列表间距' })).toHaveText('超紧凑')
+  await page.getByRole('button', { name: '账户菜单' }).click()
+  await expect(page.getByRole('menuitem', { name: '退出登录' })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: '显示设置' })).toHaveAttribute('href', '/operations#display-preferences')
+  await page.keyboard.press('Escape')
   await expect(settings.getByRole('combobox', { name: '文字大小' })).toHaveText('大字')
 
   const accessibility = await new AxeBuilder({ page }).analyze()
   expect(accessibility.violations.filter(issue => issue.impact === 'serious' || issue.impact === 'critical')).toEqual([])
+  expect(externalRequests).toEqual([])
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   const path = test.info().outputPath('operations.png')
   await page.screenshot({ path, fullPage: true })

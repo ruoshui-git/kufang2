@@ -24,9 +24,11 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 CLOCK = "2026-12-01T17:00:00.000000Z"
 ITEMS, ROOMS, HOLDINGS, ORIGINALS = 560, 48, 660, 1300
-UNIT = "m7ea"
+UNITS = {"m7ea": "个", "m7pack": "包", "m7sheet": "张", "m7unitbox": "箱"}
+CATEGORIES = ("办公用品", "厨房用具", "清洁用品", "活动器材", "陈列用具", "维修工具", "布艺用品", "储存用品")
+CHECKOUT_ITEMS = frozenset([i for i in range(ITEMS) if i % 4 and i % 5][:60])
 MIB = 1 << 20
-EXPECTED = {
+GRAND_TOTALS = {
     "stock": (560, {"available": "1096", "loaned": "60", "damaged": "224", "total": "1380"}),
     "locations": (660, {"available": "1096", "loaned": "60", "damaged": "224", "total": "1380"}),
     "expiry": (165, {"onHand": "330"}),
@@ -35,7 +37,7 @@ EXPECTED = {
     "loans": (60, {"lent": "60", "outstanding": "60"}),
     "stock-search": (100, {"available": "360", "loaned": "60", "damaged": "40", "total": "460"}),
 }
-SEARCH = "Synthetic Item 0"
+SEARCH = "合成物品 0"
 QUERIES = {
     "stock": {},
     "locations": {"groupBy": "place,baseUnit"},
@@ -61,6 +63,52 @@ def fixture_id(space, index):
     return f"00000000-0000-4000-8000-{space:04x}{index:08x}"
 
 
+def item_unit(index):
+    return tuple(UNITS)[index // 4 % len(UNITS)]
+
+
+def expected_totals():
+    by_scenario = {scenario: {} for scenario in GRAND_TOTALS}
+
+    def add(scenario, unit, **quantities):
+        totals = by_scenario[scenario].setdefault(unit, {})
+        for key, quantity in quantities.items():
+            totals[key] = totals.get(key, 0) + quantity
+
+    for item in range(ITEMS):
+        unit = item_unit(item)
+        stock = 4 if item < 100 else 2
+        damaged = 2 if item % 5 == 0 else 0
+        loaned = int(item in CHECKOUT_ITEMS)
+        available = stock - damaged
+        quantities = {"available": available, "loaned": loaned, "damaged": damaged, "total": stock + loaned}
+        add("stock", unit, **quantities)
+        add("locations", unit, **quantities)
+        add("movements", unit, touched=stock + damaged + 2 * loaned, netAvailable=available)
+        if item < 100:
+            add("stock-search", unit, **quantities)
+        if item % 4 == 0:
+            add("expiry", unit, onHand=stock)
+        if damaged:
+            add("damage", unit, damaged=damaged)
+        if loaned:
+            add("loans", unit, lent=loaned, outstanding=loaned)
+
+    result = {}
+    for scenario, (rows, grand_totals) in GRAND_TOTALS.items():
+        units = by_scenario[scenario]
+        for key, quantity in grand_totals.items():
+            check(sum(values[key] for values in units.values()) == int(quantity), f"Invalid expected {scenario} {key}")
+        result[scenario] = (rows, [
+            {"baseUnit": unit, "quantities": {key: str(value) for key, value in values.items()}}
+            for unit, values in sorted(units.items())
+        ])
+    return result
+
+
+EXPECTED = expected_totals()
+
+
 def quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -72,7 +120,7 @@ def insert(table, columns, rows):
 
 def master_sql(verifier):
     full, restricted = fixture_id(1, 0), fixture_id(1, 1)
-    unit = insert("unit", ["code", "label", "quantity_scale"], [(UNIT, "Synthetic each", 0)])
+    unit = insert("unit", ["code", "label", "quantity_scale"], [(code, label, 0) for code, label in UNITS.items()])
     accounts = insert("account", ["id", "login", "password_hash"], [
         (full, "m7-full", verifier), (restricted, "m7-restricted", verifier),
     ])
@@ -82,17 +130,17 @@ def master_sql(verifier):
         ]
     ] + [(restricted, "read", fixture_id(2, 0), "direct")])
     places = insert("place", ["id", "parent_id", "room_id", "code", "label", "kind", "storable", "phase", "live_at"], [
-        (fixture_id(2, site), None, None, f"S{site}", f"Synthetic site {site}", "temple", False, None, None)
+        (fixture_id(2, site), None, None, f"S{site}", f"合成地点 {site}", "temple", False, None, None)
         for site in range(2)
     ] + [
         (fixture_id(3, room), fixture_id(2, room // 24), fixture_id(3, room), f"R{room:02}",
-         f"Synthetic room {room:02}", "room", True, "live", "2026-11-01Z")
+         f"合成库房 {room:02}", "room", True, "live", "2026-11-01Z")
         for room in range(ROOMS)
     ])
     # The scoped capability references the places, so it follows their insertion.
-    categories = insert("category", ["id", "label"], [(fixture_id(4, i), f"Synthetic category {i}") for i in range(8)])
+    categories = insert("category", ["id", "label"], [(fixture_id(4, i), label) for i, label in enumerate(CATEGORIES)])
     items = insert("item", ["id", "name", "base_unit", "tracking", "category_id"], [
-        (fixture_id(5, i), f"Synthetic Item {i:03}", UNIT, "lot" if i % 4 == 0 else "none", fixture_id(4, i % 8))
+        (fixture_id(5, i), f"合成物品 {i:03} · {CATEGORIES[i % 8]}", item_unit(i), "lot" if i % 4 == 0 else "none", fixture_id(4, i % 8))
         for i in range(ITEMS)
     ])
     codes = insert("item_code", ["code", "item_id", "canonical"], [
@@ -105,7 +153,7 @@ def master_sql(verifier):
         (fixture_id(6, i), 1, expiry, expiry, "day") for i in range(0, ITEMS, 4)
         for expiry in [date(2026, 12, 2) + timedelta(days=(i // 4) % 30)]
     ])
-    member = insert("member", ["id", "display_name", "active"], [(fixture_id(7, 0), "Synthetic member", True)])
+    member = insert("member", ["id", "display_name", "active"], [(fixture_id(7, 0), "合成借用人", True)])
     return "\n".join(["BEGIN;", unit, accounts, places, grants, categories, items, codes, lots, revisions, member, "COMMIT;"])
 
 
@@ -152,19 +200,17 @@ class Client:
 def post_history(client):
     receipts = [[] for _ in range(ROOMS)]
     damages = [[] for _ in range(ROOMS)]
-    checkout_items = [i for i in range(ITEMS) if i % 4 and i % 5][:60]
-
     def line(item, quantity):
         qty = str(quantity)
         return {
-            "itemId": fixture_id(5, item), "entryUnit": UNIT, "qty": qty,
+            "itemId": fixture_id(5, item), "entryUnit": item_unit(item), "qty": qty,
             "allocations": [{"lotId": fixture_id(6, item) if item % 4 == 0 else None, "unitId": None, "qty": qty}],
         }
 
     for i in range(ITEMS):
         primary = i % ROOMS
         place = fixture_id(3, primary)
-        receipts[primary].append({**line(i, 3 if i in checkout_items else 2), "to": place})
+        receipts[primary].append({**line(i, 3 if i in CHECKOUT_ITEMS else 2), "to": place})
         if i < 100:
             alternate = (i + 1) % ROOMS
             receipts[alternate].append({**line(i, 2), "to": fixture_id(3, alternate)})
@@ -174,7 +220,7 @@ def post_history(client):
         client.post("/receipts", {"effectiveAt": "2026-11-29T15:00:00.000000Z", "lines": lines})
     for lines in damages:
         client.post("/damage", {"effectiveAt": "2026-11-30T15:00:00.000000Z", "lines": lines})
-    for index, item in enumerate(checkout_items):
+    for index, item in enumerate(sorted(CHECKOUT_ITEMS)):
         client.post("/loans", {
             "effectiveAt": "2026-11-30T16:00:00.000000Z", "memberId": fixture_id(7, 0), "dueOn": "2026-12-04",
             "lines": [{**line(item, 1), "from": fixture_id(3, item % ROOMS), "loanAllocationIds": [fixture_id(8, index)]}],
@@ -188,13 +234,14 @@ def first_page_keys():
 
     places = sorted((room, item) for item in range(ITEMS)
                     for room in ([item % ROOMS, (item + 1) % ROOMS] if item < 100 else [item % ROOMS]))
+    grouped_places = sorted(places, key=lambda pair: (pair[0], item_unit(pair[1]), pair[1]))
     expiry = sorted(((item // 4) % 30, room, item) for room, item in places if item % 4 == 0)
     checkout = [f"{event}:1:1" for event in range(97, 147)]
     return {
         "stock": [stock_key(item) for item in range(50)],
         "stock-search": [stock_key(item) for item in range(50)],
         "stock-page-two": [stock_key(item) for item in range(50, 100)],
-        "locations": [stock_key(item, room) for room, item in places[:50]],
+        "locations": [stock_key(item, room) for room, item in grouped_places[:50]],
         "expiry": [stock_key(item, room, lot=True) for _, room, item in expiry[:50]],
         "damage": [stock_key(item, item % ROOMS) for item in range(0, 250, 5)],
         "movements": checkout,
@@ -210,7 +257,7 @@ def verify_data(client):
         check(report["asOf"] == CLOCK and [row["id"] for row in report["rows"]] == keys[scenario],
               f"Unexpected first page for {scenario}")
         check(report["totals"]["rowCount"] == str(row_count)
-              and report["totals"]["byUnit"] == [{"baseUnit": UNIT, "quantities": quantities}], f"Fixture totals disagree for {view}")
+              and report["totals"]["byUnit"] == quantities, f"Fixture totals disagree for {view}")
         check(all(row["operator"]["thumbnail"]["state"] == "ready" for row in report["rows"]),
               f"Unexpected non-ready thumbnail in {view}")
         check(report["nextCursor"] is not None, f"Missing second page for {view}")

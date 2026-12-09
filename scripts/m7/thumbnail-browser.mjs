@@ -62,12 +62,14 @@ async function payload(page, response) {
 }
 
 function validate(view, scenario, data) {
-  const [rows, metrics] = config.expected[scenario === 'stock-search' ? scenario : view]
+  const [rows, expectedUnits] = config.expected[scenario === 'stock-search' ? scenario : view]
   assert(data.view === view && data.asOf === config.clock && data.query.profile === 'operator', `Unexpected applied query for ${view}`)
   assert(data.rows.length === 50 && data.totals.rowCount === String(rows), `Unexpected row counts for ${view}`)
   assert(JSON.stringify(data.rows.map(row => row.id)) === JSON.stringify(config.keys[scenario]), `Unexpected row IDs for ${scenario}`)
-  const unit = data.totals.byUnit
-  assert(unit.length === 1 && unit[0].baseUnit === 'm7ea' && Object.entries(metrics).every(([key, value]) => unit[0].quantities[key] === value),
+  const units = data.totals.byUnit
+  assert(units.length === expectedUnits.length && expectedUnits.every(({ baseUnit, quantities }, index) =>
+    units[index].baseUnit === baseUnit && Object.keys(units[index].quantities).length === Object.keys(quantities).length &&
+    Object.entries(quantities).every(([key, value]) => units[index].quantities[key] === value)),
     `Unexpected unit totals for ${view}`)
   assert(data.rows.every(row => row.operator.thumbnail?.state === 'ready' &&
     /^\/api\/v1\/attachments\/[^/]+\/thumbnail$/.test(row.operator.thumbnail.url)), 'A fixture row lacks a native ready URL')

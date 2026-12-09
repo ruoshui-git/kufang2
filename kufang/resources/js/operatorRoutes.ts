@@ -1,16 +1,16 @@
 export const destinations = {
-  home: { label: '首页', href: '/dashboard' },
-  stock: { label: '库存', href: '/browse/stock?profile=operator' },
-  movements: { label: '货物流动', href: '/browse/movements' },
-  loans: { label: '借用', href: '/browse/loans' },
-  more: { label: '更多', href: '/more' },
+  home: { label: '首页', href: '/dashboard', icon: 'i-lucide-panel-top' },
+  stock: { label: '库存', href: '/browse/stock?profile=operator', icon: 'i-lucide-package' },
+  movements: { label: '货物流动', href: '/browse/movements', icon: 'i-lucide-arrow-right-left' },
+  loans: { label: '借用', href: '/browse/loans', icon: 'i-lucide-redo-2' },
+  more: { label: '更多', href: '/more', icon: 'i-lucide-ellipsis' },
 } as const
 
 export const stockLinks = [
-  { label: '库存列表', to: destinations.stock.href, external: true },
-  { label: '效期批次', to: '/browse/expiry', external: true },
-  { label: '库位', to: '/browse/locations', external: true },
-  { label: '损坏待处理', to: '/browse/damage', external: true },
+  { label: '库存列表', to: destinations.stock.href, icon: 'i-lucide-package', external: true },
+  { label: '效期批次', to: '/browse/expiry', icon: 'i-lucide-calendar-clock', external: true },
+  { label: '库位', to: '/browse/locations', icon: 'i-lucide-warehouse', external: true },
+  { label: '损坏待处理', to: '/browse/damage', icon: 'i-lucide-package-x', external: true },
 ]
 
 export const moreLinks = {

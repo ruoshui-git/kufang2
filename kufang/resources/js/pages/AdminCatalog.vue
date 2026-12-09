@@ -7,7 +7,7 @@ import FieldInput from '../components/FieldInput.vue'
 import { categoryName, queryPath } from '../admin'
 import type { CatalogItem, CatalogOptions, PageRows, Session } from '../wire'
 
-defineProps<{ session: Session; data: PageRows<CatalogItem>; catalogOptions: CatalogOptions; writable: boolean }>()
+const { writable } = defineProps<{ session: Session; data: PageRows<CatalogItem>; catalogOptions: CatalogOptions; writable: boolean }>()
 const path = '/admin/catalog'
 const query = new URLSearchParams(location.search)
 const original = {
@@ -17,7 +17,7 @@ const original = {
 const q = ref(original.q ?? '')
 const category = ref(original.uncategorized === 'true' ? 'uncategorized' : original.categoryId ?? '')
 const inactive = ref(original.includeRetired === 'true')
-const creating = ref(false)
+const creating = ref(writable && location.hash === '#new-item')
 function filter() {
   location.assign(queryPath(path, { q: q.value, categoryId: category.value === 'uncategorized' ? null : category.value,
     uncategorized: category.value === 'uncategorized' || null, includeRetired: inactive.value || null }))
@@ -31,7 +31,9 @@ function openItem(item: CatalogItem) {
   <AdminShell title="物品目录" :session="session">
     <CatalogStructure :session="session" :options="catalogOptions" :writable="writable" />
     <UButton v-if="writable" class="touch" type="button" :aria-expanded="creating" @click="creating = !creating">{{ creating ? '关闭新建物品' : '新建物品' }}</UButton>
-    <ItemForm v-if="creating" :session="session" :options="catalogOptions" @saved="openItem" />
+    <div v-if="creating" id="new-item">
+      <ItemForm :session="session" :options="catalogOptions" @saved="openItem" />
+    </div>
     <form class="panel stack" aria-label="筛选物品目录" @submit.prevent="filter">
       <div class="fields">
         <FieldInput id="catalog-q" v-model="q" label="物品名称或编码" type="search" />

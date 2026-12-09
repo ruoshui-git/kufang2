@@ -12,6 +12,7 @@ const props = defineProps<{
   entries: BrowseEntry[]; visible: K[]; collapsed: Set<string>; selected?: Set<string>;
   registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K; caption: string;
   rowHref: (row: OperatorRow) => string | undefined;
+  unitLabels?: Record<string, string>;
   sort: string; direction: 'asc' | 'desc'; sortable: string[];
 }>()
 const widths = defineModel<Partial<Record<K, number>>>('widths', { required: true })
@@ -51,8 +52,8 @@ const definitions = computed<TableColumn<BrowseEntry>[]>(() => [
       header: props.registry[key].label, enableSorting: props.sortable.includes(key),
       size: widthOf(key), minSize: props.registry[key].min, maxSize: props.registry[key].max,
       meta: {
-        class: { th: isPinned ? 'browse-pin' : '', td: isPinned ? 'browse-pin' : '' },
-        style: { th: { width: `${widthOf(key)}px` } },
+        class: { th: isPinned ? 'browse-pin' : '', td: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number'].filter(Boolean).join(' ') },
+        style: { th: { width: key === props.coverColumn ? 'calc(var(--cell-thumbnail) + 2 * var(--cell-pad-inline))' : `${widthOf(key)}px` } },
       },
     }
   }),
@@ -162,13 +163,13 @@ defineExpose({ focus })
         <template #body-top>
           <tr v-if="leading?.group" class="browse-first-band" :data-level="leading.group.parentKey ? 2 : 1">
             <td :colspan="visible.length + Number(selection)">
-              <BrowseGroupBand :group="leading.group" :collapsed="collapsed.has(identity(leading.group.key))"
+              <BrowseGroupBand :group="leading.group" :collapsed="collapsed.has(identity(leading.group.key))" :unit-labels="unitLabels"
                 :focus-id="leading.id" :tab="active === leading.id ? 0 : -1" @focus="wantedFocus = leading.id" @toggle="toggle(leading)" />
             </td>
           </tr>
         </template>
         <template #expanded="{ row }">
-          <BrowseGroupBand v-if="row.original.group" :group="row.original.group" :collapsed="collapsed.has(identity(row.original.group.key))"
+          <BrowseGroupBand v-if="row.original.group" :group="row.original.group" :collapsed="collapsed.has(identity(row.original.group.key))" :unit-labels="unitLabels"
             :focus-id="row.original.id" :tab="active === row.original.id ? 0 : -1"
             @focus="wantedFocus = row.original.id" @toggle="toggle(row.original)" />
         </template>
@@ -196,7 +197,9 @@ defineExpose({ focus })
                 :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</ULink>
               <span v-else :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</span>
             </div>
-            <span v-else class="browse-cell" :title="key === 'place' ? String(row.original.row.cells.placeLabel ?? '') : cellText(row.original.row, key)">
+            <UBadge v-else-if="key === 'place' && row.original.row.cells.placeCodePath" color="primary" variant="soft" icon="i-lucide-warehouse"
+              :title="String(row.original.row.cells.placeLabel ?? '')" class="browse-cell">{{ cellText(row.original.row, key) }}</UBadge>
+            <span v-else class="browse-cell" :class="{ 'browse-available': key === 'available' }" :title="cellText(row.original.row, key)">
               {{ cellText(row.original.row, key) }}
             </span>
           </template>
@@ -245,10 +248,14 @@ defineExpose({ focus })
 .browse-column-header { display: flex; align-items: center; position: relative; padding-inline-end: 12px; white-space: nowrap; min-height: var(--cell-control); }
 .browse-column-sort { padding-inline: 0; min-width: 0; font-weight: 650; }
 .browse-resize { position: absolute; inset: 0 -8px 0 auto; width: 18px; cursor: col-resize; touch-action: none; }
-.browse-resize::after { content: ''; position: absolute; inset: 25% 8px; background: var(--control-boundary); }
-.browse-resize:hover::after, .browse-resize:focus-visible::after { background: var(--focus); width: 3px; }
+.browse-resize::after { content: ''; position: absolute; inset: 25% 8px; background: transparent; }
+.browse-column-header:hover .browse-resize::after, .browse-resize:focus-visible::after { background: var(--focus); width: 2px; }
 .browse-cell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .browse-identity { font-weight: 650; }
+.browse-identity a { color: var(--brand); }
+.browse-identity a:hover { text-decoration: underline; }
+.browse-table-frame :deep(.browse-number) { text-align: end; }
+.browse-available { font-weight: 750; }
 .browse-identity:focus-visible { outline-offset: -2px; }
 @media (max-width: 599px), (pointer: coarse) {
   .browse-table-advances { display: none; }

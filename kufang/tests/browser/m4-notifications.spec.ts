@@ -65,7 +65,8 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
       expect(await signingOut.evaluate(() => Boolean(sessionStorage.getItem('kufang.csrf')))).toBe(!freshTab)
       const oldCookie = (await context.cookies()).find(cookie => cookie.name === 'kufang_session')
       expect(oldCookie?.value).toBeTruthy()
-      await signingOut.getByRole('button', { name: '退出登录' }).click()
+      await signingOut.getByRole('button', { name: '账户菜单' }).click()
+      await signingOut.getByRole('menuitem', { name: '退出登录' }).click()
       await expect(signingOut).toHaveURL(/\/login$/)
       const stale = await signingOut.request.get('/api/v1/push/devices', {
         headers: { Cookie: `kufang_session=${oldCookie?.value}` },

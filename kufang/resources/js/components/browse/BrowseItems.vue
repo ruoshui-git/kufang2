@@ -9,6 +9,7 @@ import { formatColumn, type BrowseColumn, type OperatorRow, type PrefixGroup } f
 const props = defineProps<{
   registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K;
   rowHref: (row: OperatorRow) => string | undefined;
+  unitLabels?: Record<string, string>;
   layout: 'card' | 'list'; visible: K[]; entries: BrowseEntry[]; collapsed: Set<string>; selected?: Set<string>;
 }>()
 const emit = defineEmits<{
@@ -31,9 +32,10 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
   <div class="browse-items" :class="`browse-items--${layout}`">
     <template v-for="entry in entries" :key="entry.id">
       <BrowseGroupBand v-if="entry.group" class="item-group" :group="entry.group" :collapsed="collapsed.has(identity(entry.group.key))"
-        @toggle="emit('toggleGroup', entry.group)" />
+        :unit-labels="unitLabels" @toggle="emit('toggleGroup', entry.group)" />
       <UCard v-else data-m7-result-row :data-browse-focus="entry.id" tabindex="-1"
-        class="browse-item" :ui="{ body: 'browse-item-body' }" @click="selectByClick($event, entry.row)">
+        class="browse-item" :ui="{ root: layout === 'list' ? 'rounded-none ring-0 bg-transparent' : undefined, body: 'browse-item-body' }"
+        @click="selectByClick($event, entry.row)">
         <BrowseCover v-if="hasCover" :cover="entry.row.operator?.thumbnail" :name="cellText(entry.row, identityColumn)"
           :interactive="!selected" @open="emit('cover', $event, entry.row)" />
         <div class="item-content">
@@ -49,7 +51,13 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
             <strong v-else class="item-name">{{ cellText(entry.row, identityColumn) }}</strong>
             <span v-for="key in primary" :key="key" class="item-amount" :aria-label="registry[key].label">{{ cellText(entry.row, key) }}</span>
           </div>
-          <dl v-if="fields.length" class="item-fields">
+          <p v-if="layout === 'list' && fields.length" class="item-metadata">
+            <template v-for="(key, index) in fields" :key="key">
+              <span v-if="index" aria-hidden="true"> · </span>
+              <span :title="registry[key].label">{{ cellText(entry.row, key) }}</span>
+            </template>
+          </p>
+          <dl v-else-if="fields.length" class="item-fields">
             <div v-for="key in fields" :key="key">
               <dt>{{ registry[key].label }}</dt><dd :title="cellText(entry.row, key)">{{ cellText(entry.row, key) }}</dd>
             </div>
@@ -64,6 +72,8 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
 
 <style scoped>
 .browse-items { display: grid; gap: .45rem; min-width: 0; }
+.browse-items--list { gap: 0; background: var(--surface); border: 1px solid var(--separator); border-radius: var(--radius-card); overflow: clip; }
+.browse-items--list .browse-item + .browse-item { border-top: 1px solid var(--separator); }
 .browse-items--card { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--preferred-card-width)), 1fr)); }
 .browse-items--card .item-group { grid-column: 1 / -1; }
 .browse-item { min-width: 0; --browse-cover-size: var(--phone-thumbnail); }
@@ -77,7 +87,9 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
 .item-content { flex: 1; min-width: 0; }
 .item-lead { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
 .item-name { font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
-.item-amount { font-weight: 650; color: var(--brand); font-variant-numeric: tabular-nums; }
+.item-name:is(a) { color: var(--brand); }
+.item-amount { margin-inline-start: auto; font-weight: 750; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.item-metadata { margin-block-start: .3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); font-size: var(--text-small); }
 .item-meta, .item-fields { display: flex; flex-wrap: wrap; gap: .1rem .55rem; color: var(--secondary); font-size: var(--text-small); }
 .item-fields div { display: flex; min-width: 0; gap: .25rem; }
 .item-fields dt { flex: none; }
