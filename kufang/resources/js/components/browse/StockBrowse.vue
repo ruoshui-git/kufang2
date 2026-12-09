@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import BrowseLightbox from './BrowseLightbox.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { errorMessage } from '../../api'
+import { errorMessage, handleAccessError, type ApiError } from '../../api'
 import ExportQueue from '../ExportQueue.vue'
 import BrowseItems from './BrowseItems.vue'
 import BrowseTable from './BrowseTable.vue'
 import BrowseTotals from './BrowseTotals.vue'
 import SaveBrowseView from './SaveBrowseView.vue'
+import StageSelection from './StageSelection.vue'
+import { selectionLabels, type SelectionRowId, type StageHandoff } from './stageSelection'
 import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
@@ -118,6 +120,8 @@ const lightbox = ref<{ url: string; name: string }>()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const selectionActions = computed(() => (props.stockUi?.selection ?? []).filter(action => !criteria.value.stockless || action === 'receipt'))
+const stagedSelection = ref<StageHandoff>()
+const selectedIds = computed(() => result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [])
 const searchSession = ref(false)
 const browse = ref<HTMLElement>()
 let position: { url: string; key: string; saved: StockPosition } | undefined
@@ -242,12 +246,14 @@ watch(revision, () => {
   focusedRow = null
   if (position) position.saved.focus = null
   selectionMode.value = false
+  stagedSelection.value = undefined
   columnOpen.value = false
   closePrivateOverlays()
 }, { flush: 'sync' })
 watch(criteria, next => {
   search.value = String(next.q ?? '')
   focusedRow = null
+  stagedSelection.value = undefined
   closePrivateOverlays()
 }, { flush: 'sync' })
 watch(criteria, () => void initializePosition(false), { flush: 'post' })
@@ -379,18 +385,37 @@ function select(row: OperatorRow) {
   if (set.has(key)) set.delete(key)
   else set.add(key)
   selected.value = set
+  stagedSelection.value = undefined
 }
 function setSelectionMode(enabled: boolean) {
   selectionMode.value = enabled && !historical.value && !!result.value
   if (!selectionMode.value) selected.value = new Set()
+  stagedSelection.value = undefined
 }
 
-// Phase 2 can enable selection once it has a capability-backed action, then pass
-// these original IDs and the echoed query to the R09 adapter.
+function removeSelected(rowIds: SelectionRowId[]) {
+  const removed = new Set(rowIds.map(identity))
+  selected.value = new Set([...selected.value].filter(key => !removed.has(key)))
+}
+
+function selectionInvalid(error: ApiError) {
+  setSelectionMode(false)
+  if (!handleAccessError(error)) void request()
+}
+
+function stageSelection(handoff: StageHandoff) {
+  if (handoff.kind === 'exact-entry') {
+    window.location.assign(handoff.href)
+    return
+  }
+  stagedSelection.value = handoff
+}
+
 defineExpose({
   setSelectionMode,
+  stagedSelection,
   selection: computed(() => awaitingResult.value ? { query: undefined, rowIds: [] } : ({
-    query: result.value?.query, rowIds: result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [],
+    query: result.value?.query, rowIds: selectedIds.value,
   })),
   exportColumns: computed(() => [...new Set([
     ...visible.value.flatMap(key => registry.value[key].exportKeys),
@@ -553,9 +578,11 @@ onBeforeUnmount(() => {
             <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :row-href="rowHref"
               :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
               @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
-            <p v-if="selectionMode" role="status" class="browse-notice">已选择 {{ selected.size }} 项
-              <UButton type="button" variant="ghost" color="neutral" @click="setSelectionMode(false)">取消</UButton>
-            </p>
+            <StageSelection v-if="selectionMode" :session="session" :view="view" :query="awaitingResult ? undefined : result.query"
+              :row-ids="selectedIds" :allowed-actions="selectionActions" @cancel="setSelectionMode(false)"
+              @remove="removeSelected" @invalidated="selectionInvalid" @stage="stageSelection" />
+            <UAlert v-if="stagedSelection" color="success" variant="soft"
+              :title="`${selectionLabels[stagedSelection.action]} · 已核对 ${stagedSelection.options.length} 条明细`" />
             <div v-if="result.nextCursor" class="browse-pagination">
               <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
               <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
