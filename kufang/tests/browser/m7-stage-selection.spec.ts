@@ -55,12 +55,13 @@ test('M7IR-15 asks the operator to narrow selections above 100 damage arrivals',
   for (const [additional, total] of [[1, 101], [99, 200]] as const) {
     await postDamage(additional)
     await selectDamage()
+    const selectedUrl = page.url()
     await expect(dialog).toContainText(`已核对 1 项，共 ${total} 条可用明细`)
     await expect(continueButton).toBeDisabled()
     await expect(dialog.getByRole('status')).toHaveText('每次可处理 100 条损坏来源。请返回并缩小选择范围。')
     await returnButton.click()
     await expect(dialog).toHaveCount(0)
-    await expect(page).toHaveURL(url)
+    await expect(page).toHaveURL(selectedUrl)
     await expect(selectedItem).toBeChecked()
     await expect(selection.getByRole('status')).toHaveText('已选择 1 项')
   }
