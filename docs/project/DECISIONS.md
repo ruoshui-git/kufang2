@@ -840,3 +840,15 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   3. **Account button keeps the login.** It shows the signed-in login, because the account schema has no display-name field; this amends D-084.2. Adding a display-name field is not M7 scope.
   4. **Independent review deferral extended (amends D-083).** It becomes one cumulative review of Phases 1–3, each against its own diff, run on an account that authored none of M7 once one refills. It is run and its findings are fixed before Phase 4's milestone gate. If no such account refills, root asks the owner before closing M7.
 - **Approved by:** root under D-046.
+
+## D-086: R09 arrival selection limit; Phase 3 accepted into Phase 4 — root decision under D-046 (2026-12-09)
+- **Evidence:**
+  - Phase 3 report (`integration/m7` `9acf2b8`). The R09 eligibility read can return up to 200 repair or disposal arrivals, while the frozen exact-arrival native starter accepts up to 100.
+  - M7UX2 recheck in REVIEW_FINDINGS.
+- **Rulings:**
+  1. **Both frozen limits stay.** The selection dialog asks the operator to narrow a selection over 100 arrivals before the exact editor opens. Eligibility still lists up to 200, so the operator sees the full set before narrowing. Native write validation is unchanged. No contract amendment.
+  2. **Phase 4 may start.**
+     - Before the polish work, it captures the Phase 3 surfaces (dashboard, item, lot, place and loan details, each editor with its picker open, admin lists, and the movement and loan create actions, M7UX-18) at both viewports to `m7-shots/phase3/` for root review.
+     - The three M7UX2 recheck nits go into the Phase 4 polish.
+  3. **The D-085.4 review needs an account that wrote no M7 code.** ws3, ws4, ws5 and personal have all authored M7 code. The owner is asked to refill ws1 or ws2. Phase 4 polish and the matrix may run meanwhile. The fresh-clone milestone gate runs only after that review's findings are fixed.
+- **Approved by:** root under D-046.

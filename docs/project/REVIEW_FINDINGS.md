@@ -560,3 +560,8 @@ Compared the 38 captures in `kufang2-data/m7-shots/phase2/` with the original's 
 | M7UX-18 | Low | Primary create actions are missing on movements (入库 split) and loans (登记借出 split); the original has them in the header. | Phase 3, with the editors: the same header slot and split-button pattern as 新建物品, plus a phone FAB. |
 
 **M7UX2 disposition (root, 2026-12-09):** M7UX-09..17 fixed in the shared layer before Phase 3 builds on it; M7UX-18 goes into Phase 3. The orchestrator recaptures the affected pages into `m7-shots/phase2b/` and then proceeds to Phase 3; root checks the recaptures asynchronously.
+
+**M7UX2 recheck (root, 2026-12-09):** M7UX-09..17 are resolved in the `m7-shots/phase2b/` captures (main capture `c9390fb`). Lists are fluid, and the movement and loan defaults fit at 1440 with the quantity column visible. Dates show as `YYYY-MM-DD HH:mm`. Type chips collapse into 更多类型. Breadcrumbs, the 盘盈 label, phone loan quantities, the drafts toolbar, the UEmpty states and the export table all match the fix. M7UX-18 is reported shipped in Phase 3 and is checked in the Phase 4 captures. Three nits, for Phase 4 polish:
+- the movement 可用变化 cells show a bare "−1" without the unit or direction mark the original uses ("+12 个 ↑");
+- export rows show "—" for 创建时间, and a job created outside a lens shows its scope as "导出任务";
+- desktop list cells top-align against the 32 px thumbnails instead of centering vertically.
