@@ -77,11 +77,27 @@ final class ReportDocuments
         }
     }
 
-    /** @param list<stdClass> $events
+    /**
+     * Internal R09 relation. Only matched, whole-readable loan rows get raw allocation keys.
+     *
+     * @param  array<string,true>  $selection
      * @return iterable<array<string,mixed>>
      */
-    private function operatorDocuments(array $events): iterable
+    public function selectedLoans(array $selection): iterable
     {
+        $events = array_unique(array_map(static fn ($id) => explode(':', (string) $id, 2)[0], array_keys($selection)));
+        yield from $this->operatorDocuments($this->events()->whereIn('e.id', $events)->get()->all(), $selection);
+    }
+
+    /** @param list<stdClass> $events
+     * @param  array<string,true>|null  $selection
+     * @return iterable<array<string,mixed>>
+     */
+    private function operatorDocuments(array $events, ?array $selection = null): iterable
+    {
+        if ($events === [] || $this->placeSet === []) {
+            return;
+        }
         $scopes = $this->visibility->documentScopes(array_map(static fn (stdClass $event): string => (string) $event->id, $events));
         if ($scopes === []) {
             return;
@@ -101,10 +117,14 @@ final class ReportDocuments
         }
         $balances = $this->loanBalances($ids);
         $outstanding = array_fill_keys((clone $balances)->where('balance.outstanding', '>', 0)->distinct()->pluck('k.event_id')->all(), true);
-        $allocations = $this->loanAllocations($balances)->get()->groupBy('event_id');
+        $query = $this->loanAllocations($balances);
+        if ($selection !== null) {
+            $query->addSelect('la.id as loan_allocation_id');
+        }
+        $allocations = $query->get()->groupBy('event_id');
         foreach ($events as $event) {
             if (isset($scopes[$event->id])) {
-                yield from $this->loans($event, $scopes[$event->id], isset($outstanding[$event->id]), $allocations[$event->id] ?? []);
+                yield from $this->loans($event, $scopes[$event->id], isset($outstanding[$event->id]), $allocations[$event->id] ?? [], $selection);
             }
         }
     }
@@ -316,9 +336,10 @@ final class ReportDocuments
 
     /** @param list<string> $scope
      * @param  iterable<stdClass>|null  $allocations
+     * @param  array<string,true>|null  $selection
      * @return iterable<array<string,mixed>>
      */
-    private function loans(stdClass $event, array $scope, ?bool $outstanding = null, ?iterable $allocations = null): iterable
+    private function loans(stdClass $event, array $scope, ?bool $outstanding = null, ?iterable $allocations = null, ?array $selection = null): iterable
     {
         if ($outstanding === null || $allocations === null) {
             $balances = $this->loanBalances([(string) $event->id]);
@@ -357,15 +378,32 @@ final class ReportDocuments
                 $this->endpointFact($detail, 'origin', [$this->endpoints->endpoint('place', $allocation->source_place_id)]);
             }
             if ($this->query['layout'] === 'lines') {
+                if ($selection !== null) {
+                    if (! isset($selection[$detail['id']])) {
+                        continue;
+                    }
+                    $detail['_selection'][] = self::loanSelection($allocation);
+                }
                 yield $this->projectRecord($detail);
             } else {
+                if ($selection !== null) {
+                    $base['_selection'][] = self::loanSelection($allocation);
+                }
                 $this->budget?->charge(192 + strlen((string) $allocation->base_unit));
                 self::rollup($base, $detail);
             }
         }
-        if ($this->query['layout'] === 'records' && $base['byUnit'] !== []) {
+        if ($this->query['layout'] === 'records' && $base['byUnit'] !== []
+            && ($selection === null || isset($selection[$base['id']]))) {
             yield $this->projectRecord($base);
         }
+    }
+
+    /** @return array{allocationId: string, placeId: string, outstanding: string} */
+    private static function loanSelection(stdClass $allocation): array
+    {
+        return ['allocationId' => $allocation->loan_allocation_id, 'placeId' => $allocation->source_place_id,
+            'outstanding' => Wire::decimal($allocation->outstanding)];
     }
 
     /** @param list<string> $scope
