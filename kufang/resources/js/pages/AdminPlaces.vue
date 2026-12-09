@@ -178,10 +178,12 @@ async function lifecycle(action: 'retire' | 'delete') {
       </template>
       <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error) }}</p>
     </section>
-    <ul v-if="tree.length" class="panel stack" aria-label="库位树">
-      <AdminPlaceBranch v-for="branch in tree" :key="branch.id" :branch="branch" @select="select" @child="open(undefined, $event)" />
-    </ul>
-    <p v-else>没有符合条件的库位。</p>
+    <UCard v-if="tree.length">
+      <ul class="stack" aria-label="库位树">
+        <AdminPlaceBranch v-for="branch in tree" :key="branch.id" :branch="branch" @select="select" @child="open(undefined, $event)" />
+      </ul>
+    </UCard>
+    <UEmpty v-else icon="i-lucide-warehouse" title="没有符合条件的库位。" />
     <a v-if="data.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.nextCursor })">下一页</a>
   </AdminShell>
 </template>

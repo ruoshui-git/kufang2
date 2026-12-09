@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { TableColumn } from '@nuxt/ui'
 import AdminShell from '../components/AdminShell.vue'
 import ActivityTypes from '../components/ActivityTypes.vue'
 import FieldInput from '../components/FieldInput.vue'
@@ -25,6 +26,7 @@ const endsOn = ref('')
 const archived = ref(false)
 const placeIds = ref<string[]>([])
 const placeToAdd = ref('')
+const columns: TableColumn<Activity>[] = [{ id: 'name', header: '活动名称' }, { id: 'status', header: '状态' }]
 let id = ''
 function filter() {
   location.assign(queryPath(path, { q: q.value, from: from.value, through: through.value, includeArchived: includeArchived.value || null }))
@@ -111,13 +113,15 @@ async function remove() {
         </div>
       </fieldset>
     </form>
-    <ul v-if="data.activities.rows.length" class="panel stack">
-      <li v-for="activity in data.activities.rows" :key="activity.id" class="actions">
+    <UTable v-if="data.activities.rows.length" :data="data.activities.rows" :columns="columns" caption="活动">
+      <template #name-cell="{ row: { original: activity } }">
         <UButton class="touch break-anywhere" type="button" color="neutral" variant="ghost" @click="open(activity)">{{ activity.label }}</UButton>
-        <span v-if="activity.archived" class="muted">已归档</span>
-      </li>
-    </ul>
-    <p v-else>没有符合条件的活动。</p>
+      </template>
+      <template #status-cell="{ row: { original: activity } }">
+        <UBadge :color="activity.archived ? 'neutral' : 'primary'" variant="soft">{{ activity.archived ? '已归档' : '在用' }}</UBadge>
+      </template>
+    </UTable>
+    <UEmpty v-else icon="i-lucide-calendar" title="没有符合条件的活动。" />
     <a v-if="data.activities.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.activities.nextCursor })">下一页</a>
   </AdminShell>
 </template>

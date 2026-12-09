@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { TableColumn } from '@nuxt/ui'
 import AdminShell from '../components/AdminShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { placeName, queryPath, roles } from '../admin'
@@ -15,6 +16,7 @@ const query = new URLSearchParams(location.search)
 const view = query.get('view') === 'attributions' ? 'attributions' : 'members'
 const q = ref(query.get('q') ?? '')
 const records = computed(() => props.data[view])
+const columns: TableColumn<Member | Attribution>[] = [{ id: 'name', header: '姓名' }, { id: 'status', header: '状态' }]
 const edit = ref<Member | Attribution>()
 const editing = ref(false)
 const name = ref('')
@@ -99,13 +101,15 @@ function addScope() {
         </div>
       </fieldset>
     </form>
-    <ul v-if="records.rows.length" class="panel stack">
-      <li v-for="record in records.rows" :key="record.id" class="actions">
+    <UTable v-if="records.rows.length" :data="records.rows" :columns="columns" :caption="view === 'members' ? '借用人' : '业务署名人员'">
+      <template #name-cell="{ row: { original: record } }">
         <UButton class="touch break-anywhere" type="button" variant="ghost" color="neutral" @click="open(record)">{{ record.displayName }}</UButton>
-        <span v-if="!record.active" class="muted">已停用</span>
-      </li>
-    </ul>
-    <p v-else>没有符合条件的人员。</p>
+      </template>
+      <template #status-cell="{ row: { original: record } }">
+        <UBadge :color="record.active ? 'primary' : 'neutral'" variant="soft">{{ record.active ? '已启用' : '已停用' }}</UBadge>
+      </template>
+    </UTable>
+    <UEmpty v-else icon="i-lucide-users" title="没有符合条件的人员。" />
     <a v-if="records.nextCursor" class="text-link touch" :href="queryPath(path, { view, q: query.get('q'), cursor: records.nextCursor })">下一页</a>
   </AdminShell>
 </template>

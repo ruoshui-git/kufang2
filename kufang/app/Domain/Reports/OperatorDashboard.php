@@ -71,7 +71,7 @@ final class OperatorDashboard
     }
 
     /** @param array<string,mixed> $query
-     * @param list<string> $places
+     * @param  list<string>  $places
      * @return list<array<string,mixed>>
      */
     private function preview(string $view, array $query, array $places, ?ReportDocumentFacets $facets = null): array
@@ -123,8 +123,8 @@ final class OperatorDashboard
     }
 
     /** @param array<string,mixed> $query
-     * @param array<string,mixed> $base
-     * @param list<string> $places
+     * @param  array<string,mixed>  $base
+     * @param  list<string>  $places
      * @return array{list<array<string,mixed>>,array{count:string,rows:list<array<string,string>>}}
      */
     private function stockPanels(array $query, array $base, array $places): array
