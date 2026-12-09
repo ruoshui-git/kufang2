@@ -141,14 +141,13 @@ test('catalog, quantities and barcodes through admin pages', async ({ page, base
   expect(await index?.headerValue('vary')).toContain('X-Inertia')
   await capture(page, 'admin-index')
   await page.getByRole('link', { name: '物品目录' }).click()
-  await page.getByText('分类和单位', { exact: true }).click()
+  await page.getByRole('button', { name: '分类和单位', exact: true }).click()
   const category = `合成分类 ${seed.tag}`
   await page.getByLabel('名称', { exact: true }).fill(category)
   await page.getByRole('button', { name: '保存分类' }).click()
-  await expect(page.getByLabel('分类', { exact: true }).locator('option', { hasText: category })).toHaveCount(1)
-
   await page.getByRole('button', { name: '新建物品', exact: true }).click()
   const form = page.getByRole('form', { name: '新建物品' })
+  await expect(form.getByLabel('分类', { exact: true }).getByRole('option', { name: category })).toHaveCount(1)
   const code = `UI-${seed.tag.toUpperCase()}`
   await form.getByLabel('物品编码').fill(code)
   await form.getByLabel('物品名称').fill(simpleItem.name)
@@ -225,7 +224,7 @@ test('place move confirmation, people, activities and account grants', async ({ 
   await page.getByLabel('登录名').fill(seed.outsider.login)
   await page.getByRole('button', { name: '搜索', exact: true }).click()
   await page.getByRole('link', { name: seed.outsider.login }).click()
-  await page.getByText('运维命令', { exact: true }).click()
+  await page.getByRole('button', { name: '运维命令', exact: true }).click()
   const commands = page.locator('code')
   await expect(commands).toHaveText([
     './kufang/run account-create --login LOGIN --reason REASON',

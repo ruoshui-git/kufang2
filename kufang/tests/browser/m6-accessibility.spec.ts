@@ -373,8 +373,8 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await page.goto(`/admin/catalog/items/${seed.lamp}`)
   await dismissConfirm(page, page.getByRole('button', { name: '删除物品' }), /删除物品/)
   await page.goto('/admin/catalog')
-  await activate(page, page.locator('summary').filter({ hasText: '分类和单位' }))
-  await page.getByLabel('记录', { exact: true }).selectOption(category)
+  await activate(page, page.getByRole('button', { name: '分类和单位', exact: true }))
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '记录', exact: true }), /合成无障碍分类/)
   await audit(page, 'catalog-structure-expanded')
   await dismissConfirm(page, page.getByRole('button', { name: '删除分类' }), /删除分类/)
 
