@@ -78,6 +78,10 @@ final class PageController
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
+                        if ($component === 'OperatorItem') {
+                            $props['canEditItem'] = $access->mode('catalog_read') === 'direct'
+                                && $access->mode('catalog_write') === 'direct';
+                        }
                         if ($component === 'Dashboard') {
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $scope = $access->descendants($data['cards'][0]['filters']['placeId']);
@@ -164,6 +168,9 @@ final class PageController
                 };
                 $display = $this->display($component, $data, $store, $access);
                 $props += ['data' => $data, 'display' => $display];
+                if ($component === 'OperatorTrace') {
+                    $props['canViewItem'] = $this->detailItemVisible($access, $data['itemId']);
+                }
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
                     $props['review'] = (new DraftReviews($store, $access))->status($data['id']);
@@ -195,6 +202,10 @@ final class PageController
                     if ($props['data']['opening'] !== null) {
                         $props['data']['opening']['source'] = null;
                     }
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, [
+                        ...array_column($data['lines'], 'entryUnit'), ...array_column($data['lines'], 'baseUnit'),
+                        ...array_column($data['count']['rows'] ?? [], 'baseUnit'), ...array_column((array) $display['items'], 'baseUnit'),
+                    ]);
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {
@@ -543,6 +554,7 @@ final class PageController
             'DraftReview' => $data['input']['lines'] ?? array_column($data['input']['observations'] ?? [], 'key'),
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanDetail', 'LoanSettlement' => $data['allocations'],
+            'EventDetail' => array_column([...($data['opening']['before'] ?? []), ...($data['opening']['target'] ?? [])], 'key'),
             'Report' => [$data['manifest']['query'] ?? []],
             default => [],
         };

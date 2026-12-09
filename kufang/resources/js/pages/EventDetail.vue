@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { ref } from 'vue'
+import type { TableColumn } from '@nuxt/ui'
+import { computed, ref, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
+import DetailHeader from '../components/DetailHeader.vue'
+import ListDate from '../components/ListDate.vue'
 import IntakeEvidenceList from '../components/IntakeEvidenceList.vue'
 import EventMedia from '../components/media/EventMedia.vue'
 import type { EventMediaData } from '../media'
 import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { stagedImage } from '../recordEvidence'
-import { conditions, kindName, recordStates, siteTime, unitName } from '../locale'
-import type { EventRecord, Session } from '../wire'
+import { conditions, kindName, recordStates, unitName } from '../locale'
+import type { Display, EventRecord, Session } from '../wire'
 
-const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null }>()
+const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null; display?: Display; unitLabels: Record<string, string> }>()
 const { error, showError, submit } = useCommand(() => props.session)
 const file = ref<File>()
 const uploading = ref(false)
@@ -24,11 +27,10 @@ const relationship: Record<string, string> = { original: '原始凭证', reverse
   opening_successor: '后一份期初凭证', custody_recovery: '收回物品' }
 const peopleRoles: Record<string, string> = { activity: '活动', recorder: '录入人', handler: '经手人', witness: '见证人' }
 
-function select(event: Event) {
-  file.value = (event.target as HTMLInputElement).files?.[0]
+watch(file, () => {
   staged.value = undefined
   uploadKey = crypto.randomUUID()
-}
+}, { flush: 'sync' })
 async function attach() {
   if (!file.value || uploading.value) return
   uploading.value = true
@@ -49,103 +51,136 @@ async function attach() {
 function place(id: string) {
   return props.data.places.find(row => row.id === id)?.path.join(' / ') ?? id
 }
+const title = computed(() => `${kindName(props.data.posted.kind)}凭证 ${props.data.posted.eventId}`)
+const unit = (code: string) => props.unitLabels[code] ?? unitName(code)
+const quantityClass = { th: 'text-end whitespace-nowrap', td: 'text-end tabular-nums whitespace-nowrap' }
+const quantity = (id: string, header: string) => ({ id, header, meta: { class: quantityClass } })
+const allocationColumns: TableColumn<EventRecord['lines'][number]['allocations'][number]>[] = [
+  { id: 'trace', header: '批次 / 单件' }, { id: 'legs', header: '库位与变化' }, quantity('qty', '数量'),
+]
+const countColumns: TableColumn<NonNullable<EventRecord['count']>['rows'][number]>[] = [
+  { id: 'itemName', header: '物品', meta: { class: { td: 'whitespace-normal min-w-28' } } }, { id: 'place', header: '库位' },
+  quantity('baseline', '账面'), quantity('observed', '实存'), quantity('difference', '差异'), { id: 'reason', header: '原因' },
+]
+const openingColumns: TableColumn<NonNullable<EventRecord['opening']>['before'][number]>[] = [
+  { id: 'item', header: '物品' }, { id: 'place', header: '库位' }, { id: 'condition', header: '状态' }, quantity('qty', '数量'),
+]
+const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
+  { id: 'id', header: '凭证' }, { id: 'effectiveAt', header: '生效时间' }, { id: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },
+]
 </script>
 
 <template>
-  <Head :title="`${kindName(data.posted.kind)}凭证 ${data.posted.eventId}`" />
-  <Shell :session="session" :title="`${kindName(data.posted.kind)}凭证 ${data.posted.eventId}`">
-    <h1>{{ kindName(data.posted.kind) }}凭证 {{ data.posted.eventId }}</h1>
-    <div class="actions">
-      <a class="touch text-link" :href="historyPath">业务记录</a>
-      <a class="touch text-link" :href="`${eventPath}/print`">打印凭证</a>
-      <a v-if="data.eligibleActions.length" class="touch text-link" :href="`${eventPath}/correct`">更正凭证</a>
-    </div>
-    <dl class="panel details">
-      <dt>状态</dt><dd>{{ recordStates[data.state] }}</dd>
-      <dt>操作人</dt><dd>{{ data.actorId }}</dd>
-      <template v-if="data.approverId"><dt>审批人</dt><dd>{{ data.approverId }}</dd></template>
-      <dt>生效时间</dt><dd>{{ siteTime(data.posted.effectiveAt) }}</dd>
-      <dt>记录时间</dt><dd>{{ siteTime(data.posted.recordedAt) }}</dd>
-      <template v-if="data.reason"><dt>原因</dt><dd class="verbatim">{{ data.reason }}</dd></template>
-      <template v-if="data.note"><dt>备注</dt><dd class="verbatim">{{ data.note }}</dd></template>
-      <template v-if="data.source"><dt>来源</dt><dd>{{ data.source }}</dd></template>
-      <template v-if="data.receiptPurpose"><dt>用途</dt><dd>{{ data.receiptPurpose }}</dd></template>
-      <template v-if="data.donorId"><dt>捐赠人</dt><dd>{{ data.donorId }}</dd></template>
-      <template v-if="data.declared"><dt>申报金额</dt><dd>{{ data.declared.amount }} {{ data.declared.currency }}</dd></template>
-      <template v-for="(person, role) in data.attribution" :key="role">
-        <template v-if="person"><dt>{{ peopleRoles[role] }}</dt><dd>{{ person.label }}</dd></template>
-      </template>
-      <dt>入账库位</dt><dd><ul><li v-for="row in data.places" :key="row.id">{{ row.path.join(' / ') }}</li></ul></dd>
-    </dl>
-    <section v-if="data.lines.length" class="stack">
-      <h2>物品明细</h2>
-      <ol class="stack">
-        <li v-for="(line, index) in data.lines" :key="index" class="panel stack">
-          <h3>{{ line.itemName }}</h3>
-          <p>{{ line.entryQty }} {{ unitName(line.entryUnit) }} × {{ line.factor }} = {{ line.baseQty }} {{ unitName(line.baseUnit) }}</p>
-          <ul class="stack">
-            <li v-for="(row, n) in line.allocations" :key="n">
-              <p>{{ row.qty }} {{ unitName(line.baseUnit) }}<template v-if="row.lotCode"> · 批次 {{ row.lotCode }} · 版本 {{ row.lotRevision }}</template>
-                <template v-if="row.assetTag"> · 单件 {{ row.assetTag }}</template></p>
-              <p v-if="row.expiryLast">有效期 {{ row.expiryFirst }} 至 {{ row.expiryLast }}</p>
-              <p v-for="leg in row.legs" :key="`${leg.placeId}:${leg.condition}`">{{ place(leg.placeId) }} · {{ conditions[leg.condition] }} · {{ leg.delta }}</p>
-              <p v-if="row.loan" class="break-anywhere">
-                借用人 {{ row.loan.borrowerId }} · {{ place(row.loan.sourcePlaceId) }}
-                <span v-if="row.loan.activity"> · {{ row.loan.activity.label }}</span>
-                <a v-if="row.loan.checkoutId && row.loan.checkoutId !== data.posted.eventId" class="touch text-link" :href="`/loans/${row.loan.checkoutId}`">借出凭证</a>
+  <Head :title="title" />
+  <Shell :session="session" :title="title">
+    <DetailHeader :title="title" :back="{ label: '业务记录', to: historyPath }"
+      :primary="{ label: '打印凭证', to: `${eventPath}/print`, icon: 'i-lucide-printer' }"
+      :actions="data.eligibleActions.length ? [{ label: '更正凭证', to: `${eventPath}/correct`, external: true, icon: 'i-lucide-pencil' }] : []" />
+    <UCard data-detail-event-summary>
+      <dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div><dt>状态</dt><dd><UBadge :color="data.state === 'posted' ? 'primary' : 'neutral'" variant="soft">{{ recordStates[data.state] }}</UBadge></dd></div>
+        <div><dt>操作人</dt><dd class="break-anywhere">{{ data.actorId }}</dd></div>
+        <div><dt>生效时间</dt><dd><ListDate :value="data.posted.effectiveAt" show-time /></dd></div>
+        <div><dt>记录时间</dt><dd><ListDate :value="data.posted.recordedAt" show-time /></dd></div>
+        <div v-if="data.approverId"><dt>审批人</dt><dd class="break-anywhere">{{ data.approverId }}</dd></div>
+        <div v-if="data.source"><dt>来源</dt><dd class="break-anywhere">{{ data.source }}</dd></div>
+        <div v-if="data.receiptPurpose"><dt>用途</dt><dd class="break-anywhere">{{ data.receiptPurpose }}</dd></div>
+        <div v-if="data.donorId"><dt>捐赠人</dt><dd class="break-anywhere">{{ data.donorId }}</dd></div>
+        <div v-if="data.declared"><dt>申报金额</dt><dd>{{ data.declared.amount }} {{ data.declared.currency }}</dd></div>
+        <template v-for="(person, role) in data.attribution" :key="role">
+          <div v-if="person"><dt>{{ peopleRoles[role] }}</dt><dd class="break-anywhere">{{ person.label }}</dd></div>
+        </template>
+        <div v-if="data.places.length" class="col-span-full"><dt>入账库位</dt><dd><ul class="flex flex-wrap gap-x-4 gap-y-1">
+          <li v-for="row in data.places" :key="row.id"><ULink :to="`/places/${row.id}`" external class="text-link">{{ row.path.join(' / ') }}</ULink></li>
+        </ul></dd></div>
+        <div v-if="data.reason" class="col-span-full"><dt>原因</dt><dd class="verbatim">{{ data.reason }}</dd></div>
+        <div v-if="data.note" class="col-span-full"><dt>备注</dt><dd class="verbatim">{{ data.note }}</dd></div>
+      </dl>
+    </UCard>
+    <UCard v-if="data.lines.length" data-detail-event-lines>
+      <template #header><h2>物品明细</h2></template>
+      <ol class="grid gap-4 divide-y divide-default">
+        <li v-for="(line, index) in data.lines" :key="index" class="min-w-0 space-y-2 pb-4 last:pb-0">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 class="break-anywhere">{{ line.itemName }}</h3>
+            <p class="tabular-nums">{{ line.entryQty }} {{ unit(line.entryUnit) }}<template v-if="line.entryUnit !== line.baseUnit || line.factor !== '1'">
+              × {{ line.factor }} = {{ line.baseQty }} {{ unit(line.baseUnit) }}
+            </template></p>
+          </div>
+          <UTable v-if="line.allocations.length" :data="line.allocations" :columns="allocationColumns" :caption="line.itemName">
+            <template #trace-cell="{ row }">
+              <p v-if="row.original.lotCode">批次 {{ row.original.lotCode }} · 版本 {{ row.original.lotRevision }}</p>
+              <p v-if="row.original.assetTag">单件 {{ row.original.assetTag }}</p>
+              <p v-if="row.original.expiryFirst">有效期 <ListDate :value="row.original.expiryFirst" /><template v-if="row.original.expiryLast && row.original.expiryLast !== row.original.expiryFirst"> 至 <ListDate :value="row.original.expiryLast" /></template></p>
+              <span v-if="!row.original.lotCode && !row.original.assetTag">—</span>
+            </template>
+            <template #legs-cell="{ row }">
+              <p v-for="leg in row.original.legs" :key="`${leg.placeId}:${leg.condition}`">{{ place(leg.placeId) }} · {{ conditions[leg.condition] }} · {{ leg.delta }} {{ unit(line.baseUnit) }}</p>
+              <p v-if="row.original.loan" class="break-anywhere">
+                借用人 {{ row.original.loan.borrowerId }} · {{ place(row.original.loan.sourcePlaceId) }}
+                <template v-if="row.original.loan.activity"> · {{ row.original.loan.activity.label }}</template>
+                <ULink v-if="row.original.loan.checkoutId && row.original.loan.checkoutId !== data.posted.eventId" :to="`/loans/${row.original.loan.checkoutId}`" external class="text-link">借出凭证</ULink>
               </p>
-            </li>
-          </ul>
+            </template>
+            <template #qty-cell="{ row }">{{ row.original.qty }} {{ unit(line.baseUnit) }}</template>
+          </UTable>
         </li>
       </ol>
-    </section>
-    <section v-if="data.count" class="panel stack">
-      <h2>盘点结果</h2>
-      <p>{{ siteTime(data.count.observedAt) }}</p>
-      <ul class="stack">
-        <li v-for="(row, index) in data.count.rows" :key="index">
-          {{ row.itemName }} · {{ place(row.key.placeId) }} · 账面 {{ row.baseline }} · 实存 {{ row.observed ?? '—' }}
-          · 差异 {{ row.difference ?? '—' }} {{ unitName(row.baseUnit) }}
-          <p v-if="row.reason">{{ row.reason }}</p>
-        </li>
-      </ul>
-    </section>
-    <section v-if="data.opening" class="panel stack">
-      <h2>期初库存</h2>
-      <template v-for="(rows, name) in { '替换前': data.opening.before, '替换后': data.opening.target }" :key="name">
-        <h3>{{ name }}</h3>
-        <p v-if="!rows.length">无库存</p>
-        <ul v-else><li v-for="(row, index) in rows" :key="index">{{ row.key.itemId }} · {{ place(row.key.placeId) }} · {{ row.qty }}</li></ul>
-      </template>
-    </section>
-    <section v-if="data.links.length" class="stack">
-      <h2>关联凭证</h2>
-      <ul class="stack">
-        <li v-for="link in data.links" :key="`${link.relation}:${link.id}`" class="panel">
-          <a class="touch text-link" :href="`/events/${link.id}`">{{ relationship[link.relation] ?? '关联凭证' }} {{ link.id }}</a>
-          <p>{{ siteTime(link.effectiveAt) }} · {{ link.actorId }}</p>
-          <p v-if="link.reason">{{ link.reason }}</p>
-        </li>
-      </ul>
-    </section>
+    </UCard>
+    <UCard v-if="data.count">
+      <template #header><h2>盘点结果</h2></template>
+      <p class="mb-2 text-muted"><ListDate :value="data.count.observedAt" show-time /></p>
+      <UTable v-if="data.count.rows.length" :data="data.count.rows" :columns="countColumns" caption="盘点结果">
+        <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
+        <template #baseline-cell="{ row }">{{ row.original.baseline }} {{ unit(row.original.baseUnit) }}</template>
+        <template #observed-cell="{ row }">{{ row.original.observed === null ? '—' : `${row.original.observed} ${unit(row.original.baseUnit)}` }}</template>
+        <template #difference-cell="{ row }">{{ row.original.difference === null ? '—' : `${row.original.difference} ${unit(row.original.baseUnit)}` }}</template>
+        <template #reason-cell="{ row }">{{ row.original.reason ?? '—' }}</template>
+      </UTable>
+      <UEmpty v-else icon="i-lucide-clipboard-check" title="暂无盘点明细" />
+    </UCard>
+    <UCard v-if="data.opening">
+      <template #header><h2>期初库存</h2></template>
+      <div class="stack">
+        <section v-for="(rows, name) in { '替换前': data.opening.before, '替换后': data.opening.target }" :key="name" class="stack">
+          <h3>{{ name }}</h3>
+          <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name">
+            <template #item-cell="{ row }">{{ display?.items[row.original.key.itemId]?.name ?? row.original.key.itemId }}</template>
+            <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
+            <template #condition-cell="{ row }">{{ conditions[row.original.key.condition] }}</template>
+            <template #qty-cell="{ row }">{{ row.original.qty }} {{ unit(display?.items[row.original.key.itemId]?.baseUnit ?? '') }}</template>
+          </UTable>
+          <UEmpty v-else icon="i-lucide-package" title="无库存" />
+        </section>
+      </div>
+    </UCard>
+    <UCard v-if="data.links.length">
+      <template #header><h2>关联凭证</h2></template>
+      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证">
+        <template #id-cell="{ row }"><ULink :to="`/events/${row.original.id}`" external class="text-link">{{ relationship[row.original.relation] ?? '关联凭证' }} {{ row.original.id }}</ULink></template>
+        <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
+        <template #reason-cell="{ row }">{{ row.original.reason ?? '—' }}</template>
+      </UTable>
+    </UCard>
     <IntakeEvidenceList parent-type="event" :id="data.posted.eventId" />
     <EventMedia v-if="media" :data="media" :session="session" :signed="data.attachments" />
-    <section v-if="!media && data.attachments.length" class="stack">
-      <h2>凭证附件</h2>
+    <UCard v-if="!media && data.attachments.length">
+      <template #header><h2>凭证附件</h2></template>
       <ul class="stack">
-        <li v-for="attachment in data.attachments" :key="attachment.id" class="panel">
+        <li v-for="attachment in data.attachments" :key="attachment.id">
           <a class="touch text-link break-anywhere" :href="`/api/v1/attachments/${attachment.id}/original`">{{ attachment.filename }}</a>
-          <p v-if="attachment.attachedAt">签署副本 · {{ siteTime(attachment.attachedAt) }} · {{ attachment.actorId }}</p>
+          <p v-if="attachment.attachedAt">签署副本 · <ListDate :value="attachment.attachedAt" show-time /> · {{ attachment.actorId }}</p>
         </li>
       </ul>
-    </section>
-    <section v-if="data.canAttachSignedCopy" class="stack">
-      <form class="panel stack" @submit.prevent="attach">
-        <label for="signed-copy">附加签署副本（JPEG 或 PNG）</label>
-        <input id="signed-copy" class="touch" type="file" accept="image/jpeg,image/png" :disabled="uploading" @change="select" />
+    </UCard>
+    <UCard v-if="data.canAttachSignedCopy">
+      <template #header><h2>签署副本</h2></template>
+      <form class="stack" @submit.prevent="attach">
+        <label for="signed-copy" class="sr-only">附加签署副本（JPEG 或 PNG）</label>
+        <UFileUpload id="signed-copy" v-model="file" accept="image/jpeg,image/png" label="选择签署副本" description="JPEG 或 PNG" :disabled="uploading" />
         <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ errorMessage(error) }}</p>
-        <UButton class="touch w-fit" type="submit" :disabled="!file || uploading">{{ uploading ? '正在上传…' : '添加签署副本' }}</UButton>
+        <UButton class="w-fit" type="submit" :disabled="!file" :loading="uploading">添加签署副本</UButton>
       </form>
-    </section>
+    </UCard>
   </Shell>
 </template>

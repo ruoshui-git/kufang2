@@ -1,0 +1,75 @@
+<?php
+
+namespace Tests\Feature\M7;
+
+use const Tests\Feature\M4Blackbox\A;
+use const Tests\Feature\M4Blackbox\B;
+use const Tests\Feature\M4Blackbox\BASELINE;
+use const Tests\Feature\M4Blackbox\ITEM;
+
+use Tests\Feature\M2Blackbox\Fixture;
+
+use function Tests\Feature\M2Blackbox\error;
+use function Tests\Feature\M2Blackbox\line;
+use function Tests\Feature\M2Blackbox\receipt;
+use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\clock;
+use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\path;
+use function Tests\Feature\M4Blackbox\post;
+use function Tests\Feature\M4Blackbox\seed;
+
+require_once __DIR__.'/../M4Blackbox/Support.php';
+
+test('detail pages attach readable unit labels only to authorized browser records', function (): void {
+    $fixture = seed();
+    $fixture->sql("UPDATE unit SET label = '合成件' WHERE code = 'm2ea'");
+    $fixture->sql("INSERT INTO unit (code,label,quantity_scale) VALUES ('unused','Synthetic unrelated unit',0)");
+    $receipt = post('/receipts', receipt(A, qty: '8'), BASELINE)['eventId'];
+    $checkout = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'loanAllocationIds' => [uid(1910)]],
+    ]])['eventId'];
+    $headers = clock() + ['X-Inertia' => 'true'];
+    foreach (['/loans/'.$checkout => '/loans/'.$checkout, '/events/'.$receipt => '/events/'.$receipt.'/record'] as $browser => $api) {
+        [$status, $body] = \sendRaw('GET', $browser, actor: Fixture::ADMIN, headers: $headers);
+        $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+        expect($status)->toBe(200)
+            ->and($props['unitLabels'])->toBe(['m2ea' => '合成件'])
+            ->and(get($api))->not->toHaveKey('unitLabels');
+        [$denied, $response] = \sendRaw('GET', $browser, actor: Fixture::EAST, headers: $headers);
+        expect($denied)->toBe(404)->and($response)->not->toContain('合成件');
+    }
+    expect(get('/operator/loans/'.$checkout.'/history')['rows'])->toBe([]);
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name IN ('catalog_read', 'settle')", [uid(Fixture::WEST)]);
+    [$status, $body] = \sendRaw('GET', '/loans/'.$checkout, actor: Fixture::WEST, headers: $headers);
+    $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+    expect($status)->toBe(200)
+        ->and($props['unitLabels'])->toBe([])
+        ->and($props['canSettle'])->toBeFalse()
+        ->and($props['data']['allocations'][0]['remaining'])->toBe('2');
+});
+
+test('item detail table queries preserve the item cut-off and readable place and record scope', function (): void {
+    seed();
+    $west = post('/receipts', receipt(A, qty: '8'), BASELINE)['eventId'];
+    $east = post('/receipts', receipt(B, qty: '5'), BASELINE)['eventId'];
+    $checkout = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'loanAllocationIds' => [uid(1911)]],
+    ]])['eventId'];
+    $item = get('/operator/items/'.uid(ITEM), actor: Fixture::WEST);
+    $scope = ['profile' => 'operator', 'itemId' => uid(ITEM), 'asOf' => $item['stock']['asOf'], 'limit' => 12];
+    $holdings = $scope + ['sort' => 'place', 'columns' => 'placeCodePath,available,loaned,damaged,placeLabel,baseUnit'];
+    $rows = get('/browse/locations', $holdings, Fixture::WEST)['rows'];
+    expect(array_column($rows, 'cells'))->toBe([['placeCodePath' => 'P210/P211', 'available' => '6', 'loaned' => '2',
+        'damaged' => '0', 'placeLabel' => 'M2 place 211', 'baseUnit' => 'm2ea']]);
+    expect(get('/browse/locations', $holdings + ['placeId' => uid(A)], Fixture::WEST)['rows'])->toBe($rows);
+    error(request('GET', path('/browse/locations', $holdings + ['placeId' => uid(B)]), actor: Fixture::WEST), 404, 'NOT_FOUND');
+
+    $movementRows = get('/browse/movements', $scope + ['columns' => 'recordId,effectiveAt,kind,touched'], Fixture::WEST)['rows'];
+    expect(array_column($movementRows, 'id'))->toEqualCanonicalizing([$west, $checkout])
+        ->and(array_column($movementRows, 'id'))->not->toContain($east);
+    $loans = get('/browse/loans', $scope + ['state' => 'all', 'columns' => 'recordId,effectiveAt,member,state,lent,outstanding'], Fixture::WEST);
+    expect(array_column($loans['rows'], 'id'))->toBe([$checkout])
+        ->and($loans['rows'][0]['cells'])->toMatchArray(['lent' => '2', 'outstanding' => '2'])
+        ->and($loans['rows'][0]['links'][0]['href'])->toBe('/loans/'.$checkout);
+});
