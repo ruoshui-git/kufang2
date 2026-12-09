@@ -41,7 +41,11 @@ final class OperatorPicker
         $traceItem = $exactPlace && ! in_array($mode, ['receipt', 'count', 'settle'], true) ? $stockFilter['itemId'] : null;
         $places = $inventory->filterScope(array_replace($stockFilter, ['itemId' => $traceItem === null ? $stockFilter['itemId'] : null]));
         if ($traceItem !== null) {
-            $this->access->visibleTraceItem($traceItem);
+            if ($this->access->mode('catalog_read') === 'direct') {
+                $this->access->visibleItem($traceItem);
+            } else {
+                $this->access->visibleTraceItem($traceItem);
+            }
         }
         foreach ($filter['placeIds'] ?? [] as $place) {
             $this->access->visiblePlace($place);

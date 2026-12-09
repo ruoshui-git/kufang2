@@ -27,7 +27,7 @@ final class ReceiptOptions
     {
         $items = $this->store->table('item as i')->join('item_code as c', 'c.item_id', '=', 'i.id')
             ->where('c.canonical', true)->where('i.retired', false)
-            ->select('i.id', 'c.code', 'i.name', 'i.base_unit', 'i.tracking')->orderBy('c.code')->orderBy('i.id');
+            ->select('i.id', 'c.code', 'i.name', 'i.base_unit')->orderBy('c.code')->orderBy('i.id');
         if ($search !== null) {
             ItemSearch::apply($this->store, $items, $search);
         }
