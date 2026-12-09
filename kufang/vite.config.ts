@@ -18,7 +18,11 @@ export default defineConfig({
           compoundVariants: [{
             color: 'primary',
             variant: 'solid',
-            class: { base: 'transition-none hover:bg-[var(--brand-hover)] active:bg-[var(--brand-hover)] disabled:bg-[var(--brand-tint)] disabled:text-[var(--secondary)] disabled:opacity-100 aria-disabled:bg-[var(--brand-tint)] aria-disabled:text-[var(--secondary)] aria-disabled:opacity-100' },
+            class: { base: [
+              'text-[color:var(--on-brand)] transition-none hover:bg-[var(--brand-hover)] active:bg-[var(--brand-hover)]',
+              'disabled:bg-[var(--brand-tint)] disabled:text-[var(--secondary)] disabled:opacity-100',
+              'aria-disabled:bg-[var(--brand-tint)] aria-disabled:text-[var(--secondary)] aria-disabled:opacity-100',
+            ].join(' ') },
           }],
         },
       },
