@@ -110,15 +110,15 @@ test('login, operator stock filters, Inertia asset mismatch and ordered keyset p
   const { version } = await initialProps.json() as { version: string }
   const queryPath = (q: string) => stock + '&q=' + encodeURIComponent(q)
   const partial = page.waitForResponse(result => result.url() === origin + queryPath(lampName))
-  await page.evaluate(async ({ path, version }) => {
-    await fetch(path, { headers: {
+  const filteredProps = await page.evaluate(async ({ path, version }) => {
+    const response = await fetch(path, { headers: {
       'X-Inertia': 'true', 'X-Inertia-Version': version,
       'X-Inertia-Partial-Component': 'OperatorBrowse', 'X-Inertia-Partial-Data': 'session,data',
     } })
+    return await response.json()
   }, { path: queryPath(lampName), version })
-  const filtered = await partial
-  await assertPartial(filtered, 'OperatorBrowse', ['session', 'data'])
-  expect((await filtered.json()).props.data.rows).toHaveLength(1)
+  await assertPartial(await partial, 'OperatorBrowse', ['session', 'data'])
+  expect(filteredProps.props.data.rows).toHaveLength(1)
   await filter(page, lampName)
   const rows = page.locator('[data-m7-result-row]')
   await expect(rows).toHaveCount(1)
