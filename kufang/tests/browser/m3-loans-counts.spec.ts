@@ -346,7 +346,11 @@ test('count observations survive paging and scanning, then renew stale basis and
   expect(preview.rows.find(row => row.key.unitId === missingUnit)?.observed).toBe('0')
   expect(preview.rows.find(row => row.key.unitId === foundUnit)?.baseline).toBe('0')
   expect(preview.rows.some(row => row.observed === null)).toBe(true)
+  if (test.info().project.name === 'mobile') await page.getByTestId('editor-summary-trigger').click()
   await expect(page.getByRole('region', { name: '盘点差异汇总' })).toContainText('净差 0 · 变动合计 2')
+  if (test.info().project.name === 'mobile') {
+    await page.getByRole('dialog', { name: '盘点摘要' }).getByRole('button', { name: '关闭', exact: true }).last().click()
+  }
   await expect(page.getByText('发现单件', { exact: true })).toBeVisible()
   await expect(page.getByText('缺少单件', { exact: true })).toBeVisible()
   await capture(page, 'count-signed-review')
