@@ -311,9 +311,14 @@ def main():
     check(not any(output.iterdir()), "Use an empty output directory.")
     project = args.stack + "-disposable"
     match_label = "label=com.docker.compose.project=" + project
+    derive_container = args.stack + "-derive"
+    images = [args.stack + "-app:production-test", args.stack + "-frontend:local"]
     check(not command("docker", "ps", "-aq", "--filter", match_label, capture=True)
-          and not command("docker", "volume", "ls", "-q", "--filter", match_label, capture=True),
-          "A container or volume already exists under the requested stack name.")
+          and not command("docker", "ps", "-aq", "--filter", f"name=^/{derive_container}$", capture=True)
+          and not command("docker", "volume", "ls", "-q", "--filter", match_label, capture=True)
+          and not command("docker", "network", "ls", "-q", "--filter", match_label, capture=True)
+          and not any(command("docker", "image", "ls", "-q", "--filter", "reference=" + tag, capture=True) for tag in images),
+          "A Docker resource already exists under the requested stack name.")
     commit = command("git", "-C", str(ROOT), "rev-parse", "HEAD", capture=True)
     origin = f"http://127.0.0.1:{args.http_port}"
     summary = {
@@ -380,11 +385,11 @@ def main():
             worker_env.write_text("P3B_PROFILE=production-test\nKUFANG_DISPOSABLE=1\nDB_HOST=db\nDB_DATABASE=kufang\n"
                                   f"DB_USERNAME=kufang_worker_runtime\nDB_PASSWORD={worker_password}\n")
             published = json.loads(command(
-                "docker", "run", "--rm", "--name", args.stack + "-derive", "--network", project + "_default",
+                "docker", "run", "--rm", "--name", derive_container, "--network", project + "_default",
                 "--cpuset-cpus", args.cpuset, "--memory", "512m", "--memory-swap", "512m", "--env-file", str(worker_env),
                 "--mount", f"type=volume,source={project}_media,target=/var/lib/kufang/private",
                 "--mount", f"type=bind,source={script},target=/tmp/thumbnail-fixture.php,readonly",
-                args.stack + "-app:production-test", "php", "/tmp/thumbnail-fixture.php", "derive", capture=True))
+                images[0], "php", "/tmp/thumbnail-fixture.php", "derive", capture=True))
             worker_env.unlink()
             check(len(published) == ORIGINALS and len(media["checksums"]) == ORIGINALS, "Wrong media cardinality")
             for entry in media["checksums"]:
@@ -431,8 +436,18 @@ def main():
                     "cat /sys/fs/cgroup/memory.events 2>/dev/null || cat /sys/fs/cgroup/memory/memory.failcnt 2>/dev/null")
                 for service, container in [("app", app), ("db", db)]
             }
-            (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-            command(launcher, "down", env=environment)
+            try:
+                if command("docker", "ps", "-aq", "--filter", f"name=^/{derive_container}$", capture=True):
+                    command("docker", "rm", "--force", derive_container, capture=True)
+                command(launcher, "down", env=environment)
+                for tag in images:
+                    if command("docker", "image", "ls", "-q", "--filter", "reference=" + tag, capture=True):
+                        command("docker", "image", "rm", "--no-prune", tag, capture=True)
+            except Exception as cleanup_error:
+                summary.update(passed=False, cleanupFailure=str(cleanup_error))
+                raise
+            finally:
+                (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
 
 def optional_command(*args):
