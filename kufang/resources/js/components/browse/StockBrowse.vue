@@ -552,6 +552,6 @@ onBeforeUnmount(() => {
   .stock-create :deep(a) { border-start-start-radius: var(--radius-pill); border-end-start-radius: var(--radius-pill); }
   .stock-create :deep(button) { min-width: 44px; border-start-end-radius: var(--radius-pill); border-end-end-radius: var(--radius-pill); }
   .browse-toolbar:has(.browse-search-input:focus) .stock-create,
-  :global(body:has([role="dialog"][data-state="open"])) .stock-create { visibility: hidden; }
+  :global(body:has([role="dialog"][data-state="open"]) .stock-create) { visibility: hidden; }
 }
 </style>
