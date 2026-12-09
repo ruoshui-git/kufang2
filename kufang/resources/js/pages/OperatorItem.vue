@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import ListDate from '../components/ListDate.vue'
 import ItemTraceList from '../components/ItemTraceList.vue'
 import BrowseCover from '../components/browse/BrowseCover.vue'
 import BrowseLightbox from '../components/browse/BrowseLightbox.vue'
 import BrowseTotals from '../components/browse/BrowseTotals.vue'
+import ItemDetailMedia from '../components/media/ItemDetailMedia.vue'
 import type { Cover } from '../components/browse/stockRegistry'
 import { unitName } from '../locale'
 import type { Totals } from '../reportBrowse'
@@ -23,6 +24,7 @@ const props = defineProps<{ session: Session; data: {
 } }>()
 const lightbox = ref<{ url: string; name: string }>()
 const selectedPlace = new URLSearchParams(window.location.search).has('placeId')
+const media = computed(() => props.data.links.find(link => link.href.startsWith(`/items/${props.data.item.id}/media`))?.href)
 const tracking = { none: '无追踪', lot: '批次', serial: '序列号' }
 const unit = (code: string) => props.data.unitLabels[code] ?? unitName(code)
 </script>
@@ -63,6 +65,7 @@ const unit = (code: string) => props.data.unitLabels[code] ?? unitName(code)
       </ul>
     </UCard>
     <ItemTraceList v-if="data.item.tracking !== 'none' && !selectedPlace" :item-id="data.item.id" :tracking="data.item.tracking" />
+    <ItemDetailMedia v-if="media" :href="media" />
     <nav class="flex flex-wrap gap-2" aria-label="物品相关记录">
       <UButton v-for="link in data.links" :key="link.href" :to="link.href" external color="neutral" variant="outline">
         {{ link.label }}
