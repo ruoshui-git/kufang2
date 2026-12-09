@@ -230,7 +230,8 @@ test('stock Back reauthorizes the document and replays the fresh cursor before r
   const previousRow = rows.filter({ hasText: '合成灯具 22' })
   await previousRow.focus()
   await expect(previousRow).toBeFocused()
-  await expect.poll(() => page.evaluate(() => history.state?.kufangStockPosition?.focus)).toMatch(/^[0-9a-f]{64}$/)
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('kufang.stock.positions')))
+    .toMatch(/"focus":"[0-9a-f]{64}"/)
 
   const search = page.getByRole('searchbox', { name: '搜索库存' })
   await search.fill('没有结果')

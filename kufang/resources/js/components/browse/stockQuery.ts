@@ -2,7 +2,6 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
 import { reportPath } from '../../reportBrowse'
-import { stateWithoutStockPosition } from './stockPosition'
 import { columnsFor, stockColumns, stockFilterLabels, type GroupKey, type OperatorResult, type StockQuery } from './stockRegistry'
 
 const stockPath = '/browse/stock'
@@ -87,6 +86,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
   const revision = ref(0)
   const historical = computed(() => Boolean(criteria.value.asOf || criteria.value.asOfDay))
   const focusKey = ref('')
+  const pages = ref(1)
   let controller: AbortController | undefined
 
   function clearPrivate() {
@@ -94,6 +94,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     selected.value = new Set()
     collapsed.value = new Set()
     focusKey.value = ''
+    pages.value = 1
     revision.value++
   }
 
@@ -135,8 +136,10 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
           ...next, rows: [...rows.values()],
           operator: { ...next.operator, prefixGroups: [...prefixes.values()] },
         }
+        pages.value++
       } else {
         data.value = next
+        pages.value = 1
         const authorized = new Set(next.rows.map(row => identity(row.id)))
         selected.value = new Set([...selected.value].filter(id => authorized.has(id)))
         const prefixes = new Set(next.operator.prefixGroups.map(group => identity(group.key)))
@@ -180,13 +183,13 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     if (stockUrl({ groupBy: previous.groupBy }) !== stockUrl({ groupBy: next.groupBy })) collapsed.value = new Set()
     criteria.value = next
     restarted.value = false
-    if (history === 'push') window.history.pushState(stateWithoutStockPosition(window.history.state), '', stockUrl(next))
-    if (history === 'replace') window.history.replaceState(stateWithoutStockPosition(window.history.state), '', stockUrl(next))
+    if (history === 'push') window.history.pushState(window.history.state, '', stockUrl(next))
+    if (history === 'replace') window.history.replaceState(window.history.state, '', stockUrl(next))
     void request()
   }
 
   onBeforeUnmount(() => controller?.abort())
-  return { data, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, request, apply }
+  return { data, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request, apply }
 }
 
 function grainChanged(first: StockQuery, second: StockQuery) {

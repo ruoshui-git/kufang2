@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/vue3'
-import { collectStockPosition, saveStockPosition, stockPosition, type StockPosition } from './components/browse/stockPosition'
+import { clearStockPositions, collectStockTraversal, noteStockTraversal } from './components/browse/stockPosition'
 import { clearDraftRecovery, recoveryAccountKey, setDraftRecoveryAccount } from './draftRecovery'
 import { removeBrowserPush } from './pwa'
 import type { LoginResult, Session } from './wire'
@@ -16,6 +16,7 @@ export function rememberLogin(login: LoginResult) {
 export function forgetLogin() {
   sessionStorage.removeItem(csrfKey)
   sessionStorage.removeItem(deniedKey)
+  clearStockPositions()
   clearDraftRecovery()
 }
 
@@ -61,12 +62,13 @@ export function takeInitialPage(page: { props: object; encryptHistory?: boolean 
   removeInitialProps()
 }
 
-export function refreshScope(accessDenied = false, position?: StockPosition) {
+export function refreshScope(accessDenied = false, restoreBrowse = false) {
   if (leaving) return
   leaving = true
   if (accessDenied) sessionStorage.setItem(deniedKey, 'yes')
+  if (restoreBrowse) noteStockTraversal()
+  else clearStockPositions()
   conceal()
-  if (position) saveStockPosition(position, true)
   window.location.reload()
 }
 
@@ -86,20 +88,23 @@ export function installNavigationGuards() {
   })
   // A new document from a traversal already has reauthorized props.
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  collectStockPosition(navigation?.type === 'back_forward')
+  collectStockTraversal(navigation?.type === 'back_forward')
   if (navigation?.type === 'back_forward') window.history.replaceState(null, '')
 
   // The capture handler runs before Inertia can restore an earlier page from history.
   window.addEventListener('popstate', event => {
     event.stopImmediatePropagation()
-    refreshScope(false, stockPosition(event.state))
+    refreshScope(false, true)
   }, { capture: true })
   window.addEventListener('pagehide', () => {
     leaving = true
     conceal()
   })
   window.addEventListener('pageshow', event => {
-    if (event.persisted) window.location.reload()
+    if (event.persisted) {
+      noteStockTraversal()
+      window.location.reload()
+    }
   })
 
   router.on('beforeUpdate', event => {

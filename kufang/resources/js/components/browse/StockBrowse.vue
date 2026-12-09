@@ -20,7 +20,7 @@ import type { ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult }>()
 const state = useStockBrowse(() => props.data, projection, rememberPosition)
-const { apply, data: result, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, request } = state
+const { apply, data: result, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request } = state
 const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
 const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, () => grain.value)
 const visible = computed(() => arrangeColumns(layout.value, criteria.value, display.value.columns[layout.value] ?? defaultColumns()))
@@ -37,8 +37,7 @@ const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const searchSession = ref(false)
 const browse = ref<HTMLElement>()
-const returningPosition = takeStockPosition()
-let position: StockPosition | undefined
+let position: { url: string; key: string; saved: StockPosition } | undefined
 let focusedRow: string | null = null
 let scrollTimer: ReturnType<typeof setTimeout> | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
@@ -55,10 +54,10 @@ function resultScroller() {
 function rememberPosition() {
   clearTimeout(scrollTimer)
   scrollTimer = undefined
-  if (!position || !result.value) return
+  if (!position || position.url !== location.href || !result.value) return
   const scroll = resultScroller()
-  saveStockPosition({
-    ...position, count: result.value.rows.length,
+  saveStockPosition(position.key, {
+    ...position.saved, pages: pages.value,
     left: scroll?.scrollLeft ?? 0, top: scroll?.scrollTop ?? 0, pageTop: window.scrollY,
   })
 }
@@ -77,22 +76,22 @@ async function rememberFocus(event: FocusEvent) {
   if (!target || target === focusedRow) return
   const current = position
   focusedRow = target
-  const focus = await stockPositionProof(props.session, current.salt, target)
+  const focus = await stockPositionProof(props.session, current.saved.salt, target)
   if (position === current && focusedRow === target) {
-    current.focus = focus
+    current.saved.focus = focus
     queuePosition()
   }
 }
 
-async function initializePosition() {
-  await loadMissingProjection()
+async function initializePosition(allowRestore: boolean) {
   if (!window.isSecureContext) return
   const url = location.href
-  const salt = returningPosition?.salt ?? crypto.randomUUID()
-  const scope = await stockPositionProof(props.session, salt)
-  const restore = returningPosition?.scope === scope ? returningPosition : undefined
+  const key = await stockPositionProof(props.session, 'stock-position', url)
+  if (url !== location.href) return
+  const restore = allowRestore ? takeStockPosition(key) : undefined
+  const salt = restore?.salt ?? crypto.randomUUID()
   if (restore) {
-    while (result.value?.nextCursor && result.value.rows.length < restore.count && url === location.href) {
+    while (result.value?.nextCursor && pages.value < restore.pages && url === location.href) {
       const count = result.value.rows.length
       await request(true)
       if (!result.value || result.value.rows.length <= count || restarted.value) break
@@ -114,7 +113,8 @@ async function initializePosition() {
       }
     }
   }
-  position = { salt, scope, focus: focusedRow ? restore?.focus ?? null : null, count: 0, left: 0, top: 0, pageTop: 0 }
+  if (url !== location.href || !browse.value?.isConnected) return
+  position = { url, key, saved: { salt, focus: focusedRow ? restore?.focus ?? null : null, pages: 1, left: 0, top: 0, pageTop: 0 } }
   rememberPosition()
 }
 
@@ -126,7 +126,7 @@ function closePrivateOverlays() {
 watch(revision, () => {
   labels.value = {}
   focusedRow = null
-  if (position) position.focus = null
+  if (position) position.saved.focus = null
   selectionMode.value = false
   columnOpen.value = false
   closePrivateOverlays()
@@ -134,9 +134,9 @@ watch(revision, () => {
 watch(criteria, next => {
   search.value = String(next.q ?? '')
   focusedRow = null
-  if (position) position.focus = null
   closePrivateOverlays()
 }, { flush: 'sync' })
+watch(criteria, () => void initializePosition(false), { flush: 'post' })
 
 function searchText(value: string) {
   return [...value.replaceAll('\u0000', '').trim()].slice(0, 120).join('')
@@ -281,7 +281,7 @@ watch(historical, value => { if (value) setSelectionMode(false) })
 watch(result, queuePosition, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('scroll', queuePosition, { passive: true })
-  void initializePosition()
+  void loadMissingProjection().then(() => initializePosition(true))
 })
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', queuePosition)
