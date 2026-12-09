@@ -43,7 +43,13 @@
   --text-section: calc(1.125rem * var(--text-scale));
   --text-heading: calc(1.5rem * var(--text-scale));
   --text-phone-heading: calc(1.375rem * var(--text-scale));
-  --text-input: max(1rem, var(--text-body));
+  --text-input: calc(1rem * var(--text-scale));
+  --text-xs: var(--text-small);
+  --text-sm: var(--text-body);
+  --text-base: var(--text-input);
+  --text-lg: var(--text-section);
+  --text-xl: calc(1.25rem * var(--text-scale));
+  --text-2xl: var(--text-heading);
   --line-body: 1.45;
   --line-heading: 1.25;
   --radius-mark: 3px;
