@@ -669,13 +669,13 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 ## Source size
 
-**Verified.** Physical changed lines from `git diff --numstat fcd0af8..4f2d287 -- kufang scripts`, grouped by path and excluding this report. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
+**Verified.** Physical changed lines from `git diff --numstat fcd0af8..d510c05 -- kufang scripts`, grouped by path and excluding this report. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
 
 | Area | Changed files | Added lines | Removed lines |
 | --- | ---: | ---: | ---: |
-| Application, routes and additive migrations | 61 | 3,681 | 310 |
-| Frontend, styles and public assets | 120 | 7,655 | 1,730 |
-| Pest cases and fixtures | 20 | 2,092 | 10 |
-| Browser specs and fixtures | 20 | 1,358 | 228 |
+| Application, routes and additive migrations | 61 | 3,699 | 310 |
+| Frontend, styles and public assets | 122 | 7,705 | 1,739 |
+| Pest cases and fixtures | 20 | 2,103 | 10 |
+| Browser specs and fixtures | 20 | 1,410 | 228 |
 | Verification and runtime tooling | 13 | 1,548 | 125 |
-| Total | 234 | 16,334 | 2,403 |
+| Total | 236 | 16,465 | 2,412 |
