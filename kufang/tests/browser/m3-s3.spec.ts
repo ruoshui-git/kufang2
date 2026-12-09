@@ -282,7 +282,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_read',NULL,'direct')", [seed.outsider.accountId])
     await page.reload()
     await correct.click()
-    await chooseMenuOption(page, page.getByRole('combobox', { name: '更正方式' }), /^冲销/)
+    await chooseMenuOption(page, page.getByRole('button', { name: '更正方式' }), /^冲销/)
     const firstReason = '合成撤销入库凭证'
     await page.getByLabel('更正原因').fill(firstReason)
     await page.getByRole('button', { name: '保存更正草稿' }).click()

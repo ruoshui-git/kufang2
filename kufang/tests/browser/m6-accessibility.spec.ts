@@ -375,7 +375,7 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await dismissConfirm(page, page.getByRole('button', { name: '删除物品' }), /删除物品/)
   await page.goto('/admin/catalog')
   await activate(page, page.getByRole('button', { name: '分类和单位', exact: true }))
-  await chooseMenuOption(page, page.getByRole('combobox', { name: '记录', exact: true }), categoryLabel)
+  await chooseMenuOption(page, page.getByRole('button', { name: '记录', exact: true }), categoryLabel)
   await audit(page, 'catalog-structure-expanded')
   await dismissConfirm(page, page.getByRole('button', { name: '删除分类' }), /删除分类/)
 
@@ -414,7 +414,7 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
 
   for (const operation of ['issue', 'damage']) {
     await page.goto(`/movements/new/${operation}`)
-    await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), /合成起始库位/)
+    await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
     await activate(page, page.getByRole('button', { name: '添加物品', exact: true }))
     const picker = page.getByRole('dialog', { name: '选择来源库存' })
     const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })

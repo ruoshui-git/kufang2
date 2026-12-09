@@ -191,7 +191,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
     await expect(note).toHaveValue(receiptNote)
-    await chooseMenuOption(page, page.getByRole('combobox', { name: '录入单位', exact: true }), boxUnit)
+    await chooseMenuOption(page, page.getByRole('button', { name: '录入单位', exact: true }), boxUnit)
     await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()
     await expect(page.getByText(new RegExp(roomLabel))).toBeVisible()
     await page.getByRole('radio', { name: new RegExp(destinationLabel) }).check()
@@ -244,7 +244,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   await privateResponse(await page.goto(`/drafts/${transfer.id}`), true)
   await expect(page.getByRole('heading', { name: '审核调拨草稿' })).toBeVisible()
   await expect(page.getByText(transferNote)).toBeVisible()
-  await expect(page.getByRole('combobox', { name: '目标库位', exact: true })).toContainText(destinationLabel)
+  await expect(page.getByRole('button', { name: '目标库位', exact: true })).toContainText(destinationLabel)
   await expect(page.locator('main')).not.toContainText(seed.destination)
   await capture(page, 'transfer-review')
   const transferPath = `/drafts/${transfer.id}`
