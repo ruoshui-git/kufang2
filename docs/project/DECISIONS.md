@@ -812,3 +812,20 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   codex_ws1, ws2, ws4 and ws5 are out of credits, and the personal account is limited until about 05:41Z. Phase 1 authors include ws4, ws3 and the personal account, so no author-independent account is available.
 - **Ruling:** Phase 2 proceeds on ws3 now. The independent Phase 1 review runs on the first refilled account that authored none of Phase 1. If that comes after Phase 2 lands, one review covers both phases, each against its own diff. Its findings are fixed before Phase 3 builds on them. The milestone-level root review is unchanged.
 - **Approved by:** root under D-046.
+
+## D-084: Stock aggregate location and batch columns; M7UX1 accepted — root decision under D-046 (2026-12-08)
+- **Evidence:**
+  - The Phase 1b captures (`kufang2-data/m7-shots/phase1b/`, app `bc7a8d6`) resolve M7UX-01..08 against the original's stock page.
+  - The orchestrator asked for a ruling on aggregate location and batch counts (Phase 1 report, "Pending").
+- **Rulings:**
+  1. **Two new opt-in columns.** Operator stock browse at item-aggregate grain adds `locationCount` and `lotCount`. Both are exact integers.
+     - **`locationCount`** counts the distinct readable physical places with a positive holding for that item, inside the row's already-authorized stock relation and cutoff.
+     - **`lotCount`** counts the distinct lots with a positive holding in that same relation.
+     - When `locationCount` is 1, the cell also carries that place's visible code path. Otherwise the UI shows "N 个库位" and links to the location-grain lens filtered to the item.
+     - For untracked items, `lotCount` is null and shows as "—".
+     - Hidden holdings never contribute.
+     - Both are display columns in the registry and export as integers, with the single code path as text.
+     - Tests cover a hidden second place (count 1, no hidden path) and a cutoff before a transfer.
+  2. **M7UX1 accepted.** The live-cutoff and positive-stock chips stay as fixed, explanatory page restrictions. The account button shows the signed-in account's display name, not "账户".
+  3. **Phase 2 UI may proceed** on the corrected shared components.
+- **Approved by:** root under D-046.
