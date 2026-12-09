@@ -137,3 +137,21 @@ done
 | **Full milestone gate** | **1,385.44** | **1,695.51** | **1,672.14** |
 
 **Verified scope.** The third run on `fb8a21e` was interrupted after the production checks, static checks, audit and all Pest shards passed. Its browser suite was active at the last check. WSL had restarted by the next inspection and the temporary logs were unavailable. The table records the timings captured before the restart. Cleanup removed the interrupted run's containers, volumes, networks, image tags and generated credential directories. A third completed milestone run at the exact final code revision remains unverified.
+
+## Integration confirmation at `4b8bc19`
+
+**Verified.** A fresh clone of `integration/m7` at `4b8bc195479648d883fe24036fe77671f7c5b52b` passed in 1,755.96 s on WSL2. The only gate-code difference from `fb8a21e` admits the orchestrator's assigned 8340–8349 block for worker runs. The milestone path and fixed profile ports are identical. This completes the third full run of the final milestone gate implementation. The Phase 1A native worker gate overlapped part of the run. [Gate revision](https://github.com/ruoshui-git/kufang2/commit/4b8bc19) · [Worker port guard](../../../scripts/m-gate.sh#L58)
+
+```bash
+checkout=$PWD
+measurement=$(mktemp -d)
+git clone --no-local "$checkout" "$measurement/clone"
+git -C "$measurement/clone" checkout --detach 4b8bc195479648d883fe24036fe77671f7c5b52b
+(
+  cd "$measurement/clone"
+  KUFANG_STACK=kufang2-m7-orch-confirm KUFANG_GATE_REPORTS="$measurement" \
+    /usr/bin/time -f 'integrated gate wall=%e sec' scripts/m-gate.sh milestone
+)
+```
+
+**Verified.** Pest shards recorded 145/4,705, 115/4,764 and 214/6,347 for a total of 474 tests and 15,816 assertions. Production recorded 3/20 and passed refusal and HTTP smoke. Playwright passed 150 with the 4 existing skips, 0 failures and 0 flakes. Probes were 87/87 and shared database tests 45/45. The runner reported 84/0/3 with exactly 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and 0 reconciliation failures. Build, static checks, dependency audit and publication checks passed. The gate removed its stacks and tagged images. [Baseline counts](#verification-by-suite) · [Cleanup and counts checks](../../../scripts/m-gate.sh)
