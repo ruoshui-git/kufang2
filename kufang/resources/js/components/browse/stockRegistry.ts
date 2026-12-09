@@ -1,8 +1,8 @@
 import { unitName } from '../../locale'
-import { headers, type BrowseResult, type Cell, type ReportQuery, type ReportRow, type Totals } from '../../reportBrowse'
+import { headers, type BrowseResult, type Cell, type GroupKey, type ReportQuery, type ReportRow, type Totals } from '../../reportBrowse'
 
 export type BrowseLayout = 'table' | 'list' | 'card'
-export type GroupKey = (string | boolean | null)[]
+export type { GroupKey } from '../../reportBrowse'
 export type PrefixGroup = { key: GroupKey; parentKey: GroupKey | null; label: string; totals: Totals; childCount: string }
 export type Cover = { state: 'ready' | 'pending' | 'failed'; url: string | null }
 export type OperatorEndpoint = {

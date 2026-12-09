@@ -17,7 +17,7 @@ export interface Totals {
   loanCount?: string
   byUnit: UnitTotals[]
 }
-type GroupKey = (string | boolean | null)[]
+export type GroupKey = (string | boolean | null | GroupKey)[]
 type Quantity = { baseUnit: string; quantity: string }
 export type Cell = string | boolean | Quantity[] | null
 export interface ReportColumn {
