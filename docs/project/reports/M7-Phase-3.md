@@ -6,9 +6,9 @@
 | --- | --- |
 | 1 · Foundations | `ca98a09..bc318ca` |
 | 2 · Operator lists and visual fixes | `bc318ca..d29ec63` |
-| 3 · Details, editors and dashboard | `08c7dea..714f403` |
+| 3 · Details, editors and dashboard | `08c7dea..1b445f5` |
 
-**Verified.** The Phase 2 screenshot recapture is indexed in the external `m7-shots/phase2b` bundle. Its report commit is the Phase 3 base. D-085 assigns one cumulative author-independent review before the Phase 4 milestone gate. [Phase 2 report](M7-Phase-2.md#M7UX2-recheck) · [D-085](../DECISIONS.md#L833)
+**Verified.** The Phase 2 screenshot recapture is indexed in the external `m7-shots/phase2b` bundle. Its report commit is the Phase 3 base. D-085 assigns one cumulative author-independent review before the Phase 4 milestone gate. [Phase 2 report](M7-Phase-2.md#m7ux2-recheck) · [D-085](../DECISIONS.md#L833)
 
 ## Implementation
 
@@ -25,7 +25,10 @@
 - **Verified.** At `db5a673`, `scripts/m-gate.sh worker pest tests/Feature/M7 tests/Feature/M3Blackbox/TransactionIntakeTest.php` passed 55 tests and 2,568 assertions. Pint, Larastan, Vue type checking and ESLint passed at that checkpoint.
 - **Verified.** At `b00f9e1`, `scripts/m-gate.sh worker pest tests/Feature/M7 tests/Feature/M3Blackbox/TransactionIntakeTest.php tests/Feature/M4Blackbox/ReportsTest.php` passed 60 tests and 2,854 assertions on PostgreSQL. The dashboard test checks scoped movement counts and stock distribution against the actual drill-down requests. The style and type corrections landed in `33397e0` and `959a89e`. [Dashboard regression](../../../kufang/tests/Feature/M7/OperatorDashboardTest.php)
 - **Verified.** The initial browser run found obsolete locators around the newly portaled item choices and a missing label on the settlement voucher link. The admin scan cases now focus the quantity field to activate their existing row before using the scanner. The original downstream destination, quantity and draft persistence assertions are preserved. [Editor browser cases](../../../kufang/tests/browser/m7-editors.spec.ts) · [Admin cases](../../../kufang/tests/browser/admin.spec.ts)
-- **Pending.** The worker browser gates exercise the editor, dashboard, admin and detail UI at both viewports. The separate Phase 4 screenshot, axe and performance matrix and fresh-clone milestone gate remain pending.
+- **Verified.** The combined editor regression run passed 22 of 26 cases. At each viewport, the picker case matched multiple fixture rows and the saved-view case expected obsolete empty-state punctuation. The corrected tests select the exact seeded item code and assert the named empty-state heading. [Picker test](../../../kufang/tests/browser/m7-editors.spec.ts) · [Saved-view regression](../../../kufang/tests/browser/m4-reports.spec.ts)
+- **Verified.** `scripts/m-gate.sh worker browser tests/browser/admin.spec.ts tests/browser/m4-reports.spec.ts --grep 'catalog, quantities|place move confirmation|serial scans follow|dashboard, all browse'` passed 8 cases against the `714f403` application build. This includes the saved-view recheck and the native item-to-tracked-unit link. `scripts/m-gate.sh worker browser tests/browser/m7-editors.spec.ts --grep 'cancel the receipt picker'` passed both viewports at `1b445f5`, including focus return and reauthorization after grant removal. Both gates passed Pint, Larastan, Vue type checking and ESLint, with zero skips or flakes. The dashboard and receipt dialog axe checks found zero serious or critical violations at 1440×900 and 390×844.
+- **Verified.** Gitleaks 8.24.3 scanned the committed tree at `1b445f5` with zero leaks. The disposable gate stacks, volumes and image tags were removed.
+- **Pending.** The D-085 author-independent review and the Phase 4 screenshot, axe and performance matrix and fresh-clone milestone gate remain pending.
 
 ## Contract question
 
