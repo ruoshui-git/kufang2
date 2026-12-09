@@ -160,6 +160,7 @@ html {
   position: sticky;
   top: 0;
   z-index: var(--layer-navigation);
+  padding-block-start: env(safe-area-inset-top);
   border-bottom: 1px solid var(--separator);
   background: var(--surface);
   color: var(--ink);
@@ -211,7 +212,6 @@ html {
   }
   .operator-nav .operator-link {
     width: 100%;
-    min-height: var(--touch-size);
     padding-inline: 0.125rem;
   }
   .operator-nav .operator-link:is(:hover, [aria-current="page"]) {
@@ -220,8 +220,4 @@ html {
   }
   .site-header .operator-nav .operator-link:focus-visible { outline-color: var(--focus); outline-offset: -3px; }
   .operator-shortcuts .operator-link { padding-inline: 0.375rem; }
-}
-
-@media (pointer: coarse) {
-  .operator-nav .operator-link { min-height: var(--touch-size); }
 }
