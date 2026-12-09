@@ -40,6 +40,7 @@ final class ReceiptOptions
                         ->whereIn('la.source_place_id', $places)->where('la.remaining', '>', 0));
             });
         }
+
         return $items;
     }
 

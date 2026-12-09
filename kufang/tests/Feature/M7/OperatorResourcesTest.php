@@ -39,6 +39,22 @@ test('operator item detail keeps place scope, stock and taxonomy authority separ
     error(request('GET', '/operator/items/'.uid(Fixture::SERIAL), actor: Fixture::WEST), 404, 'NOT_FOUND');
 });
 
+test('operator units count catalog base and entry references without widening unit access', function (): void {
+    $fixture = seed();
+    $fixture->sql("INSERT INTO unit (code,label,quantity_scale) VALUES ('m7box','Synthetic Box',0),('m7kg','Synthetic Weight',3)");
+    $fixture->sql("INSERT INTO conversion (item_id,entry_unit,factor) VALUES (?,'m7box',5)", [uid(Fixture::PLAIN)]);
+    $units = get('/operator/units', ['categoryId' => 'legacy', 'wholeNumber' => 'true']);
+    expect(array_column($units['rows'], 'usageCount', 'code'))->toMatchArray(['m2ea' => '3', 'm7box' => '1']);
+    expect(in_array('m7kg', array_column($units['rows'], 'code'), true))->toBeFalse();
+    $metric = get('/operator/units', ['q' => 'M7KG', 'wholeNumber' => 'false']);
+    expect($metric['rows'])->toBe([['code' => 'm7kg', 'label' => 'Synthetic Weight',
+        'categoryCode' => 'legacy', 'scale' => 3, 'usageCount' => '0']]);
+    error(request('GET', '/operator/units?categoryId=missing'), 404, 'NOT_FOUND');
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    error(request('GET', '/operator/units', actor: Fixture::WEST), 403, 'FORBIDDEN');
+    error(request('GET', '/operator/units?categoryId=legacy', actor: Fixture::WEST), 404, 'NOT_FOUND');
+});
+
 test('room intake evidence seeks the committed opening and pinned observation revision', function (): void {
     $fixture = new Intake;
     $place = uid(Intake::SECOND);

@@ -112,8 +112,8 @@ final class OperatorPicker
     }
 
     /** @param array<string, mixed> $filter
-     * @param list<string> $places
-     * @param list<string|int>|null $position
+     * @param  list<string>  $places
+     * @param  list<string|int>|null  $position
      * @return array{rows:list<array<string,mixed>>, nextCursor:?string}
      */
     private function receipt(array $filter, array $places, ?array $position): array
@@ -160,8 +160,8 @@ final class OperatorPicker
     }
 
     /** @param array<string, mixed> $filter
-     * @param array<string, mixed> $resourceFilter
-     * @param array<string, mixed>|null $arrival
+     * @param  array<string, mixed>  $resourceFilter
+     * @param  array<string, mixed>|null  $arrival
      * @return array{rows:list<array<string,mixed>>,nextCursor:?string}
      */
     private function arrivals(array $filter, array $resourceFilter, ?array $arrival): array
@@ -199,8 +199,8 @@ final class OperatorPicker
     }
 
     /** @param array<string, mixed> $filter
-     * @param array<string, mixed> $stockFilter
-     * @param list<string> $places
+     * @param  array<string, mixed>  $stockFilter
+     * @param  list<string>  $places
      * @return array{rows:list<array<string,mixed>>,nextCursor:?string}
      */
     private function holdings(InventoryRead $inventory, array $filter, array $stockFilter, CountBrowse $scope, array $places, bool $exactPlace): array

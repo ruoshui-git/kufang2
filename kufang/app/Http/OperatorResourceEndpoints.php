@@ -4,6 +4,7 @@ namespace App\Http;
 
 use App\Domain\Access\Access;
 use App\Domain\Catalog\CatalogQueries;
+use App\Domain\Catalog\OperatorUnits;
 use App\Domain\Intake\OperatorIntakeEvidence;
 use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Reports\ReportBrowse;
@@ -14,7 +15,7 @@ use Illuminate\Http\Request;
 
 final class OperatorResourceEndpoints
 {
-    public const READS = ['GET /operator/items/{id}', 'GET /operator/intake-evidence/{parentType}/{id}'];
+    public const READS = ['GET /operator/items/{id}', 'GET /operator/intake-evidence/{parentType}/{id}', 'GET /operator/units'];
 
     public const WRITES = [];
 
@@ -31,6 +32,7 @@ final class OperatorResourceEndpoints
         return match ($command) {
             'GET /operator/items/{id}' => self::item($store, $access, $evidence, $target['id'], $query, $now),
             'GET /operator/intake-evidence/{parentType}/{id}' => $evidence->read($target['parentType'], $target['id'], $query),
+            'GET /operator/units' => (new OperatorUnits($store, $access))->read($query),
             default => throw new ApiError('NOT_FOUND'),
         };
     }

@@ -294,7 +294,7 @@ final class IntakeScope
     }
 
     /** @param array<array-key,mixed> $key
-     * @param callable(string, ?string): void $reference
+     * @param  callable(string, ?string): void  $reference
      */
     private static function holdingReferences(array $key, callable $reference): void
     {

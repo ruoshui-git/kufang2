@@ -167,8 +167,10 @@ function unitLabel(code: string) {
 
 function rowHref(row: OperatorRow) {
   if (identityColumn.value !== 'itemName') return documentHref(row)
-  const item = Array.isArray(row.id) ? row.id[1] : row.cells.itemName ? row.links.find(link => link.href.startsWith('/items/'))?.href.split('/')[2] : null
-  return itemLink(row)?.href ?? (props.stockUi?.catalog && item ? `/admin/catalog/items/${encodeURIComponent(item)}` : undefined)
+  const linked = itemLink(row)?.href
+  if (linked || !Array.isArray(row.id) || (historical.value && !props.stockUi?.catalog)) return linked
+  const [placeId, item] = row.id
+  return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? appliedCriteria.value.placeId }) : undefined
 }
 
 function chooseCategory(ids: string[], category: Category) {
