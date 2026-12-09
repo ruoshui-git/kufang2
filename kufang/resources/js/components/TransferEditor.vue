@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import OperationAttribution from './OperationAttribution.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorSelect from './editors/EditorSelect.vue'
 import { operationAttribution } from '../trace'
 import DestinationDefault from './DestinationDefault.vue'
 import { placeName } from '../admin'
@@ -54,17 +56,17 @@ function save() {
             </template>
           </template>
         </dl>
-        <div class="field">
-          <label :for="`transfer-to-${index}`">目标库位</label>
-          <select :id="`transfer-to-${index}`" v-model="overrides[index]" class="touch">
-            <option value="">{{ destination ? '使用默认库位' : `保留 ${placeName(display?.places[line.to])}` }}</option>
-            <option v-if="!places.some(place => place.id === line.to)" :value="line.to">{{ placeName(display?.places[line.to]) }}</option>
-            <option v-for="place in places" :key="place.id" :value="place.id">{{ place.label }} · {{ place.codePath ?? place.code }}</option>
-          </select>
-        </div>
+        <EditorSelect :id="`transfer-to-${index}`" :model-value="overrides[index] ?? ''" label="目标库位" :disabled="busy"
+          :items="[{ value: '', label: destination ? '使用默认库位' : `保留 ${placeName(display?.places[line.to])}` },
+            ...(!places.some(place => place.id === line.to) ? [{ value: line.to, label: placeName(display?.places[line.to]) }] : []),
+            ...places.map(place => ({ value: place.id, label: place.label + ' · ' + (place.codePath ?? place.code) }))]"
+          @update:model-value="overrides[index] = $event" />
       </div>
       <OperationAttribution v-model="attribution" operation="transfer" :place-ids="attributionPlaces" :editor="editor" :disabled="busy" />
-      <UButton class="touch w-fit" type="submit" :disabled="busy || !dirty || blocking > 0">保存草稿</UButton>
     </fieldset>
+    <EditorActions :count="lines.length">
+      <UButton class="touch" type="submit" color="neutral" variant="outline" :disabled="busy || !dirty || blocking > 0">保存草稿</UButton>
+      <slot name="actions" />
+    </EditorActions>
   </form>
 </template>

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import FieldInput from './FieldInput.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorDisclosure from './editors/EditorDisclosure.vue'
+import EditorSelect from './editors/EditorSelect.vue'
+import FieldInput from './editors/EditorText.vue'
 import LoanCountTime from './LoanCountTime.vue'
 import ScanLookup from './ScanLookup.vue'
 import CountDamageSources from './CountDamageSources.vue'
@@ -214,13 +217,12 @@ onMounted(() => {
       <UEmpty v-if="!options.places.length" title="当前没有可盘点的库位" />
       <ul class="stack" aria-label="盘点库位">
         <li v-for="place in options.places" :key="place.id">
-          <label class="touch flex items-center gap-3">
-            <input type="checkbox" :checked="placeIds.includes(place.id)" @change="choose(place.id)">
-            {{ placeName(place) }}
-          </label>
+          <UCheckbox :model-value="placeIds.includes(place.id)" :label="placeName(place)" :disabled="locked"
+            :ui="{ root: 'touch items-center' }" @update:model-value="choose(place.id)" />
         </li>
       </ul>
-      <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="盘点时间" hint="留空时由服务器在生成审核时确定。" />
+      <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="盘点时间" :disabled="locked"
+        automatic-label="生成审核时自动记录盘点时间。" />
       <UButton class="touch w-fit" type="button" :disabled="!canStart" @click="start">开始盘点</UButton>
     </section>
     <template v-else>
@@ -235,47 +237,30 @@ onMounted(() => {
         <h2>筛选盘点明细</h2>
         <div class="fields">
           <FieldInput id="count-filter" v-model="q" label="物品编码或名称" type="search" @keydown.enter.prevent="search" />
-          <div class="field">
-            <label for="count-place">显示库位</label>
-            <select id="count-place" v-model="selectedPlace" class="touch" @change="search">
-              <option value="">所有选定库位</option>
-              <option v-for="id in placeIds" :key="id" :value="id">{{ placeName(options.places.find(place => place.id === id)) }}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="count-page-size">每页明细</label>
-            <select id="count-page-size" v-model="size" class="touch" @change="search">
-              <option>10</option><option>25</option><option>50</option>
-            </select>
-          </div>
+          <EditorSelect id="count-place" v-model="selectedPlace" label="显示库位" :disabled="locked"
+            :items="[{ value: '', label: '所有选定库位' },
+              ...placeIds.map(value => ({ value, label: placeName(options.places.find(place => place.id === value)) }))]"
+            @update:model-value="search" />
+          <EditorSelect id="count-page-size" v-model="size" label="每页明细" :disabled="locked"
+            :items="['10', '25', '50'].map(value => ({ value, label: value }))" @update:model-value="search" />
         </div>
         <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="busy" @click="search">筛选盘点</UButton>
         <p v-if="message" role="status">{{ message }}</p>
       </section>
-      <details class="panel stack">
-        <summary class="touch cursor-pointer py-3 font-semibold">扫描定位盘点明细</summary>
+      <EditorDisclosure label="扫描定位盘点明细">
         <ScanLookup :disabled="locked" :begin="locate" />
-      </details>
-      <details class="panel stack">
-        <summary class="touch cursor-pointer py-3 font-semibold">添加零账面发现</summary>
+      </EditorDisclosure>
+      <EditorDisclosure label="添加零账面发现">
         <div class="fields">
-          <div class="field">
-            <label for="finding-place">发现库位</label>
-            <select id="finding-place" v-model="findingPlace" class="touch">
-              <option v-for="id in placeIds" :key="id" :value="id">{{ placeName(options.places.find(place => place.id === id)) }}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="finding-condition">发现状态</label>
-            <select id="finding-condition" v-model="findingCondition" class="touch">
-              <option v-for="(label, value) in conditions" :key="value" :value="value">{{ label }}</option>
-            </select>
-          </div>
+          <EditorSelect id="finding-place" v-model="findingPlace" label="发现库位" :disabled="locked"
+            :items="placeIds.map(value => ({ value, label: placeName(options.places.find(place => place.id === value)) }))" />
+          <EditorSelect id="finding-condition" v-model="findingCondition" label="发现状态" :disabled="locked"
+            :items="[{ value: 'fit', label: conditions.fit }, { value: 'damaged', label: conditions.damaged }]" />
         </div>
         <ScanLookup :disabled="locked" :begin="find" />
         <p v-if="foundMessage" role="status">{{ foundMessage }}</p>
         <UButton v-if="found" class="touch w-fit" type="button" @click="addFinding">添加发现 {{ found.item.name }}</UButton>
-      </details>
+      </EditorDisclosure>
       <ul class="stack" aria-label="盘点录入明细">
         <li v-for="row in visibleRows" :key="holdingIdentity(row)" class="panel stack">
           <h3>{{ observationLabel(row) }}</h3>
@@ -310,12 +295,14 @@ onMounted(() => {
             </UButton>
           </li>
         </ul>
-        <div class="actions">
-          <UButton class="touch" type="button" :disabled="!canSave || !workflow.dirty.value || !!blocking" @click="workflow.save">保存盘点草稿</UButton>
-          <UButton v-if="canRenew" class="touch" type="button" :disabled="!!blocking" @click="renew">保存新版本以重新审核</UButton>
-          <UButton v-else class="touch" type="button" :disabled="!workflow.canConfirm.value || !!blocking" @click="review">生成盘点审核</UButton>
-        </div>
       </section>
+      <EditorActions :count="selectedRows.length">
+        <UButton class="touch" type="button" color="neutral" variant="outline"
+          :disabled="!canSave || !workflow.dirty.value || !!blocking" @click="workflow.save">保存盘点草稿</UButton>
+        <UButton v-if="canRenew" class="touch" type="button" :disabled="!!blocking" @click="renew">保存新版本以重新审核</UButton>
+        <UButton v-else class="touch" type="button" :disabled="!workflow.canConfirm.value || !!blocking" @click="review">生成盘点审核</UButton>
+        <slot name="actions" />
+      </EditorActions>
     </template>
   </fieldset>
 </template>

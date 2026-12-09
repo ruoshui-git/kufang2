@@ -75,9 +75,8 @@ const heading = computed(() => ({
 }))
 const [DefineActions, ReviewActions] = createReusableTemplate()
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
-const rowCount = computed(() => 'observations' in input.value ? input.value.observations.length : lines.value.length)
-const editingReceipt = computed(() => ready.value && kind === 'receipt' && currentDraft.value?.status !== 'posted'
-  && (!recovery.value && !conflict.value || conflict.value?.status === 'draft') && !hasSaveToRetry.value && !pendingPreference.value)
+const rowCount = computed(() => 'observations' in input.value ? input.value.observations.length
+  : 'correction' in input.value ? input.value.correction.adjustments?.length ?? 0 : lines.value.length)
 const correction = computed(() => 'correction' in input.value ? input.value : undefined)
 const correctionRecord = shallowRef<EventRecord>()
 const correctionError = shallowRef<ApiError>()
@@ -113,6 +112,10 @@ const needsProposal = computed(() => !!correction.value && correction.value.corr
   || (kind === 'issue' && 'purpose' in input.value && input.value.purpose !== 'distribution'))
 const canProceed = computed(() => workflow.canConfirm.value && !dirty.value && !busy.value && !blocking.value && !pendingPreference.value
   && (!correction.value || correctionRecord.value?.eligibleActions.includes(correction.value.correction.mode)))
+const editorReady = computed(() => ready.value && (!recovery.value && !conflict.value || kind === 'receipt' && conflict.value?.status === 'draft')
+  && !hasSaveToRetry.value && !pendingPreference.value)
+const inlineActions = computed(() => editorReady.value && currentDraft.value?.status !== 'posted'
+  && (kind === 'receipt' || kind === 'transfer' || !!props.loanCountOptions || !!correctionRecord.value?.eligibleActions.length))
 const fields = computed(() => {
   const match = error.value?.field?.match(/^\/input\/lines\/(\d+)\/(itemId|to|entryUnit|qty|allocations)(?:\/|$)/)
   const names = { itemId: '物品', to: '入库库位', entryUnit: '录入单位', qty: '数量', allocations: '分配明细' }
@@ -232,7 +235,7 @@ async function propose() {
           <a class="touch text-link" :href="`/drafts/${id}`">返回已保存的草稿</a>
         </div>
       </div>
-      <template v-if="ready && (!recovery && !conflict || kind === 'receipt' && conflict?.status === 'draft') && !hasSaveToRetry && !pendingPreference">
+      <template v-if="editorReady">
         <slot v-if="$slots.editor" name="editor" :draft="workflow" />
         <ReceiptEditor v-else-if="kind === 'receipt' && currentDraft?.status !== 'posted'" :id="id" :key="editorRevision"
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
@@ -245,13 +248,19 @@ async function propose() {
         <TransferEditor v-else-if="currentDraft?.kind === 'transfer' && currentDraft.status === 'draft'" :key="editorRevision" v-model:dirty="dirty"
           :input="editorInput as TransferInput" :places="placeOptions ?? []" :display="display"
           :remembered="rememberedDestination" :editor="editor" :saved-version="saved?.version" @save="saveTransfer"
-          @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
+          @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })">
+          <template #actions><ReviewActions /></template>
+        </TransferEditor>
         <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
-          :workflow="workflow" :options="loanCountOptions" :display="display" :stage="staged" />
+          :workflow="workflow" :options="loanCountOptions" :display="display" :stage="staged">
+          <template #actions><ReviewActions /></template>
+        </LoanCountEditor>
         <template v-else-if="originalId">
           <template v-if="correctionRecord">
             <a class="touch text-link" :href="`/events/${originalId}`">查看原始凭证</a>
-            <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow" />
+            <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow">
+              <template #actions><ReviewActions /></template>
+            </CorrectionEditor>
           </template>
           <div v-else-if="correctionError" class="panel actions">
             <p class="error" role="alert">{{ errorMessage(correctionError) }}</p>
@@ -299,11 +308,17 @@ async function propose() {
       <div v-if="currentDraft?.eventId" class="actions">
         <a class="text-link touch" :href="`/events/${currentDraft.eventId}/print`">查看打印凭证</a>
       </div>
-      <EditorActions v-else-if="currentDraft && !editingReceipt && !recovery && !conflict && !hasSaveToRetry" :count="rowCount">
+      <EditorActions v-else-if="currentDraft && !inlineActions && !recovery && !conflict && !hasSaveToRetry" :count="rowCount">
         <ReviewActions />
       </EditorActions>
       <template #summary>
         <p v-if="!rowCount" class="muted">尚未添加物品</p>
+        <ul v-else-if="lines.length" class="stack" aria-label="明细摘要">
+          <li v-for="(line, index) in lines" :key="index" class="break-anywhere">
+            <template v-if="'itemId' in line">{{ display?.items[line.itemId]?.name ?? `第 ${index + 1} 项` }} · {{ line.qty }} {{ unitName(line.entryUnit) }}</template>
+            <template v-else>第 {{ index + 1 }} 项 · {{ line.qty }}</template>
+          </li>
+        </ul>
         <p v-else class="muted">{{ rowCount }} 行</p>
       <section v-if="currentDraft" class="stack" aria-label="草稿信息">
         <dl class="details">

@@ -75,6 +75,7 @@ const staged = useStagedOptions(seed, () => ready.value, movementPickerSources, 
 })
 const attribution = ref(operationAttribution(initialInput))
 const receiptPlaces = props.movementOptions.places
+const sourcePlace = ref(receiptPlaces.length === 1 ? receiptPlaces[0]!.id : '')
 const condition = ref<HoldingKey['condition']>(kind === 'repair' ? 'damaged' : 'fit')
 const remembered = ref(props.rememberedDestination?.id ?? '')
 const destination = ref(remembered.value)
@@ -332,7 +333,7 @@ const errorText = computed(() => {
           </EditorEffectiveTime>
           <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled"
             @update:model-value="changeDestination" />
-          <MovementSource :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
+          <MovementSource v-model:place="sourcePlace" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
             :mode="operation" :fefo="isIssue" :as-of="wireTime()" :editor="editor" :disabled="disabled"
             @condition="condition = $event" @select="(source, item, expiry) => add(source, item, expiry)" />
           <section v-if="rows.length" class="stack" aria-labelledby="line-title">

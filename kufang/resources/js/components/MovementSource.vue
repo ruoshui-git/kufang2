@@ -26,12 +26,13 @@ const props = defineProps<{
   asOf: string | null
   editor: EditorAsync
   disabled?: boolean
+  placeLabel?: string
 }>()
 const emit = defineEmits<{
   select: [row: Source, item: ReceiptItem, expiry: string | null]
   condition: [condition: HoldingKey['condition']]
 }>()
-const place = ref(props.places.length === 1 ? props.places[0]!.id : '')
+const place = defineModel<string>('place', { required: true })
 type SourceOption = PickerRow & { source: Source; detail: string }
 const phone = useMediaQuery('(max-width: 1023px)')
 const open = ref(false)
@@ -244,7 +245,7 @@ function scanSession() {
   <section class="stack" aria-labelledby="source-title">
     <h2 id="source-title">操作物资</h2>
     <div class="fields">
-      <EditorSelect id="stock-place" v-model="place" label="来源库位" :disabled="locked" placeholder="请选择库位"
+      <EditorSelect id="stock-place" v-model="place" :label="placeLabel ?? '来源库位'" :disabled="locked" placeholder="请选择库位"
         :items="places.map(option => ({ value: option.id, label: placeName(option) }))" />
       <EditorSelect v-if="allowDamaged" id="stock-condition" :model-value="condition" label="来源状态" :disabled="locked"
         :items="[{ value: 'fit', label: conditions.fit }, { value: 'damaged', label: conditions.damaged }]"

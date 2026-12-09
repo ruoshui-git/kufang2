@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import StagePickerReview from './editors/StagePickerReview.vue'
-import FieldInput from './FieldInput.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorSelect from './editors/EditorSelect.vue'
+import FieldInput from './editors/EditorText.vue'
 import LoanCountTime from './LoanCountTime.vue'
 import type { StageHandoff } from './browse/stageSelection'
 import { pickerError, readPicker, useStagedOptions } from '../operatorPicker'
@@ -39,6 +41,7 @@ const staged = useStagedOptions(stage ?? null, () => true, async (choice, signal
   })
   buffer()
 })
+const disabled = computed(() => locked.value || staged.busy.value)
 const lines = computed(() => rows.value.flatMap(row => row.line ? [row.line] : []))
 const valid = computed(() => after.value !== undefined && lines.value.length > 0 && lines.value.length === rows.value.length
     && rows.value.every(row => row.option?.eligible && row.line?.memberId === row.option.memberId
@@ -135,18 +138,15 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
 <template>
   <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
         @accept="staged.accept" @cancel="staged.cancel" />
-  <fieldset class="stack" :disabled="locked || staged.busy.value">
+  <fieldset class="stack" :disabled="disabled">
+    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" :disabled="disabled" />
     <section class="panel stack">
       <h2>查找待结算明细</h2>
       <div class="fields">
         <FieldInput id="settlement-search" v-model="q" label="借用人、活动或物品" type="search" @keydown.enter.prevent="load()" />
-        <div class="field">
-          <label for="settlement-origin">原库位</label>
-          <select id="settlement-origin" v-model="placeId" class="touch" @change="load()">
-            <option value="">所有库位</option>
-            <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
-          </select>
-        </div>
+        <EditorSelect id="settlement-origin" v-model="placeId" label="原库位" :disabled="disabled"
+          :items="[{ value: '', label: '所有库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
+          @update:model-value="load()" />
       </div>
       <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="busy" @click="load()">查找借用明细</UButton>
       <p v-if="message" role="status">{{ message }}</p>
@@ -181,19 +181,13 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
           <div v-if="row.line && row.option?.eligible" class="fields">
             <FieldInput :id="`settlement-quantity-${row.key}`" v-model="row.line.qty" :label="`第 ${index + 1} 项结算数量`"
               inputmode="decimal" :disabled="!!row.line.unitId" @update:model-value="buffer" />
-            <div class="field">
-              <label :for="`settlement-outcome-${row.key}`">结算结果</label>
-              <select :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome" class="touch" @change="updateOutcome(row)">
-                <option v-for="(label, value) in settlementOutcomes" :key="value" :value="value">{{ label }}</option>
-              </select>
-            </div>
-            <div v-if="row.line.outcome !== 'lost'" class="field">
-              <label :for="`settlement-to-${row.key}`">归还库位</label>
-              <select :id="`settlement-to-${row.key}`" v-model="row.line.to" class="touch" @change="buffer">
-                <option :value="null">选择库位</option>
-                <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
-              </select>
-            </div>
+            <EditorSelect :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome" label="结算结果" :disabled="disabled"
+              :items="[{ value: 'returned', label: settlementOutcomes.returned }, { value: 'damaged', label: settlementOutcomes.damaged }, { value: 'lost', label: settlementOutcomes.lost }]"
+              @update:model-value="updateOutcome(row)" />
+            <EditorSelect v-if="row.line.outcome !== 'lost'" :id="`settlement-to-${row.key}`" :model-value="row.line.to ?? ''"
+              label="归还库位" :disabled="disabled" placeholder="选择库位"
+              :items="[{ value: '', label: '选择库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
+              @update:model-value="row.line.to = $event || null; buffer()" />
           </div>
           <div class="actions">
             <UButton v-if="row.message && !row.option" class="touch" type="button" color="neutral" variant="outline" @click="resolve(row)">重试明细</UButton>
@@ -204,10 +198,10 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
         </li>
       </ol>
     </section>
-    <section class="panel stack">
-      <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" hint="留空时使用入账时间。" />
-      <UButton class="touch w-fit" type="button" :disabled="!!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value"
-        @click="save">保存结算草稿</UButton>
-    </section>
+    <EditorActions :count="rows.length">
+      <UButton class="touch w-fit" type="button" color="neutral" variant="outline"
+        :disabled="disabled || !!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value" @click="save">保存结算草稿</UButton>
+      <slot name="actions" />
+    </EditorActions>
   </fieldset>
 </template>

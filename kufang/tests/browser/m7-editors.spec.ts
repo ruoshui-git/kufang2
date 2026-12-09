@@ -18,15 +18,25 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   const picker = page.getByRole('dialog', { name: '选择入库物品' })
   await trigger.click()
   await expect(picker).toBeVisible()
+  const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  const cancel = picker.getByRole('button', { name: '取消', exact: true })
+  await search.fill(lampName)
+  await expect(picker.getByRole('listbox').getByRole('option').first()).toBeVisible()
+  await expect(cancel).toBeInViewport()
+  const resultsBounds = await picker.getByRole('listbox').boundingBox()
+  const cancelBounds = await cancel.boundingBox()
+  expect(resultsBounds).not.toBeNull()
+  expect(cancelBounds).not.toBeNull()
+  expect(resultsBounds!.y + resultsBounds!.height).toBeLessThanOrEqual(cancelBounds!.y)
   const violations = await new AxeBuilder({ page }).analyze()
   expect(violations.violations.filter(issue => issue.impact === 'serious' || issue.impact === 'critical')).toEqual([])
-  await picker.getByRole('button', { name: '取消', exact: true }).click()
+  await cancel.click()
   await expect(picker).toHaveCount(0)
   await expect(trigger).toBeFocused()
 
   await trigger.click()
   const bowlCode = `SYN-BOWL-${seed.tag.toUpperCase()}`
-  await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlCode)
+  await search.fill(bowlCode)
   const bowl = page.getByRole('listbox').getByRole('option', { name: new RegExp(`${bowlName} · ${bowlCode}`) })
   await expect(bowl).toBeVisible()
 
@@ -39,7 +49,7 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   }
   await bowl.click()
   await expect(picker.getByText('当前账号无权办理此作业。请重新选择。')).toBeVisible()
-  await picker.getByRole('button', { name: '取消', exact: true }).click()
+  await cancel.click()
   await expect(trigger).toBeVisible()
 })
 
