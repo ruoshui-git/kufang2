@@ -170,7 +170,10 @@ test('transfer with a destination override, damage stock, repair a portion and r
     await page.goto(damage)
     await page.getByRole('button', { name: '选择', exact: true }).click()
     await page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true }).check()
-    await page.locator('.browse-selection').getByRole('button', { name: action, exact: true }).click()
+    const selection = page.locator('.browse-selection')
+    await selection.getByRole('combobox', { name: '选择操作' }).click()
+    await page.getByRole('option', { name: action, exact: true }).click()
+    await selection.getByRole('button', { name: action, exact: true }).click()
     const review = page.getByRole('dialog', { name: '检查所选项目' })
     await expect(review).toContainText('已核对 1 项，共 1 条可用明细')
     return review
