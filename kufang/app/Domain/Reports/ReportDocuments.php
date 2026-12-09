@@ -205,9 +205,9 @@ final class ReportDocuments
     }
 
     /** @param list<string> $scope
-     * @param iterable<stdClass>|null $allocations
-     * @param array<string,stdClass>|null $physical
-     * @param array<string,stdClass>|null $loan
+     * @param  iterable<stdClass>|null  $allocations
+     * @param  array<string,stdClass>|null  $physical
+     * @param  array<string,stdClass>|null  $loan
      * @return iterable<array<string,mixed>>
      */
     private function movements(stdClass $event, array $scope, ?iterable $allocations = null, ?array $physical = null, ?array $loan = null): iterable
@@ -268,6 +268,7 @@ final class ReportDocuments
             ->whereColumn('d.loan_allocation_id', 'la.id')->where('e.effective_at', '<=', $this->cutoff)
             ->selectRaw("coalesce(sum(d.qty),0) AS outstanding,
                 coalesce(sum(d.qty) FILTER (WHERE e.id = la.checkout_id OR (e.kind = 'reverse' AND e.original_id = la.checkout_id)),0) AS lent");
+
         return $this->store->table('allocation as k')->join('loan_allocation as la', static fn ($join) => $join
             ->on('la.checkout_id', 'k.event_id')->on('la.line_no', 'k.line_no')->on('la.allocation_no', 'k.allocation_no'))
             ->joinLateral($delta, 'balance')->whereIn('k.event_id', $ids);
@@ -280,7 +281,7 @@ final class ReportDocuments
     }
 
     /** @param list<string> $scope
-     * @param iterable<stdClass>|null $allocations
+     * @param  iterable<stdClass>|null  $allocations
      * @return iterable<array<string,mixed>>
      */
     private function loans(stdClass $event, array $scope, ?bool $outstanding = null, ?iterable $allocations = null): iterable
