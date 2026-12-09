@@ -967,6 +967,13 @@ test('M2R2-05 serial scans follow the source destination mode through save and r
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await reopened).status()).toBe(200)
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines } })
+
+  await page.goto(`/items/${itemId}`)
+  const tracked = page.getByRole('link', { name: defaultTag, exact: true })
+  await expect(tracked).toHaveAttribute('href', `/units/tracked/${defaultId}`)
+  await tracked.click()
+  await expect(page.getByRole('heading', { name: `序列号 ${defaultTag}` })).toBeVisible()
+  await expect(page.getByText('未入库', { exact: true })).toBeVisible()
 })
 
 for (const kind of ['transfer', 'receipt'] as const) {
