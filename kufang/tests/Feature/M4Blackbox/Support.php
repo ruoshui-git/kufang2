@@ -141,13 +141,13 @@ function worker(string $time = NOW, array $environment = []): void
  * @param  array<string, string>  $environment
  * @return array{resource, resource}
  */
-function startWorker(string $time, array $environment = []): array
+function startWorker(string $time, array $environment = [], ?string $jobId = null): array
 {
     $log = tmpfile();
     if ($log === false) {
         throw new RuntimeException('Could not create a worker log.');
     }
-    $process = proc_open(workerCommand(), [1 => $log, 2 => $log], $pipes,
+    $process = proc_open(workerCommand($jobId), [1 => $log, 2 => $log], $pipes,
         env_vars: workerEnvironment(['P3B_WORKER_CLOCK' => $time] + $environment));
     if (! is_resource($process)) {
         fclose($log);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import { destinationLabel, fixtureOrigin, lampName, pdfFixture, seedReport, synthetic, wire } from './fixtures.ts'
 import { accessibilityFixture, fixturePost, signInForFixture } from './m6-accessibility-fixtures.ts'
 import type { Draft, PlaceSummary } from '../../resources/js/wire.ts'
@@ -445,6 +446,8 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await tabTo(page, reason)
   await page.keyboard.insertText('合成键盘更正原因')
   await focusedTarget(reason)
+  // Autosave navigates to the persisted draft before the audit reads the page.
+  await page.waitForURL(/\/drafts\/[0-9a-f-]+$/)
   await audit(page, 'correction-keyboard', true)
 
   await page.goto(`/browse/stock?placeId=${seed.origin}`)

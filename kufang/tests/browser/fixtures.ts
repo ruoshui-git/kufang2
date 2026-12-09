@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import { expect, request } from '@playwright/test'
 import type { APIRequestContext } from '@playwright/test'
 import { Client } from 'pg'
+import type { BrowserEndpoint } from './endpoints.ts'
 import type { Count, Draft, Loan, LoginResult, Posted, ReportData } from '../../resources/js/wire.ts'
 
 const execFileAsync = promisify(execFile)
@@ -18,6 +19,11 @@ export const destinationLabel = '合成入库库位'
 export const countNote = '合成盘点相符'
 export const boxUnit = 'syn-box'
 export const synthetic = process.env.BROWSER_SYNTHETIC === '1'
+let browserEndpoint: BrowserEndpoint | undefined
+
+export function setBrowserEndpoint(endpoint?: BrowserEndpoint) {
+  browserEndpoint = endpoint
+}
 
 function passwordHash(password: string) {
   const salt = randomBytes(16)
@@ -34,7 +40,7 @@ function passwordHash(password: string) {
 }
 
 export async function connectFixtureDb() {
-  const dsn = process.env.SEED_DSN
+  const dsn = browserEndpoint?.seedDsn ?? process.env.SEED_DSN
   if (!dsn) throw new Error('Set SEED_DSN to the disposable engine fixture-owner PostgreSQL URL.')
   const url = new URL(dsn)
   if (!['postgres:', 'postgresql:'].includes(url.protocol)
@@ -144,7 +150,19 @@ export async function runFixtureWorker(jobId: string) {
   if (!wrapper || !isAbsolute(wrapper)) {
     throw new Error('Set ENGINE_RUN to the absolute disposable engine wrapper supporting worker-once JOB_ID.')
   }
-  await execFileAsync(wrapper, ['worker-once', jobId], { timeout: 25_000 })
+  const env = { ...process.env }
+  if (browserEndpoint) {
+    env.KUFANG_STACK = browserEndpoint.stack
+    env.P3A_HTTP_PORT = browserEndpoint.httpPort
+    env.P3A_DB_PORT = browserEndpoint.dbPort
+    env.KUFANG_PUBLIC_ORIGIN = browserEndpoint.baseURL
+    // The launcher derives these from the worker's port and Compose project.
+    delete env.KUFANG_NETWORK_PREFIX
+    delete env.KUFANG_TRUSTED_PROXIES
+    delete env.KUFANG_PROXY_PORT
+    delete env.KUFANG_TLS_PROXY_PORT
+  }
+  await execFileAsync(wrapper, ['worker-once', jobId], { env, timeout: 25_000 })
 }
 
 async function generateReport(reportId: string) {

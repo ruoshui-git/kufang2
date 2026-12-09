@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
+import { browserEndpoints } from './tests/browser/endpoints.ts'
 
 const synthetic = process.env.BROWSER_SYNTHETIC === '1'
 const url = new URL(process.env.BASE_URL ?? (synthetic ? 'http://127.0.0.1:8311' : 'http://127.0.0.1:8340'))
@@ -12,12 +13,14 @@ if (synthetic && url.origin !== 'http://127.0.0.1:8311') {
   throw new Error('The synthetic service binds only to 127.0.0.1:8311.')
 }
 const reports = resolve(process.env.BROWSER_REPORT_DIR ?? 'playwright-report')
+const endpoints = browserEndpoints()
+if (synthetic && endpoints) throw new Error('Worker endpoints require the native disposable app.')
 
 export default defineConfig({
   testDir: 'tests/browser',
   timeout: 90_000,
   expect: { timeout: 8_000 },
-  workers: 1,
+  workers: endpoints?.length ?? 1,
   retries: 0,
   outputDir: resolve(reports, 'artifacts'),
   reporter: [

@@ -118,10 +118,10 @@ final class Barrier
         }
     }
 
-    public function pid(): int
+    public function pid(int $waitSeconds = 5): int
     {
         return $this->observe('SELECT pid FROM pg_locks WHERE locktype = \'advisory\' AND classid = '.self::LOCK_CLASS.
-            ' AND objid = ? AND NOT granted', $this->gate, 'writer reaching its gate');
+            ' AND objid = ? AND NOT granted', $this->gate, 'writer reaching its gate', $waitSeconds);
     }
 
     public function blockedBy(int $pid): int
@@ -130,10 +130,10 @@ final class Barrier
             $pid, 'second writer waiting on the first');
     }
 
-    private function observe(string $sql, int $parameter, string $checkpoint): int
+    private function observe(string $sql, int $parameter, string $checkpoint, int $waitSeconds = 5): int
     {
         $query = $this->controller->prepare($sql);
-        $until = hrtime(true) + 5_000_000_000;
+        $until = hrtime(true) + $waitSeconds * 1_000_000_000;
         do {
             $query->execute([$parameter]);
             $pid = $query->fetchColumn();

@@ -1,6 +1,7 @@
 import { createHash, randomInt } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page, type Response } from '@playwright/test'
+import { expect, type Page, type Response } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { Draft, Session } from '../../resources/js/wire.ts'
 import {
   bowlName, boxUnit, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
