@@ -100,3 +100,34 @@ test('place detail offers management and room status only with the applicable au
         ->and($props['canManagePlace'])->toBeFalse();
     error(request('GET', '/rooms/'.uid(A).'/go-live-status', actor: Fixture::WEST), 404, 'NOT_FOUND');
 });
+
+test('M7IR-04 place detail detaches room links across a denied intermediate place', function (): void {
+    $fixture = seed();
+    $shelf = 1911;
+    $leaf = 1912;
+    $fixture->sql("INSERT INTO place (id,parent_id,room_id,code,label,kind,storable) VALUES (?,?,?,?,?,'shelf',false)",
+        [uid($shelf), uid(A), uid(A), 'P'.$shelf, 'Synthetic intermediate shelf']);
+    $fixture->place($leaf, $shelf, 'shelf', A);
+    $fixture->sql("INSERT INTO capability (account_id, name, place_id, mode) VALUES (?, 'read', ?, 'deny')",
+        [uid(Fixture::WEST), uid($shelf)]);
+    $fixture->grant(Fixture::WEST, ['read'], $leaf);
+
+    $url = '/places/'.uid($leaf);
+    $headers = clock() + ['X-Inertia' => 'true'];
+    [$status, $body] = \sendRaw('GET', $url, actor: Fixture::WEST, headers: $headers);
+    $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+    expect($status)->toBe(200)
+        ->and($props['data'])->toMatchArray(['id' => uid($leaf), 'parentId' => null, 'roomId' => null])
+        ->and($props['roomStatusHref'])->toBeNull();
+
+    $tree = get('/operator/places', ['q' => 'P'.$leaf], Fixture::WEST);
+    expect($tree['rows'][0])->toMatchArray(['id' => uid($leaf), 'parentId' => null])
+        ->not->toHaveKey('roomPhase');
+    expect(get($url, actor: Fixture::WEST)['roomId'])->toBe(uid(A));
+
+    [$status, $body] = \sendRaw('GET', $url, actor: Fixture::ADMIN, headers: $headers);
+    $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+    expect($status)->toBe(200)
+        ->and($props['data']['roomId'])->toBe(uid(A))
+        ->and($props['roomStatusHref'])->toBe('/admin/places/rooms/'.uid(A).'/go-live');
+});

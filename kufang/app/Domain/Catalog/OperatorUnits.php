@@ -36,6 +36,7 @@ final class OperatorUnits
         if ($filter['q'] !== null) {
             $units->whereRaw('(strpos(lower(label), lower(?)) > 0 OR strpos(lower(code), lower(?)) > 0)', [$filter['q'], $filter['q']]);
         }
+        $filter['_authRevision'] = $this->access->authorizationRevision();
         $page = PageCursor::page($this->access, 'operator-units', $filter,
             $units->get()->map(CatalogQueries::unitOption(...))->all(),
             static fn (array $unit): array => [$unit['label'], $unit['code']]);

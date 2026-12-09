@@ -8,7 +8,10 @@ use Tests\Feature\M5Blackbox\Intake;
 use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\grants;
+use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\seed;
 use function Tests\Feature\M5Blackbox\accept;
@@ -53,6 +56,28 @@ test('operator units count catalog base and entry references without widening un
     $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
     error(request('GET', '/operator/units', actor: Fixture::WEST), 403, 'FORBIDDEN');
     error(request('GET', '/operator/units?categoryId=legacy', actor: Fixture::WEST), 404, 'NOT_FOUND');
+});
+
+test('M7IR-06 operator unit cursors reject same-session grant replacements', function (): void {
+    $fixture = seed();
+    $fixture->sql("INSERT INTO unit (code,label,quantity_scale) VALUES ('m7box','Synthetic Box',0)");
+    $actor = Fixture::WEST;
+    $operator = '/operator/units';
+    $native = '/catalog/units';
+    $first = get($operator, ['limit' => 1], $actor);
+    $legacy = get($native, ['limit' => 1], $actor);
+    expect($first['nextCursor'])->toBeString()
+        ->and($legacy['nextCursor'])->toBeString();
+    $next = ['limit' => 1, 'cursor' => $first['nextCursor']];
+    $legacyNext = ['limit' => 1, 'cursor' => $legacy['nextCursor']];
+    expect(array_column(get($operator, $next, $actor)['rows'], 'code'))->toBe(['m7box'])
+        ->and(array_column(get($native, $legacyNext, $actor)['rows'], 'code'))->toBe(['m7box']);
+
+    grants($actor, [0 => ['catalog_read'], Fixture::WEST_TEMPLE => ['read']]);
+
+    expect(get($operator, ['limit' => 1], $actor)['rows'])->toBe($first['rows']);
+    expect(array_column(get($native, $legacyNext, $actor)['rows'], 'code'))->toBe(['m7box']);
+    error(request('GET', path($operator, $next), actor: $actor, headers: clock()), 422, 'INVALID_FIELD', '/cursor');
 });
 
 test('room intake evidence seeks the committed opening and pinned observation revision', function (): void {

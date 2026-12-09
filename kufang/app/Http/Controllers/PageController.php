@@ -174,6 +174,10 @@ final class PageController
                     )['posted'],
                     default => InventoryQueries::read($store, $access, $query, $target, $request, $now),
                 };
+                if ($component === 'OperatorPlace' && $data['roomId'] !== null
+                    && ! in_array($data['roomId'], (new Places($store, $access))->visiblePath($data['id']), true)) {
+                    $data['roomId'] = null;
+                }
                 $display = $this->display($component, $data, $store, $access);
                 $props += ['data' => $data, 'display' => $display];
                 if ($component === 'OperatorTrace') {
