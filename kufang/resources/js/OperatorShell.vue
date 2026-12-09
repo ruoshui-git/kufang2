@@ -122,6 +122,10 @@ async function signOut() {
           <UButton :to="moreLinks.exports.href" external color="neutral" variant="ghost" icon="i-lucide-list-checks"
             :aria-label="moreLinks.exports.label" class="touch operator-link" />
         </UTooltip>
+        <UTooltip :text="moreLinks.display.label">
+          <UButton :to="moreLinks.display.href" external color="neutral" variant="ghost" icon="i-lucide-settings-2"
+            :aria-label="moreLinks.display.label" class="touch operator-link" />
+        </UTooltip>
         <UButton class="touch operator-link" color="neutral" variant="ghost" type="button" :disabled="busy" @click="signOut">
           {{ busy ? '正在退出…' : '退出登录' }}
         </UButton>
