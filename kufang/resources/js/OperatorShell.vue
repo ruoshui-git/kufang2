@@ -10,7 +10,7 @@ import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
 import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
 import type { DisplayPreference, LoginResult, Session } from './wire'
 
-const { session } = defineProps<{ session: Session | null }>()
+const { session, inboxUnreadCount } = defineProps<{ session: Session | null; inboxUnreadCount?: number }>()
 const page = usePage<{
   displayPreferences?: DisplayPreference
   accountLabel?: string | null
@@ -126,10 +126,11 @@ async function signOut() {
         </div>
       </nav>
       <div v-if="session" class="operator-shortcuts" role="group" aria-label="快捷入口">
-        <InboxBell />
+        <InboxBell :unread-count="inboxUnreadCount" />
         <JobTray :session="session" />
         <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
-          <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy" aria-label="账户菜单">
+          <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy"
+            :aria-label="page.props.accountLabel ? `账户菜单 · ${page.props.accountLabel}` : '账户菜单'">
             <UAvatar icon="i-lucide-user-round" size="xs" />
             <span v-if="page.props.accountLabel" class="operator-account-label" :title="page.props.accountLabel">{{ page.props.accountLabel }}</span>
             <UIcon name="i-lucide-chevron-down" aria-hidden="true" />

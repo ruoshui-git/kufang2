@@ -2,6 +2,8 @@
 
 namespace App\Http\M4;
 
+use App\Http\WorkflowEndpoints;
+
 final class Endpoints
 {
     private const CLASSES = [
@@ -9,15 +11,16 @@ final class Endpoints
         ExportEndpoints::class,
         MediaEndpoints::class,
         NotificationEndpoints::class,
+        WorkflowEndpoints::class,
     ];
 
-    /** @return list<class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>> */
+    /** @return list<class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints|WorkflowEndpoints>> */
     public static function available(): array
     {
         return self::CLASSES;
     }
 
-    /** @return class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints>|null */
+    /** @return class-string<ReportEndpoints|ExportEndpoints|MediaEndpoints|NotificationEndpoints|WorkflowEndpoints>|null */
     public static function forCommand(string $command): ?string
     {
         foreach (self::available() as $endpoint) {

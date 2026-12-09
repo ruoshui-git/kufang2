@@ -29,7 +29,6 @@ foreach ([
     '/damage' => ['damage.index', 'DamageQueue', 'GET /damage/pending'],
     '/approvals' => ['approvals.index', 'ApprovalList', 'GET /approvals'],
     '/approvals/{id}' => ['approvals.show', 'ApprovalReview', 'GET /approvals/{id}'],
-    '/drafts' => ['drafts.index', 'DraftList', 'GET /drafts'],
     '/drafts/{id}' => ['drafts.show', 'DraftReview', 'GET /drafts/{id}'],
     '/drafts/{id}/print' => ['drafts.print', 'PrintableRecord', 'GET /drafts/{id}'],
     '/counts/new' => ['counts.create', 'DraftReview', ''],
