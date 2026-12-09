@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Counts\CountBrowse;
@@ -176,6 +177,17 @@ final class PageController
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
                 }
+                if ($component === 'LoanDetail') {
+                    $places = (new CountBrowse($store, $access, $now))->operationPlaces('settle');
+                    $props['canSettle'] = array_any($data['allocations'], static fn ($row) => $row['remaining'] !== '0'
+                        && in_array($row['origin'], $places, true)
+                        && ($row['unitId'] === null || isset($display['units']->{$row['unitId']})));
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, array_column((array) $display['items'], 'baseUnit'));
+                    $props['visibleItems'] = array_values(array_filter(array_keys((array) $display['items']),
+                        fn ($id) => $this->detailItemVisible($access, $id)));
+                    $identifiers = new Identifiers($store, $access);
+                    $props['visibleLots'] = array_values(array_filter(array_keys((array) $display['lots']), $identifiers->lotVisible(...)));
+                }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
@@ -295,6 +307,29 @@ final class PageController
         usort($rooms, static fn (array $left, array $right) => [$left['codePath'], $left['id']] <=> [$right['codePath'], $right['id']]);
 
         return ['actions' => array_keys($capabilities), 'rooms' => $rooms];
+    }
+
+    /** @param list<string> $codes */
+    private function detailUnitLabels(Store $store, Access $access, array $codes): object
+    {
+        return (object) ($access->mode('catalog_read') === 'direct'
+            ? $store->table('unit')->whereIn('code', array_unique($codes))->pluck('label', 'code')->all()
+            : []);
+    }
+
+    private function detailItemVisible(Access $access, string $id): bool
+    {
+        try {
+            $access->visibleItem($id);
+
+            return true;
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return false;
+        }
     }
 
     /**
