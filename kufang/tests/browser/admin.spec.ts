@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import type { Account, CatalogItem, Draft, Grant, HoldingsData, PlaceSummary, ReceiptLine, Session } from '../../resources/js/wire.ts'
-import { boxUnit, bowlName, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import { boxUnit, bowlName, chooseMenuOption, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M2 admin tests exercise the real Laravel/PostgreSQL service.')
 test.setTimeout(120_000)
@@ -333,7 +333,7 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   await stagedLine.getByRole('button', { name: '移除此项' }).click()
   await page.getByRole('button', { name: '关闭相机' }).click()
 
-  await page.getByLabel('默认目标库位').selectOption(seed.destination)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '默认目标库位' }), new RegExp(destinationLabel))
   await page.getByRole('button', { name: '在入库草稿中创建物品' }).click()
   const form = page.getByRole('form', { name: '新建物品' })
   const name = `合成批次物品 ${seed.tag}`
@@ -358,10 +358,10 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   expect(html).toContain('generatedLotGroups')
   const lot = retained.input.lines[0]!.allocations[0]!.lotId
   expect(html).toContain(JSON.stringify({ lineIndex: 0, allocationIndex: 0, lotId: lot }).slice(1, -1))
-  await expect(page.getByLabel('默认目标库位')).toHaveValue(seed.destination)
+  await expect(page.getByRole('combobox', { name: '默认目标库位' })).toContainText(destinationLabel)
   await capture(page, 'receipt-generated-lot')
   await page.getByRole('button', { name: '改变此项批次日期' }).click()
-  await page.getByLabel('有效期精度').selectOption('day')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '有效期精度' }), '具体日期')
   await page.getByLabel('有效期起始日期').fill('2027-01-01')
   const split = page.waitForResponse(response => response.url().endsWith(`/drafts/${draft.id}/receipt-lots`))
   const reopened = waitForDraftReload(page, draft.id)
@@ -375,8 +375,8 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
 
   const { id: transferId } = workflows.transfer
   await page.goto(`/drafts/${transferId}`)
-  await page.getByLabel('默认目标库位').selectOption(seed.countPlace)
-  await page.getByLabel('目标库位', { exact: true }).selectOption('')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '默认目标库位' }), /合成盘点库位/)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '目标库位', exact: true }), '使用默认库位')
   const navigated = waitForDraftReload(page, transferId)
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await navigated).status()).toBe(200)
@@ -384,12 +384,12 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   expect(await wire<{ place: PlaceSummary }>(page.request, '/preferences/destinations/transfer')).toMatchObject({ place: { id: seed.countPlace } })
   expect(await wire<Draft>(page.request, `/drafts/${transferId}`)).toMatchObject({ input: { lines: [{ to: seed.countPlace }] } })
   await expect(page.locator('main')).toContainText(lampName)
-  await page.getByLabel('默认目标库位').selectOption('')
-  await page.getByLabel('目标库位', { exact: true }).selectOption(seed.destination)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '默认目标库位' }), '无默认库位')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '目标库位', exact: true }), new RegExp(destinationLabel))
   const overridesSaved = waitForDraftReload(page, transferId)
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await overridesSaved).status()).toBe(200)
-  await expect(page.getByLabel('目标库位', { exact: true })).toHaveValue(seed.destination)
+  await expect(page.getByRole('combobox', { name: '目标库位', exact: true })).toContainText(destinationLabel)
   expect(await wire(page.request, '/preferences/destinations/transfer')).toEqual({ place: null })
   expect(await wire<Draft>(page.request, `/drafts/${transferId}`)).toMatchObject({ input: { lines: [{ to: seed.destination }] } })
 
@@ -538,7 +538,7 @@ test('M2R2-01 / M2R3-01 scans inherit separate destination modes at the same pla
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1' + draftPath
     && response.request().method() === 'PUT'
     && response.request().postDataJSON()?.input.lines[2]?.to === seed.destination)
-  await page.getByLabel('默认目标库位').selectOption(seed.destination)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '默认目标库位' }), new RegExp(destinationLabel))
   await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
   await expect(receiptRow(page, 4).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toHaveCount(0)
   expect((await saved).status()).toBe(200)
@@ -717,9 +717,9 @@ for (const change of ['focus', 'mode', 'destination', 'removal'] as const) {
       if (change === 'focus') await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
       if (change === 'mode') await useDefault.click()
       if (change === 'destination') {
-        const common = page.getByLabel('默认目标库位')
-        await common.selectOption(seed.countPlace)
-        await common.selectOption(seed.origin)
+        const common = page.getByRole('combobox', { name: '默认目标库位' })
+        await chooseMenuOption(page, common, /合成盘点库位/)
+        await chooseMenuOption(page, common, /合成起始库位/)
       }
       if (change === 'removal') await first.getByRole('button', { name: '移除此项' }).click()
     } finally {
@@ -947,8 +947,8 @@ test('M2R2-05 serial scans follow the source destination mode through save and r
   await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
   await scanReceipt(page, explicitTag)
   await expect(receiptRow(page, 4).getByText(explicitTag, { exact: true })).toBeVisible()
-  const common = page.getByLabel('默认目标库位')
-  await common.selectOption(seed.destination)
+  const common = page.getByRole('combobox', { name: '默认目标库位' })
+  await chooseMenuOption(page, common, new RegExp(destinationLabel))
   const reload = waitForDraftReload(page, draft.id)
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await reload).status()).toBe(200)
@@ -959,7 +959,7 @@ test('M2R2-05 serial scans follow the source destination mode through save and r
   ]
   expect(await wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines } })
 
-  await common.selectOption(seed.origin)
+  await chooseMenuOption(page, common, /合成起始库位/)
   await expect(receiptRow(page, 3).getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })).toBeVisible()
   await capture(page, 'scan-serial-destination-on-reopen')
   const reopened = waitForDraftReload(page, draft.id)
@@ -985,25 +985,25 @@ for (const kind of ['transfer', 'receipt'] as const) {
     ] } })
     await write(`/preferences/destinations/${kind}`, { placeId: seed.destination }, 'PUT')
     await page.goto(`/drafts/${draft.id}`)
-    const common = page.getByLabel('默认目标库位')
+    const common = page.getByRole('combobox', { name: '默认目标库位' })
     const save = page.getByRole('button', { name: '保存草稿' })
-    const transferTarget = page.getByLabel('目标库位', { exact: true }).first()
+    const transferTarget = page.getByRole('combobox', { name: '目标库位', exact: true }).first()
     const receiptRow = page.getByRole('group', { name: '第 1 项' })
     const receiptTarget = receiptRow.getByRole('button', { name: `入库库位 ${destinationLabel}`, exact: true })
-    await expect(common).toHaveValue(seed.destination)
-    await common.selectOption(seed.countPlace)
-    if (kind === 'transfer') await expect(transferTarget).toHaveValue(seed.destination)
+    await expect(common).toContainText(destinationLabel)
+    await chooseMenuOption(page, common, /合成盘点库位/)
+    if (kind === 'transfer') await expect(transferTarget).toContainText(destinationLabel)
     else await expect(receiptTarget).toBeVisible()
     await capture(page, `${kind}-reopened-destinations`)
     const saved = waitForDraftReload(page, draft.id)
     await save.click()
     expect((await saved).status()).toBe(200)
-    await expect(common).toHaveValue(seed.countPlace)
+    await expect(common).toContainText('合成盘点库位')
     expect(await wire<Draft>(page.request, `/drafts/${draft.id}`)).toMatchObject({
       input: { lines: [{ to: seed.destination }, { to: seed.countPlace }] },
     })
 
-    if (kind === 'transfer') await transferTarget.selectOption('')
+    if (kind === 'transfer') await chooseMenuOption(page, transferTarget, '使用默认库位')
     else {
       await page.getByRole('button', { name: '添加物品' }).click()
       const added = page.getByRole('group', { name: '第 3 项' })

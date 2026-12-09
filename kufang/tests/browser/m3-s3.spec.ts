@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
-import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
+import { chooseMenuOption, connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
 
@@ -282,7 +282,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_read',NULL,'direct')", [seed.outsider.accountId])
     await page.reload()
     await correct.click()
-    await page.getByLabel('更正方式').selectOption('reverse')
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '更正方式' }), /^冲销/)
     const firstReason = '合成撤销入库凭证'
     await page.getByLabel('更正原因').fill(firstReason)
     await page.getByRole('button', { name: '保存更正草稿' }).click()
