@@ -149,3 +149,41 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 ## Pre-release marked export artifacts
 
 **Verified.** Ready pre-release M7 marked exports using place paths or place/barcode search without retained publication evidence are omitted from the tray and return opaque 404 on detail and download. Regenerate an affected artifact using its original query. Root approved this behavior for the unreleased M7 profile. The M4 unmarked path and pending-job worker path retain their existing behavior. [Pre-release cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) · [Authorization](../../../kufang/app/Domain/Exports/ExportJobs.php)
+
+## Cumulative independent review fixes
+
+**Verified.** The integration incorporates M7IR-01 through M7IR-15 from the cumulative independent review. The regressions below were written against the previous behavior. M7IR-15 covers an existing guard and used a disposable build with that guard disabled as a failing control. [Review M7IR](../REVIEW_FINDINGS.md#L600)
+
+| Finding | Regression test | What failed before the fix |
+| --- | --- | --- |
+| M7IR-01 | `M7IR-01 operator exports recheck ancestor read used by :dataset with leaf grants intact` (endpoint cell, group heading, place match) | A published file stayed readable after ancestor read was revoked. [Export cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
+| M7IR-02 | `M7IR-02 an item barcode match requires catalog read even in a record-only export` | A barcode-only match stayed downloadable after catalog read was revoked. [Export cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
+| M7IR-03 | `M7IR-03 settlement picker cannot match a newly hidden activity on an eligible allocation` and `M7IR-03 settlement editor hides a newly inaccessible activity while leaving its allocation usable` | The operator could match and see the hidden label. [Picker cases](../../../kufang/tests/Feature/M7/OperatorPickerTest.php) · [Editor cases](../../../kufang/tests/browser/m7-editors.spec.ts) |
+| M7IR-04 | `M7IR-04 place detail detaches room links across a denied intermediate place` | The browser page kept the room reference across the denied edge. The native place response is a control. [Place case](../../../kufang/tests/Feature/M7/DetailPresentationTest.php) |
+| M7IR-05 | `M7IR-05 defers first checkout autosave while the ${calendar} calendar is open` (due and effective) and `M7IR-05 defers first settlement autosave while the ${field} menu is open` (outcome and destination) | The first autosave POST ran with each overlay open on desktop and phone. The existing transfer-with-destination-override case also exercises the shared calendar binding. [Transfer case](../../../kufang/tests/browser/m3-movement.spec.ts) · [Editor cases](../../../kufang/tests/browser/m7-editors.spec.ts) |
+| M7IR-06 | `M7 operator inbox rejects a cursor after grant replacement in the same session` and `M7IR-06 operator unit cursors reject same-session grant replacements` | Both operator cursors continued after grant replacement. Native cursors are controls. [Inbox case](../../../kufang/tests/Feature/M7/OperatorInboxTest.php) · [Unit case](../../../kufang/tests/Feature/M7/OperatorResourcesTest.php) |
+| M7IR-07 | `M7IR-07 marked export preview rejects repeated decoded query keys` and `M7IR-07 operator export queue reports the nested cutoff pointer` | Preview accepted a repeated key and queue reported `/asOf` instead of `/query/asOf`. [Export cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
+| M7IR-08 | `M7IR-08 operator export preview detects a whole-document fence with the same selected leaves` | A cross-root transfer was missing even though preview claimed equal scope. [Export case](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
+| M7IR-09 | `M7IR-09 expiry export defaults to the date bounds instead of the display-only field` and `M7IR-09 expiry export rejects an explicit display-only field at :dataset` (GET and POST) | Preview and queue accepted `remainingDays`. [Export cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
+| M7IR-10 | `M7IR-10 rejects an unknown base unit before checking a cursor` and `M7 base-unit filters preserve scoped quantities without catalog read` | Unknown codes returned an empty page or cursor error. [Stock cases](../../../kufang/tests/Feature/M7/OperatorStockTest.php) |
+| M7IR-11 | `dashboard applies site-date presets and retains manual movement bounds`, `all dated operator lenses request absolute site-date bounds`, and `period preferences survive reload and stay separate by account and lens` | All six viewport cases failed at the missing control. [Preset cases](../../../kufang/tests/browser/m7-period-presets.spec.ts) |
+| M7IR-12 | `M7IR-12 dashboard checks range syntax before place visibility, and time after visibility` | A hidden place masked malformed bounds. [Dashboard cases](../../../kufang/tests/Feature/M7/OperatorDashboardTest.php) |
+| M7IR-13 | `operator dashboard shares whole-report predicates and excludes hidden places and records` | API and browser `recentEvents` diverged. Browser presentation is now read from `dashboardUi.recentMovementDisplay`. [Dashboard case](../../../kufang/tests/Feature/M7/OperatorDashboardTest.php) |
+| M7IR-14 | `M7 operator inbox batches event and digest source reads across a large authorized and hidden history` | A 240-notice history took 989 queries. The same history now takes seven and authorized counts match. Export job and retained opening checks continue using their native source guards. [Inbox cases](../../../kufang/tests/Feature/M7/OperatorInboxTest.php) |
+| M7IR-15 | `M7IR-15 asks the operator to narrow selections above 100 damage arrivals` | The failing control let the operator continue at 101 arrivals. The native test verifies 100, 101 and 200 arrivals in both viewports. [Selection case](../../../kufang/tests/browser/m7-stage-selection.spec.ts) |
+
+### Fresh-clone gate
+
+**Verified.** `scripts/m-gate.sh milestone` passed in 1,735.27 seconds from a clean detached clone of `b6344ba0ef1c8dc27bcb6eded143f6340d77aed1`. The review diff is `5317aaa..b6344ba`. The gate completed after cleanup of its disposable Docker containers, volumes, networks and image tags. [Gate launcher](../../../scripts/m-gate.sh)
+
+| Suite | Baseline at `5317aaa` | Review gate at `b6344ba` |
+| --- | --- | --- |
+| Native Pest | 528 tests, 18,249 assertions | 555 tests, 18,795 assertions. Shards were 173/6,048, 145/5,810, and 237/6,937. |
+| Production Pest | 3 tests, 20 assertions | 3 tests, 20 assertions |
+| Playwright | 178 passed, 4 skipped | 196 passed, the same 4 skipped, zero failed or flaky |
+| Independent runner | 84 passed, 0 failed, 3 deferred | Exact parity. 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries, 0 reconciliation failures. |
+| SQL probes / shared database | 87/87 and 45/45 | 87/87 and 45/45 |
+
+**Verified.** Pest added 27 cases and a net 546 assertions through the regressions and compatibility controls above. Playwright case identities and outcomes matched the baseline, with 18 additions covering settlement activity visibility, four overlay deferral cases, three preset cases, and the damaged-arrival boundary, each at desktop and phone. Production refusal, HTTP smoke, role and ingress checks, Pint, Larastan, Vue type checking, ESLint, dependency audit and publication scan also passed.
+
+**Verified.** The external `m7-shots/m7ir/index.md` indexes four PNGs captured at the gated SHA. The dashboard and 货物流动 show the date preset menus open at 1440×900 and 390×844, with synthetic Chinese inventory and the site clock pinned to December 1, 2026. The capture stack was removed.
