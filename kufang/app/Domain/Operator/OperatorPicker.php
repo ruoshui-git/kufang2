@@ -199,7 +199,7 @@ final class OperatorPicker
      */
     private function loans(array $filter): array
     {
-        return (new LoanBrowse($this->store, $this->access, $this->now))->eligible($filter);
+        return (new LoanBrowse($this->store, $this->access, $this->now))->eligible($filter, operatorActivitySearch: true);
     }
 
     /** @param array<string, mixed> $filter

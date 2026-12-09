@@ -166,6 +166,160 @@ test('transfer picks exact source stock and keeps the action bar in view', async
   })
 })
 
+async function firstAutosaveWhileOpen(page: Page, overlay: Locator, open: () => Promise<void>, close: () => Promise<void>) {
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/drafts', async route => {
+    await held
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await open()
+    await expect(overlay).toBeVisible()
+    await page.clock.runFor(1500)
+    await expect(page.locator('html'), 'first draft POST stays deferred while the overlay is open')
+      .not.toHaveAttribute('data-autosave-started', 'true', { timeout: 300 })
+    await expect(overlay).toBeVisible()
+    const saved = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/v1/drafts' && response.request().method() === 'POST')
+    await close()
+    release()
+    await page.clock.resume()
+    expect((await saved).status()).toBe(201)
+  } finally {
+    release()
+  }
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  return wire<Draft>(page.request, new URL(page.url()).pathname)
+}
+
+async function trackFirstAutosave(page: Page) {
+  await page.addInitScript(() => {
+    const send = window.fetch
+    window.fetch = (input, init) => {
+      if (input === '/api/v1/drafts' && init?.method === 'POST') document.documentElement.dataset.autosaveStarted = 'true'
+      return send(input, init)
+    }
+  })
+  await page.clock.install()
+}
+
+for (const calendar of ['due date', 'effective date'] as const) {
+  test(`M7IR-05 defers first checkout autosave while the ${calendar} calendar is open`, async ({ page, baseURL }) => {
+    const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+    const memberName = `合成借用人 ${seed.tag}`
+    const db = await connectFixtureDb()
+    try {
+      await db.query('UPDATE kufang.member SET display_name = $1 WHERE id = $2', [memberName, seed.memberId])
+    } finally {
+      await db.end()
+    }
+    await login(page, seed.principal)
+    await trackFirstAutosave(page)
+    await page.goto('/loans/new')
+    await chooseMenuOption(page, page.getByRole('button', { name: '借出库位', exact: true }), /合成起始库位/)
+    await page.getByLabel('搜索借用人').fill(memberName)
+    await page.getByRole('button', { name: '查找借用人', exact: true }).click()
+    await chooseMenuOption(page, page.getByRole('button', { name: /^借用人/ }), memberName)
+    await page.getByRole('button', { name: '添加物品', exact: true }).click()
+    const sources = page.getByRole('dialog', { name: '选择来源库存' })
+    await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
+    await sources.getByRole('option', { name: new RegExp(lampName) }).click()
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    await sources.getByRole('button', { name: '加入明细', exact: true }).click()
+    await expect(sources).toBeHidden()
+    await expect(page.getByRole('button', { name: '查找活动' })).toBeEnabled()
+    if (calendar === 'effective date') {
+      await page.getByRole('region', { name: '借出时间' }).getByRole('button', { name: '指定时间' }).click()
+    }
+    await expect(page.getByRole('button', { name: '保存借出草稿' })).toBeEnabled()
+    const label = calendar === 'due date' ? '选择应还日期' : '选择日期（纽约）'
+    const trigger = page.getByRole('button', { name: label, exact: true })
+    const calendarDialog = page.getByRole('dialog', { name: label, exact: true })
+    const saved = await firstAutosaveWhileOpen(page, calendarDialog, () => trigger.click(), () => page.keyboard.press('Escape'))
+    expect(saved.input).toMatchObject({ memberId: seed.memberId, lines: [{ itemId: seed.lamp, from: seed.origin }] })
+  })
+}
+
+for (const field of ['outcome', 'destination'] as const) {
+  test(`M7IR-05 defers first settlement autosave while the ${field} menu is open`, async ({ page, baseURL }) => {
+    const { seed, workflows } = await seedScenario(fixtureOrigin(baseURL), true)
+    const allocation = workflows!.loan.allocations[0]!.id
+    await login(page, seed.principal)
+    await trackFirstAutosave(page)
+    await page.goto('/settlements/new')
+    const candidate = page.getByRole('button', { name: new RegExp(`选择 合成借用人 · ${lampName}`) })
+    await expect(candidate).toBeVisible()
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    await candidate.click()
+    await expect(page.getByRole('button', { name: '保存结算草稿' })).toBeEnabled()
+    const label = field === 'outcome' ? '结算结果' : '归还库位'
+    const trigger = page.getByRole('button', { name: label, exact: true })
+    const menu = page.getByRole('listbox', { name: label })
+    const saved = await firstAutosaveWhileOpen(page, menu, () => trigger.click(), () => menu.getByRole('option', {
+      name: field === 'outcome' ? '损坏归还' : /合成入库库位/,
+    }).click())
+    expect(saved.input).toMatchObject({ lines: [{
+      loanAllocationId: allocation, outcome: field === 'outcome' ? 'damaged' : 'returned',
+      to: field === 'outcome' ? seed.origin : seed.destination,
+    }] })
+  })
+}
+
+test('M7IR-03 settlement editor hides a newly inaccessible activity while leaving its allocation usable', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const label = `合成结算活动 ${seed.tag}`
+  const currentLabel = `已更名结算活动 ${seed.tag}`
+  const type = randomUUID()
+  const activity = randomUUID()
+  const allocation = randomUUID()
+  const db = await connectFixtureDb()
+  try {
+    await db.query('DELETE FROM kufang.capability WHERE account_id = $1 AND place_id = $2', [seed.principal.accountId, seed.temple])
+    await db.query("INSERT INTO kufang.capability SELECT $1,name,$2,'direct' FROM unnest(ARRAY['read','lend','settle']) AS name",
+      [seed.principal.accountId, seed.origin])
+    await db.query("INSERT INTO kufang.activity_type (id,label,position,active) VALUES ($1,'合成结算类型',0,true)", [type])
+    await db.query('INSERT INTO kufang.activity (id,type_id,label,archived) VALUES ($1,$2,$3,false)', [activity, type, label])
+    await db.query('INSERT INTO kufang.activity_place VALUES ($1,$2)', [activity, seed.origin])
+    const { csrfToken } = await login(page, seed.principal)
+    await wire(page.request, '/loans', {
+      method: 'POST', origin, csrf: csrfToken, status: 201,
+      data: { memberId: seed.memberId, activityId: activity, lines: [{
+        itemId: seed.lamp, from: seed.origin, entryUnit: 'ea', qty: '2', loanAllocationIds: [allocation],
+        allocations: [{ lotId: null, unitId: null, qty: '2' }],
+      }] },
+    })
+    await db.query('UPDATE kufang.activity SET label = $1 WHERE id = $2', [currentLabel, activity])
+    await page.clock.install()
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    await page.goto(`/settlements/new?allocation=${allocation}`)
+    const selected = page.getByRole('list', { name: '已选结算明细' })
+    await expect(selected).toContainText(currentLabel)
+    const search = page.getByLabel('借用人、活动或物品')
+    const searchButton = page.getByRole('button', { name: '查找借用明细', exact: true })
+    const candidate = page.getByRole('button', { name: new RegExp(`选择 合成借用人 · ${lampName} · .*合成起始库位`) })
+    await search.fill(label)
+    await searchButton.click()
+    await expect(candidate).toBeVisible()
+    await db.query('UPDATE kufang.activity_place SET place_id = $1 WHERE activity_id = $2', [seed.destination, activity])
+    await page.reload()
+    await page.getByRole('button', { name: '取回本机输入' }).click()
+    await expect(selected.getByLabel('第 1 项结算数量')).toHaveValue('2')
+    await expect.soft(selected, 'hidden activity caption is omitted while the allocation is ready').not.toContainText(currentLabel)
+    await expect(selected).not.toContainText(label)
+    await expect(page.getByRole('button', { name: '保存结算草稿' })).toBeEnabled()
+    await search.fill(label)
+    await searchButton.click()
+    await expect(page.getByText('没有符合条件的记录。', { exact: true })).toBeVisible()
+    await search.fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
+    await searchButton.click()
+    await expect(candidate).toBeVisible()
+  } finally {
+    await db.end()
+  }
+})
+
 test('count summary shows the pinned facts and confirms the saved digest', async ({ page, baseURL, isMobile }) => {
   const { seed, workflows } = await seedScenario(fixtureOrigin(baseURL), true)
   const count = workflows!.count

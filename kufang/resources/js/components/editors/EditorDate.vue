@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watchEffect } from 'vue'
+import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
+import type { EditorAsync } from '../../editorAsync'
 
-const props = defineProps<{ id: string; label: string; disabled?: boolean; required?: boolean; invalid?: boolean; min?: string }>()
+const props = defineProps<{
+  id: string; label: string; disabled?: boolean; required?: boolean; invalid?: boolean; min?: string; editor?: EditorAsync
+}>()
 const value = defineModel<string>({ required: true })
 const open = ref(false)
+let calendarBinding: ReturnType<EditorAsync['bind']>
+watch(open, visible => {
+  if (visible) calendarBinding = props.editor?.bind()
+  else {
+    calendarBinding?.finish()
+    calendarBinding = undefined
+  }
+}, { flush: 'sync' })
+onScopeDispose(() => calendarBinding?.finish())
+
 const input = useTemplateRef('input')
 const error = computed(() => {
   if (!value.value) return ''

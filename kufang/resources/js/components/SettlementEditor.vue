@@ -33,7 +33,34 @@ const { locked, blocking } = workflow.editor
 const q = ref('')
 const placeId = ref('')
 const lookups = new Map<string, (message?: string) => void>()
-const { page, busy, message, load } = useEditorPage<LoanAllocationOption>('/loans/eligible', () => ({ q: q.value, placeId: placeId.value }), workflow.editor)
+type Candidate = Pick<LoanAllocationOption, 'id' | 'memberName' | 'itemName' | 'assetTag' | 'lotCode' | 'origin'>
+const { page, busy, message, load } = useEditorPage<Candidate>('/loans/eligible',
+  () => ({ q: q.value.trim(), placeId: placeId.value }), workflow.editor, {
+    async read(url, signal) {
+      const query = new URL(url, window.location.origin).searchParams
+      const search = query.get('q')
+      if (!search) return api<PageRows<Candidate>>(url, { signal })
+
+      const { rows, nextCursor } = await readPicker({
+        mode: 'settle', q: search, placeId: query.get('placeId'), cursor: query.get('cursor'),
+      }, signal)
+      const candidates: Candidate[] = []
+      for (let index = 0; index < rows.length; index += 8) {
+        const batch = await Promise.all(rows.slice(index, index + 8).map(async ({ key }) => {
+          if (typeof key !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
+          try {
+            const option = await readNativeAllocation(key, signal)
+            return option?.eligible ? option : null
+          } catch (failure) {
+            if (failure instanceof ApiError && failure.status === 404) return null
+            throw failure
+          }
+        }))
+        for (const option of batch) if (option) candidates.push(option)
+      }
+      return { rows: candidates, nextCursor }
+    },
+  })
 const staged = useStagedOptions(stage ?? null, () => true, async (choice, signal) => {
   if (typeof choice.key !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
   return readAllocation(choice.key, signal)
@@ -64,10 +91,26 @@ function save() {
   return workflow.save()
 }
 
-async function readAllocation(id: string, signal: AbortSignal) {
+async function readNativeAllocation(id: string, signal: AbortSignal) {
   const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: id }), { signal })
-  const option = response.rows[0]
+  return response.rows[0]
+}
+
+async function readAllocation(id: string, signal: AbortSignal) {
+  const option = await readNativeAllocation(id, signal)
   if (!option?.eligible) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+  if (option.activity) {
+    try {
+      const { activity } = await api<{ activity: NonNullable<LoanAllocationOption['activity']> }>(
+        `/operator/activities/${option.activity.id}`, { signal },
+      )
+      return { ...option, activity }
+    } catch (failure) {
+      if (signal.aborted || failure instanceof ApiError && failure.status === 401) throw failure
+      // The activity caption is optional even when the native allocation remains eligible.
+      return { ...option, activity: null }
+    }
+  }
   return option
 }
 
@@ -141,12 +184,12 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
   <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
         @accept="staged.accept" @cancel="staged.cancel" />
   <fieldset class="stack" :disabled="disabled">
-    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" :disabled="disabled" />
+    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" :disabled="disabled" :editor="workflow.editor" />
     <section class="panel stack">
       <h2>查找待结算明细</h2>
       <div class="fields">
         <FieldInput id="settlement-search" v-model="q" label="借用人、活动或物品" type="search" @keydown.enter.prevent="load()" />
-        <EditorSelect id="settlement-origin" v-model="placeId" label="原库位" :disabled="disabled"
+        <EditorSelect id="settlement-origin" v-model="placeId" label="原库位" :disabled="disabled" :editor="workflow.editor"
           :items="[{ value: '', label: '所有库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
           @update:model-value="load()" />
       </div>
@@ -183,11 +226,12 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
           <div v-if="row.line && row.option?.eligible" class="fields">
             <FieldInput :id="`settlement-quantity-${row.key}`" v-model="row.line.qty" :label="`第 ${index + 1} 项结算数量`"
               inputmode="decimal" :disabled="!!row.line.unitId" @update:model-value="buffer" />
-            <EditorSelect :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome" label="结算结果" :disabled="disabled"
+            <EditorSelect :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome"
+              label="结算结果" :disabled="disabled" :editor="workflow.editor"
               :items="[{ value: 'returned', label: settlementOutcomes.returned }, { value: 'damaged', label: settlementOutcomes.damaged }, { value: 'lost', label: settlementOutcomes.lost }]"
               @update:model-value="updateOutcome(row)" />
             <EditorSelect v-if="row.line.outcome !== 'lost'" :id="`settlement-to-${row.key}`" :model-value="row.line.to ?? ''"
-              label="归还库位" :disabled="disabled" placeholder="选择库位"
+              label="归还库位" :disabled="disabled" :editor="workflow.editor" placeholder="选择库位"
               :items="[{ value: '', label: '选择库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
               @update:model-value="row.line.to = $event || null; buffer()" />
           </div>

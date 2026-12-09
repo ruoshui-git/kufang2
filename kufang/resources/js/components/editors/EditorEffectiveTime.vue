@@ -2,9 +2,10 @@
 import { computed } from 'vue'
 import EditorDate from './EditorDate.vue'
 import EditorText from './EditorText.vue'
+import type { EditorAsync } from '../../editorAsync'
 import { siteCivil } from '../../locale'
 
-defineProps<{ id: string; disabled?: boolean; invalid?: boolean; label?: string; automaticLabel?: string }>()
+defineProps<{ id: string; disabled?: boolean; invalid?: boolean; label?: string; automaticLabel?: string; editor?: EditorAsync }>()
 const civil = defineModel<string>({ required: true })
 const day = computed({
   get: () => civil.value.split('T')[0] ?? '',
@@ -30,7 +31,7 @@ function toggle() {
     </div>
     <template v-if="civil">
       <div :id="id + '-fields'" class="fields">
-        <EditorDate :id="id + '-date'" v-model="day" label="日期（纽约）" :disabled="disabled" :invalid="invalid" />
+        <EditorDate :id="id + '-date'" v-model="day" label="日期（纽约）" :disabled="disabled" :invalid="invalid" :editor="editor" />
         <EditorText :id="id" v-model="time" label="时间（纽约，24 小时制）" placeholder="HH:mm:ss"
           autocomplete="off" :disabled="disabled" :invalid="invalid" />
       </div>

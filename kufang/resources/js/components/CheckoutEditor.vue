@@ -101,7 +101,7 @@ onMounted(() => {
   <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
         @accept="staged.accept" @cancel="staged.cancel" />
   <fieldset class="stack" :disabled="disabled">
-    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="借出时间" :disabled="disabled" />
+    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="借出时间" :disabled="disabled" :editor="workflow.editor" />
     <p v-if="!options.places.length" role="status">当前没有可办理借出的库位。</p>
     <MovementSource v-else v-model:place="origin" :places="options.places" place-label="借出库位" condition="fit"
       :allow-damaged="false" mode="lend" :fefo="false" :as-of="null" :editor="workflow.editor" :disabled="disabled" @select="selectSource" />
@@ -131,7 +131,7 @@ onMounted(() => {
       <div class="fields">
         <FieldInput id="checkout-member-search" v-model="borrower" label="搜索借用人" type="search" @keydown.enter.prevent="loadMembers()" />
         <EditorSelect id="checkout-member" v-model="memberId" label="借用人" placeholder="选择借用人"
-          :disabled="disabled" required
+          :disabled="disabled" :editor="workflow.editor" required
           :items="[...(memberId && !memberPage.rows.some(row => row.id === memberId) ? [{ value: memberId, label: '已选借用人' }] : []),
             ...memberPage.rows.map(row => ({ value: row.id, label: row.displayName }))]" />
       </div>
@@ -144,7 +144,7 @@ onMounted(() => {
       <div v-if="scope" class="stack">
         <div class="fields">
           <FieldInput id="checkout-activity-search" v-model="activity" label="搜索活动" type="search" @keydown.enter.prevent="loadActivities()" />
-          <EditorSelect id="checkout-activity" v-model="activityId" label="活动" :disabled="disabled"
+          <EditorSelect id="checkout-activity" v-model="activityId" label="活动" :disabled="disabled" :editor="workflow.editor"
             :items="[{ value: '', label: '未指定' },
               ...(activityId && !activityPage.rows.some(row => row.id === activityId) ? [{ value: activityId, label: '已选活动' }] : []),
               ...activityPage.rows.map(row => ({ value: row.id, label: row.label }))]" />
@@ -156,7 +156,7 @@ onMounted(() => {
         </div>
         <p v-if="activityMessage" role="status">{{ activityMessage }}</p>
       </div>
-      <EditorDate id="checkout-due" v-model="dueOn" label="应还日期" :disabled="disabled" />
+      <EditorDate id="checkout-due" v-model="dueOn" label="应还日期" :disabled="disabled" :editor="workflow.editor" />
     </section>
     <EditorActions :count="rows.length">
       <UButton class="touch w-fit" type="button" color="neutral" variant="outline"

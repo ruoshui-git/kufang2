@@ -8,6 +8,7 @@ use App\Domain\Catalog\ItemSearch;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\People\People;
 use App\Domain\Places\Places;
+use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -129,7 +130,7 @@ final class LoanBrowse
     /** @param array<string, mixed> $filter
      * @return array{rows: list<array<string, mixed>>, nextCursor: ?string}
      */
-    public function eligible(array $filter): array
+    public function eligible(array $filter, bool $operatorActivitySearch = false): array
     {
         $places = $this->originFilter($filter['placeId']) ?? $this->access->readableStorablePlaces();
         $remaining = $this->outstanding('la.id');
@@ -154,12 +155,23 @@ final class LoanBrowse
                 ->whereIn('la.source_place_id', array_values(array_filter($places, $this->canSettle(...))));
         }
         if ($filter['q'] !== null) {
-            $query->where(function (Builder $where) use ($filter): void {
-                ItemSearch::apply($this->store, $where, $filter['q']);
-                $where->orWhereRaw('strpos(lower(m.display_name), ?) > 0', [$filter['q']])
-                    ->orWhereRaw('strpos(lower(activity.label), ?) > 0', [$filter['q']])
-                    ->orWhereRaw('strpos(lower(lot.code), ?) > 0', [$filter['q']])
-                    ->orWhereRaw('strpos(lower(unit.asset_tag), ?) > 0', [$filter['q']]);
+            $needle = $filter['q'];
+            $activityMatch = 'strpos(lower(activity.label), ?) > 0';
+            $visibleActivities = null;
+            if ($operatorActivitySearch) {
+                // Resolve current activity visibility independently of the search text.
+                $visibility = new ReportAccess($this->store, $this->access, $this->now);
+                $visibleActivities = (clone $query)->whereNotNull('activity.activity_id')
+                    ->select('activity.activity_id')->distinct()->pluck('activity_id')
+                    ->filter(static fn (string $id) => $visibility->activity($id) !== null)->all();
+            }
+            $query->where(function (Builder $where) use ($needle, $activityMatch, $visibleActivities): void {
+                ItemSearch::apply($this->store, $where, $needle);
+                $where->orWhereRaw('strpos(lower(m.display_name), ?) > 0', [$needle])
+                    ->orWhere(fn (Builder $activity) => $activity->whereRaw($activityMatch, [$needle])
+                        ->when($visibleActivities !== null, fn (Builder $scoped) => $scoped->whereIn('activity.activity_id', $visibleActivities)))
+                    ->orWhereRaw('strpos(lower(lot.code), ?) > 0', [$needle])
+                    ->orWhereRaw('strpos(lower(unit.asset_tag), ?) > 0', [$needle]);
             });
         }
         $position = PageCursor::position($this->access, 'loan-allocations:id-desc', $filter);

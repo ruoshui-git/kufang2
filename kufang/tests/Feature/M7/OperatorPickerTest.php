@@ -9,10 +9,12 @@ use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 use const Tests\Feature\M4Blackbox\NOW;
 
+use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
 
 use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
+use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
@@ -100,6 +102,49 @@ test('R13 reads native approval damage and allocation-only settlement without re
         'qty' => '3', 'outcome' => 'returned', 'to' => uid(A),
     ]]]);
     expect(get(PICKER, $loan, $actor)['rows'])->toBe([]);
+});
+
+test('M7IR-03 settlement picker cannot match a newly hidden activity on an eligible allocation', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    // Activity master data survives the shared fixture reset.
+    $activity = (string) Str::uuid();
+    $type = (string) Str::uuid();
+    $allocation = uid(1912);
+    $member = uid(Fixture::MEMBER);
+    $label = 'Synthetic settlement activity';
+    $activityInput = ['label' => $label, 'typeId' => $type, 'startsOn' => null, 'endsOn' => null, 'archived' => false];
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic type', 'position' => 0, 'active' => true]);
+    post('/activities', $activityInput + ['id' => $activity, 'placeIds' => [uid(A), uid(B)]]);
+    post('/receipts', receipt(A, qty: '3'), BASELINE);
+    post('/receipts', receipt(B, qty: '1'), BASELINE);
+    post('/loans', ['memberId' => $member, 'activityId' => $activity, 'lines' => [
+        line(ITEM, '3') + ['from' => uid(A), 'loanAllocationIds' => [$allocation]],
+        line(ITEM, '1') + ['from' => uid(B), 'loanAllocationIds' => [uid(1913)]],
+    ]], BASELINE);
+    $actor = Fixture::GRANTEE;
+    grants($actor, [A => ['read', 'settle']]);
+    $picker = ['mode' => 'settle'];
+    $search = ['q' => strtolower($label)];
+    expect(array_column(get(PICKER, $picker + $search, $actor)['rows'], 'key'))->toBe([$allocation]);
+
+    ok(request('PUT', '/activities/'.$activity,
+        $activityInput + ['expectedVersion' => 1, 'placeIds' => [uid(B)]], headers: clock()), 200);
+    $native = get('/loans/eligible', $search, $actor)['rows'];
+    expect($native)->toHaveCount(1)
+        ->and($native[0])->toMatchArray(['id' => $allocation, 'checkoutId' => null, 'remaining' => '3', 'eligible' => true,
+            'activity' => ['id' => $activity, 'label' => $label]]);
+    $exact = get(PICKER, $picker + ['allocationId' => $allocation], $actor)['rows'];
+    expect($exact)->toHaveCount(1)
+        ->and($exact[0])->toMatchArray(['key' => $allocation, 'checkoutId' => null, 'remaining' => '3', 'eligibility' => 'direct'])
+        ->and(json_encode($exact, JSON_THROW_ON_ERROR))->not->toContain($label, $activity)
+        ->and(get(PICKER, $picker + ['q' => $native[0]['itemCode']], $actor)['rows'])->toBe($exact)
+        ->and(get(PICKER, $picker + $search, $actor))->toBe(['rows' => [], 'nextCursor' => null]);
+    post('/settlements', ['lines' => [[
+        'loanAllocationId' => $allocation, 'memberId' => $member, 'lotId' => null, 'unitId' => null,
+        'qty' => '3', 'outcome' => 'returned', 'to' => uid(A),
+    ]]], actor: $actor);
+    expect(get(PICKER, $picker + ['allocationId' => $allocation], $actor)['rows'])->toBe([]);
 });
 
 test('R13 pins count baseline and full scope while display selectors only narrow rows', function (): void {
