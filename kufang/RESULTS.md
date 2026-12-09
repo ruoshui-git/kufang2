@@ -655,7 +655,7 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified for the gate implementation.** The old fresh-clone sequential gate at `fcd0af8` passed in 7,676.70 s. The parallel milestone gate passed in 1,385.44 s at `4537522`, 1,695.51 s and 1,672.14 s at `fb8a21e`, and 1,755.96 s at `4b8bc19`. Each parallel run recorded 474 hooks-on Pest tests with 15,816 assertions, three production tests with 20 assertions, 150 Playwright passes and four existing skips, 87 of 87 SQL probes and 45 of 45 shared database tests. The independent runner recorded 84 passes, zero failures and three deferred, with 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and zero reconciliation failures. [Phase 0 gate measurements and commands](../docs/project/reports/M7-G.md)
 
-**Verified for the operator implementation.** The Phase 3 PostgreSQL worker gate passed 60 selected cases with 2,854 assertions. The Phase 4 cutover and export worker gate passed 22 cases with 1,091 assertions. The cutover recheck plus the native document, scope, history and serial reads passed 36 cases with 2,345 assertions. These suites overlap and their counts are reported separately. [Phase 3 verification](../docs/project/reports/M7-Phase-3.md#verification-on-wsl2) · [Phase 4 verification](../docs/project/reports/M7-Phase-4.md#worker-verification)
+**Verified for the operator implementation.** The Phase 3 PostgreSQL worker gate passed 60 selected cases with 2,854 assertions. The Phase 4 cutover and export worker gate passed 22 cases with 1,091 assertions. The cutover recheck plus the native document, scope, history and serial reads passed 36 cases with 2,345 assertions. The integrated M7 suite at `e4ac0e4` passed 52 PostgreSQL cases with 2,335 assertions, with Pint, Larastan, Vue type checking and ESLint passing. These suites overlap and their counts are reported separately. [Phase 3 verification](../docs/project/reports/M7-Phase-3.md#verification-on-wsl2) · [Phase 4 verification](../docs/project/reports/M7-Phase-4.md#worker-verification)
 
 **Pending.** D-086 requires cumulative author-independent review and its fixes before the fresh-clone milestone gate for the integrated M7 application. The pre-UI baseline above remains the measured gate comparison. [D-086](../docs/project/DECISIONS.md#L844)
 
@@ -665,13 +665,13 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 ## Source size
 
-**Verified.** Physical changed lines from `git diff --numstat fcd0af8..1d80231 -- kufang scripts`, grouped by path. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
+**Verified.** Physical changed lines from `git diff --numstat fcd0af8..d59485e -- kufang scripts`, grouped by path and excluding this report. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
 
 | Area | Changed files | Added lines | Removed lines |
 | --- | ---: | ---: | ---: |
-| Application, routes and additive migrations | 61 | 3,569 | 308 |
-| Frontend, styles and public assets | 94 | 5,596 | 796 |
-| Pest cases and fixtures | 18 | 1,926 | 10 |
-| Browser specs and fixtures | 20 | 984 | 138 |
+| Application, routes and additive migrations | 61 | 3,663 | 308 |
+| Frontend, styles and public assets | 120 | 7,650 | 1,730 |
+| Pest cases and fixtures | 20 | 2,059 | 10 |
+| Browser specs and fixtures | 20 | 1,352 | 228 |
 | Verification and runtime tooling | 13 | 1,548 | 125 |
-| Total | 206 | 13,623 | 1,377 |
+| Total | 234 | 16,272 | 2,401 |
