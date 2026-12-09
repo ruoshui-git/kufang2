@@ -44,6 +44,7 @@ const fefoItem = ref<string>()
 const pickerMode = computed(() => props.mode === 'loss' ? 'issue' : props.mode)
 const pickerErrorMessage = ref('')
 let pickerSelection: AbortController | undefined
+let pickerBinding: ReturnType<EditorAsync['bind']>
 const rows = ref<Source[]>([])
 const next = ref<string | null>(null)
 const message = ref('')
@@ -65,7 +66,10 @@ function invalidate() {
   scanFilter.value = undefined
 }
 watch([place, () => props.condition, () => props.asOf], invalidate, { flush: 'sync' })
-onScopeDispose(invalidate)
+onScopeDispose(() => {
+  invalidate()
+  pickerBinding?.finish()
+})
 
 async function describe(value: HoldingKey, signal: AbortSignal) {
   if (value.lotId) return (await api<{ code: string }>(`/lots/${value.lotId}`, { signal })).code
@@ -152,8 +156,16 @@ function loadPicker(q: string, cursor: string | null, signal: AbortSignal) {
 }
 
 function closePicker(value: boolean) {
-  open.value = value
-  if (value) return
+  if (value) {
+    if (open.value) return
+    // Autosave can navigate to the saved draft. Wait until the picker closes.
+    pickerBinding = props.editor.bind()
+    open.value = !!pickerBinding
+    return
+  }
+  open.value = false
+  pickerBinding?.finish()
+  pickerBinding = undefined
   pickerSelection?.abort()
   candidate.value = undefined
   fefoItem.value = undefined

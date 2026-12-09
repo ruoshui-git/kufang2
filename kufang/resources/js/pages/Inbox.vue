@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
+import { Head, Link } from '@inertiajs/vue3'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { queryPath } from '../admin'
@@ -70,7 +70,7 @@ async function changeRead(row: InboxEntry) {
       <li v-for="row in inbox.rows" :key="row.id">
         <UCard :ui="{ body: 'grid gap-2 px-3 py-2 sm:p-3' }">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h2 class="text-base"><ULink class="text-link" :to="row.href" external>{{ row.title }}</ULink></h2>
+            <h2 class="text-base"><Link class="text-link" :href="row.href">{{ row.title }}</Link></h2>
             <UBadge :color="row.readAt ? 'neutral' : 'primary'" variant="soft">{{ row.readAt ? '已读' : '未读' }}</UBadge>
           </div>
           <p>{{ row.body }}</p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Link } from '@inertiajs/vue3'
 import { computed, onBeforeUnmount, onMounted, shallowRef, ref } from 'vue'
 import { ApiError, api } from '../api'
 import { requireLogin } from '../privacy'
@@ -65,7 +66,7 @@ onBeforeUnmount(() => {
           <p>未读通知 {{ count }} 条</p>
           <ul v-if="data.rows.length" class="grid gap-2">
             <li v-for="row in data.rows" :key="row.id" class="grid gap-1">
-              <ULink :to="row.href" external>{{ row.title }}</ULink>
+              <Link :href="row.href">{{ row.title }}</Link>
               <time :datetime="row.createdAt" class="text-sm">{{ siteTime(row.createdAt) }}</time>
             </li>
           </ul>

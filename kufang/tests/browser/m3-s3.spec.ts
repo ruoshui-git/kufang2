@@ -46,6 +46,7 @@ test('valid edits autosave across devices and a stale editor offers explicit rec
     await expect(otherPage.getByRole('region', { name: '草稿恢复' })).toContainText('当前保存版本为 2')
     await expect(otherPage.getByRole('button', { name: '确认入账' })).toHaveCount(0)
     await otherPage.getByRole('button', { name: '取回本机输入' }).click()
+    await showSupplementaryRecords(otherPage)
     await expect(otherPage.getByLabel('备注', { exact: true })).toHaveValue('第二部设备上保留的输入')
     expect((await wire<Draft>(page.request, path)).version).toBe(2)
     await capture(otherPage, 'draft-recovery')
@@ -284,7 +285,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await page.reload()
     await detailsMenu.click()
     await correct.click()
-    await chooseMenuOption(page, page.getByRole('button', { name: '更正方式' }), /^冲销/)
+    await chooseMenuOption(page, page.getByRole('button', { name: '更正方式' }), '撤销原有库存变动')
     const firstReason = '合成撤销入库凭证'
     await page.getByLabel('更正原因').fill(firstReason)
     await page.getByRole('button', { name: '保存更正草稿' }).click()
@@ -308,7 +309,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
       const device = await other.newPage()
       await login(device, seed.principal)
       await device.goto(draftPath)
-      await expect(device.getByLabel('更正方式')).toHaveValue('reverse')
+      await expect(device.getByRole('button', { name: '更正方式' })).toContainText('撤销原有库存变动')
       await expect(device.getByLabel('更正原因')).toHaveValue(firstReason)
       await device.getByLabel('更正原因').fill(reason)
       const saving = device.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}`

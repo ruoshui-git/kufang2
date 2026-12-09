@@ -202,9 +202,9 @@ async function propose() {
 <template>
   <Head :title="title" />
   <DefineActions>
-        <UButton v-if="!countEditor" class="touch" type="button" :disabled="!currentDraft || !canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
+        <UButton v-if="!countEditor && !conflict && !recovery" class="touch" type="button" :disabled="!currentDraft || !canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
           @click="workflow.confirm">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
-        <UButton v-if="currentDraft && !countEditor && needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
+        <UButton v-if="currentDraft && !countEditor && !conflict && !recovery && needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
           color="neutral" variant="outline" :disabled="!canProceed || kind === 'count' && !countReview" @click="propose">提交审批</UButton>
         <a v-if="currentDraft && countEditor && countReview && reviewVersion === currentDraft.version" class="touch text-link"
           :href="`/counts/${countReview.countId}`">查看盘点审核</a>

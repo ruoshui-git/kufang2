@@ -191,7 +191,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
     await expect(note).toHaveValue(receiptNote)
-    await chooseMenuOption(page, page.getByRole('button', { name: '录入单位', exact: true }), boxUnit)
+    await chooseMenuOption(page, page.getByRole('button', { name: /^录入单位/ }), '箱')
     await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()
     await expect(page.getByText(new RegExp(roomLabel))).toBeVisible()
     await page.getByRole('radio', { name: new RegExp(destinationLabel) }).check()

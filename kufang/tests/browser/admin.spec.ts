@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
-import type { Account, CatalogItem, Draft, Grant, HoldingsData, PlaceSummary, ReceiptLine, Session } from '../../resources/js/wire.ts'
+import type { Account, CatalogItem, CatalogUnit, Draft, Grant, HoldingsData, PageRows, PlaceSummary, ReceiptLine, Session } from '../../resources/js/wire.ts'
 import { boxUnit, bowlName, chooseMenuOption, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M2 admin tests exercise the real Laravel/PostgreSQL service.')
@@ -365,7 +365,7 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   await capture(page, 'receipt-generated-lot')
   await page.getByRole('button', { name: '改变此项批次日期' }).click()
   await chooseMenuOption(page, page.getByRole('button', { name: '有效期精度' }), '具体日期')
-  await page.getByLabel('有效期起始日期').fill('2027-01-01')
+  await page.getByRole('textbox', { name: /^有效期起始日期/ }).fill('2027-01-01')
   const split = page.waitForResponse(response => response.url().endsWith(`/drafts/${draft.id}/receipt-lots`))
   const reopened = waitForDraftReload(page, draft.id)
   await page.getByRole('button', { name: '保存草稿' }).click()
@@ -379,7 +379,7 @@ test('receipt defaults, ambiguous scan and one-shot undo, generated lots and cou
   const { id: transferId } = workflows.transfer
   await page.goto(`/drafts/${transferId}`)
   await chooseMenuOption(page, page.getByRole('button', { name: '默认目标库位' }), /合成盘点库位/)
-  await chooseMenuOption(page, page.getByRole('button', { name: '目标库位', exact: true }), '使用默认库位')
+  await chooseMenuOption(page, page.getByRole('button', { name: '目标库位', exact: true }), /^使用默认目标库位 · 合成盘点库位/)
   const navigated = waitForDraftReload(page, transferId)
   await page.getByRole('button', { name: '保存草稿' }).click()
   expect((await navigated).status()).toBe(200)
@@ -576,7 +576,10 @@ test('M2R2-02 scans leave whole and fractional box rows intact and add one base 
   await scanReceipt(page, code)
   await expect(receiptRow(page, 4).getByLabel('数量', { exact: true })).toHaveValue('1')
   for (const n of [1, 2]) await expect(receiptRow(page, n).getByLabel('数量', { exact: true })).toHaveValue('1')
-  for (const n of [3, 4]) await expect(receiptRow(page, n).getByLabel('录入单位')).toHaveValue('ea')
+  const units = await wire<PageRows<CatalogUnit>>(page.request, '/catalog/units?limit=100')
+  const each = units.rows.find(unit => unit.code === 'ea')
+  if (!each) throw new Error('Missing fixture base unit.')
+  for (const n of [3, 4]) await expect(receiptRow(page, n).getByRole('button', { name: /^录入单位/ })).toHaveText(each.label)
   await expect.poll(() => wire<Draft>(page.request, draftPath)).toMatchObject({ input: { lines: [
     box, fractional, receiptLine(seed.bowl, seed.origin), receiptLine(seed.bowl, seed.countPlace),
   ] } })
@@ -1006,7 +1009,7 @@ for (const kind of ['transfer', 'receipt'] as const) {
       input: { lines: [{ to: seed.destination }, { to: seed.countPlace }] },
     })
 
-    if (kind === 'transfer') await chooseMenuOption(page, transferTarget, '使用默认库位')
+    if (kind === 'transfer') await chooseMenuOption(page, transferTarget, /^使用默认目标库位 · 合成盘点库位/)
     else {
       await page.getByRole('button', { name: '添加物品' }).click()
       const added = page.getByRole('group', { name: '第 3 项' })
@@ -1045,10 +1048,12 @@ test('M2R5-01 a delayed item creation leaves the intervening lot scan intact', a
   await expect(row.getByText(second.code, { exact: true })).toBeVisible()
   await expect(page.getByText('物品已创建，但原明细已变更或移除，请手动选择新物品。')).toBeVisible()
   await row.getByRole('button', { name: '合成管理物品', exact: true }).click()
-  const picker = row.getByLabel('搜索结果')
-  await expect(picker.getByRole('option', { name: `${name} · ${code}` })).toBeAttached()
+  const picker = page.getByRole('dialog', { name: '选择入库物品' })
+  await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(code)
+  const option = picker.getByRole('option').filter({ hasText: `${name} · ${code} · 合成起始库位` })
+  await expect(option).toBeVisible()
   await capture(page, 'receipt-created-item-needs-selection')
-  await picker.selectOption({ label: `${name} · ${code}` })
+  await option.click()
   await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
 })
 

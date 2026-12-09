@@ -253,7 +253,9 @@ export async function seedScenario(baseURL: string, includeWorkflows: boolean) {
 
 export async function chooseMenuOption(page: Page, menu: Locator, name: string | RegExp) {
   await menu.click()
-  await page.getByRole('option', { name, exact: typeof name === 'string' }).click()
+  const id = await menu.getAttribute('aria-controls')
+  if (!id) throw new Error('Editor menu has no controlled listbox.')
+  await page.locator(`[id="${id}"]`).getByRole('option', { name, exact: typeof name === 'string' }).click()
 }
 
 export async function openEditorDisclosure(page: Page, name: string | RegExp) {

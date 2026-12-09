@@ -178,6 +178,7 @@ test('another reader can manage an inbox and loses the notice when its source is
     await expect(page).toHaveURL(new RegExp(`/events/${receipt.eventId}$`))
     await db.query("DELETE FROM kufang.capability WHERE account_id = $1 AND name = 'read'", [seed.outsider.accountId])
     await page.goBack()
+    await expect(page).toHaveURL(/\/inbox$/)
     await expect(page.getByText('暂无通知。')).toBeVisible()
     await expect(notice).toHaveCount(0)
     await expect(page.getByText('未读通知 0 条')).toBeVisible()

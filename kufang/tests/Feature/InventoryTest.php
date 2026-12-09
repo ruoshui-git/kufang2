@@ -1319,19 +1319,22 @@ test('P3b report worker makes a frozen manifest, repairs a transient attempt and
 });
 
 test('P3b Inertia authorizes the underlying read before version or partial handling', function (): void {
-    [$status, , $guestHeaders] = sendRaw('GET', '/holdings', headers: ['Cookie' => '']);
+    $lens = '/browse/stock?profile=operator';
+    [$status, $guest, $guestHeaders] = sendRaw('GET', $lens, headers: ['Cookie' => '']);
     expect($status)->toBe(302)->and($guestHeaders)->toContain('Location: /login');
-    [$status, , $guestHeaders] = sendRaw('GET', '/holdings', headers: ['Cookie' => '', 'X-Inertia' => 'true']);
+    expect($guest)->not->toContain('data-page=');
+    [$status, $guest, $guestHeaders] = sendRaw('GET', $lens, headers: ['Cookie' => '', 'X-Inertia' => 'true']);
     expect($status)->toBe(409)->and($guestHeaders)->toContain('X-Inertia-Location: /login');
-    assertError(send('GET', '/holdings', headers: ['Cookie' => '']), 401, 'UNAUTHENTICATED');
-    [$status, $html, $headers] = sendRaw('GET', '/holdings');
+    expect($guest)->not->toContain('"props"');
+    assertError(send('GET', $lens, headers: ['Cookie' => '']), 401, 'UNAUTHENTICATED');
+    [$status, $html, $headers] = sendRaw('GET', $lens);
     expect($status)->toBe(200)->and($html)->toContain('data-page=')->toContain('/build/assets/')
         ->and(array_map('strtolower', $headers))->toContain('cache-control: no-store, private');
-    $headers = ['X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'Holdings', 'X-Inertia-Partial-Data' => 'session'];
-    [$status, $partial] = sendRaw('GET', '/holdings', headers: $headers);
+    $headers = ['X-Inertia' => 'true', 'X-Inertia-Partial-Component' => 'OperatorBrowse', 'X-Inertia-Partial-Data' => 'session'];
+    [$status, $partial] = sendRaw('GET', $lens, headers: $headers);
     expect($status)->toBe(200)->and(array_keys(json_decode($partial, true)['props']))->toBe(['session']);
-    expect(sendRaw('GET', '/holdings', headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(409);
-    expect(sendRaw('GET', '/holdings?placeId='.uid(160), actor: 82, headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(404);
+    expect(sendRaw('GET', $lens, headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(409);
+    expect(sendRaw('GET', $lens.'&placeId='.uid(160), actor: 82, headers: $headers + ['X-Inertia-Version' => 'stale'])[0])->toBe(404);
 });
 
 function fixturePng(int $width, int $height): string
@@ -2638,20 +2641,21 @@ function inertiaProps(string $path, int $actor = 80, array $headers = []): array
 
 test('M1 holdings sorts authorized rows numerically with stable ties and binds page cursors to order', function (): void {
     $place = liveFixtureRoom(810);
-    foreach ([3 => '10', 6 => '2', 8 => '2'] as $item => $quantity) {
-        data(send('POST', '/receipts', ['lines' => [line(['to' => $place], $quantity, $item, entry: $item === 6 ? 'lb' : 'ea')]]));
+    fixtureDb()->prepare("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES (?, 'Synthetic numeric sort item', 'ea', 'none')")->execute([uid(7)]);
+    fixtureDb()->prepare("INSERT INTO kufang.item_code VALUES ('FIXTURE-7',?,true)")->execute([uid(7)]);
+    foreach ([3 => '10', 7 => '2', 8 => '2'] as $item => $quantity) {
+        data(send('POST', '/receipts', ['lines' => [line(['to' => $place], $quantity, $item)]]));
     }
-    $path = '/holdings?placeId='.$place.'&limit=1&sort=qty&direction=asc';
+    $path = '/browse/stock?profile=operator&placeId='.$place.'&locationDetail=true&baseUnits=ea&limit=1&sort=available&direction=asc';
     $first = inertiaProps($path)['data'];
     $second = inertiaProps($path.'&cursor='.urlencode($first['nextCursor']))['data'];
     $third = inertiaProps($path.'&cursor='.urlencode($second['nextCursor']))['data'];
-    expect(array_column([$first['rows'][0], $second['rows'][0], $third['rows'][0]], 'itemId'))
-        ->toBe([uid(6), uid(8), uid(3)])
+    expect(array_map(static fn ($page) => $page['rows'][0]['id'][1], [$first, $second, $third]))
+        ->toBe([uid(7), uid(8), uid(3)])
         ->and($third['nextCursor'])->toBeNull();
     $desc = inertiaProps(str_replace('asc', 'desc', $path))['data'];
-    expect($desc['rows'][0]['itemId'])->toBe(uid(3));
-    [$status, $json] = sendRaw('GET', str_replace('asc', 'desc', $path).'&cursor='.urlencode($first['nextCursor']), headers: ['X-Inertia' => 'true']);
-    assertError([$status, json_decode($json, true)], 422, 'INVALID_FIELD', '/cursor');
+    expect($desc['rows'][0]['id'][1])->toBe(uid(3));
+    assertError(send('GET', str_replace('asc', 'desc', $path).'&cursor='.urlencode($first['nextCursor'])), 422, 'INVALID_FIELD', '/cursor');
     assertError(send('GET', '/holdings?sort=qty'), 422, 'INVALID_FIELD', '/sort');
 });
 

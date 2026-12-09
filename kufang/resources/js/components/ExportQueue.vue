@@ -109,7 +109,7 @@ async function queue() {
     <UFormField v-if="multipleRoots" label="可导出的单一库位" hint="每次导出只能选择一个库位范围。">
       <USelect v-model="placeId" :items="roots" placeholder="选择一个库位范围" class="w-full" />
     </UFormField>
-    <UButton type="button" color="neutral" variant="outline" icon="i-lucide-file-search"
+    <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-search"
       :disabled="loading || busy || (multipleRoots && !placeId)" :loading="loading" @click="showPreview">
       {{ loading ? '正在加载预览' : '预览导出' }}
     </UButton>
