@@ -121,8 +121,8 @@ test('M7IR-04 place detail detaches room links across a denied intermediate plac
         ->and($props['roomStatusHref'])->toBeNull();
 
     $tree = get('/operator/places', ['q' => 'P'.$leaf], Fixture::WEST);
-    expect($tree['rows'][0])->toMatchArray(['id' => uid($leaf), 'parentId' => null])
-        ->not->toHaveKey('roomPhase');
+    expect($tree['rows'][0])->toMatchArray(['id' => uid($leaf), 'parentId' => null]);
+    expect(array_key_exists('roomPhase', $tree['rows'][0]))->toBeFalse();
     expect(get($url, actor: Fixture::WEST)['roomId'])->toBe(uid(A));
 
     [$status, $body] = \sendRaw('GET', $url, actor: Fixture::ADMIN, headers: $headers);
