@@ -31,6 +31,9 @@
   --ui-text: var(--ink);
   --ui-primary: var(--brand);
   --ui-error: var(--danger);
+  --ui-warning: var(--warning);
+  --ui-success: var(--success);
+  --ui-info: var(--info);
   --ui-text-muted: var(--secondary);
   --ui-text-dimmed: var(--secondary);
 }
