@@ -81,7 +81,6 @@ test('item detail table queries preserve the item cut-off and readable place and
         ->and($loans['rows'][0]['links'][0]['href'])->toBe('/loans/'.$checkout);
 });
 
-
 test('place detail offers management and room status only with the applicable authority', function (): void {
     $fixture = seed();
     $fixture->grant(Fixture::ADMIN, ['manage_places']);
