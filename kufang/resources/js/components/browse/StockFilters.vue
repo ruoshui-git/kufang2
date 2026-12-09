@@ -3,14 +3,15 @@ import { useMediaQuery } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
-import { reportPath } from '../../reportBrowse'
+import { periodViews, reportPath, type View } from '../../reportBrowse'
 import type { CatalogUnit, Category, PageRows } from '../../wire'
 import BrowseCutoff from './BrowseCutoff.vue'
 import BrowsePlaceTree from './BrowsePlaceTree.vue'
+import { lensSpec } from './lensRegistry'
 import { groupsFor, sortsFor } from './stockQuery'
 import { grainFields, itemStatusOptions, searchFields, statusOptions, trackingOptions, type BrowseLayout, type StockQuery } from './stockRegistry'
 
-const props = defineProps<{ query: StockQuery; layout: BrowseLayout; iconOnly?: boolean }>()
+const props = withDefaults(defineProps<{ query: StockQuery; layout: BrowseLayout; iconOnly?: boolean; view?: View }>(), { view: 'stock' })
 const emit = defineEmits<{ apply: [query: StockQuery, labels: Record<string, string>] }>()
 const open = ref(false)
 const draft = ref<StockQuery>({})
@@ -54,7 +55,14 @@ const places = computed({
     set('placeIds', values)
   },
 })
-const groupOptions = computed(() => [noGrouping, ...groupsFor(draft.value)])
+const stock = computed(() => props.view === 'stock')
+const stockFamily = computed(() => ['stock', 'locations', 'expiry', 'damage', 'reconciliation'].includes(props.view))
+const activeGrain = computed(() => grainFields.filter(({ key }) => (props.view !== 'locations' || key !== 'locationDetail')
+  && (props.view !== 'expiry' || key === 'serialDetail')))
+const lens = computed(() => props.view === 'stock' ? undefined : lensSpec(props.view, draft.value))
+const allowedSearch = computed(() => stockFamily.value ? searchFields : [...searchFields, { value: 'record', label: '单据号' }])
+const groupOptions = computed(() => [noGrouping, ...(lens.value?.groups ?? groupsFor(draft.value))])
+const sortOptions = computed(() => lens.value?.sorts ?? sortsFor(draft.value))
 const groupBy = computed(() => picks('groupBy'))
 function group(index: number, key: string) {
   const groups = [...groupBy.value]
@@ -109,17 +117,17 @@ onBeforeUnmount(() => lookup?.abort())
 </script>
 
 <template>
-  <USlideover :open="open" :side="mobile ? 'bottom' : 'right'" title="筛选库存" description="应用后更新库存结果。"
+  <USlideover :open="open" :side="mobile ? 'bottom' : 'right'" :title="stock ? '筛选库存' : '筛选结果'" description="应用后更新结果。"
     :ui="{ content: mobile ? 'max-h-[85dvh]' : 'max-w-lg' }" @update:open="edit">
     <UButton icon="i-lucide-filter" :variant="iconOnly ? 'ghost' : 'outline'" color="neutral" type="button"
       aria-label="筛选" :title="iconOnly ? '筛选' : undefined"><template v-if="!iconOnly">筛选</template></UButton>
     <template #body>
       <UForm id="stock-filter-form" class="browse-filter-form" @submit="apply">
         <UFormField v-if="query.q" label="搜索范围">
-          <USelectMenu :model-value="picks('searchFields')" :items="searchFields" value-key="value" multiple
+          <USelectMenu :model-value="picks('searchFields')" :items="allowedSearch" value-key="value" multiple
             placeholder="默认搜索物品" class="w-full" @update:model-value="set('searchFields', $event)" />
         </UFormField>
-        <UAccordion :items="[{ label: '库位范围', slot: 'places' }, { label: '分类与单位', slot: 'catalog' }]">
+        <UAccordion :items="[{ label: '库位范围', slot: 'places' }, ...(view === 'activities' ? [] : [{ label: '分类与单位', slot: 'catalog' }])]">
           <template #places>
             <BrowsePlaceTree v-if="open" v-model="places" @label="remember" />
             <UButton v-if="places.length" type="button" color="neutral" variant="ghost" @click="places = []">清除已选库位</UButton>
@@ -145,27 +153,55 @@ onBeforeUnmount(() => lookup?.abort())
             </div>
           </template>
         </UAccordion>
-        <UFormField label="库存状态">
+        <UFormField v-if="stock" label="库存状态">
           <USelect :model-value="String(draft.stockStatus ?? 'all')" :items="statusOptions" class="w-full" :disabled="draft.stockless === true"
             @update:model-value="set('stockStatus', $event)" />
         </UFormField>
-        <UFormField label="物品状态">
+        <UFormField v-if="view !== 'activities'" label="物品状态">
           <USelect :model-value="String(draft.itemStatus ?? 'all')" :items="itemStatusOptions" class="w-full"
             @update:model-value="set('itemStatus', $event)" />
         </UFormField>
-        <UFormField label="跟踪方式">
+        <UFormField v-if="view !== 'activities'" label="跟踪方式">
           <USelectMenu :model-value="picks('tracking')" :items="trackingOptions" value-key="value" multiple placeholder="全部跟踪方式" class="w-full"
             @update:model-value="set('tracking', $event)" />
         </UFormField>
-        <UCheckbox label="所选范围无库存" :model-value="draft.stockless === true"
+        <UCheckbox v-if="stock" label="所选范围无库存" :model-value="draft.stockless === true"
           :disabled="!!draft.lotId || !!draft.unitId" @update:model-value="set('stockless', $event === true)" />
-        <fieldset>
+        <fieldset v-if="stockFamily">
           <legend>库存粒度</legend>
-          <UCheckbox v-for="option in grainFields" :key="option.key" :label="option.label"
+          <UCheckbox v-for="option in activeGrain" :key="option.key" :label="option.label"
             :model-value="draft.stockless !== true && draft[option.key] === true"
             :disabled="draft.stockless === true || (option.key === 'lotDetail' && !!draft.lotId) || (option.key === 'serialDetail' && !!draft.unitId)"
             @update:model-value="set(option.key, $event === true)" />
         </fieldset>
+        <UFormField v-if="view === 'expiry'" label="效期状态">
+          <USelect :model-value="String(draft.expiry ?? 'all')" class="w-full" :items="[
+            { value: 'all', label: '全部效期状态' }, { value: 'valid', label: '有效' }, { value: 'expired', label: '过期' },
+            { value: 'uncertain', label: '效期不确定' }, { value: 'unknown', label: '未知' }, { value: 'soon', label: '即将到期' },
+          ]" @update:model-value="set('expiry', $event)" />
+        </UFormField>
+        <UFormField v-if="view === 'loans'" label="应还状态">
+          <USelect :model-value="String(draft.due ?? 'all')" class="w-full" :items="[
+            { value: 'all', label: '全部应还状态' }, { value: 'overdue', label: '逾期' },
+            { value: 'dated', label: '有应还日期' }, { value: 'undated', label: '无应还日期' },
+          ]" @update:model-value="set('due', $event)" />
+        </UFormField>
+        <UFormField v-if="view === 'movements' && (draft.kind === 'issue' || picks('kinds').join(',') === 'issue')" label="出库用途">
+          <USelect :model-value="String(draft.purpose ?? 'all')" class="w-full" :items="[
+            { value: 'all', label: '全部出库用途' }, { value: 'distribution', label: '发放' },
+            { value: 'dispose', label: '处置' }, { value: 'loss', label: '遗失' },
+          ]" @update:model-value="set('purpose', $event === 'all' ? null : $event)" />
+        </UFormField>
+        <UCheckbox v-if="view === 'activities'" label="包含已归档活动" :model-value="draft.includeArchived === true"
+          @update:model-value="set('includeArchived', $event === true)" />
+        <div v-if="periodViews.includes(view)" class="grid grid-cols-2 gap-2">
+          <UFormField label="起始日期">
+            <UInput type="date" :model-value="String(draft.from ?? '')" @update:model-value="set('from', String($event ?? ''))" />
+          </UFormField>
+          <UFormField label="结束日期">
+            <UInput type="date" :model-value="String(draft.through ?? '')" @update:model-value="set('through', String($event ?? ''))" />
+          </UFormField>
+        </div>
         <BrowseCutoff v-if="open" v-model="draft" v-model:valid="cutoffValid" />
         <UFormField label="第一分组">
           <USelect :model-value="groupBy[0] ?? ''" :items="groupOptions" class="w-full" @update:model-value="group(0, $event)" />
@@ -176,7 +212,7 @@ onBeforeUnmount(() => lookup?.abort())
         </UFormField>
         <template v-if="layout !== 'table'">
           <UFormField label="排序字段">
-            <USelect :model-value="sortsFor(draft).find(option => option.value === draft.sort)?.value ?? 'itemCode'" :items="sortsFor(draft)" class="w-full" @update:model-value="set('sort', $event)" />
+            <USelect :model-value="sortOptions.find(option => option.value === draft.sort)?.value ?? sortOptions[0]?.value" :items="sortOptions" class="w-full" @update:model-value="set('sort', $event)" />
           </UFormField>
           <UFormField label="排序方向">
             <USelect :model-value="String(draft.direction ?? 'asc')" :items="[{ value: 'asc', label: '升序' }, { value: 'desc', label: '降序' }]"

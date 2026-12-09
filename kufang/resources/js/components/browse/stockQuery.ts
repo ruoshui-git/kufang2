@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
 import { reportPath } from '../../reportBrowse'
+import { lensQuery } from './lensRegistry'
 import { columnsFor, stockColumns, stockFilterLabels, type GroupKey, type OperatorResult, type StockQuery } from './stockRegistry'
 
 const stockPath = '/browse/stock'
@@ -79,7 +80,7 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
   const url = (query: StockQuery) => view === 'stock' ? stockUrl(query) : reportPath(path, { ...query, profile: 'operator', cursor: null })
   const fromPage = (page: OperatorResult): StockQuery => view === 'stock'
     ? cleanStockQuery(readStockQuery(window.location.search))
-    : { ...page.query, limit: new URLSearchParams(location.search).get('limit') }
+    : lensQuery(view, { ...page.query, limit: new URLSearchParams(location.search).get('limit') })
   const data = shallowRef<OperatorResult | null>(initial())
   const criteria = ref(fromPage(initial()))
   const appliedCriteria = shallowRef(criteria.value)
@@ -181,7 +182,7 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
 
   function apply(source: StockQuery, history: 'push' | 'replace' | 'keep' = 'push') {
     const previous = criteria.value
-    const next = view === 'stock' ? cleanStockQuery(source) : source
+    const next = view === 'stock' ? cleanStockQuery(source) : lensQuery(view, source)
     if (url(previous) === url(next)) return
     if (history === 'push') rememberPosition?.()
     if (grainChanged(previous, next)) {

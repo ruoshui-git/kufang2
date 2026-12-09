@@ -179,7 +179,7 @@ export function adaptQuery(view: View, source: ReportQuery, priorView = view) {
 export function reportPath(path: string, query: ReportQuery) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
-    if (value !== null && value !== '' && (!Array.isArray(value) || value.length > 0)) {
+    if (value != null && value !== '' && (!Array.isArray(value) || value.length > 0)) {
       params.set(key, Array.isArray(value) ? value.join(',') : String(value))
     }
   }

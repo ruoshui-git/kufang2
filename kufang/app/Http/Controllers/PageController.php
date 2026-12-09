@@ -69,11 +69,11 @@ final class PageController
                 if ($endpoint !== null) {
                     try {
                         $data = $endpoint::read($store, $access, $query, $target, $request, $now);
-                        if ($query === 'GET /browse/stock' && isset($data['operator'])) {
+                        if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $props['stockUi'] = [
                                 'catalog' => $catalog,
-                                'createItem' => $catalog && $access->mode('catalog_write') === 'direct',
+                                'createItem' => $query === 'GET /browse/stock' && $catalog && $access->mode('catalog_write') === 'direct',
                                 'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
                             ];
                         }

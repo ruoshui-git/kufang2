@@ -10,27 +10,52 @@ import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
+import { lensCell, lensColumns, lensDisplayKeys, lensQuery, lensSpec } from './lensRegistry'
 import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPosition } from './stockPosition'
 import { identity, sortsFor, stockUrl, useOperatorBrowse } from './stockQuery'
 import {
-  arrangeColumns, cellText, columnKeys, columnsFor, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
-  type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
+  arrangeColumns, cellText, columnKeys, columnsFor, formatColumn, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
+  type BrowseColumn, type BrowseLayout, type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
 import { siteTime, unitName } from '../../locale'
-import { reportPath } from '../../reportBrowse'
+import { filterLabels, reportDefaults, reportPath, views } from '../../reportBrowse'
 import type { Category, ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
+const view = props.data.view
+const stock = view === 'stock'
+const title = view === 'movements' ? '货物流动' : view === 'counts' ? '盘点记录' : views[view]
 const state = useOperatorBrowse(() => props.data, projection, rememberPosition)
 const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
   focusKey, pages, request } = state
-const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
-const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, 'stock', () => grain.value, columnKeys)
-const visible = computed(() => arrangeColumns(layout.value, appliedCriteria.value, display.value.columns[layout.value] ?? defaultColumns()))
-const availableColumns = computed(() => columnsFor(criteria.value))
+const grain = computed(() => typeof criteria.value.layout === 'string' ? criteria.value.layout
+  : ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
+const { display, layout, widths } = useBrowseDisplay<string>(() => props.session.accountId, view, () => grain.value, stock ? columnKeys : lensDisplayKeys(view))
+const visible = computed(() => displayColumns(layout.value, appliedCriteria.value))
+const lens = computed(() => view === 'stock' ? undefined : lensSpec(view, criteria.value))
+const availableColumns = computed(() => lens.value?.keys ?? columnsFor(criteria.value))
+const sortOptions = computed(() => lens.value?.sorts ?? sortsFor(criteria.value))
+const activeLens = computed(() => view === 'stock' ? undefined : lensSpec(view, appliedCriteria.value))
+const identityColumn = computed(() => activeLens.value?.identity ?? 'itemName')
+const fieldLabels: Record<string, string> = { ...filterLabels, ...stockFilterLabels, kinds: '业务类型', typeId: '活动类型', includeArchived: '包含已归档' }
+const documentGrain = view === 'loans' || view === 'movements'
+const showSearch = view !== 'activities'
+const hasFacet = view === 'movements' || view === 'loans'
+const facetLabels: Record<string, string> = {
+  receipt: '入库', transfer: '移库', issue: '出库', checkout: '借出', settle: '归还结算',
+  damage: '报损', repair: '修复', opening_declaration: '声明期初', reverse: '冲销', correction: '更正',
+  provenance: '来源更正', custody_recovery: '找回', outstanding: '未归还', settled: '已结清', all: '全部',
+}
+const facets = computed(() => {
+  const buckets = result.value?.operator.facets[view === 'loans' ? 'states' : 'kinds']
+  return Array.isArray(buckets) ? buckets as { key: string; count: string }[] : []
+})
+const kinds = computed(() => Array.isArray(criteria.value.kinds) ? criteria.value.kinds
+  : typeof criteria.value.kind === 'string' ? [criteria.value.kind] : [])
+const lensGrain = [{ value: 'records', label: '单据' }, { value: 'lines', label: '明细' }]
 const unitLabels = computed(() => props.stockUi?.unitLabels ?? {})
-const registry = computed(() => ({
+const stockRegistry = computed(() => ({
   ...stockColumns,
   locationCount: {
     ...stockColumns.locationCount,
@@ -48,6 +73,12 @@ const registry = computed(() => ({
       : [cellText(row, key, 'table'), unitLabel(String(row.cells.baseUnit ?? ''))].filter(Boolean).join(' '),
   }])),
 }))
+const registry = computed<Record<string, BrowseColumn>>(() => activeLens.value
+  ? Object.fromEntries(Object.entries(activeLens.value.registry).map(([key, definition]) => [key, {
+      ...definition, format: (row: OperatorRow, layout: BrowseLayout) => lensCell(row, definition, layout, key, unitLabels.value),
+    }]))
+  : stockRegistry.value)
+const draftRegistry = computed<Record<string, BrowseColumn>>(() => lens.value?.registry ?? stockColumns)
 const entries = computed(() => {
   if (!result.value) return []
   const groupBy = result.value.query.groupBy
@@ -56,7 +87,7 @@ const entries = computed(() => {
     return { ...entry, group: { ...entry.group, label: unitLabel(entry.group.label) } }
   })
 })
-const sortable = computed(() => sortsFor(criteria.value).map(option => option.value))
+const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
 const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
 const createMenu = [{ label: '物品目录', to: '/admin/catalog', external: true, icon: 'i-lucide-library' }]
@@ -64,13 +95,13 @@ const moreMenu = computed(() => [
   { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0, onSelect: clearFilters },
   { label: '恢复默认', icon: 'i-lucide-rotate-ccw', disabled: !changed.value, onSelect: reset },
 ])
-const sortMenu = computed(() => sortsFor(criteria.value).map(option => ({
-  label: option.label, type: 'checkbox' as const, checked: (criteria.value.sort ?? 'itemCode') === option.value,
+const sortMenu = computed(() => sortOptions.value.map(option => ({
+  label: option.label, type: 'checkbox' as const, checked: (criteria.value.sort ?? reportDefaults(view).sort) === option.value,
   onSelect: () => sort(option.value),
 })))
 const labels = ref<Record<string, string>>({})
 const columnOpen = ref(false)
-const columnDraft = ref<ColumnKey[]>([])
+const columnDraft = ref<string[]>([])
 const scanOpen = ref(false)
 const detail = ref<OperatorRow>()
 const lightbox = ref<{ url: string; name: string }>()
@@ -83,9 +114,16 @@ let focusedRow: string | null = null
 let scrollTimer: ReturnType<typeof setTimeout> | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
 
+function displayColumns(style: BrowseLayout, query: StockQuery) {
+  const preference = display.value.columns[style] ?? defaultColumns<string>()
+  if (view !== 'stock') return lensColumns(view, query, style, preference)
+  return arrangeColumns(style, query, preference as ReturnType<typeof defaultColumns<ColumnKey>>)
+}
+
 function projection() {
-  const selectedColumns = layoutOptions.flatMap(option => arrangeColumns(option.value, criteria.value, display.value.columns[option.value] ?? defaultColumns()))
-  return [...new Set([...selectedColumns.flatMap(key => stockColumns[key].fields), ...(criteria.value.columns as string[] ?? [])])]
+  const selectedColumns = layoutOptions.flatMap(option => displayColumns(option.value, criteria.value))
+  const definitions = lens.value?.registry ?? stockColumns as Record<string, BrowseColumn>
+  return [...new Set([...selectedColumns.flatMap(key => definitions[key].fields), ...(criteria.value.columns as string[] ?? [])])]
 }
 
 function unitLabel(code: string) {
@@ -93,12 +131,22 @@ function unitLabel(code: string) {
 }
 
 function rowHref(row: OperatorRow) {
-  const item = Array.isArray(row.id) ? row.id[1] : null
+  if (identityColumn.value !== 'itemName') return row.links.find(link => /^\/(events|loans|counts|activities)\//.test(link.href))?.href
+  const item = Array.isArray(row.id) ? row.id[1] : row.cells.itemName ? row.links.find(link => link.href.startsWith('/items/'))?.href.split('/')[2] : null
   return itemLink(row)?.href ?? (props.stockUi?.catalog && item ? `/admin/catalog/items/${encodeURIComponent(item)}` : undefined)
 }
 
 function chooseCategory(ids: string[], category: Category) {
   applyFilters({ ...criteria.value, categoryIds: ids.length ? ids : null }, { [category.id]: category.label })
+}
+
+function chooseFacet(key: string) {
+  if (view === 'loans') {
+    applyFilters({ ...criteria.value, state: key })
+  } else {
+    const selected = key === 'all' ? [] : kinds.value.includes(key) ? kinds.value.filter(kind => kind !== key) : [...kinds.value, key]
+    applyFilters({ ...criteria.value, kind: null, kinds: selected.length ? selected : null, purpose: selected.join(',') === 'issue' ? criteria.value.purpose : null })
+  }
 }
 
 function resultScroller() {
@@ -220,11 +268,13 @@ const chips = computed(() => {
   const restrictions = new Map(awaitingResult.value ? [] : result.value?.restrictions.map(item => [item.key, item.value]))
   const valueOptions = [...statusOptions, ...itemStatusOptions, ...trackingOptions]
   function labelFor(key: string, value: string) {
-    return labels.value[value] ?? valueOptions.find(option => option.value === value)?.label
+    return labels.value[value] ?? facetLabels[value] ?? valueOptions.find(option => option.value === value)?.label
       ?? (key === 'baseUnits' ? unitName(value) : undefined)
   }
-  return Object.entries(stockFilterLabels).flatMap(([key, label]) => {
+  return Object.entries(fieldLabels).flatMap(([key, label]) => {
     const value = criteria.value[key]
+    if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction'].includes(key) || value === 'all' || value === 'records'
+      || (key === 'locationDetail' && ['locations', 'expiry'].includes(view)) || (key === 'lotDetail' && view === 'expiry')) return []
     if (!value || (Array.isArray(value) && !value.length)) return []
     const names = Array.isArray(value)
       ? value.map((id, index) => labelFor(key, id) ?? (id.length > 20 ? `已选 ${index + 1}` : id)).join('、')
@@ -232,23 +282,27 @@ const chips = computed(() => {
     return [{ key, text: [label, restrictions.get(key) ?? names].filter(Boolean).join(' · ') }]
   })
 })
-const changed = computed(() => stockUrl({ ...criteria.value, limit: null, columns: null }) !== stockUrl({}))
+const changed = computed(() => stock ? stockUrl({ ...criteria.value, limit: null, columns: null }) !== stockUrl({})
+  : Object.entries(criteria.value).some(([key, value]) => !['profile', 'limit', 'columns'].includes(key)
+    && JSON.stringify(value ?? null) !== JSON.stringify(lensDefaults.value[key] ?? null)))
+const lensDefaults = computed(() => view === 'stock' ? {} : lensQuery(view, {}))
 function removeFilter(key: string) {
-  const query = { ...criteria.value, [key]: null }
+  const query = { ...criteria.value, [key]: key === 'state' ? 'all' : null }
   if (key === 'lotDetail') query.lotId = null
   if (key === 'serialDetail') query.unitId = null
   applyFilters(query)
 }
 function clearFilters() {
   const { q, searchFields, limit, columns, sort, direction, groupBy } = criteria.value
-  applyFilters({ q, searchFields, limit, columns, sort, direction, groupBy })
+  applyFilters({ q, searchFields, limit, columns, sort, direction, groupBy, ...(documentGrain ? { layout: criteria.value.layout } : {}),
+    ...(view === 'loans' ? { state: 'all' } : {}) })
 }
 function reset() {
   search.value = ''
   applyFilters({ limit: criteria.value.limit })
 }
-function sort(key: ColumnKey) {
-  applyFilters({ ...criteria.value, sort: key, direction: (criteria.value.sort ?? 'itemCode') === key && criteria.value.direction !== 'desc' ? 'desc' : 'asc' })
+function sort(key: string) {
+  applyFilters({ ...criteria.value, sort: key, direction: (criteria.value.sort ?? reportDefaults(view).sort) === key && criteria.value.direction !== 'desc' ? 'desc' : 'asc' })
 }
 function toggleGroup(group: PrefixGroup) {
   const set = new Set(collapsed.value)
@@ -265,24 +319,24 @@ function scan(match: ScanMatch) {
     Object.assign(query, { placeId: match.id, placeIds: null })
   } else {
     Object.assign(query, { itemId: match.type === 'item' ? match.id : match.itemId, lotId: null, unitId: null })
-    if (match.type === 'lot') Object.assign(query, { lotId: match.id, lotDetail: true, stockless: null })
-    if (match.type === 'unit') Object.assign(query, { unitId: match.id, serialDetail: true, stockless: null })
+    if (match.type === 'lot') Object.assign(query, { lotId: match.id, ...(documentGrain || view === 'counts' ? {} : { lotDetail: true, stockless: null }) })
+    if (match.type === 'unit') Object.assign(query, { unitId: match.id, ...(documentGrain || view === 'counts' ? {} : { serialDetail: true, stockless: null }) })
   }
   applyFilters(query, { [match.id]: match.codePath ?? match.label })
 }
 
 function openCover(url: string, row: OperatorRow) {
-  lightbox.value = { url, name: cellText(row, 'itemName', layout.value) }
+  lightbox.value = { url, name: formatColumn(row, identityColumn.value, layout.value, registry.value[identityColumn.value]) }
 }
 
 function editColumns(value: boolean) {
   columnOpen.value = value
   if (value) columnDraft.value = [...visible.value]
 }
-function toggleColumn(key: ColumnKey, checked: boolean) {
+function toggleColumn(key: string, checked: boolean) {
   columnDraft.value = checked ? [...columnDraft.value, key] : columnDraft.value.filter(item => item !== key)
 }
-function shiftColumn(key: ColumnKey, step: number) {
+function shiftColumn(key: string, step: number) {
   const copy = [...columnDraft.value]
   const from = copy.indexOf(key)
   const to = from + step
@@ -327,7 +381,7 @@ defineExpose({
     query: result.value?.query, rowIds: result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [],
   })),
   exportColumns: computed(() => [...new Set([
-    ...visible.value.flatMap(key => stockColumns[key].exportKeys),
+    ...visible.value.flatMap(key => registry.value[key].exportKeys),
     ...(Array.isArray(criteria.value.groupBy) ? criteria.value.groupBy : []),
   ])]),
 })
@@ -348,19 +402,19 @@ onBeforeUnmount(() => {
   <div>
     <section ref="browse" class="operator-browse" aria-labelledby="operator-browse-title" @scroll.capture="queuePosition" @focusin="rememberFocus">
       <div class="browse-toolbar">
-        <h1 id="operator-browse-title">库存</h1>
-        <UInput v-model="search" data-m7-search aria-label="搜索库存" type="search" placeholder="搜索库存"
+        <h1 id="operator-browse-title">{{ title }}</h1>
+        <UInput v-if="showSearch" v-model="search" data-m7-search :aria-label="stock ? '搜索库存' : '搜索结果'" type="search" :placeholder="stock ? '搜索库存' : '搜索结果'"
           variant="none" class="browse-search"
           :ui="{ root: 'browse-search-root', base: 'browse-search-input', leading: 'browse-search-leading', trailing: 'browse-search-trailing' }"
           @update:model-value="debounceSearch" @keydown.enter.prevent="submitSearch(true)">
           <template #leading>
             <div class="browse-chips" aria-label="生效筛选条件">
               <UBadge v-if="!historical" color="neutral" variant="soft" class="browse-chip">截至：现在</UBadge>
-              <UBadge v-if="!criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
+              <UBadge v-if="stock && !criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
               <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
                 {{ chip.text }}
                 <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
-                  :aria-label="`移除${stockFilterLabels[chip.key]}`" @click="removeFilter(chip.key)" />
+                  :aria-label="`移除${fieldLabels[chip.key]}`" @click="removeFilter(chip.key)" />
               </UBadge>
             </div>
           </template>
@@ -370,15 +424,23 @@ onBeforeUnmount(() => {
               <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
               <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
             </UModal>
-            <StockFilters :key="revision" :query="criteria" :layout="layout" icon-only @apply="applyFilters" />
+            <StockFilters :key="revision" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
           </template>
         </UInput>
+        <div v-else class="browse-chips">
+          <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
+            {{ chip.text }}
+            <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x"
+              :aria-label="`移除${fieldLabels[chip.key]}`" @click="removeFilter(chip.key)" />
+          </UBadge>
+        </div>
 
         <div class="browse-toolbar-actions">
+          <StockFilters v-if="!showSearch" :key="revision" :query="criteria" :layout="layout" :view="view" @apply="applyFilters" />
           <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
-            <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" aria-label="库存操作" />
+            <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" :aria-label="stock ? '库存操作' : '结果操作'" />
           </UDropdownMenu>
-          <UButton v-if="!historical && result?.rows.length" type="button" variant="outline" color="neutral"
+          <UButton v-if="!historical && result?.rows.length && (stock || ['expiry', 'damage', 'loans'].includes(view))" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="stockUi?.createItem && !historical" class="stock-create">
@@ -390,19 +452,30 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="browse-frame" :class="{ 'browse-frame--rail': stockUi?.catalog }">
-        <StockCategoryRail v-if="stockUi?.catalog" :selected="categoryIds" @change="chooseCategory" />
+      <div class="browse-frame" :class="{ 'browse-frame--rail': stock && stockUi?.catalog }">
+        <StockCategoryRail v-if="stock && stockUi?.catalog" :selected="categoryIds" @change="chooseCategory" />
         <div class="browse-body">
-          <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" title="历史库存">
+          <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" :title="stock ? '历史库存' : '历史结果'">
             <template #description>
               <span v-if="result">截至 {{ siteTime(result.asOf) }}（纽约时间）</span>
               <UButton type="button" color="neutral" variant="ghost" @click="applyFilters({ ...criteria, asOf: null, asOfDay: null })">回到现在</UButton>
             </template>
           </UAlert>
 
+          <div v-if="documentGrain || (hasFacet && facets.length)" class="browse-facets">
+            <UTabs v-if="documentGrain" :model-value="String(criteria.layout ?? 'records')" :items="lensGrain" :content="false"
+              aria-label="结果粒度" @update:model-value="applyFilters({ ...criteria, layout: $event, columns: null })" />
+            <UButton v-if="hasFacet && facets.length" type="button" :variant="(view === 'loans' ? criteria.state === 'all' : !kinds.length) ? 'soft' : 'ghost'"
+              color="primary" @click="chooseFacet('all')">全部</UButton>
+            <UButton v-for="entry in facets" :key="entry.key" type="button" color="primary"
+              :variant="(view === 'loans' ? entry.key === criteria.state : kinds.includes(entry.key)) ? 'soft' : 'ghost'"
+              :aria-pressed="view === 'loans' ? entry.key === criteria.state : kinds.includes(entry.key)" @click="chooseFacet(entry.key)">
+              {{ facetLabels[entry.key] ?? entry.key }} <UBadge color="neutral" variant="soft">{{ entry.count }}</UBadge>
+            </UButton>
+          </div>
           <div class="browse-layout-bar">
             <div v-if="result" role="region" aria-label="查询合计">
-              <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" :unit-labels="unitLabels" summary />
+              <BrowseTotals :totals="result.totals" :matched-items="result.operator.matchedItemCount" :unit-labels="unitLabels" :summary="stock" />
             </div>
             <div class="browse-layout-actions">
               <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm"
@@ -410,20 +483,20 @@ onBeforeUnmount(() => {
               <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
                 <UButton type="button" color="neutral" variant="outline" icon="i-lucide-arrow-down-up" aria-label="排序" title="排序" />
               </UDropdownMenu>
-              <SaveBrowseView :key="revision" :session="session" view="stock" :query="awaitingResult ? undefined : result?.query" />
+              <SaveBrowseView :key="revision" :session="session" :view="view" :query="awaitingResult ? undefined : result?.query" />
               <UModal :open="columnOpen" title="显示字段" description="调整字段顺序和可见性。" @update:open="editColumns">
                 <UButton type="button" variant="outline" color="neutral" icon="i-lucide-columns-3" aria-label="字段" title="字段" />
                 <template #body>
                   <ul class="browse-column-options">
                     <li v-for="key in chooseOrder" :key="key">
-                      <UCheckbox :label="stockColumns[key].label" :model-value="columnDraft.includes(key)"
-                        :disabled="key === 'itemName' || (key === 'serial' && criteria.serialDetail === true)"
+                      <UCheckbox :label="draftRegistry[key]?.label ?? key" :model-value="columnDraft.includes(key)"
+                        :disabled="key === identityColumn || (key === 'serial' && criteria.serialDetail === true)"
                         @update:model-value="toggleColumn(key, $event === true)" />
                       <div v-if="columnDraft.includes(key)" class="browse-column-actions">
                         <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-up"
-                          :aria-label="`上移${stockColumns[key].label}`" :disabled="columnDraft[0] === key" @click="shiftColumn(key, -1)" />
+                          :aria-label="`上移${registry[key]?.label ?? key}`" :disabled="columnDraft[0] === key" @click="shiftColumn(key, -1)" />
                         <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-arrow-down"
-                          :aria-label="`下移${stockColumns[key].label}`" :disabled="columnDraft.at(-1) === key" @click="shiftColumn(key, 1)" />
+                          :aria-label="`下移${registry[key]?.label ?? key}`" :disabled="columnDraft.at(-1) === key" @click="shiftColumn(key, 1)" />
                       </div>
                     </li>
                   </ul>
@@ -446,11 +519,11 @@ onBeforeUnmount(() => {
 
           <p v-if="restarted" role="status" class="browse-notice">结果已更新，已从第一页重新加载。</p>
           <p v-if="busy && result" role="status" class="browse-notice">正在更新筛选条件，仍显示上次查询结果。</p>
-          <div v-if="busy && !result" role="status" aria-label="正在加载库存" class="browse-loading">
+          <div v-if="busy && !result" role="status" :aria-label="`正在加载${title}`" class="browse-loading">
             <USkeleton v-for="line in 4" :key="line" class="browse-skeleton" />
           </div>
           <UAlert v-if="failure" color="error" variant="soft" icon="i-lucide-circle-alert"
-            :title="failure.status === 403 ? '无权查看库存' : failure.status === 404 ? '库存范围不可用' : '库存加载失败'"
+            :title="failure.status === 403 ? `无权查看${title}` : failure.status === 404 ? `${title}范围不可用` : `${title}加载失败`"
             :description="result ? `仍显示上次查询结果。 ${errorMessage(failure)}` : errorMessage(failure)" role="alert">
             <template v-if="failure.status !== 403 && failure.status !== 404" #actions>
               <UButton type="button" color="neutral" variant="outline" @click="request()">重试</UButton>
@@ -459,13 +532,13 @@ onBeforeUnmount(() => {
           <div v-if="result" class="browse-result" :class="{ 'browse-result--pending': awaitingResult }" :aria-busy="busy"
             :inert="awaitingResult" :data-m7-view-ready="awaitingResult ? undefined : ''" :data-m7-layout="layout"
             :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
-            <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" title="没有匹配的库存" description="可修改搜索内容或筛选条件。" />
+            <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" :title="stock ? '没有匹配的库存' : '没有匹配的结果'" description="可修改搜索内容或筛选条件。" />
             <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
-              :registry="registry" identity-column="itemName" cover-column="cover" caption="库存结果"
+              :registry="registry" :identity-column="identityColumn" cover-column="cover" :caption="`${title}结果`"
               :row-href="rowHref" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
-              :sort="String(criteria.sort ?? 'itemCode')" :direction="criteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable" :unit-labels="unitLabels"
+              :sort="String(appliedCriteria.sort ?? reportDefaults(view).sort)" :direction="appliedCriteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable" :unit-labels="unitLabels"
               @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
-            <BrowseItems v-else :registry="registry" identity-column="itemName" cover-column="cover" :row-href="rowHref"
+            <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :row-href="rowHref"
               :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
               @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
             <p v-if="selectionMode" role="status" class="browse-notice">已选择 {{ selected.size }} 项
@@ -483,13 +556,13 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <BrowseLightbox v-model="lightbox" />
-    <UModal :open="!!detail" :title="detail ? cellText(detail, 'itemName', layout) : '物品字段'" description="当前显示的字段。"
+    <UModal :open="!!detail" :title="detail ? formatColumn(detail, identityColumn, layout, registry[identityColumn]) : '结果字段'" description="当前显示的字段。"
       @update:open="!$event && (detail = undefined)">
       <template #body>
         <dl v-if="detail" class="browse-field-details">
           <div v-for="key in visible.filter(key => key !== 'cover')" :key="key">
-            <dt>{{ stockColumns[key].label }}</dt>
-            <dd>{{ cellText(detail, key, layout) }}<template v-if="key === 'place' && detail.cells.placeLabel"> · {{ detail.cells.placeLabel }}</template></dd>
+            <dt>{{ registry[key].label }}</dt>
+            <dd>{{ formatColumn(detail, key, 'list', registry[key]) }}<template v-if="key === 'place' && detail.cells.placeLabel"> · {{ detail.cells.placeLabel }}</template></dd>
           </div>
         </dl>
       </template>
@@ -510,6 +583,8 @@ onBeforeUnmount(() => {
 .browse-layout-bar, .browse-pagination { flex-wrap: wrap; }
 .browse-layout-bar { justify-content: space-between; }
 .browse-layout-actions { flex-wrap: wrap; justify-content: end; margin-inline-start: auto; }
+.browse-facets { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.browse-facets button { min-height: var(--control-height); }
 .browse-search {
   display: flex; align-items: center; min-width: 0; min-height: 3.05rem; gap: .2rem; padding-inline: .35rem;
   border: 1px solid var(--control-boundary); border-radius: var(--radius-control); background: var(--surface);
@@ -553,6 +628,7 @@ onBeforeUnmount(() => {
   .browse-layout-bar { display: grid; gap: .3rem; }
   .browse-layout-actions { justify-content: start; margin-inline-start: 0; }
   .browse-layout-actions :deep(button) { min-width: var(--touch-size); justify-content: center; }
+  .browse-facets button { min-height: var(--touch-size); }
   .stock-create {
     position: fixed; inset-inline-end: max(1rem, env(safe-area-inset-right));
     inset-block-end: calc(var(--operator-bottom-height) + .75rem); z-index: var(--layer-fab);
