@@ -16,7 +16,7 @@ const { height: visibleHeight } = useWindowSize({ type: 'visual' })
 <style scoped>
 .editor-actions {
   position: sticky;
-  bottom: var(--operator-bottom-height);
+  bottom: max(var(--operator-bottom-height), env(safe-area-inset-bottom));
   z-index: var(--layer-chrome);
   display: flex;
   flex-wrap: wrap;
