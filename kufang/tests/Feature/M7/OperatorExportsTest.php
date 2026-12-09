@@ -52,9 +52,15 @@ test('M7 operator export preview and render share one root and the frozen cutoff
     [$worker, $log] = startWorker(Fixture::LATER, jobId: $outboxId);
     finishWorker($worker, $log);
     $job = get($jobPath, time: Fixture::LATER);
+    $previewQuantities = $preview['totals']['byUnit'][0]['quantities'];
+    $jobQuantities = $job['totals']['byUnit'][0]['quantities'];
+    ksort($previewQuantities);
+    ksort($jobQuantities);
     expect($job['status'])->toBe('ready')
         ->and($job['manifest']['asOf'])->toBe($preview['asOf'])
-        ->and($job['totals']['byUnit'])->toBe($preview['totals']['byUnit']);
+        ->and(array_column($job['totals']['byUnit'], 'baseUnit'))->toBe(['m2ea'])
+        ->and($jobQuantities)->toBe($previewQuantities);
+    expect(privateBytes($jobPath.'/download', time: Fixture::LATER))->toContain('Synthetic export category');
 
     $multiple = array_replace($query, ['placeIds' => [uid(A), uid(B)]]);
     error(request('GET', path('/exports/preview', ['view' => 'stock'] + array_replace($flat, ['placeIds' => uid(A).','.uid(B)]))),
@@ -65,6 +71,9 @@ test('M7 operator export preview and render share one root and the frozen cutoff
         404, 'NOT_FOUND');
     error(request('GET', path('/exports/preview', ['view' => 'stock'] + array_replace($flat, ['placeIds' => uid(B)])), actor: Fixture::EAST),
         403, 'FORBIDDEN');
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::ADMIN)]);
+    error(request('GET', $jobPath.'/download', headers: ['X-P3A-Clock' => Fixture::LATER]), 404, 'NOT_FOUND');
 });
 
 test('M7 operator export preserves a readable prefix when a category is withheld', function (): void {
