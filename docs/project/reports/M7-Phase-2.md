@@ -20,8 +20,10 @@
 | Gate | Verified result |
 | --- | --- |
 | `scripts/m-gate.sh worker pest tests/Feature/M7 tests/Feature/M4Blackbox tests/Feature/M4Notifications` | 88 passed at the migration recheck. The sole failed test reached a ready file and compared the order of quantity keys in two JSON objects. The corrected regression preserves exact decimal strings, verifies file bytes and checks that revoking taxonomy access hides the file. [Operator export regression](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) |
-| `scripts/m-gate.sh worker pest tests/Feature/M7/OperatorExportsTest.php tests/Feature/M4Blackbox/ExportAuthorizationTest.php tests/Feature/M4Blackbox/ExportsTest.php` | 17 passed and 808 assertions at `8c2e025`, covering operator exports and native M4 export parity and authorization. |
+| `scripts/m-gate.sh worker pest tests/Feature/M7/OperatorExportsTest.php tests/Feature/M4Blackbox/ExportAuthorizationTest.php tests/Feature/M4Blackbox/ExportsTest.php` | 17 passed and 808 assertions at `8c2e025`, covering operator exports and native M4 export parity and authorization. Pint, Larastan, Vue type checking and ESLint passed. |
 | `scripts/m-gate.sh worker browser tests/browser/m3-navigation.spec.ts tests/browser/m7-stock-browse.spec.ts tests/browser/m7-workflow.spec.ts tests/browser/m7-saved-views.spec.ts tests/browser/m4-notifications.spec.ts tests/browser/m4-exports.spec.ts` | 26 passed at `1e0e205` with two existing D-012 phone-export skips. This covered navigation, grouped stock, drafts, saved views, inbox and native export. Pint, Larastan, Vue type checking and ESLint passed. |
+| Chromium production-test capture | 38 captures at 1440×900 and 390×844, with 12 byte-identical original references in the external `m7-shots/phase2` bundle. The fixture used Chinese synthetic data and real cover derivatives. The lens, workflow and selection preflight checks passed at both sizes. Axe checks found zero serious or critical violations on the settled pages and selection dialog. The capture stack and worker-gate resources were removed. |
+| Publication scan | The pinned Gitleaks scan of the application tree reported zero leaks. |
 
 ## Remaining milestone work
 
