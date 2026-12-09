@@ -665,7 +665,7 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 ## Browser layout and accessibility
 
-**Verified.** The Phase 4 production-test matrix indexed 153 PNGs at 1440×900 and 390×844 alongside 16 original references. It covered the rebuilt dashboard, editors and open pickers, administration and detail pages, movement and loan create actions, and the four stock densities in table, list and card. The indexed states recorded zero serious or critical axe findings, page overflows, JavaScript errors, unexpected request origins and interaction failures. The focused recheck at `a0a95d2` verified the dashboard accessible labels and scrolling in event and unit tables. [Capture evidence](../docs/project/reports/M7-Phase-4.md#final-m7ux3-capture)
+**Verified.** The final production-test matrix at `d510c05` indexed 157 PNGs at 1440×900 and 390×844 alongside 16 original references. It covered the rebuilt dashboard, editors and open pickers, administration and detail pages, movement and loan create actions, and the four stock densities in table, list and card. The indexed states recorded zero serious or critical axe findings, page overflows, JavaScript errors, unexpected request origins and interaction failures. [Capture evidence](../docs/project/reports/M7-Phase-4.md#m7ux4-polish)
 
 ## Source size
 
