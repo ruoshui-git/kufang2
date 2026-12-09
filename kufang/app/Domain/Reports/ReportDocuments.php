@@ -42,6 +42,14 @@ final class ReportDocuments
         if ($this->placeSet === []) {
             return;
         }
+        if ($this->budget === null && ($this->query['profile'] ?? null) === 'operator'
+            && in_array($this->view, ['movements', 'loans'], true)) {
+            foreach ($this->events()->lazyById(100, 'e.id', 'id')->chunk(16) as $batch) {
+                yield from $this->operatorDocuments($batch->values()->all());
+            }
+
+            return;
+        }
         foreach ($this->budget === null ? $this->events()->lazyById(100, 'e.id', 'id')
             : $this->read($this->events()->orderBy('e.id')) as $event) {
             $id = (string) $event->id;
@@ -55,6 +63,38 @@ final class ReportDocuments
                 'counts' => $this->counts($event, $scope),
                 default => throw new \LogicException('Unknown document report view'),
             };
+        }
+    }
+
+    /** @param list<stdClass> $events
+     * @return iterable<array<string,mixed>>
+     */
+    private function operatorDocuments(array $events): iterable
+    {
+        $scopes = $this->visibility->documentScopes(array_map(static fn (stdClass $event): string => (string) $event->id, $events));
+        if ($scopes === []) {
+            return;
+        }
+        $ids = array_map(strval(...), array_keys($scopes));
+        if ($this->view === 'movements') {
+            $allocations = $this->movementAllocations($ids)->get()->groupBy('event_id');
+            $physical = $this->index($this->movementLegs($ids), self::coordinate(...));
+            $loan = $this->index($this->movementLoanEffects($ids), self::coordinate(...));
+            foreach ($events as $event) {
+                if (isset($scopes[$event->id])) {
+                    yield from $this->movements($event, $scopes[$event->id], $allocations[$event->id] ?? [], $physical, $loan);
+                }
+            }
+
+            return;
+        }
+        $balances = $this->loanBalances($ids);
+        $outstanding = array_fill_keys((clone $balances)->where('balance.outstanding', '>', 0)->distinct()->pluck('k.event_id')->all(), true);
+        $allocations = $this->loanAllocations($balances)->get()->groupBy('event_id');
+        foreach ($events as $event) {
+            if (isset($scopes[$event->id])) {
+                yield from $this->loans($event, $scopes[$event->id], isset($outstanding[$event->id]), $allocations[$event->id] ?? []);
+            }
         }
     }
 
@@ -115,12 +155,10 @@ final class ReportDocuments
         return $events;
     }
 
-    /** @param list<string> $scope
-     * @return iterable<array<string,mixed>>
-     */
-    private function movements(stdClass $event, array $scope): iterable
+    /** @param list<string> $ids */
+    private function movementAllocations(array $ids): Builder
     {
-        $allocations = $this->items($this->store->table('allocation as k')->where('k.event_id', $event->id)
+        $allocations = $this->items($this->store->table('allocation as k')->whereIn('k.event_id', $ids)
             ->join('event_line as l', static fn ($j) => $j->on('l.event_id', 'k.event_id')->on('l.line_no', 'k.line_no'))
             ->select('k.*'));
         if (isset($this->query['purpose'])) {
@@ -139,20 +177,44 @@ final class ReportDocuments
                 ) AS endpoints) AS cover_place');
         }
 
-        $selected = array_keys($this->placeSet);
-        $coordinate = static fn (stdClass $row): string => $row->line_no.':'.$row->allocation_no;
-        $physicalQuery = $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
-            ->where('d.event_id', $event->id)->whereIn('h.place_id', $selected)
-            ->groupBy('d.line_no', 'd.allocation_no')->select('d.line_no', 'd.allocation_no')
+        return $allocations;
+    }
+
+    /** @param list<string> $ids */
+    private function movementLegs(array $ids): Builder
+    {
+        return $this->store->table('stock_delta as d')->join('holding as h', 'h.id', '=', 'd.holding_id')
+            ->whereIn('d.event_id', $ids)->whereIn('h.place_id', array_keys($this->placeSet))
+            ->groupBy('d.event_id', 'd.line_no', 'd.allocation_no')->select('d.event_id', 'd.line_no', 'd.allocation_no')
             ->selectRaw("coalesce(sum(d.qty) FILTER (WHERE d.qty > 0),0) AS positive,
                 coalesce(-sum(d.qty) FILTER (WHERE d.qty < 0),0) AS negative,
                 coalesce(sum(d.qty) FILTER (WHERE h.condition = 'fit'),0) AS net");
-        $physical = $this->index($physicalQuery, $coordinate);
-        $loanQuery = $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
-            ->where('d.event_id', $event->id)->whereIn('la.source_place_id', $selected)
-            ->select('d.line_no', 'd.allocation_no', 'd.qty');
-        $loan = $this->index($loanQuery, $coordinate);
+    }
 
+    /** @param list<string> $ids */
+    private function movementLoanEffects(array $ids): Builder
+    {
+        return $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
+            ->whereIn('d.event_id', $ids)->whereIn('la.source_place_id', array_keys($this->placeSet))
+            ->select('d.event_id', 'd.line_no', 'd.allocation_no', 'd.qty');
+    }
+
+    private static function coordinate(stdClass $row): string
+    {
+        return $row->event_id.':'.$row->line_no.':'.$row->allocation_no;
+    }
+
+    /** @param list<string> $scope
+     * @param iterable<stdClass>|null $allocations
+     * @param array<string,stdClass>|null $physical
+     * @param array<string,stdClass>|null $loan
+     * @return iterable<array<string,mixed>>
+     */
+    private function movements(stdClass $event, array $scope, ?iterable $allocations = null, ?array $physical = null, ?array $loan = null): iterable
+    {
+        $ids = [(string) $event->id];
+        $physical ??= $this->index($this->movementLegs($ids), self::coordinate(...));
+        $loan ??= $this->index($this->movementLoanEffects($ids), self::coordinate(...));
         $base = $this->record($event, $scope);
         $activityScope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id);
         if ($activityScope === null && ($this->query['groupBy'] !== [] && in_array('activity', $this->query['groupBy'], true))
@@ -167,8 +229,8 @@ final class ReportDocuments
             $base['placeIds'] += array_fill_keys($activityScope, true);
         }
         $matched = false;
-        foreach ($this->read($allocations) as $allocation) {
-            $key = $coordinate($allocation);
+        foreach ($allocations ?? $this->read($this->movementAllocations($ids)) as $allocation) {
+            $key = self::coordinate($allocation);
             $legs = $physical[$key] ?? null;
             $loanQty = $loan[$key]->qty ?? null;
             if ($legs === null && $loanQty === null) {
@@ -199,19 +261,36 @@ final class ReportDocuments
         }
     }
 
-    /** @param list<string> $scope
-     * @return iterable<array<string,mixed>>
-     */
-    private function loans(stdClass $event, array $scope): iterable
+    /** @param list<string> $ids */
+    private function loanBalances(array $ids): Builder
     {
         $delta = $this->store->table('loan_delta as d')->join('event as e', 'e.id', '=', 'd.event_id')
             ->whereColumn('d.loan_allocation_id', 'la.id')->where('e.effective_at', '<=', $this->cutoff)
             ->selectRaw("coalesce(sum(d.qty),0) AS outstanding,
                 coalesce(sum(d.qty) FILTER (WHERE e.id = la.checkout_id OR (e.kind = 'reverse' AND e.original_id = la.checkout_id)),0) AS lent");
-        $allocations = $this->store->table('allocation as k')->join('loan_allocation as la', static fn ($join) => $join
+        return $this->store->table('allocation as k')->join('loan_allocation as la', static fn ($join) => $join
             ->on('la.checkout_id', 'k.event_id')->on('la.line_no', 'k.line_no')->on('la.allocation_no', 'k.allocation_no'))
-            ->joinLateral($delta, 'balance')->where('k.event_id', $event->id);
-        $state = (clone $allocations)->where('balance.outstanding', '>', 0)->exists() ? 'outstanding' : 'settled';
+            ->joinLateral($delta, 'balance')->whereIn('k.event_id', $ids);
+    }
+
+    private function loanAllocations(Builder $balances): Builder
+    {
+        return $this->items($balances->whereIn('la.source_place_id', array_keys($this->placeSet))
+            ->where('balance.lent', '>', 0)->select('k.*', 'balance.lent', 'balance.outstanding', 'la.source_place_id'));
+    }
+
+    /** @param list<string> $scope
+     * @param iterable<stdClass>|null $allocations
+     * @return iterable<array<string,mixed>>
+     */
+    private function loans(stdClass $event, array $scope, ?bool $outstanding = null, ?iterable $allocations = null): iterable
+    {
+        if ($outstanding === null || $allocations === null) {
+            $balances = $this->loanBalances([(string) $event->id]);
+            $outstanding ??= (clone $balances)->where('balance.outstanding', '>', 0)->exists();
+            $allocations ??= $this->read($this->loanAllocations($balances));
+        }
+        $state = $outstanding ? 'outstanding' : 'settled';
         $due = match (true) {
             $event->due_on === null => 'undated',
             $state === 'outstanding' && $event->due_on < Wire::siteDate($this->cutoff) => 'overdue',
@@ -231,9 +310,7 @@ final class ReportDocuments
             $base['activityIds'] = [$event->activity_id => true];
             $base['placeIds'] += array_fill_keys($activityScope, true);
         }
-        $allocations = $this->items($allocations->whereIn('la.source_place_id', array_keys($this->placeSet))
-            ->where('balance.lent', '>', 0)->select('k.*', 'balance.lent', 'balance.outstanding', 'la.source_place_id'));
-        foreach ($this->read($allocations) as $allocation) {
+        foreach ($allocations as $allocation) {
             $detail = $this->line($base, $allocation, [
                 'lent' => BigDecimal::of($allocation->lent), 'outstanding' => BigDecimal::of($allocation->outstanding),
             ]);

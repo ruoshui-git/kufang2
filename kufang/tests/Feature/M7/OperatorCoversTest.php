@@ -4,6 +4,7 @@ namespace Tests\Feature\M7;
 
 use const Tests\Feature\M4Blackbox\A;
 use const Tests\Feature\M4Blackbox\B;
+use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 
 use App\Domain\Access\Access;
@@ -13,6 +14,7 @@ use App\Domain\Shared\Store;
 use Tests\Feature\M2Blackbox\Fixture;
 use Tests\Feature\M4Reports\ProjectionTestCase;
 
+use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\receipt;
@@ -176,4 +178,50 @@ test('M7 stock and early movement and loan cover lookup adds three SQL statement
         $hidden = ReportBrowse::result($store, $restricted, 'movements', ['profile' => 'operator', 'layout' => 'lines'], Fixture::NOW);
         expect($hidden['rows'])->toBe([])->and($hidden['operator']['matchedItemCount'])->toBe('0');
     });
+});
+
+test('M7 batched document reads preserve record authority, cutoff and native allocation quantities', function (): void {
+    seed();
+    post('/receipts', receipt(A, qty: '12'), BASELINE);
+    post('/receipts', receipt(B, qty: '2'), BASELINE);
+    post('/units/tracked', ['id' => uid(1771), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'Synthetic M7 tracked unit'], BASELINE);
+    $tagged = [allocation('1', unit: 1771)];
+    $serialReceipt = post('/receipts', receipt(A, Fixture::SERIAL, '1', $tagged), BASELINE)['eventId'];
+    $transfer = post('/transfers', ['lines' => [
+        line(Fixture::SERIAL, '1', $tagged) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
+        line(ITEM, '2') + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
+    ]], '2026-10-15T14:00:00.000000Z')['eventId'];
+    $checkout = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'dueOn' => null, 'lines' => [
+        line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(1772)]],
+        line(ITEM, '2') + ['from' => uid(B), 'loanAllocationIds' => [uid(1773)]],
+    ]], '2026-10-15T15:00:00.000000Z')['eventId'];
+    post('/loans', ['memberId' => uid(Fixture::MEMBER), 'dueOn' => null, 'lines' => [
+        line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(1774)]],
+    ]], '2026-10-15T15:00:00.000000Z');
+    post('/settlements', ['lines' => [[
+        'loanAllocationId' => uid(1774), 'memberId' => uid(Fixture::MEMBER), 'lotId' => null, 'unitId' => null,
+        'qty' => '1', 'outcome' => 'returned', 'to' => uid(A),
+    ]]], '2026-10-15T16:00:00.000000Z');
+
+    foreach ([Fixture::ADMIN, Fixture::WEST] as $actor) {
+        foreach (['records', 'lines'] as $layout) {
+            foreach ([['/browse/movements', []], ['/browse/loans', ['state' => 'all']], ['/browse/loans', ['state' => 'outstanding']],
+                ['/browse/loans', ['state' => 'settled']]] as [$path, $filters]) {
+                foreach (['2026-10-15T15:00:00.000000Z', '2026-10-15T16:00:00.000000Z'] as $cutoff) {
+                    $query = $filters + ['layout' => $layout, 'asOf' => $cutoff, 'sort' => 'effectiveAt', 'direction' => 'desc'];
+                    $native = get($path, $query, $actor);
+                    $operator = get($path, $query + ['profile' => 'operator'], $actor);
+                    $rows = array_map(static fn (array $row): array => array_diff_key($row, ['operator' => true]), $operator['rows']);
+                    expect($rows)->toEqual($native['rows'])->and($operator['totals'])->toEqual($native['totals']);
+                }
+            }
+        }
+    }
+    foreach (['/browse/movements' => [$serialReceipt, $transfer], '/browse/loans' => [$checkout]] as $path => $ids) {
+        foreach ($ids as $id) {
+            $query = ['profile' => 'operator', 'layout' => 'lines', 'recordId' => $id];
+            expect(get($path, $query)['rows'])->not->toBeEmpty();
+            error(request('GET', \Tests\Feature\M4Blackbox\path($path, $query), actor: Fixture::WEST), 404, 'NOT_FOUND');
+        }
+    }
 });

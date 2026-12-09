@@ -5,6 +5,7 @@ namespace App\Domain\Reports;
 use App\Domain\Access\Access;
 use App\Domain\Audit\EventRecords;
 use App\Domain\Catalog\Identifiers;
+use App\Domain\Catalog\UnitVisibility;
 use App\Domain\People\People;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
@@ -181,6 +182,56 @@ final class ReportAccess
         }
 
         return $this->eventScopes[$id] = $places;
+    }
+
+    /** @param list<string> $ids IDs from the current event snapshot.
+     * @return array<array-key,list<string>>
+     */
+    public function documentScopes(array $ids): array
+    {
+        $scopes = [];
+        if ($this->export !== null) {
+            foreach ($ids as $id) {
+                if (($scope = $this->event($id)) !== null) {
+                    $scopes[$id] = $scope;
+                }
+            }
+
+            return $scopes;
+        }
+
+        // Retained count observations and opening evidence use their native
+        // whole-event walk, including the pre-D-032 room fallback.
+        $retained = $this->store->table('count_session')->whereIn('event_id', $ids)->select('event_id')
+            ->union($this->store->table('opening_revision')->whereIn('event_id', $ids)->select('event_id'));
+        $special = array_fill_keys($retained->pluck('event_id')->all(), true);
+        $places = $this->store->table('event_place')->whereIn('event_id', $ids)->select('event_id', 'place_id')
+            ->union($this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
+                ->whereIn('d.event_id', $ids)->select('d.event_id', 'la.source_place_id'));
+        $byEvent = $places->get()->groupBy('event_id');
+
+        // Allocation foreign keys already prove item and lot existence. Test
+        // current tagged custody using the same authorizer as visibleUnit().
+        $visibleUnits = $this->store->table('tracked_unit as unit')->select('unit.id');
+        (new UnitVisibility($this->store, $this->access))->apply($visibleUnits, 'unit.id');
+        $hiddenTrace = $this->store->table('allocation')->whereIn('event_id', $ids)->whereNotNull('tracked_unit_id')
+            ->whereNotIn('tracked_unit_id', $visibleUnits)->distinct()->pluck('event_id')->all();
+        $hidden = array_fill_keys($hiddenTrace, true);
+        foreach ($ids as $id) {
+            if (isset($special[$id])) {
+                $scope = $this->event($id);
+            } else {
+                $scope = ($byEvent[$id] ?? collect())->pluck('place_id')->sort(SORT_STRING)->values()->all();
+                if (isset($hidden[$id]) || ! array_all($scope, $this->access->placeVisible(...))) {
+                    continue;
+                }
+            }
+            if ($scope !== null) {
+                $scopes[$id] = $scope;
+            }
+        }
+
+        return $scopes;
     }
 
     /** @param list<int|string> $events */
