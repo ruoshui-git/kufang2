@@ -698,7 +698,7 @@ test('M2R2-03 / M2R3-05 choosing the same lot merges allocations with trailing f
 })
 
 for (const change of ['focus', 'mode', 'destination', 'removal'] as const) {
-  test(`M2R3-04 delayed scan after ${change} uses the original row only if its destination is unchanged`, async ({ page, baseURL }) => {
+  test(`M2R3-04 delayed scan after ${change} uses the original row only if its destination is unchanged`, async ({ page, baseURL, isMobile }) => {
     const { seed, write } = await adminFixture(page, baseURL)
     const draft = await write<Draft>('/drafts', { id: randomUUID(), kind: 'receipt',
       input: { lines: [receiptLine(seed.bowl, seed.origin), receiptLine(seed.bowl, seed.destination)] } })
@@ -717,9 +717,13 @@ for (const change of ['focus', 'mode', 'destination', 'removal'] as const) {
       await route.continue()
     }, { times: 1 })
     const requested = page.waitForRequest(candidates)
+    const scanButton = page.getByRole('button', { name: '解析编码', exact: true })
+    const scanPanel = page.locator('[aria-busy]').filter({ has: scanButton })
     try {
       await scanReceipt(page, `SYN-LAMP-${seed.tag.toUpperCase()}`)
       await requested
+      await expect(scanPanel).toHaveAttribute('aria-busy', 'true')
+      await expect(scanButton).toHaveAttribute('disabled', '')
       if (change === 'focus') await receiptRow(page, 2).getByLabel('数量', { exact: true }).click()
       if (change === 'mode') await useDefault.click()
       if (change === 'destination') {
@@ -733,6 +737,7 @@ for (const change of ['focus', 'mode', 'destination', 'removal'] as const) {
     }
     if (change === 'focus') {
       await expect(receiptRow(page, 3).getByLabel('数量', { exact: true })).toHaveValue('1')
+      await expect(scanPanel).toHaveAttribute('aria-busy', 'false')
       const reload = waitForDraftReload(page, draft.id)
       await page.getByRole('button', { name: '保存草稿' }).click()
       expect((await reload).status()).toBe(200)
@@ -743,6 +748,14 @@ for (const change of ['focus', 'mode', 'destination', 'removal'] as const) {
       await expect(page.getByText('扫描时的明细已移除或库位已变更，请重新扫描。')).toBeVisible()
       await expect(page.getByLabel('数量', { exact: true })).toHaveCount(change === 'removal' ? 1 : 2)
       await expect(page.getByRole('button', { name: '撤销暂存' })).toHaveCount(0)
+      await expect(scanPanel).toHaveAttribute('aria-busy', 'false')
+    }
+    if (change === 'removal') {
+      await expect(scanButton).toBeEnabled()
+      if (!isMobile) {
+        await scanButton.hover()
+        await expect(scanButton).toHaveCSS('background-color', 'rgb(31, 83, 63)')
+      }
     }
     await capture(page, `scan-pending-${change}`)
   })

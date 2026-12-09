@@ -94,6 +94,15 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production && -f $app_dir/tests
 fi
 compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
 
+# Disposable CLI jobs reuse the running app's network namespace in the gate.
+# Creating/removing a veth can abort concurrent Chromium requests on WSL.
+if [[ ${KUFANG_GATE_SHARE_JOB_NETWORK:-0} == 1 && $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
+    case "$action" in
+        worker-once|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status)
+            compose+=(-f "$app_dir/compose.gate-jobs.yml") ;;
+    esac
+fi
+
 load_test_push() {
     if [[ ${test_push:-0} != 1 || ! -s $test_push_file ]]; then return 0; fi
     {

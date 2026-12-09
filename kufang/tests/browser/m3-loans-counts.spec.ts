@@ -214,8 +214,17 @@ test('dated and undated checkouts and an ordered multi-borrower settlement', asy
     await held
     await route.continue()
   })
-  await page.goto('/settlements/new')
+  const available = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/loans/eligible' && !url.searchParams.has('allocationId')
+  })
   try {
+    await page.goto('/settlements/new')
+    const response = await available
+    expect(response.status()).toBe(200)
+    expect((await response.json()).data.rows).toEqual(expect.arrayContaining(allocations.map((id, index) =>
+      expect.objectContaining({ id, memberName: memberNames[index], eligible: true }),
+    )))
     await page.getByRole('button', { name: new RegExp(`选择 ${memberNames[1]}`) }).click()
     await page.getByRole('button', { name: new RegExp(`选择 ${memberNames[0]}`) }).click()
     const selected = page.getByRole('list', { name: '已选结算明细' }).getByRole('listitem')

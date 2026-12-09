@@ -453,6 +453,7 @@ if [[ $mode == worker ]]; then
 fi
 
 export KUFANG_GATE_RUNNER_CAP=1
+export KUFANG_GATE_SHARE_JOB_NETWORK=1
 failed=0
 select_stack dev
 log=$reports/quality.log
