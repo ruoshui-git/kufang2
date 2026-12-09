@@ -8,6 +8,7 @@ use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
+use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
 use App\Domain\Shared\ApiError;
@@ -43,8 +44,15 @@ final class PageController
                     }
                     $access = null;
                 }
+                $environment = match (config('kufang.ui_environment')) {
+                    'development' => 'development',
+                    'sample' => 'sample',
+                    'staging' => 'staging',
+                    default => null,
+                };
+                $shell = ['session' => $access?->session(), 'uiEnvironment' => $environment];
                 if ($access === null || $query === null) {
-                    return ['session' => $access?->session(), 'data' => null];
+                    return $shell + ['data' => null];
                 }
 
                 $target = [];
@@ -53,12 +61,9 @@ final class PageController
                 }
                 $sections = $this->sections($access);
                 $now = $context->now();
-                $props = [
-                    'session' => $access->session(),
+                $props = $shell + [
                     'adminSections' => $sections,
-                    'displayPreferences' => InventoryQueries::read(
-                        $store, $access, 'GET /preferences/display', [], Request::create('/'), $now,
-                    ),
+                    'displayPreferences' => (new DisplayPreferences($store, $access))->operator(),
                 ];
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
@@ -71,6 +76,9 @@ final class PageController
 
                         return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
                     }
+                }
+                if ($component === 'More') {
+                    return $props;
                 }
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];

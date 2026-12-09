@@ -26,6 +26,7 @@ x-app-env: &app-env
 
 x-runtime-env: &runtime-env
   <<: *app-env
+  KUFANG_UI_ENVIRONMENT: ${KUFANG_UI_ENVIRONMENT:-}
   APP_KEY: ${KUFANG_APP_KEY:?Run deploy.sh init}
   KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:?Run deploy.sh init}
   SESSION_DRIVER: database

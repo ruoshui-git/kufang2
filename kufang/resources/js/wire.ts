@@ -219,7 +219,10 @@ export type GeneratedLotGroup = { lineIndex: number; allocationIndex: number; lo
 
 export type OperationAttribution = Partial<Record<'activityId' | 'recorderId' | 'handlerId' | 'witnessId', string | null>>
 
-export type DisplayPreference = { density: 'comfortable' | 'compact'; textSize: 'normal' | 'large' }
+export type DisplayPreference = {
+  displayDensity: 'xcompact' | 'compact' | 'balanced' | 'spacious'
+  textSize: 'normal' | 'large'
+}
 export type RecordState = 'draft' | 'posted' | 'cancelled' | 'corrected'
 export type PrintDocument = {
   id: string; kind: 'event' | 'draft' | 'count'; type: string; title: string; state: RecordState

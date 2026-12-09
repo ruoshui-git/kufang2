@@ -19,7 +19,7 @@ final class ApiController
         '/counts/{id}', '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
         '/attachments/{id}/original', '/attachments/{id}/thumbnail',
         '/drafts', '/events', '/events/{E}/record', '/print-jobs/{id}', '/print-jobs/{id}/pdf',
-        '/preferences/display',
+        '/preferences/display', '/operator/preferences/display',
         '/damage/pending', '/approvals', '/rooms/{id}/go-live-status',
     ];
 
@@ -42,7 +42,7 @@ final class ApiController
         'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue',
         'POST /approvals', 'POST /approvals/{id}/approve', 'POST /uploads', 'POST /reports',
         'POST /drafts/{id}/review', 'POST /events/{E}/signed-evidence', 'POST /print-jobs',
-        'PUT /preferences/display',
+        'PUT /preferences/display', 'PUT /operator/preferences/display',
     ];
 
     public function handle(Request $request, string $command, ApiRequest $action): Response

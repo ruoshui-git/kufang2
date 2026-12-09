@@ -19,7 +19,7 @@ async function login(page: Page, user: { login: string; password: string }) {
   await page.getByLabel('账号').fill(user.login)
   await page.getByLabel('密码').fill(user.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   return page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf')!) as LoginResult)
 }
 

@@ -30,6 +30,7 @@ x-app-env: &app-env
 
 x-web-env: &web-env
   <<: *app-env
+  KUFANG_UI_ENVIRONMENT: ${KUFANG_UI_ENVIRONMENT:-}
   APP_KEY: ${KUFANG_APP_KEY:-}
   KUFANG_CURSOR_KEY_HEX: ${KUFANG_CURSOR_KEY_HEX:-}
   SESSION_DRIVER: database

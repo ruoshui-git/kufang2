@@ -12,7 +12,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await page.getByLabel('账号').fill(seed.principal.login)
   await page.getByLabel('密码').fill(seed.principal.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
 
   async function evidence(name: string) {
     const result = await new AxeBuilder({ page }).analyze()
@@ -83,7 +83,7 @@ test('hidden explicit scope clears prior report rows and keeps the failed select
   await page.getByLabel('账号').fill(seed.principal.login)
   await page.getByLabel('密码').fill(seed.principal.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   await page.goto('/browse/stock')
   await expect(page.getByRole('region', { name: '查询合计' })).toBeVisible()
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()

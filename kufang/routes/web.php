@@ -6,7 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
-Route::get('/', static fn () => new Response('', 302, ['Location' => '/holdings']));
+Route::get('/', static fn () => new Response('', 302, ['Location' => '/dashboard']));
 
 foreach ([
     '/login' => ['login', 'Login', null],
@@ -20,6 +20,7 @@ foreach ([
     '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],
     '/admin/access/{id}' => ['admin.accounts.show', 'AdminAccount', 'GET /admin/accounts/{id}'],
     '/holdings' => ['holdings.index', 'Holdings', 'GET /holdings'],
+    '/more' => ['more', 'More', ''],
     '/operations' => ['operations.index', 'Operations', ''],
     '/movements/new/receipt' => ['movements.receipt', 'DraftReview', ''],
     '/movements/new/transfer' => ['movements.transfer', 'MovementDraft', ''],

@@ -48,7 +48,7 @@ async function signIn(page: Page, credentials: { login: string; password: string
   expect(cookie).toMatch(/;\s*secure(?:;|$)/i)
   expect(cookie).toMatch(/;\s*httponly(?:;|$)/i)
   expect(cookie).toMatch(/;\s*samesite=lax(?:;|$)/i)
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   const current = await wire<Session>(page.request, '/session')
   const csrfToken = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null')?.csrfToken)
   expect(csrfToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -90,11 +90,10 @@ test('login, partial stock filters, asset mismatch and ordered keyset pages', as
   await expect(page.getByRole('alert')).toHaveText('账号或密码不正确。')
   await expect(page.getByLabel('密码')).toHaveValue('')
 
-  const initialDocument = page.waitForResponse(result =>
-    isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
   const session = await signIn(page, seed.principal)
   expect(session.accountId).toBe(seed.principal.accountId)
-  const initial = await initialDocument
+  const initial = await page.goto('/holdings')
+  if (!initial) throw new Error('Stock document response missing.')
   await privateResponse(initial, true)
   expect(await initial.headerValue('content-type')).toContain('text/html')
   expect(await initial.text()).toContain(seed.lamp)
@@ -388,7 +387,7 @@ test('logout revokes a draft write already waiting on account authorization', as
     expect(await page.evaluate(() => sessionStorage.getItem('kufang.csrf'))).toBeNull()
     await capture(page, 'write-revoked')
     const back = page.waitForResponse(result =>
-      isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
+      isResponse(result, '/dashboard', 'GET') && result.request().isNavigationRequest())
     await page.goBack()
     expect([302, 303]).toContain((await back).status())
     await expect(page).toHaveURL(/\/login$/)
@@ -421,6 +420,7 @@ for (const revoke of ['session', 'grant'] as const) {
       window.addEventListener('pageshow', checkExposure)
     }, { name: lampName, itemId: seed.lamp })
     const session = await signIn(page, seed.principal)
+    await page.goto('/holdings')
     await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
     await filter(page, '合成无匹配的物品')
     await expect(page.getByRole('status')).toHaveText('没有符合条件的库存记录。')

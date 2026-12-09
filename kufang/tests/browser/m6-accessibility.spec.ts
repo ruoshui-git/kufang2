@@ -274,7 +274,8 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   await tabTo(page, page.getByLabel('密码'))
   await page.keyboard.insertText(seed.principal.password)
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
+  await page.goto('/holdings')
 
   const search = page.getByLabel('物品名称或编码')
   await tabTo(page, search)
@@ -290,8 +291,10 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   const lampRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: lampCode, exact: true }) })
   await expect(lampRow.getByRole('rowheader', { name: lampName, exact: true })).toBeVisible()
 
-  const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '作业', exact: true })
+  const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '更多', exact: true })
   await activate(page, operations)
+  await expect(page).toHaveURL(/\/more$/)
+  await activate(page, page.getByRole('link', { name: '作业', exact: true }))
   await expect(page).toHaveURL(/\/operations$/)
   await activate(page, page.getByRole('link', { name: '入库', exact: true }))
   await expect(page).toHaveURL(/\/movements\/new\/receipt$/)

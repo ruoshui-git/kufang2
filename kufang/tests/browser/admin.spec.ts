@@ -38,7 +38,7 @@ async function adminFixture(page: Page, baseURL?: string, workflows = false) {
   await page.getByLabel('账号').fill(principal.login)
   await page.getByLabel('密码').fill(principal.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   const session = await wire<Session>(page.request, '/session')
   const csrf = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null').csrfToken as string)
   function write<T>(path: string, data: object, method: 'POST' | 'PUT' = 'POST') {
@@ -266,7 +266,7 @@ test('place move confirmation, people, activities and account grants', async ({ 
     await scoped.getByLabel('账号').fill(seed.outsider.login)
     await scoped.getByLabel('密码').fill(seed.outsider.password)
     await scoped.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(scoped).toHaveURL(/\/holdings$/)
+    await expect(scoped).toHaveURL(/\/dashboard$/)
     const scopedPlaces = await scoped.goto('/admin/places')
     const scopedHtml = await scopedPlaces!.text()
     expect(scopedHtml).not.toContain(otherTemple)
