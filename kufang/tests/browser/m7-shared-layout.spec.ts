@@ -75,6 +75,30 @@ test('operator tables fit their default columns and document metadata uses the s
     await expect(create).toBeFocused()
   }
 
+  if (!desktop) {
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    const projection = /\/api\/v1\/browse\/movements\?.*columns=/
+    await page.route(projection, async route => {
+      await blocked
+      await route.continue()
+    }, { times: 1 })
+    const projected = page.waitForRequest(projection)
+    const results = page.locator('.browse-result')
+    try {
+      await page.goto(`/browse/movements?profile=operator&layout=lines&placeId=${seed.temple}`)
+      await projected
+      await expect(results).toHaveAttribute('aria-busy', 'true')
+      const before = await results.boundingBox()
+      release()
+      await expect(results).toHaveAttribute('aria-busy', 'false')
+      const after = await results.boundingBox()
+      expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(1)
+    } finally {
+      release()
+    }
+  }
+
   const { csrfToken } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
   await wire(page.request, `/counts/${workflows!.count.id}/confirm`, {
     method: 'POST', origin, csrf: csrfToken, status: 201, data: { reviewDigest: workflows!.count.reviewDigest },
