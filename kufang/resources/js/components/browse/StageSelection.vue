@@ -38,6 +38,8 @@ let pending: AbortController | undefined
 const unavailable = computed(() => [...(rows.value?.values() ?? [])].filter(row => row.status === 'unavailable'))
 const ready = computed(() => rows.value && action.value && unavailable.value.length === 0
   ? stageHandoff(action.value, rows.value.values()) : undefined)
+const requiresNarrowing = computed(() => ready.value?.kind === 'editor'
+  && (ready.value.action === 'repair' || ready.value.action === 'dispose'))
 const message = computed(() => failure.value?.status === 413 ? '所选范围过大，请缩小范围后重试。'
   : failure.value ? errorMessage(failure.value) : '')
 const confirmButtonUi = { base: 'hover:bg-[var(--brand-hover)] active:bg-[var(--brand-hover)]' }
@@ -97,7 +99,7 @@ function cancel() {
 
 function proceed() {
   const handoff = ready.value
-  if (!handoff?.options.length) return
+  if (!handoff?.options.length || requiresNarrowing.value) return
   clear()
   emit('stage', handoff)
 }
@@ -115,12 +117,13 @@ function proceed() {
         <p v-if="unavailable.length" role="status">{{ unavailable.length }} 项当前不可用。移除后可重新检查。</p>
         <template v-else-if="ready">
           <p>已核对 {{ ids.size }} 项，共 {{ ready.options.length }} 条可用明细。</p>
+          <p v-if="requiresNarrowing" role="status">每次可处理 100 条损坏来源。请返回并缩小选择范围。</p>
           <p v-if="ready.options.some(option => option.mode === 'approval')">部分明细需要审批。</p>
         </template>
       </template>
       <template #footer>
         <UButton v-if="unavailable.length" type="button" :ui="confirmButtonUi" @click="removeUnavailable">移除不可用项目</UButton>
-        <UButton v-else type="button" :ui="confirmButtonUi" :disabled="!ready?.options.length" @click="proceed">继续填写</UButton>
+        <UButton v-else type="button" :ui="confirmButtonUi" :disabled="!ready?.options.length || requiresNarrowing" @click="proceed">继续填写</UButton>
         <UButton type="button" color="neutral" variant="ghost" @click="clear">返回</UButton>
       </template>
     </UModal>

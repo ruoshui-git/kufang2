@@ -166,6 +166,9 @@ final class PageController
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
                 if ($component === 'EventDetail') {
+                    if ($props['data']['opening'] !== null) {
+                        $props['data']['opening']['source'] = null;
+                    }
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {

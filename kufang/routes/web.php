@@ -15,6 +15,7 @@ foreach ([
     '/admin/catalog/items/{id}' => ['admin.items.show', 'AdminItem', 'GET /catalog/items/{id}'],
     '/admin/places' => ['admin.places', 'AdminPlaces', 'GET /places'],
     '/admin/places/rooms/{id}/go-live' => ['rooms.go-live', 'RoomGoLive', 'GET /rooms/{id}/go-live-status'],
+    '/places/{id}' => ['places.show', 'OperatorPlace', 'GET /places/{id}'],
     '/admin/people' => ['admin.people', 'AdminPeople', 'GET /people/members'],
     '/admin/activities' => ['admin.activities', 'AdminActivities', 'GET /activities'],
     '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],

@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import { ref } from 'vue'
 import Shell from '../OperatorShell.vue'
+import IntakeEvidenceList from '../components/IntakeEvidenceList.vue'
 import EventMedia from '../components/media/EventMedia.vue'
 import type { EventMediaData } from '../media'
 import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
@@ -116,15 +117,6 @@ function place(id: string) {
         <p v-if="!rows.length">无库存</p>
         <ul v-else><li v-for="(row, index) in rows" :key="index">{{ row.key.itemId }} · {{ place(row.key.placeId) }} · {{ row.qty }}</li></ul>
       </template>
-      <template v-if="data.opening.source">
-        <p>导入计划 {{ data.opening.source.planId }} · 版本 {{ data.opening.source.version }}</p>
-        <ul class="stack">
-          <li v-for="source in data.opening.source.observations" :key="source.id">来源记录 {{ source.id }} · 版本 {{ source.revision }}</li>
-          <li v-for="evidence in data.opening.source.evidence" :key="`${evidence.digest}:${evidence.filename}`">
-            {{ evidence.filename }} · <span class="break-anywhere">{{ evidence.digest }}</span>
-          </li>
-        </ul>
-      </template>
     </section>
     <section v-if="data.links.length" class="stack">
       <h2>关联凭证</h2>
@@ -136,6 +128,7 @@ function place(id: string) {
         </li>
       </ul>
     </section>
+    <IntakeEvidenceList parent-type="event" :id="data.posted.eventId" />
     <EventMedia v-if="media" :data="media" :session="session" :signed="data.attachments" />
     <section v-if="!media && data.attachments.length" class="stack">
       <h2>凭证附件</h2>

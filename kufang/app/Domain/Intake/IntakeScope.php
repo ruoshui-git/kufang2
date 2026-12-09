@@ -197,12 +197,27 @@ final class IntakeScope
 
     public function observation(\stdClass $row): void
     {
-        $this->reference('place', $row->place_id);
-        $this->reference('item', $row->item_id);
-        $this->reference('place', $row->collection_place_id);
+        self::observationReferences($row, $this->reference(...));
+    }
+
+    public static function visibleObservation(Store $store, Access $access, \stdClass $row): void
+    {
+        self::observationReferences($row, static function (string $entity, ?string $id) use ($store, $access): void {
+            if ($id !== null) {
+                IntakeCatalog::visibleReference($store, $access, $entity, $id);
+            }
+        });
+    }
+
+    /** @param callable(string, ?string): void $reference */
+    private static function observationReferences(\stdClass $row, callable $reference): void
+    {
+        $reference('place', $row->place_id);
+        $reference('item', $row->item_id);
+        $reference('place', $row->collection_place_id);
         $snapshot = json_decode($row->snapshot, true, 512, JSON_THROW_ON_ERROR);
         foreach ($snapshot['reviewedTargets'] as $key) {
-            $this->holding($key);
+            self::holdingReferences($key, $reference);
         }
     }
 
@@ -275,8 +290,16 @@ final class IntakeScope
     /** @param array<array-key, mixed> $key */
     public function holding(array $key): void
     {
+        self::holdingReferences($key, $this->reference(...));
+    }
+
+    /** @param array<array-key,mixed> $key
+     * @param callable(string, ?string): void $reference
+     */
+    private static function holdingReferences(array $key, callable $reference): void
+    {
         foreach (['place' => 'placeId', 'item' => 'itemId', 'lot' => 'lotId', 'unit' => 'unitId'] as $entity => $field) {
-            $this->reference($entity, $key[$field]);
+            $reference($entity, $key[$field]);
         }
     }
 

@@ -76,6 +76,12 @@ final class ApiRequest
                             $rule = match ($key) {
                                 'E' => 'event',
                                 'code' => 'nonempty',
+                                'parentType' => 'nonempty',
+                                'id' => match ($request->route('parentType')) {
+                                    'event' => 'event',
+                                    'room', null => 'uuid',
+                                    default => 'nonempty',
+                                },
                                 'kind' => str_contains($command, '/preferences/') ? 'receipt|transfer' : 'item|place|lot|unit',
                                 default => 'uuid',
                             };
