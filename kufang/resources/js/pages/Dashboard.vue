@@ -7,8 +7,10 @@ import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
 import ExportQueue from '../components/ExportQueue.vue'
 import ListDate from '../components/ListDate.vue'
 import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
+import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
 import { listDate } from '../locale'
 import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
+import { readPeriodPreset, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
 import type { Session } from '../wire'
 
 const props = defineProps<{
@@ -27,8 +29,8 @@ const selectedPlace = computed({
 })
 const categories = ref([...appliedCategories])
 const uncategorized = ref(appliedUncategorized)
-const from = ref('')
-const through = ref('')
+const period = ref<ReportQuery>({})
+const periodPreset = ref<PeriodPreset | null>(null)
 const nowDay = computed(() => listDate(props.data.asOf))
 const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
@@ -73,17 +75,15 @@ function resetScope(open: boolean) {
 
 function resetPeriod(open: boolean) {
   if (!open) return
-  const [start, end] = movementPeriod.value?.split(' 至 ', 2) ?? []
-  from.value = start ?? ''
-  through.value = end ?? ''
+  const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
+  period.value = { from, through }
+  periodPreset.value = readPeriodPreset(props.session.accountId, 'dashboard')
+    ?? (initial.has('from') ? null : 'trailing-7')
 }
 
-function pickPeriod(days: number | 'month') {
-  const end = new Date(`${nowDay.value}T12:00:00Z`)
-  const start = days === 'month'
-    ? `${nowDay.value.slice(0, 7)}-01`
-    : new Date(end.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10)
-  apply({ from: start, through: nowDay.value })
+function applyPeriod() {
+  savePeriodPreset(props.session.accountId, 'dashboard', periodPreset.value)
+  apply(period.value)
 }
 </script>
 
@@ -136,14 +136,8 @@ function pickPeriod(days: number | 'month') {
           <UButton class="touch" color="neutral" variant="outline" type="button"
             trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementPeriod }}</UButton>
           <template #content>
-            <form class="dashboard-popover stack" aria-label="流动日期" @submit.prevent="apply({ from, through })">
-              <div class="actions">
-                <UButton type="button" color="neutral" variant="outline" @click="pickPeriod(7)">近 7 日</UButton>
-                <UButton type="button" color="neutral" variant="outline" @click="pickPeriod(30)">近 30 日</UButton>
-                <UButton type="button" color="neutral" variant="outline" @click="pickPeriod('month')">本月</UButton>
-              </div>
-              <UFormField label="流动起始日期"><UInput v-model="from" required pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" class="w-full" /></UFormField>
-              <UFormField label="流动结束日期"><UInput v-model="through" required pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}" placeholder="YYYY-MM-DD" class="w-full" /></UFormField>
+            <form class="dashboard-popover stack" aria-label="流动日期" @submit.prevent="applyPeriod">
+              <ReportPeriodFields v-model="period" v-model:preset="periodPreset" :today="nowDay" dashboard />
               <UButton type="submit">应用日期</UButton>
             </form>
           </template>
