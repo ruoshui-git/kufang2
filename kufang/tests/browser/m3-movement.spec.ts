@@ -179,6 +179,7 @@ test('transfer with a destination override, damage stock, repair a portion and r
     return review
   }
   const repair = await pickDamage('修复')
+  await expect(repair).toHaveCSS('opacity', '1')
   await capture(page, 'pending-damage')
   await repair.getByRole('button', { name: '继续填写' }).click()
   await expect(page).toHaveURL(/action=repair/)
