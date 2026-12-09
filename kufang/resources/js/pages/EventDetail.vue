@@ -109,7 +109,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
               × {{ line.factor }} = {{ line.baseQty }} {{ unit(line.baseUnit) }}
             </template></p>
           </div>
-          <UTable v-if="line.allocations.length" :data="line.allocations" :columns="allocationColumns" :caption="line.itemName" :ui="{ caption: 'sr-only' }">
+          <UTable v-if="line.allocations.length" :data="line.allocations" :columns="allocationColumns" :caption="line.itemName"
+            role="region" :aria-label="line.itemName" tabindex="0" :ui="{ caption: 'sr-only' }">
             <template #trace-cell="{ row }">
               <p v-if="row.original.lotCode">批次 {{ row.original.lotCode }} · 版本 {{ row.original.lotRevision }}</p>
               <p v-if="row.original.assetTag">单件 {{ row.original.assetTag }}</p>
@@ -132,7 +133,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
     <UCard v-if="data.count">
       <template #header><h2>盘点结果</h2></template>
       <p class="mb-2 text-muted"><ListDate :value="data.count.observedAt" show-time /></p>
-      <UTable v-if="data.count.rows.length" :data="data.count.rows" :columns="countColumns" caption="盘点结果" :ui="{ caption: 'sr-only' }">
+      <UTable v-if="data.count.rows.length" :data="data.count.rows" :columns="countColumns" caption="盘点结果"
+        role="region" aria-label="盘点结果" tabindex="0" :ui="{ caption: 'sr-only' }">
         <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
         <template #baseline-cell="{ row }">{{ row.original.baseline }} {{ unit(row.original.baseUnit) }}</template>
         <template #observed-cell="{ row }">{{ row.original.observed === null ? '—' : `${row.original.observed} ${unit(row.original.baseUnit)}` }}</template>
@@ -146,7 +148,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
       <div class="stack">
         <section v-for="(rows, name) in { '替换前': data.opening.before, '替换后': data.opening.target }" :key="name" class="stack">
           <h3>{{ name }}</h3>
-          <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name" :ui="{ caption: 'sr-only' }">
+          <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name"
+            role="region" :aria-label="name" tabindex="0" :ui="{ caption: 'sr-only' }">
             <template #item-cell="{ row }">{{ row.original.key.itemId }}</template>
             <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
             <template #condition-cell="{ row }">{{ conditions[row.original.key.condition] }}</template>
@@ -158,7 +161,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
     </UCard>
     <UCard v-if="data.links.length">
       <template #header><h2>关联凭证</h2></template>
-      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证" :ui="{ caption: 'sr-only' }">
+      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证"
+        role="region" aria-label="关联凭证" tabindex="0" :ui="{ caption: 'sr-only' }">
         <template #id-cell="{ row }"><ULink :to="`/events/${row.original.id}`" external class="text-link">{{ relationship[row.original.relation] ?? '关联凭证' }} {{ row.original.id }}</ULink></template>
         <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
         <template #reason-cell="{ row }">{{ row.original.reason ?? '—' }}</template>
