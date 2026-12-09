@@ -4,8 +4,8 @@ import { ref } from 'vue'
 defineProps<{ id: string; label: string; disabled?: boolean; required?: boolean; invalid?: boolean }>()
 const value = defineModel<string>({ required: true })
 const open = ref(false)
-function select(date: { toString(): string } | undefined) {
-  if (!date) return
+function select(date: unknown) {
+  if (!date || typeof date !== 'object' || !('calendar' in date)) return
   value.value = date.toString()
   open.value = false
 }

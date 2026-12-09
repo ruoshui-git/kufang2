@@ -1,24 +1,31 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Row extends PickerRow & { detail?: string } = PickerRow">
 import { computed, shallowRef, ref, watch } from 'vue'
 import BrowseCover from '../browse/BrowseCover.vue'
 import { placeName } from '../../admin'
 import { unitName } from '../../locale'
 import { pickerError, readPicker, type PickerMode, type PickerRow } from '../../operatorPicker'
 
-const props = defineProps<{ mode: PickerMode; placeId?: string; disabled?: boolean; initialQuery?: string }>()
-const emit = defineEmits<{ select: [row: PickerRow] }>()
+type Page<T> = { rows: T[]; nextCursor: string | null }
+const props = defineProps<{
+  mode: PickerMode; placeId?: string; disabled?: boolean; initialQuery?: string
+  load?: (query: string, cursor: string | null, signal: AbortSignal) => Promise<Page<Row>>
+}>()
+const emit = defineEmits<{ select: [row: Row] }>()
 const search = ref(props.initialQuery ?? '')
-const rows = shallowRef<PickerRow[]>([])
+const rows = shallowRef<Row[]>([])
 const next = ref<string | null>(null)
 const message = ref('')
 const busy = ref(false)
 const selected = ref<string>()
 const more = ref(0)
-const items = computed(() => rows.value.map(row => ({
-  id: typeof row.key === 'string' ? row.key : JSON.stringify(row.key),
+const options = computed(() => new Map(rows.value.map(row =>
+  [typeof row.key === 'string' ? row.key : JSON.stringify(row.key), row])))
+const items = computed(() => [...options.value].map(([id, row]) => ({
+  id,
   label: [row.item.name, row.item.code, row.place ? placeName(row.place) : '',
-    row.remaining === null ? '' : `${row.remaining} ${unitName(row.baseUnit)}`].filter(Boolean).join(' · '),
-  row,
+    row.detail, row.remaining === null ? '' : `${row.remaining} ${unitName(row.baseUnit)}`].filter(Boolean).join(' · '),
+  cover: row.thumbnail,
+  name: row.item.name,
 })))
 
 watch([search, () => props.mode, () => props.placeId, more], ([q, mode, placeId, count], previous, cleanup) => {
@@ -32,7 +39,9 @@ watch([search, () => props.mode, () => props.placeId, more], ([q, mode, placeId,
   message.value = ''
   const timer = window.setTimeout(async () => {
     try {
-      const result = await readPicker({ mode, placeId, q: q.trim(), cursor, limit: '25' }, controller.signal)
+      const result = props.load
+        ? await props.load(q.trim(), cursor, controller.signal)
+        : await readPicker({ mode, placeId, q: q.trim(), cursor, limit: '25' }, controller.signal) as Page<Row>
       if (controller.signal.aborted) return
       rows.value = cursor ? [...rows.value, ...result.rows] : result.rows
       next.value = result.nextCursor
@@ -52,8 +61,8 @@ watch([search, () => props.mode, () => props.placeId, more], ([q, mode, placeId,
 }, { immediate: true, flush: 'sync' })
 
 function choose(id: string | undefined) {
-  const item = items.value.find(option => option.id === id)
-  if (item) emit('select', item.row)
+  const row = id === undefined ? undefined : options.value.get(id)
+  if (row) emit('select', row)
   selected.value = undefined
 }
 </script>
@@ -63,9 +72,10 @@ function choose(id: string | undefined) {
     <UFormField label="按名称或编码搜索物品">
       <UInputMenu v-model="selected" v-model:search-term="search" value-key="id" :items="items"
         :loading="busy" :disabled="disabled" ignore-filter :reset-search-term-on-select="false"
-        class="w-full" :ui="{ base: 'touch' }" @update:model-value="choose">
+        :portal="false" :content="{ position: 'inline' }" open-on-focus
+        class="w-full" :ui="{ root: 'block', base: 'touch text-base', content: 'w-full max-h-[min(16rem,35dvh)] mt-2' }" @update:model-value="choose">
         <template #item-leading="{ item }">
-          <BrowseCover :cover="item.row.thumbnail" :name="item.row.item.name" />
+          <BrowseCover :cover="item.cover" :name="item.name" />
         </template>
       </UInputMenu>
     </UFormField>
