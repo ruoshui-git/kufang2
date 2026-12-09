@@ -15,6 +15,7 @@ export function useEditorAsync() {
   const locked = ref(false)
   const pending = ref(0)
   const blocking = ref(0)
+  const workspace = shallowRef<HTMLElement | null>(null)
   const notice = ref('')
   const navigation = shallowRef<{ url: string; replace: boolean }>()
   const navigationRetry = ref(false)
@@ -79,7 +80,7 @@ export function useEditorAsync() {
   }
 
   onScopeDispose(() => window.clearTimeout(navigationTimer))
-  return { locked: readonly(locked), pending: readonly(pending), blocking: readonly(blocking), notice,
+  return { locked: readonly(locked), pending: readonly(pending), blocking: readonly(blocking), workspace, notice,
     navigationRetry: readonly(navigationRetry), retryNavigation: navigate, bind, run }
 }
 
