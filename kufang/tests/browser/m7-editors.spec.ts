@@ -109,6 +109,7 @@ test('transfer picks exact source stock and keeps the action bar in view', async
   await page.goto('/movements/new/transfer')
   await expect(page.getByRole('heading', { name: '调拨', exact: true })).toBeVisible()
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
   await page.getByRole('button', { name: '添加物品', exact: true }).click()
   const picker = page.getByRole('dialog', { name: '选择来源库存' })
   if (isMobile) {

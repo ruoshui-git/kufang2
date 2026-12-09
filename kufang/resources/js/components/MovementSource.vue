@@ -242,7 +242,7 @@ function scanSession() {
 </script>
 
 <template>
-  <section class="stack" aria-labelledby="source-title">
+  <section class="stack grid-cols-1" aria-labelledby="source-title">
     <h2 id="source-title">操作物资</h2>
     <div class="fields">
       <EditorSelect id="stock-place" v-model="place" :label="placeLabel ?? '来源库位'" :disabled="locked" placeholder="请选择库位"
