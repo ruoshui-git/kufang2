@@ -105,7 +105,7 @@ final class ApiRequest
                             ApiError::require(hash_equals($digest, hash('sha256', $upload['bytes'])), 'INVALID_FIELD', '/digest');
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
-                        if ($endpoint !== null) {
+                        if ($endpoint !== null && $endpoint !== WorkflowEndpoints::class) {
                             $input = $endpoint::normalize($command, $body);
                             $key = CommandInput::requestKey($request, $command);
                             $result = (new CommandBus)->executeM4($store, $access, $hooks, $endpoint, $command, $target, $input,

@@ -9,7 +9,7 @@ import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
 import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
 import type { DisplayPreference, LoginResult, Session } from './wire'
 
-const { session } = defineProps<{ session: Session | null }>()
+const { session, inboxUnreadCount } = defineProps<{ session: Session | null; inboxUnreadCount?: number }>()
 const page = usePage<{
   displayPreferences?: DisplayPreference
   accountLabel?: string | null
@@ -125,7 +125,7 @@ async function signOut() {
         </div>
       </nav>
       <div v-if="session" class="operator-shortcuts" role="group" aria-label="快捷入口">
-        <InboxBell />
+        <InboxBell :unread-count="inboxUnreadCount" />
         <UTooltip :text="moreLinks.exports.label">
           <UButton :to="moreLinks.exports.href" external color="neutral" variant="ghost" icon="i-lucide-list-checks"
             :aria-label="moreLinks.exports.label" class="touch operator-link" />

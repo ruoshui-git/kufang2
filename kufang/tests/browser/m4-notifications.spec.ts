@@ -128,6 +128,7 @@ test('another reader can manage an inbox and loses the notice when its source is
     await page.getByLabel('密码').fill(seed.outsider.password)
     await page.getByRole('button', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(page.getByRole('button', { name: '账户菜单' })).toContainText(seed.outsider.login)
     await page.getByRole('group', { name: '快捷入口' }).getByRole('button', { name: '收件箱' }).click()
     const recent = page.getByRole('region', { name: '最近通知' })
     await expect(recent.getByText('未读通知 1 条')).toBeVisible()

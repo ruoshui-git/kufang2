@@ -19,9 +19,10 @@ const appliedKinds = (params.get('kinds') ?? '').split(',').filter((kind): kind 
 const kinds = ref([...appliedKinds])
 const options = computed(() => inbox.value.kindCounts.map(({ kind, count }) => ({ value: kind, label: `${inboxKinds[kind]} (${count})` })))
 const { busy, error, submit } = useCommand(() => props.session)
+const limit = params.get('limit')
 
 function inboxHref(onlyUnread: boolean, selected = appliedKinds, cursor: string | null = null) {
-  return queryPath('/inbox', { unreadOnly: onlyUnread ? 'true' : null, kinds: selected.join(',') || null, cursor })
+  return queryPath('/inbox', { unreadOnly: onlyUnread ? 'true' : null, kinds: selected.join(',') || null, limit, cursor })
 }
 
 async function changeRead(row: InboxEntry) {
@@ -47,14 +48,15 @@ async function changeRead(row: InboxEntry) {
 
 <template>
   <Head title="收件箱" />
-  <Shell :session="session">
+  <Shell :session="session" :inbox-unread-count="inbox.unreadCount">
     <h1 ref="inboxHeading" tabindex="-1">收件箱</h1>
     <p aria-live="polite">未读通知 {{ inbox.unreadCount }} 条</p>
     <nav aria-label="通知筛选" class="flex flex-wrap gap-3">
       <UButton :to="inboxHref(false)" external variant="ghost" color="neutral" :aria-current="unreadOnly ? undefined : 'page'">全部通知</UButton>
       <UButton :to="inboxHref(true)" external variant="ghost" color="neutral" :aria-current="unreadOnly ? 'page' : undefined">只看未读</UButton>
     </nav>
-    <form action="/inbox" class="actions">
+    <form action="/inbox" class="flex flex-wrap items-end gap-3">
+      <input v-if="limit" type="hidden" name="limit" :value="limit">
       <input v-if="unreadOnly" type="hidden" name="unreadOnly" value="true">
       <input v-if="kinds.length" type="hidden" name="kinds" :value="kinds.join(',')">
       <UFormField label="通知类型">
@@ -64,19 +66,23 @@ async function changeRead(row: InboxEntry) {
     </form>
     <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ errorMessage(error) }}</p>
     <p v-if="inbox.rows.length === 0">{{ unreadOnly ? '没有未读通知。' : '暂无通知。' }}</p>
-    <ul v-else class="stack" aria-label="通知">
+    <ul v-else class="grid gap-2" aria-label="通知">
       <li v-for="row in inbox.rows" :key="row.id">
-        <UCard :ui="{ body: 'stack' }">
-          <h2><a class="text-link touch" :href="row.href">{{ row.title }}</a></h2>
-          <p>{{ row.body }}</p>
-          <div class="actions">
-            <UBadge color="neutral" variant="soft">{{ inboxKinds[row.kind] }}</UBadge>
+        <UCard :ui="{ body: 'grid gap-2 px-3 py-2 sm:p-3' }">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-base"><ULink class="text-link" :to="row.href" external>{{ row.title }}</ULink></h2>
             <UBadge :color="row.readAt ? 'neutral' : 'primary'" variant="soft">{{ row.readAt ? '已读' : '未读' }}</UBadge>
-            <time :datetime="row.createdAt">{{ siteTime(row.createdAt) }}</time>
           </div>
-          <UButton class="touch w-fit" color="neutral" variant="outline" :disabled="busy" @click="changeRead(row)">
-            {{ row.readAt ? '标记为未读' : '标记为已读' }}
-          </UButton>
+          <p>{{ row.body }}</p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-sm text-muted">
+              <UBadge color="neutral" variant="soft">{{ inboxKinds[row.kind] }}</UBadge>
+              <time :datetime="row.createdAt">{{ siteTime(row.createdAt) }}</time>
+            </div>
+            <UButton color="neutral" variant="outline" :disabled="busy" @click="changeRead(row)">
+              {{ row.readAt ? '标记为未读' : '标记为已读' }}
+            </UButton>
+          </div>
         </UCard>
       </li>
     </ul>
