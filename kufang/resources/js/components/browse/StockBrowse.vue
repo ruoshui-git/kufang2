@@ -140,6 +140,7 @@ const detail = ref<OperatorRow>()
 const lightbox = ref<{ url: string; name: string }>()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
+const selectionToggle = ref<{ $el: HTMLElement }>()
 const selectionActions = computed(() => (props.stockUi?.selection ?? []).filter(action => !criteria.value.stockless || action === 'receipt'))
 const selectedIds = computed(() => result.value?.rows.filter(row => selected.value.has(identity(row.id))).map(row => row.id) ?? [])
 const searchSession = ref(false)
@@ -417,6 +418,7 @@ function browseShortcut(event: KeyboardEvent) {
   if (event.key === 'Escape' && selectionMode.value) {
     event.preventDefault()
     setSelectionMode(false)
+    selectionToggle.value?.$el.focus()
   } else if (event.key === '/' && showSearch && event.target instanceof HTMLElement
     && !event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [contenteditable="true"]')) {
     event.preventDefault()
@@ -490,7 +492,7 @@ onBeforeUnmount(() => {
           <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" :aria-label="stock ? '库存操作' : '结果操作'" />
           </UDropdownMenu>
-          <UButton v-if="!historical && result?.rows.length && selectionActions.length" type="button" variant="outline" color="neutral"
+          <UButton v-if="!historical && result?.rows.length && selectionActions.length" ref="selectionToggle" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="createActions[0] && !historical && !selectionMode" class="browse-create">
