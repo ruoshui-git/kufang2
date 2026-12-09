@@ -9,7 +9,11 @@ use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 use const Tests\Feature\M4Blackbox\WEIGHT;
 
+use App\Domain\Access\Access;
+use App\Domain\Reports\ReportBrowse;
+use App\Domain\Shared\Store;
 use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
 
 use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
@@ -25,6 +29,8 @@ use function Tests\Feature\M4Blackbox\seed;
 use function Tests\Feature\M4Blackbox\weightedItem;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
+
+uses(ProjectionTestCase::class);
 
 test('operator movements fence whole records then group and total matched child effects', function (): void {
     $fixture = seed();
@@ -51,6 +57,9 @@ test('operator movements fence whole records then group and total matched child 
     $next = get('/browse/movements', $query + ['cursor' => $first['nextCursor']]);
     expect($next['rows'][0]['id'])->not->toBe($first['rows'][0]['id'])
         ->and($next['totals'])->toBe($first['totals']);
+    $crossGroup = get('/browse/movements', array_replace($query, ['groupBy' => 'baseUnit,siteMonth', 'limit' => '2']));
+    expect(array_column(array_column($crossGroup['groups'], 'totals'), 'recordCount'))->toBe(['1', '1'])
+        ->and($crossGroup['totals']['recordCount'])->toBe('1');
 
     $local = get('/browse/movements', [
         'profile' => 'operator', 'kind' => 'transfer', 'placeIds' => uid(A), 'itemId' => uid(ITEM),
@@ -65,6 +74,32 @@ test('operator movements fence whole records then group and total matched child 
     expect($hidden['rows'])->toBe([])->and($hidden['operator']['prefixGroups'])->toBe([])
         ->and(array_column($hidden['operator']['facets']['kinds'], 'count', 'key')['transfer'])->toBe('0');
     error(request('GET', path('/browse/movements', ['profile' => 'operator', 'recordId' => $transfer]), actor: Fixture::WEST), 404, 'NOT_FOUND');
+});
+
+test('operator endpoint projection preserves typed browse cells and provides scalar report export cells', function (): void {
+    seed();
+    post('/receipts', receipt(A, qty: '3'), BASELINE);
+    $event = post('/transfers', ['lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
+    ]])['eventId'];
+    $store = new Store;
+    $store->db->transaction(function () use ($store, $event): void {
+        $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $access = Access::principal($store, uid(Fixture::ADMIN));
+        $query = ['profile' => 'operator', 'layout' => 'lines', 'recordId' => $event,
+            'columns' => ['sourcePlace', 'destinationPlace', 'netAvailable'], 'groupBy' => ['sourcePlace', 'destinationPlace']];
+        $scope = ['places' => [uid(A)], 'documentPlaces' => [uid(A), uid(B)]];
+        $preview = ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $scope);
+        $rendered = ReportBrowse::result($store, $access, 'movements', $query, Fixture::NOW, $scope + ['rowMode' => 'export'], true);
+        $cells = ['sourcePlace' => 'P210/P211 M2 place 211', 'destinationPlace' => 'P220/P221 M2 place 221', 'netAvailable' => '-2'];
+        expect($preview['rows'][0]['cells'])->toBe($cells)
+            ->and($rendered['rows'][0]['cells'])->toBe($cells)
+            ->and($rendered['rows'][0]['groupKey'])->toBe($preview['rows'][0]['groupKey']);
+        $browse = ReportBrowse::result($store, $access, 'movements', $query + ['placeId' => uid(A)], Fixture::NOW);
+        expect($browse['rows'][0]['cells']['sourcePlace'][0]['placeId'])->toBe(uid(A))
+            ->and($browse['totals'])->toBe($rendered['totals']);
+    });
 });
 
 test('operator facets lift only their own filters and apply syntax before hidden selectors', function (): void {

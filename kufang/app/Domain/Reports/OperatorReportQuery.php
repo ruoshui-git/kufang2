@@ -84,6 +84,10 @@ final class OperatorReportQuery
             }
             ApiError::require(isset($schema[$key]), 'INVALID_FIELD', $field);
             $query[$key] = Wire::normalize($value, $schema[$key], $field);
+            if ($key === 'q') {
+                $query[$key] = self::search($query[$key], $field);
+                ApiError::require($items || $query[$key] === null, 'INVALID_FIELD', $field);
+            }
         }
 
         foreach ($schema as $field => $rule) {
@@ -102,8 +106,6 @@ final class OperatorReportQuery
         $kinds = $query['kinds'] ?? (isset($query['kind']) ? [$query['kind']] : []);
         ApiError::require(! isset($query['purpose']) || array_diff($kinds, ['issue']) === [], 'INVALID_FIELD', $path.'/purpose');
         ApiError::require(! isset($query['limit']) || ($query['limit'] >= 1 && $query['limit'] <= 200), 'INVALID_FIELD', $path.'/limit');
-        $query['q'] = self::search($query['q'], $path.'/q');
-        ApiError::require($items || $query['q'] === null, 'INVALID_FIELD', $path.'/q');
         ApiError::require(! isset($query['searchFields']) || $query['q'] !== null, 'INVALID_FIELD', $path.'/searchFields');
 
         if ($query['stockless'] ?? false) {

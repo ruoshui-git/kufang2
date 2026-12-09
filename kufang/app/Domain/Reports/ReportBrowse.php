@@ -20,7 +20,8 @@ final class ReportBrowse
      */
     public static function normalize(string $view, array $query): array
     {
-        return ReportQuery::normalize($view, $query);
+        return array_key_exists('profile', $query) ? OperatorReportQuery::normalize($view, $query)
+            : ReportQuery::normalize($view, $query);
     }
 
     /** @param array<string,mixed> $query
@@ -58,7 +59,7 @@ final class ReportBrowse
     public static function result(Store $store, Access $access, string $view, array $query, string $now, ?array $scope = null, bool $all = false, ?string $spillPath = null, bool $thumbnails = true): array
     {
         $operator = array_key_exists('profile', $query);
-        $query = $operator ? OperatorReportQuery::normalize($view, $query) : self::normalize($view, $query);
+        $query = self::normalize($view, $query);
         $historical = $query['asOf'] !== null || $query['asOfDay'] !== null;
         $visibility = new ReportAccess($store, $access, $now, $scope);
         // Export still checks explicit selectors with the ordinary read authorizers.
@@ -363,7 +364,9 @@ final class ReportBrowse
         $query = ReportQuery::period($view, $query, $cutoff);
         $totals = new ReportTotals($view);
         foreach (self::relation($store, $access, $visibility, $view, $query, $cutoff, true) as $row) {
-            $totals->add($row);
+            if ($row['_matchesFacet'] ?? true) {
+                $totals->add($row);
+            }
         }
 
         return $totals->result();

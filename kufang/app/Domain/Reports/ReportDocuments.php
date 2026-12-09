@@ -243,6 +243,7 @@ final class ReportDocuments
         $base['cells']['kind'] = ReportColumns::VALUES[$event->kind];
         $base['groupKeys']['kind'] = $event->kind;
         if ($this->operator) {
+            $base['cells'] += ['sourcePlace' => [], 'destinationPlace' => []];
             $base['_facet'] = $event->kind;
             $kinds = $this->query['kinds'] ?? (isset($this->query['kind']) ? [$this->query['kind']] : null);
             $base['_matchesFacet'] = $kinds === null || in_array($event->kind, $kinds, true);
@@ -594,7 +595,10 @@ final class ReportDocuments
     {
         $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id);
         if ($event->activity_id !== null && $scope === null && in_array('activity', $this->query['groupBy'], true)) {
-            return false;
+            if ($this->view === 'movements') {
+                return false;
+            }
+            $row['_withheld']['activity'] = true;
         }
         if ($this->view === 'movements' || $this->operator) {
             $row['cells']['activity'] = $scope === null ? null : $event->activity_label;
