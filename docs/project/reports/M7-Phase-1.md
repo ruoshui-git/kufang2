@@ -34,6 +34,19 @@
 
 **Verified.** The baseline outliers came from per-event visibility and child reads in the native relation. The marked movements and loans readers now batch current scope, allocations and quantity effects and continue to use the native visibility walk for retained opening or count evidence. The unmarked reader and export path continue through the per-event stream. The same scope, cutoff, rows and totals passed the targeted parity tests. [Batch scope](../../../kufang/app/Domain/Reports/ReportAccess.php) · [Batched read](../../../kufang/app/Domain/Reports/ReportDocuments.php) · [Parity coverage](../../../kufang/tests/Feature/M7/OperatorCoversTest.php)
 
-**Pending.** One-repeat smoke rerun for the batched readers.
+**Verified.** The rerun at `6c0447d` passed all 560 samples across both viewports, with zero sample errors or budget outliers. It used the same fixture hash and the same one-repeat protocol as the baseline. The highest measured body sizes were 32,149 bytes of JSON and 53,118 bytes of thumbnail traffic. Maximum CLS was 0.0442. The fixture count and controls passed, with exactly three added cover statements in all 18 SQL comparisons. Movement SQL with covers fell from 2,747 to 66, and loan SQL fell from 665 to 25, at every tested page size. No application or database memory limit events occurred. The benchmark removed its containers, volumes, network and images.
+
+| Viewport | Scenario | Data p50 / p95, ms | View p50 / p95, ms | Thumbnail p50 / p95, ms |
+| --- | --- | ---: | ---: | ---: |
+| 1440×900 | Movements | 127.5 / 151.2 | 350.9 / 382.8 | 559.7 / 591.6 |
+| 390×844 | Movements | 126.3 / 133.4 | 313.6 / 329.7 | 462.4 / 530.0 |
+| 1440×900 | Loans | 62.1 / 66.8 | 282.5 / 302.1 | 463.2 / 496.5 |
+| 390×844 | Loans | 60.9 / 80.0 | 235.3 / 248.5 | 378.8 / 398.4 |
+
+```bash
+results=$(mktemp -d /tmp/kufang2-m7-phase1-batched.XXXXXXXX)
+scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-phase1-batched \
+  --http-port 8340 --cpuset 0,1 --seed 7 --warmups 5 --samples 30 --repeats 1 --output "$results"
+```
 
 **Pending.** Independent phase review. Both attempts on the available author-independent account failed for lack of credits. Phase 2 starts after the review and its fixes.
