@@ -14,7 +14,7 @@ import EditorWorkspace from '../components/editors/EditorWorkspace.vue'
 import { destinations, stockLinks } from '../operatorRoutes'
 import MovementSource from '../components/MovementSource.vue'
 import OperationAttribution from '../components/OperationAttribution.vue'
-import { quantityLessThan } from '../loanCount'
+import { editorTime, effectiveTime, quantityLessThan } from '../loanCount'
 import { movementPickerSources } from '../movementPicker'
 import { useStagedOptions } from '../operatorPicker'
 import { takeStageHandoff } from '../stageHandoff'
@@ -81,8 +81,9 @@ const remembered = ref(props.rememberedDestination?.id ?? '')
 const destination = ref(remembered.value)
 const note = ref(initialInput.note ?? '')
 const originalAt = ref(initialInput.effectiveAt)
-const effective = ref(initialInput.effectiveAt ? siteInput(initialInput.effectiveAt) : '')
-const offset = ref(initialInput.effectiveAt ? new Date(initialInput.effectiveAt).toISOString() : '')
+const initialTime = editorTime(initialInput.effectiveAt)
+const effective = ref(initialTime.civil)
+const offset = ref(initialTime.offset)
 const display = reactive({
   items: { ...props.movementOptions.display.items },
   places: { ...props.movementOptions.display.places },
@@ -113,10 +114,9 @@ function makeRow(line: MovementLine) {
 }
 
 function wireTime() {
-  if (!effective.value) return null
-  const original = originalAt.value
-  if (original && effective.value === siteInput(original) && (!offset.value || offset.value === new Date(original).toISOString())) return original
-  return instants.value.length === 1 ? instants.value[0]! : instants.value.find(instant => instant === offset.value) ?? null
+  const stored = editorTime(originalAt.value)
+  const selected = offset.value || (effective.value === stored.civil ? stored.offset : '')
+  return effectiveTime(effective.value, selected, originalAt.value) ?? null
 }
 
 function entryOptions(line: MovementLine) {
@@ -286,8 +286,9 @@ function reapply() {
   originalAt.value = input.effectiveAt
   rows.value = input.lines.map(makeRow)
   note.value = input.note ?? ''
-  effective.value = local?.effective ?? (input.effectiveAt ? siteInput(input.effectiveAt) : '')
-  offset.value = local?.offset ?? (input.effectiveAt ? new Date(input.effectiveAt).toISOString() : '')
+  const stored = editorTime(input.effectiveAt)
+  effective.value = local?.effective ?? stored.civil
+  offset.value = local?.offset ?? stored.offset
   destination.value = local?.destination ?? remembered.value
   attribution.value = operationAttribution(input)
   buffer()

@@ -103,7 +103,7 @@ test('rechecks a staged stock selection before adding it to the native receipt e
   expect(page.url()).not.toContain(seed.lamp)
 })
 
-test('transfer picks exact source stock and keeps the action bar above navigation', async ({ page, baseURL }) => {
+test('transfer picks exact source stock and keeps the action bar in view', async ({ page, baseURL }) => {
   const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
   await page.goto('/movements/new/transfer')
@@ -117,17 +117,17 @@ test('transfer picks exact source stock and keeps the action bar above navigatio
   await picker.getByRole('option', { name: new RegExp(code) }).click()
   await picker.getByRole('button', { name: '加入明细', exact: true }).click()
   await expect(picker).toBeHidden()
-  await chooseMenuOption(page, page.getByRole('button', { name: '目标库位', exact: true }), /合成入库库位/)
   await page.getByLabel('录入数量').fill('2')
   await page.evaluate(() => window.scrollTo(0, 0))
   const actions = page.getByTestId('editor-actions')
   await expect(actions).toBeInViewport()
   await expect(actions).toContainText('1 行')
-  await actions.getByRole('button', { name: '保存草稿' }).click()
+  await chooseMenuOption(page, page.getByRole('button', { name: '目标库位', exact: true }), /合成入库库位/)
   await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
-  const draft = await wire<Draft>(page.request, new URL(page.url()).pathname)
-  expect(draft.input).toMatchObject({ lines: [{ itemId: seed.lamp, from: seed.origin, to: seed.destination, qty: '2',
-    allocations: [{ lotId: null, unitId: null, qty: '2' }] }] })
+  const path = new URL(page.url()).pathname
+  await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({
+    lines: [{ itemId: seed.lamp, from: seed.origin, to: seed.destination, qty: '2', allocations: [{ lotId: null, unitId: null, qty: '2' }] }],
+  })
 })
 
 test('count summary shows the pinned facts and confirms the saved digest', async ({ page, baseURL, isMobile }) => {
@@ -176,10 +176,7 @@ test('receipt date and time retain the historical instant and allow an explicit 
   const offset = page.getByRole('button', { name: '选择对应的 UTC 时间', exact: true })
   await expect(offset).toContainText('06:30:00 UTC')
   await page.getByLabel('数量', { exact: true }).fill('3')
-  const save = page.getByRole('button', { name: '保存草稿', exact: true })
-  await save.click()
   await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({ effectiveAt, lines: [{ qty: '3' }] })
-  await chooseMenuOption(page, offset, /05:30:00 UTC/)
   await showSupplementaryRecords(page)
   const filename = 'synthetic-receipt-evidence.png'
   await page.locator('#receipt-evidence').setInputFiles({ name: filename, mimeType: 'image/png',
@@ -189,7 +186,7 @@ test('receipt date and time retain the historical instant and allow an explicit 
   await page.getByRole('button', { name: '暂存凭证', exact: true }).click()
   const staged = await upload
   expect(staged.status()).toBe(201)
-  await save.click()
+  await chooseMenuOption(page, offset, /05:30:00 UTC/)
   await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({
     effectiveAt: '2026-11-01T05:30:00.000000Z', evidence: [{ filename, required: true }],
   })

@@ -21,7 +21,7 @@ const desktop = useMediaQuery('(min-width: 1024px)')
         <UButton type="button" color="neutral" variant="outline" class="touch" @click="summaryOpen = false">关闭</UButton>
       </template>
     </UDrawer>
-    <UCard class="editor-main min-w-0" :ui="{ body: 'stack min-w-0', root: 'rounded-[var(--radius-card)]' }">
+    <UCard class="editor-main min-w-0" :ui="{ body: 'stack min-w-0', root: 'overflow-visible rounded-[var(--radius-card)]' }">
       <slot />
     </UCard>
     <aside v-if="$slots.summary && desktop" class="min-w-0" :aria-label="summaryTitle ?? '操作摘要'">
