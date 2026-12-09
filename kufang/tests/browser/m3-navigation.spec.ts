@@ -22,9 +22,20 @@ test('operation navigation uses current grants and works with keyboard and touch
 
   const primary = page.getByRole('navigation', { name: '主导航' })
   await expect(primary.getByRole('link')).toHaveText(['首页', '库存', '货物流动', '借用', '更多'])
+  const stockMenu = primary.getByRole('button', { name: '展开库存导航' })
+  if (test.info().project.name === 'mobile') {
+    await expect(stockMenu).toHaveCount(0)
+  } else {
+    await stockMenu.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menuitem', { name: '库存列表' })).toBeVisible()
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await page.keyboard.press('Escape')
+    await expect(stockMenu).toBeFocused()
+  }
   const more = primary.getByRole('link', { name: '更多', exact: true })
   await more.focus()
-  expect((await more.boundingBox())?.height).toBeGreaterThanOrEqual(test.info().project.name === 'mobile' ? 44 : 36)
+  expect((await more.boundingBox())?.height).toBeGreaterThanOrEqual(44)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/more$/)
   const work = page.getByRole('link', { name: '作业', exact: true })
