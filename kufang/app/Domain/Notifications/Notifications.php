@@ -16,6 +16,8 @@ final class Notifications
 {
     public const EVENTS = ['movement', 'correction', 'count'];
 
+    public const KINDS = [...self::EVENTS, 'export', 'digest'];
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     public static function event(Store $store, string $id, string $kind, string $actor, string $now): void
@@ -63,22 +65,35 @@ final class Notifications
         return $input;
     }
 
-    /** @param array{cursor: ?string, limit: int, unreadOnly: bool} $filter
-     * @return array{rows: list<array<string, mixed>>, unreadCount: int, nextCursor: ?string}
+    /** @param array{cursor: ?string, limit: int, unreadOnly: bool, kinds?:list<string>} $filter
+     * @return array{rows: list<array<string, mixed>>, unreadCount: int, nextCursor: ?string, kindCounts?:list<array{kind:string,count:int}>}
      */
     public function page(array $filter): array
     {
         $query = $this->store->table('inbox_notice')->where('account_id', $this->access->actor);
-        $resource = 'inbox:created-desc';
+        $operator = isset($filter['kinds']);
+        $resource = $operator ? 'operator-inbox:created-desc' : 'inbox:created-desc';
         $cursor = PageCursor::position($this->access, $resource, $filter);
         $unreadCount = 0;
-        foreach ((clone $query)->whereNull('read_at')->lazyById(100) as $notice) {
-            if ($this->visible($notice) !== null) {
+        $kindCounts = array_fill_keys(self::KINDS, 0);
+        $counted = clone $query;
+        if (! $operator || $filter['unreadOnly']) {
+            $counted->whereNull('read_at');
+        }
+        foreach ($counted->lazyById(100) as $notice) {
+            if ($this->visible($notice) === null) {
+                continue;
+            }
+            if ($notice->read_at === null) {
                 $unreadCount++;
             }
+            $kindCounts[$notice->kind]++;
         }
         if ($filter['unreadOnly']) {
             $query->whereNull('read_at');
+        }
+        if (($filter['kinds'] ?? []) !== []) {
+            $query->whereIn('kind', $filter['kinds']);
         }
         if ($cursor !== null) {
             $query->whereRaw('(created_at, id) < (CAST(? AS timestamptz), CAST(? AS uuid))', $cursor);
@@ -98,7 +113,13 @@ final class Notifications
             $rows[] = self::entry($notice, $source);
         }
 
-        return ['rows' => $rows, 'unreadCount' => $unreadCount, 'nextCursor' => $next];
+        $result = ['rows' => $rows, 'unreadCount' => $unreadCount, 'nextCursor' => $next];
+        if ($operator) {
+            $result['kindCounts'] = array_map(static fn (string $kind, int $count): array => ['kind' => $kind, 'count' => $count],
+                array_keys($kindCounts), array_values($kindCounts));
+        }
+
+        return $result;
     }
 
     public function notice(string $id): stdClass
