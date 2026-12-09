@@ -751,3 +751,16 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   4. **Parallelize.** Pest runs in parallel with a separate database per process. Playwright runs with several workers where the data is isolated per worker. Independent steps run concurrently within the host limits.
   5. **No test is dropped.** The suites keep the same test and assertion counts. Any change in count needs a reason in the report.
 - **Approved by:** owner (2026-12-08).
+
+## D-080: Use library components before building custom ones — owner directive (2026-12-08)
+- **Ruling:** when Nuxt UI 4, or a library already in the dependency tree, has a component for the job, M7 uses it. It is configured and themed through its props, slots, `ui` config and app.config. A custom component is built only when the library one demonstrably can't meet a spec requirement, and then it wraps the library primitive where possible. `docs/ui/DESIGN_SYSTEM.md` names the library component behind each inventory entry and states the specific gap behind every custom build. Reviewers check this. New dependencies need a D-013 license check and a stated reason.
+- **Approved by:** owner (2026-12-08).
+
+## D-081: M7 spec freeze path and rulings — root decision under D-046 (2026-12-08)
+- **Evidence:** the M7 Phase 0 spec at `integration/m7` `bfa894c` (`docs/ui/UI_UX.md`, `DESIGN_SYSTEM.md`, `M7-slices.md`, `contracts/M7.md`), read by root. An independent review (M7SR, personal account; the author was ws4) is running.
+- **Rulings:**
+  1. **Freeze in two steps.** The spec at `bfa894c` plus these rulings is provisionally frozen. Phase 1A starts now: shell and navigation, tokens, the density preference (R12) and the route manifest. Phases 1B and 1C wait until root dispositions the M7SR findings as amendments to `contracts/M7.md`.
+  2. **No compatibility pages for old browser URLs.** v2 is not in production, so the only existing bookmarks are on staging. The old browser list pages (`/holdings`, `/events`, `/loans`, `/damage`) redirect to their canonical lens, mapping the query parameters that have an equivalent and dropping the rest. There is no page-prop, cursor or query-meaning compatibility for them. Delete the old page components once nothing in the app links to them. The frozen `/api/v1` endpoints stay as they are; only the browser pages change.
+  3. **Default columns follow the original.** Each lens's default visible columns and order, per layout, follow the original app's defaults where an equivalent exists. Record them in a registry table in `UI_UX.md` during Phase 1.
+  4. **Performance gate.** Accepted as written. Phase 1 runs a one-repeat smoke; Phase 4 runs the full protocol.
+- **Approved by:** root under D-046.
