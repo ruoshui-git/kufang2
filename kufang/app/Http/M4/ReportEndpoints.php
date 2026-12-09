@@ -5,6 +5,7 @@ namespace App\Http\M4;
 use App\Domain\Access\Access;
 use App\Domain\Places\OperatorPlaces;
 use App\Domain\Reports\OperatorActivityDetail;
+use App\Domain\Reports\OperatorDashboard;
 use App\Domain\Reports\OperatorLoanHistory;
 use App\Domain\Reports\ReportAccess;
 use App\Domain\Reports\ReportBrowse;
@@ -63,6 +64,9 @@ final class ReportEndpoints
         }
         if ($command === 'GET /operator/activities/{id}') {
             return (new OperatorActivityDetail($store, $access, new ReportAccess($store, $access, $now), $now))->read($target['id'], $query);
+        }
+        if ($command === 'GET /dashboard' && array_key_exists('profile', $query)) {
+            return (new OperatorDashboard($store, $access, $now))->read($query);
         }
         $saved = new SavedViews($store, $access, $now);
 

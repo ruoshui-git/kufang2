@@ -48,6 +48,19 @@ export interface DashboardData {
   restrictions: Restriction[]
   cards: { label: string; destination: string; filters: ReportQuery; totals: Totals }[]
   actions: { label: string; href: string }[]
+  operator?: {
+    restrictions: Restriction[]
+    distribution: { dimension: 'category' | 'place'; buckets: { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }[] }[]
+    emptyPlaces: { count: string; rows: { placeId: string; codePath: string; href: string }[] }
+    kindCounts: { kind: string; count: string; href: string }[]
+    recentEvents: DashboardRow[]
+    expiryPreview: DashboardRow[]
+    outstandingPreview: DashboardRow[]
+  }
+}
+export type DashboardRow = {
+  id: ReportRow['id']; title: string; href: string; effectiveAt: string | null; dueOn: string | null; expiryLast: string | null;
+  byUnit: UnitTotals[]; thumbnail: { state: 'ready' | 'pending' | 'failed'; url: string | null } | null
 }
 export interface SavedView {
   id: string
