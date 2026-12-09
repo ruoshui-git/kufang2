@@ -131,7 +131,7 @@ test('choose and reorder gallery images, retain a cover, then reauthorize browse
   const retained = await wire<ItemMediaData>(page.request, scoped)
   expect(retained.scopes[0].retained[0].id).toBe(scope.cover?.id)
   expect(await (await page.request.get(retained.scopes[0].retained[0].originalUrl)).body()).toEqual(images[1])
-  await page.goto('/holdings')
+  await page.goto('/browse/stock?profile=operator')
   const db = await connectFixtureDb()
   try {
     await db.query("INSERT INTO kufang.capability (account_id,name,place_id,mode) VALUES ($1,'read',$2,'deny')", [seed.principal.accountId, seed.origin])

@@ -117,7 +117,7 @@ async function save() {
           <dt>有效期</dt><dd>{{ lot.first ?? '未知' }}<template v-if="lot.last && lot.last !== lot.first"> 至 {{ lot.last }}</template></dd>
         </template>
       </dl>
-      <a v-if="unit" class="text-link touch" :href="queryPath('/holdings', { unitId: unit.id })">查看此单件库存</a>
+      <a v-if="unit" class="text-link touch" :href="queryPath('/browse/locations', { profile: 'operator', unitId: unit.id, serialDetail: true })">查看此单件库存</a>
       <template v-if="history">
         <h3>流转记录</h3>
         <ul v-if="history.rows.length">

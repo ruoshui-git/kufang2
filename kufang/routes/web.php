@@ -1,12 +1,22 @@
 <?php
 
 use App\Http\Controllers\PageController;
+use App\Http\LegacyBrowseRedirect;
 use App\Http\M4\Endpoints;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 Route::get('/', static fn () => new Response('', 302, ['Location' => '/dashboard']));
+
+foreach ([
+    '/holdings' => ['holdings.index', 'stock'],
+    '/events' => ['events.index', 'movements'],
+    '/loans' => ['loans.index', 'loans'],
+    '/damage' => ['damage.index', 'damage'],
+] as $route => [$name, $view]) {
+    Route::get($route, static fn (Request $request) => LegacyBrowseRedirect::to($request, $view))->name($name);
+}
 
 foreach ([
     '/login' => ['login', 'Login', null],
@@ -22,14 +32,12 @@ foreach ([
     '/admin/activities' => ['admin.activities', 'AdminActivities', 'GET /activities'],
     '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],
     '/admin/access/{id}' => ['admin.accounts.show', 'AdminAccount', 'GET /admin/accounts/{id}'],
-    '/holdings' => ['holdings.index', 'Holdings', 'GET /holdings'],
     '/more' => ['more', 'More', ''],
     '/operations' => ['operations.index', 'Operations', ''],
     '/movements/new/receipt' => ['movements.receipt', 'DraftReview', ''],
     '/movements/new/transfer' => ['movements.transfer', 'MovementDraft', ''],
     '/movements/new/issue' => ['movements.issue', 'MovementDraft', ''],
     '/movements/new/damage' => ['movements.damage', 'MovementDraft', ''],
-    '/damage' => ['damage.index', 'DamageQueue', 'GET /damage/pending'],
     '/approvals' => ['approvals.index', 'ApprovalList', 'GET /approvals'],
     '/approvals/{id}' => ['approvals.show', 'ApprovalReview', 'GET /approvals/{id}'],
     '/drafts/{id}' => ['drafts.show', 'DraftReview', 'GET /drafts/{id}'],
@@ -37,12 +45,10 @@ foreach ([
     '/counts/new' => ['counts.create', 'DraftReview', ''],
     '/counts/{id}' => ['counts.show', 'CountReview', 'GET /counts/{id}'],
     '/counts/{id}/print' => ['counts.print', 'PrintableRecord', 'GET /counts/{id}'],
-    '/loans' => ['loans.index', 'LoanList', 'GET /loans'],
     '/loans/new' => ['loans.create', 'DraftReview', ''],
     '/loans/{E}' => ['loans.show', 'LoanDetail', 'GET /loans/{E}'],
     '/loans/{E}/settle' => ['loans.settle', 'LoanSettlement', 'GET /loans/{E}'],
     '/settlements/new' => ['settlements.create', 'DraftReview', ''],
-    '/events' => ['events.index', 'EventHistory', 'GET /events'],
     '/events/{E}' => ['events.show', 'EventDetail', 'GET /events/{E}/record'],
     '/events/{E}/correct' => ['events.correct', 'CorrectionReview', 'GET /events/{E}/record'],
     '/events/{E}/print' => ['events.print', 'PrintableRecord', 'GET /events/{E}'],

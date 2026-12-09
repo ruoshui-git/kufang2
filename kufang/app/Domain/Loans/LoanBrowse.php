@@ -85,26 +85,6 @@ final class LoanBrowse
         });
     }
 
-    /** @return array<string, mixed> */
-    public function filters(): array
-    {
-        $members = $activities = [];
-        foreach ($this->checkouts()->orderBy('e.id')->lazy(100) as $row) {
-            if ($this->records->readable((string) $row->checkout_id)) {
-                $members[$row->member_id] = $row->display_name;
-                if ($row->activity_id !== null) {
-                    $activities[$row->activity_id] = $row->activity_label;
-                }
-            }
-        }
-        asort($members, SORT_STRING);
-        asort($activities, SORT_STRING);
-        $places = new Places($this->store, $this->access);
-
-        return ['members' => (object) $members, 'activities' => (object) $activities,
-            'places' => array_map($places->summary(...), $this->access->readableStorablePlaces())];
-    }
-
     /** @return list<string>|null */
     private function originFilter(?string $id): ?array
     {

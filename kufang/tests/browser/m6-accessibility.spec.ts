@@ -145,16 +145,16 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['places', '/admin/places'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
     ['people', '/admin/people'], ['activities', '/admin/activities'],
     ['access', '/admin/access'], ['account', `/admin/access/${seed.outsider.accountId}`],
-    ['holdings', '/holdings'], ['operations', '/operations'],
+    ['holdings', '/browse/stock?profile=operator'], ['operations', '/operations'],
     ['receipt', '/movements/new/receipt'], ['transfer', '/movements/new/transfer'],
-    ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/damage'],
+    ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/browse/damage?profile=operator'],
     ['approvals', '/approvals'], ['approval-proposer', `/approvals/${proposal}`],
     ['drafts', '/drafts'], ['receipt-draft', `/drafts/${draft.id}`], ['transfer-draft', `/drafts/${workflows.transfer.id}`],
     ['draft-print', `/drafts/${draft.id}/print`], ['count-start', '/counts/new'],
     ['count-review', `/counts/${workflows.count.id}`], ['count-print', `/counts/${workflows.count.id}/print`],
-    ['loans', '/loans'], ['checkout', '/loans/new'], ['loan', `/loans/${workflows.loan.checkoutId}`],
+    ['loans', '/browse/loans?profile=operator'], ['checkout', '/loans/new'], ['loan', `/loans/${workflows.loan.checkoutId}`],
     ['loan-settle', `/loans/${workflows.loan.checkoutId}/settle`], ['settlement', '/settlements/new'],
-    ['events', '/events'], ['event', `/events/${receipt.eventId}`],
+    ['events', '/browse/movements?profile=operator'], ['event', `/events/${receipt.eventId}`],
     ['correction', `/events/${receipt.eventId}/correct`], ['event-print', `/events/${receipt.eventId}/print`],
   ]
   for (const [label, path] of routes) await visit(page, label, path, 200, label === 'catalog-item')
@@ -275,21 +275,20 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   await page.keyboard.insertText(seed.principal.password)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/dashboard$/)
-  await page.goto('/holdings')
+  await page.goto('/browse/stock?profile=operator')
 
-  const search = page.getByLabel('物品名称或编码')
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
   await tabTo(page, search)
   await focusedTarget(search)
   await page.keyboard.press('Tab')
-  await focusedTarget(page.getByLabel('状态', { exact: true }))
+  await focusedTarget(page.getByRole('button', { name: '扫码', exact: true }))
   await page.keyboard.press('Shift+Tab')
   await focusedTarget(search)
   const lampCode = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await page.keyboard.insertText(lampCode)
-  await activate(page, page.getByRole('button', { name: '筛选', exact: true }))
+  await page.keyboard.press('Enter')
   await expect(page).toHaveURL(url => url.searchParams.get('q') === lampCode)
-  const lampRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: lampCode, exact: true }) })
-  await expect(lampRow.getByRole('rowheader', { name: lampName, exact: true })).toBeVisible()
+  await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName })).toBeVisible()
 
   const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '更多', exact: true })
   await activate(page, operations)

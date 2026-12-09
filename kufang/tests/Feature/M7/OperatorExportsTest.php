@@ -44,10 +44,10 @@ test('M7 operator export preview and render share one root and the frozen cutoff
         ]);
     $queued = post('/exports', ['view' => 'stock', 'format' => 'csv', 'query' => (object) $query,
         'paper' => null, 'archive' => null], status: 202);
-    [$status, $body] = \sendRaw('GET', '/exports', headers: ['X-Inertia' => 'true']);
+    [$status, $body] = \sendRaw('GET', '/exports', actor: Fixture::ADMIN, headers: ['X-Inertia' => 'true']);
+    expect($status)->toBe(200);
     $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
-    expect($status)->toBe(200)
-        ->and($page['component'])->toBe('ExportList')
+    expect($page['component'])->toBe('ExportList')
         ->and($page['props']['data']['rows'][0]['presentation'])->toBe([
             'createdAt' => Fixture::NOW, 'view' => 'stock', 'scopeLabel' => 'M2 place 211 · P210/P211', 'format' => 'csv',
         ]);
@@ -82,7 +82,7 @@ test('M7 operator export preview and render share one root and the frozen cutoff
 
     $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::ADMIN)]);
     error(request('GET', $jobPath.'/download', headers: ['X-P3A-Clock' => Fixture::LATER]), 404, 'NOT_FOUND');
-    [$status, $body] = \sendRaw('GET', '/exports', headers: ['X-Inertia' => 'true']);
+    [$status, $body] = \sendRaw('GET', '/exports', actor: Fixture::ADMIN, headers: ['X-Inertia' => 'true']);
     expect($status)->toBe(200)
         ->and(json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props']['data']['rows'])->toBe([]);
 });

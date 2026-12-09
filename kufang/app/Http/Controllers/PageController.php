@@ -145,17 +145,12 @@ final class PageController
                 }
 
                 $data = match (true) {
-                    $component === 'Holdings' => InventoryQueries::pageHoldings($store, $access, $request, $now),
                     $component === 'PrintableRecord' && $query === 'GET /events/{E}' => InventoryQueries::read(
                         $store, $access, 'GET /events/{E}/record', $target, $request, $now,
                     )['posted'],
                     default => InventoryQueries::read($store, $access, $query, $target, $request, $now),
                 };
                 $display = $this->display($component, $data, $store, $access);
-                if ($component === 'Holdings') {
-                    // Stock sort, filter and pagination already reload this prop together.
-                    return $props + ['data' => $data + ['display' => $display]];
-                }
                 $props += ['data' => $data, 'display' => $display];
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
@@ -164,17 +159,11 @@ final class PageController
                 if ($component === 'ApprovalReview') {
                     $props['review'] = MovementQueries::approvalReview($store, $access, $target['id']);
                 }
-                if ($component === 'DamageQueue') {
-                    $props['damageOptions'] = MovementQueries::damageOptions($store, $access, $data['rows']);
-                }
                 if ($component === 'LoanSettlement') {
                     $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
                 }
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
-                }
-                if ($component === 'LoanList') {
-                    $props['loanFilters'] = LoanCountQueries::loanFilters($store, $access, $now);
                 }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
@@ -497,7 +486,6 @@ final class PageController
     {
         // These references come from the authorized document or result, never arbitrary request parameters.
         $rows = match ($component) {
-            'Holdings' => $data['rows'],
             'DraftReview' => $data['input']['lines'] ?? array_column($data['input']['observations'] ?? [], 'key'),
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanDetail', 'LoanSettlement' => $data['allocations'],

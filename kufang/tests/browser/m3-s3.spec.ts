@@ -241,8 +241,8 @@ test('submitting a catalog creation after its target row was removed retains the
 test('saved event detail and Letter print show stable scope and do not wrap quantities per character', async ({ page, baseURL }) => {
   const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
-  await page.goto('/events')
-  await page.getByRole('link', { name: `入库凭证 ${receipt.eventId}` }).click()
+  await page.goto(`/browse/movements?profile=operator&recordId=${receipt.eventId}`)
+  await page.locator(`a[href="/events/${receipt.eventId}"]`).first().click()
   await expect(page.getByRole('heading', { name: '物品明细' })).toBeVisible()
   await capture(page, 'event-detail')
   await page.getByRole('link', { name: '打印凭证' }).click()

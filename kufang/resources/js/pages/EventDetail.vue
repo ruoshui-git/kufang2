@@ -18,7 +18,7 @@ const staged = ref<{ uploadId: string; filename: string }>()
 let uploadKey = crypto.randomUUID()
 const eventPath = `/events/${props.data.posted.eventId}`
 const back = new URLSearchParams(window.location.search).get('back') ?? ''
-const historyPath = /^\/events(?:\?|#|$)/.test(back) ? back : '/events'
+const historyPath = /^\/browse\/movements(?:\?|#|$)/.test(back) ? back : '/browse/movements?profile=operator'
 const relationship: Record<string, string> = { original: '原始凭证', reverse: '撤销', correction: '更正', provenance: '补充说明',
   replacement: '替代凭证', replaced_correction: '被替代的更正', opening_predecessor: '前一份期初凭证',
   opening_successor: '后一份期初凭证', custody_recovery: '收回物品' }

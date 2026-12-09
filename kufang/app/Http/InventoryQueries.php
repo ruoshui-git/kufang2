@@ -73,21 +73,6 @@ final class InventoryQueries
     }
 
     /** @return array<array-key, mixed> */
-    public static function pageHoldings(Store $store, Access $access, Request $request, string $now): array
-    {
-        $query = self::query($request);
-        $query['limit'] ??= '50';
-        $query['direction'] ??= 'asc';
-        $input = Wire::normalize((object) $query, Wire::FILTER + [
-            'cursor' => '?text', 'limit' => 'pageLimit', 'sort' => '?itemCode|itemName|qty', 'direction' => 'asc|desc',
-        ]);
-        $filter = array_intersect_key($input, Wire::FILTER);
-        $order = ['sort' => $input['sort'], 'direction' => $input['direction']];
-
-        return (new InventoryRead($store, $access, $now))->browse($filter, $input['limit'], $input['cursor'], false, $order);
-    }
-
-    /** @return array<array-key, mixed> */
     public static function query(Request $request): array
     {
         $query = [];

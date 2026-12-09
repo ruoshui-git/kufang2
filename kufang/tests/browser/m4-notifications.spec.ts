@@ -61,7 +61,7 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
       }
 
       const signingOut = freshTab ? await context.newPage() : page
-      if (freshTab) await signingOut.goto('/holdings')
+      if (freshTab) await signingOut.goto('/browse/stock?profile=operator')
       expect(await signingOut.evaluate(() => Boolean(sessionStorage.getItem('kufang.csrf')))).toBe(!freshTab)
       const oldCookie = (await context.cookies()).find(cookie => cookie.name === 'kufang_session')
       expect(oldCookie?.value).toBeTruthy()

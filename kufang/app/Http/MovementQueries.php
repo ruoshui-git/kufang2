@@ -116,39 +116,6 @@ final class MovementQueries
     }
 
     /**
-     * @param  list<array<string, mixed>>  $rows
-     * @return array<string, mixed>
-     */
-    public static function damageOptions(Store $store, Access $access, array $rows): array
-    {
-        $keys = array_column($rows, 'key');
-        $actions = [];
-        foreach (array_unique(array_column($keys, 'placeId')) as $place) {
-            $actions[$place] = self::damageActions($access, $place);
-        }
-        $places = self::places($store, $access, []);
-        $available = [];
-        foreach ($places as $place) {
-            array_push($available, ...self::damageActions($access, $place['id']));
-        }
-
-        return [
-            'display' => MovementDisplay::forKeys($store, $access, $keys), 'actions' => (object) $actions,
-            'places' => $places, 'available' => array_values(array_unique($available)),
-        ];
-    }
-
-    /** @return list<string> */
-    private static function damageActions(Access $access, string $place): array
-    {
-        return array_keys(array_filter([
-            'repair' => $access->mode('repair', $place) === 'direct',
-            'loss' => $access->mode('adjust', $place) !== 'deny',
-            'dispose' => $access->mode('dispose', $place) !== 'deny',
-        ]));
-    }
-
-    /**
      * @param  list<string>  $operations
      * @return list<array<array-key, mixed>>
      */

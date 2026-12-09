@@ -61,12 +61,6 @@ final class LoanCountQueries
     }
 
     /** @return array<string, mixed> */
-    public static function loanFilters(Store $store, Access $access, string $now): array
-    {
-        return (new LoanBrowse($store, $access, $now))->filters();
-    }
-
-    /** @return array<string, mixed> */
     public static function editorOptions(Store $store, Access $access, string $kind, string $now): array
     {
         $operation = match ($kind) {

@@ -165,18 +165,29 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await page.getByLabel('录入数量').fill('2')
   await saveReview(page)
   await confirm(page)
-  await page.goto('/damage')
-  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
+  const damage = `/browse/damage?profile=operator&locationDetail=true&lotDetail=true&placeId=${seed.origin}&itemId=${seed.lamp}`
+  const pickDamage = async (action: '修复' | '报废') => {
+    await page.goto(damage)
+    await page.getByRole('button', { name: '选择', exact: true }).click()
+    await page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true }).check()
+    await page.locator('.browse-selection').getByRole('button', { name: action, exact: true }).click()
+    const review = page.getByRole('dialog', { name: '检查所选项目' })
+    await expect(review).toContainText('已核对 1 项，共 1 条可用明细')
+    return review
+  }
+  const repair = await pickDamage('修复')
   await capture(page, 'pending-damage')
-  await page.getByRole('link', { name: '修复入库' }).click()
+  await repair.getByRole('button', { name: '继续填写' }).click()
+  await expect(page).toHaveURL(/action=repair/)
   await page.getByLabel('录入数量').fill('1')
   await saveReview(page)
   await confirm(page)
 
-  await page.goto('/damage')
-  await expect(page.getByText('剩余 1 个')).toBeVisible()
-  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
-  await page.getByRole('link', { name: '登记处置' }).click()
+  const pending = await wire<{ rows: { remaining: string }[] }>(page.request, `/damage/pending?placeId=${seed.origin}&itemId=${seed.lamp}`)
+  expect(pending.rows.map(row => row.remaining)).toEqual(['1'])
+  const dispose = await pickDamage('报废')
+  await dispose.getByRole('button', { name: '继续填写' }).click()
+  await expect(page).toHaveURL(/action=dispose/)
   await saveReview(page)
   const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
   await page.getByRole('button', { name: '确认入账', exact: true }).click()
@@ -200,10 +211,11 @@ test('transfer with a destination override, damage stock, repair a portion and r
   } finally {
     await reviewerContext.close()
   }
-  await page.goto('/damage')
-  await expect(page.getByText('没有待处理损坏库存。')).toBeVisible()
+  await page.goto(damage)
+  await expect(page.getByRole('heading', { name: '没有匹配的结果', exact: true })).toBeVisible()
   const balances = `/balances?placeId=${seed.origin}&itemId=${seed.lamp}`
   expect((await wire<{ fit: string }>(page.request, balances)).fit).toBe('6')
+  await page.goto('/operations')
   await page.getByRole('link', { name: '登记盘亏' }).click()
   await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
   await chooseStock(page, lampName)

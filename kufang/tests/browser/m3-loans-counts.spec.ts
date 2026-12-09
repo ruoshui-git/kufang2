@@ -191,18 +191,17 @@ test('dated and undated checkouts and an ordered multi-borrower settlement', asy
     expect(loan.allocations[0]?.lent).toBe(index === 0 ? '2' : '1')
   }
 
-  await page.goto('/loans')
-  const resultRows = page.getByRole('list', { name: '借用结果' }).getByRole('listitem')
+  const loanList = '/browse/loans?profile=operator'
+  await page.goto(loanList)
+  const resultRows = page.locator('[data-m7-result-row]')
   await expect(resultRows).toHaveCount(2)
-  await expect(resultRows.filter({ hasText: memberNames[0] })).toContainText('2027-01-02')
-  await expect(resultRows.filter({ hasText: memberNames[1] })).toContainText('未指定')
-  await page.getByLabel('借用人', { exact: true }).selectOption(seed.memberId)
-  await page.getByLabel('原库位').selectOption(seed.origin)
-  await page.getByLabel('活动', { exact: true }).selectOption(activities[0]!)
-  await page.getByRole('button', { name: '筛选借用' }).click()
+  await page.locator(`a[href="/loans/${checkoutIds[1]}"]`).first().click()
+  await expect(page.getByText('未指定', { exact: true })).toBeVisible()
+  await page.goto(`${loanList}&memberId=${seed.memberId}&placeId=${seed.origin}&activityId=${activities[0]}`)
   await expect(resultRows).toHaveCount(1)
   await capture(page, 'loan-filter-due-date')
-  await resultRows.getByRole('link').click()
+  await resultRows.locator(`a[href="/loans/${checkoutIds[0]}"]`).click()
+  await expect(page.getByText('2027-01-02', { exact: true })).toBeVisible()
   await expect(page.getByText(activityNames[0]!, { exact: true })).toBeVisible()
 
   let releaseFirst!: () => void

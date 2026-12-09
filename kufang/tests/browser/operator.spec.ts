@@ -56,8 +56,9 @@ async function signIn(page: Page, credentials: { login: string; password: string
 }
 
 async function filter(page: Page, value: string) {
-  await page.getByLabel('物品名称或编码').fill(value)
-  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
+  await search.fill(value)
+  await search.press('Enter')
 }
 
 async function assertPartial(result: Response, component: string, props: string[]) {
@@ -71,7 +72,7 @@ async function assertPartial(result: Response, component: string, props: string[
   expect(headers['x-inertia-partial-data'].split(',').sort()).toEqual([...props].sort())
 }
 
-test('login, partial stock filters, asset mismatch and ordered keyset pages', async ({ page, baseURL }) => {
+test('login, operator stock filters, Inertia asset mismatch and ordered keyset pages', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
   await page.goto('/holdings')
@@ -92,66 +93,69 @@ test('login, partial stock filters, asset mismatch and ordered keyset pages', as
 
   const session = await signIn(page, seed.principal)
   expect(session.accountId).toBe(seed.principal.accountId)
-  const initial = await page.goto('/holdings')
+  const stock = '/browse/stock?profile=operator&locationDetail=true'
+  const initial = await page.goto(stock)
   if (!initial) throw new Error('Stock document response missing.')
   await privateResponse(initial, true)
   expect(await initial.headerValue('content-type')).toContain('text/html')
   expect(await initial.text()).toContain(seed.lamp)
   await expect(page.getByRole('heading', { name: '库存', exact: true })).toBeVisible()
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName }).first()).toBeVisible()
   await expect(page.locator('script[type="application/json"][data-page="app"]')).toHaveCount(0)
   expect(await page.locator('#app').getAttribute('data-page')).toBeNull()
   await capture(page, 'holdings')
 
-  const partial = page.waitForResponse(result =>
-    isResponse(result, '/holdings', 'GET') && !result.request().isNavigationRequest())
-  await filter(page, lampName)
+  const initialProps = await page.request.get(stock, { headers: { 'X-Inertia': 'true' } })
+  expect(initialProps.ok()).toBe(true)
+  const { version } = await initialProps.json() as { version: string }
+  const queryPath = (q: string) => stock + '&q=' + encodeURIComponent(q)
+  const partial = page.waitForResponse(result => result.url() === origin + queryPath(lampName))
+  await page.evaluate(async ({ path, version }) => {
+    await fetch(path, { headers: {
+      'X-Inertia': 'true', 'X-Inertia-Version': version,
+      'X-Inertia-Partial-Component': 'OperatorBrowse', 'X-Inertia-Partial-Data': 'session,data',
+    } })
+  }, { path: queryPath(lampName), version })
   const filtered = await partial
-  await assertPartial(filtered, 'Holdings', ['session', 'data'])
+  await assertPartial(filtered, 'OperatorBrowse', ['session', 'data'])
   expect((await filtered.json()).props.data.rows).toHaveLength(1)
-  await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(0)
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await filter(page, lampName)
+  const rows = page.locator('[data-m7-result-row]')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText(lampName)
   await expect.poll(() => page.evaluate(() => history.state?.page instanceof ArrayBuffer)).toBe(true)
 
-  const mismatch = (url: URL) => url.pathname === '/holdings' && url.searchParams.get('q') === bowlName
-  await page.route(mismatch, route => {
-    const headers = route.request().headers()
-    return route.continue({
-      headers: headers['x-inertia'] ? { ...headers, 'x-inertia-version': 'stale-synthetic-build' } : headers,
-    })
-  })
-  const conflict = page.waitForResponse(result => mismatch(new URL(result.url())) && result.status() === 409)
-  const fresh = page.waitForResponse(result => mismatch(new URL(result.url())) && result.request().isNavigationRequest())
-  await filter(page, bowlName)
-  const mismatched = await conflict
-  await privateResponse(mismatched, true)
-  expect(mismatch(new URL((await mismatched.headerValue('x-inertia-location'))!, page.url()))).toBe(true)
-  await privateResponse(await fresh, true)
-  await expect(page.getByLabel('物品名称或编码')).toHaveValue(bowlName)
-  await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(2)
-  await page.unroute(mismatch)
+  const mismatch = page.waitForResponse(result => result.url() === origin + queryPath(bowlName) && result.status() === 409)
+  await page.evaluate(async path => {
+    await fetch(path, { headers: { 'X-Inertia': 'true', 'X-Inertia-Version': 'stale-synthetic-build' } })
+  }, queryPath(bowlName))
+  const response = await mismatch
+  await privateResponse(response, true)
+  const reload = new URL((await response.headerValue('x-inertia-location'))!, page.url())
+  expect(reload.pathname + reload.search).toBe(queryPath(bowlName))
+  await privateResponse(await page.goto(reload.href), true)
+  await expect(page.getByRole('searchbox', { name: '搜索库存' })).toHaveValue(bowlName)
+  await expect(rows.filter({ hasText: bowlName })).toHaveCount(2)
 
-  await page.goto('/holdings?limit=1&sort=qty')
+  await page.goto(stock + '&limit=1&sort=itemCode')
   const sortedPlaces = [seed.origin, seed.countPlace].sort()
   const ties = sortedPlaces.map(place => place === seed.origin ? '合成起始库位' : '合成盘点库位')
   await expect(page.locator('main')).not.toContainText(sortedPlaces[0]!)
-  await expect(page.getByRole('cell', { name: new RegExp(ties[0]!) })).toBeVisible()
-  await expect(page.getByRole('columnheader', { name: '数量' })).toHaveAttribute('aria-sort', 'ascending')
-  await page.getByRole('button', { name: '下一页' }).click()
-  await expect(page).toHaveURL(/cursor=/)
-  await expect(page.getByRole('cell', { name: new RegExp(ties[1]!) })).toBeVisible()
-  await page.getByRole('button', { name: '数量', exact: true }).click()
-  await expect(page).toHaveURL(url => url.searchParams.get('direction') === 'desc' && !url.searchParams.has('cursor'))
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
-  await page.getByRole('button', { name: '下一页' }).click()
-  await expect(page.getByRole('cell', { name: new RegExp(ties[0]!) })).toBeVisible()
-  await page.getByRole('button', { name: '物品编码', exact: true }).click()
+  await expect(rows.first()).toContainText(bowlName)
+  await expect(page.locator('main').getByText(new RegExp(ties[0]!)).first()).toBeVisible()
+  await page.getByRole('button', { name: '加载更多', exact: true }).click()
+  await expect(rows.filter({ hasText: bowlName })).toHaveCount(2)
+  await expect(page.locator('main').getByText(new RegExp(ties[1]!)).first()).toBeVisible()
+  const table = page.getByRole('tab', { name: '表格', exact: true })
+  await table.click()
   await expect(page.getByRole('columnheader', { name: '物品编码' })).toHaveAttribute('aria-sort', 'ascending')
-  await expect(page.getByRole('rowheader', { name: bowlName })).toBeVisible()
+  await page.getByRole('button', { name: '物品编码', exact: true }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('direction') === 'desc' && !url.searchParams.has('cursor'))
+  await expect(rows.first()).toContainText(lampName)
   await page.getByRole('button', { name: '物品名称', exact: true }).click()
   await expect(page).toHaveURL(url => url.searchParams.get('sort') === 'itemName')
   await filter(page, lampName)
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await expect(rows.first()).toContainText(lampName)
   await expect(page).toHaveURL(url => !url.searchParams.has('cursor') && url.searchParams.get('sort') === 'itemName')
 })
 
@@ -423,10 +427,10 @@ for (const revoke of ['session', 'grant'] as const) {
       window.addEventListener('pageshow', checkExposure)
     }, { name: lampName, itemId: seed.lamp })
     const session = await signIn(page, seed.principal)
-    await page.goto('/holdings')
-    await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+    await page.goto('/browse/stock?profile=operator')
+    await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName }).first()).toBeVisible()
     await filter(page, '合成无匹配的物品')
-    await expect(page.getByRole('status')).toHaveText('没有符合条件的库存记录。')
+    await expect(page.getByRole('heading', { name: '没有匹配的库存', exact: true })).toBeVisible()
     await page.evaluate(() => sessionStorage.setItem('kufang.test-stale', 'armed'))
 
     if (revoke === 'session') {
@@ -446,7 +450,7 @@ for (const revoke of ['session', 'grant'] as const) {
     }
 
     const revisited = page.waitForResponse(result =>
-      isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
+      isResponse(result, '/browse/stock', 'GET') && result.request().isNavigationRequest())
     await page.goBack()
     const response = await revisited
     if (revoke === 'session') {
@@ -457,7 +461,7 @@ for (const revoke of ['session', 'grant'] as const) {
       expect(response.status()).toBe(200)
       await privateResponse(response, true)
       expect(await response.text()).not.toContain(seed.lamp)
-      await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(1)
+      await expect(page.locator('[data-m7-result-row]').filter({ hasText: bowlName })).toHaveCount(1)
       expect(await wire<Session>(page.request, '/session')).toEqual({ accountId: session.accountId, expiresAt: session.expiresAt })
     }
     await expect(page.locator('body')).not.toContainText(lampName)
@@ -500,7 +504,7 @@ test('installed worker caches only public assets', async ({ page, context, baseU
       const url = '/icons/kufang-192.png'
       return (await fetch(url, { cache: 'no-store' })).ok
     })).toBe(true)
-    for (const path of ['/holdings', '/api/v1/session']) {
+    for (const path of ['/browse/stock?profile=operator', '/api/v1/session']) {
       expect(await page.evaluate(async resource => {
         try { return (await fetch(resource, { cache: 'no-store' })).ok } catch { return false }
       }, path)).toBe(false)

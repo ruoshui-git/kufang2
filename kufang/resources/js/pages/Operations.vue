@@ -17,13 +17,14 @@ const entries = [
   { href: '/movements/new/issue', label: '出库', actions: ['issue'] },
   { href: '/movements/new/transfer', label: '调拨', actions: ['transfer'] },
   { href: '/movements/new/damage', label: '登记损坏', actions: ['damage'] },
-  { href: '/damage', label: '待处理损坏', actions: ['repair', 'adjust', 'dispose'] },
+  { href: '/browse/damage?profile=operator&locationDetail=true&lotDetail=true', label: '待处理损坏', actions: ['repair', 'dispose'] },
+  { href: '/movements/new/damage?action=loss', label: '登记盘亏', actions: ['adjust'] },
   { href: '/loans/new', label: '借出', actions: ['lend'] },
   { href: '/settlements/new', label: '归还结算', actions: ['settle'] },
-  { href: '/loans', label: '借用记录', actions: [] },
+  { href: '/browse/loans?profile=operator', label: '借用记录', actions: [] },
   { href: '/counts/new', label: '开始盘点', actions: ['count'] },
   { href: '/approvals', label: '审批', actions: [] },
-  { href: '/events', label: '作业记录', actions: [] },
+  { href: '/browse/movements?profile=operator', label: '作业记录', actions: [] },
 ]
 const visible = computed(() => entries.filter(
   entry => !entry.actions.length || entry.actions.some(action => data.actions.includes(action)),
