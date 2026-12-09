@@ -12,7 +12,7 @@ import { browseEntries } from './browseGroups'
 import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPosition } from './stockPosition'
 import { identity, sortsFor, stockUrl, useStockBrowse } from './stockQuery'
 import {
-  arrangeColumns, cellText, columnsFor, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
+  arrangeColumns, cellText, columnsFor, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
   type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
@@ -376,10 +376,12 @@ onBeforeUnmount(() => {
         </div>
         <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" title="没有匹配的库存" description="可修改搜索内容或筛选条件。" />
         <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
-          :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
+          :registry="stockColumns" identity-column="itemName" cover-column="cover" caption="库存结果"
+          :row-href="row => itemLink(row)?.href" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
           :sort="String(criteria.sort ?? 'itemCode')" :direction="criteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable"
           @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
-        <BrowseItems v-else :layout="layout" :visible="visible" :entries="entries" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
+        <BrowseItems v-else :registry="stockColumns" identity-column="itemName" cover-column="cover" :row-href="row => itemLink(row)?.href"
+          :layout="layout" :visible="visible" :entries="entries" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
           @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
         <p v-if="selectionMode" role="status" class="browse-notice">已选择 {{ selected.size }} 项
           <UButton type="button" variant="ghost" color="neutral" @click="setSelectionMode(false)">取消</UButton>

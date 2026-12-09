@@ -5,7 +5,15 @@ export type BrowseLayout = 'table' | 'list' | 'card'
 export type GroupKey = (string | boolean | null)[]
 export type PrefixGroup = { key: GroupKey; parentKey: GroupKey | null; label: string; totals: Totals; childCount: string }
 export type Cover = { state: 'ready' | 'pending' | 'failed'; url: string | null }
-type OperatorCell = Cell | number | { first: number; last: number }
+export type OperatorEndpoint = {
+  role: 'place' | 'custody' | 'outside' | 'none'
+  placeId: string | null
+  codePath: string | null
+  label: string | null
+  conditionFrom: 'fit' | 'damaged' | null
+  conditionTo: 'fit' | 'damaged' | null
+}
+type OperatorCell = Cell | number | { first: number; last: number } | OperatorEndpoint[]
 export type OperatorRow = Omit<ReportRow, 'cells'> & {
   cells: Record<string, OperatorCell>
   operator?: { thumbnail: Cover | null; links: ReportRow['links'] }
@@ -16,7 +24,7 @@ export type OperatorResult = Omit<BrowseResult, 'rows'> & {
 }
 export type StockQuery = ReportQuery
 type Role = 'cover' | 'identity' | 'amount' | 'meta' | 'field'
-type StockColumn = {
+export type BrowseColumn = {
   label: string
   roles: Record<BrowseLayout, Role>
   width: number
@@ -32,7 +40,7 @@ type StockColumn = {
 }
 
 const field = { table: 'field', list: 'field', card: 'field' } as const
-function column(key: string, options: Partial<StockColumn> = {}): StockColumn {
+export function column(key: string, options: Partial<BrowseColumn> = {}): BrowseColumn {
   return {
     label: headers[key] ?? key, roles: field, width: 130, min: 80, max: 320,
     exportKeys: [key], fields: [key], ...options,
@@ -44,12 +52,12 @@ export function decimal(value: string) {
 }
 
 function amount(value: OperatorCell | undefined, unit: OperatorCell | undefined, withUnit: boolean): string {
-  if (Array.isArray(value)) return value.map(part => `${decimal(part.quantity)} ${unitName(part.baseUnit)}`).join('、')
+  if (Array.isArray(value)) return value.flatMap(part => 'quantity' in part ? [`${decimal(part.quantity)} ${unitName(part.baseUnit)}`] : []).join('、')
   if (typeof value !== 'string') return '—'
   return withUnit && typeof unit === 'string' ? `${decimal(value)} ${unitName(unit)}` : decimal(value)
 }
 
-function quantity(key: string, primary = false) {
+export function quantity(key: string, primary = false) {
   const roles = primary ? { table: 'field', list: 'amount', card: 'amount' } as const : field
   return column(key, {
     roles,
@@ -79,7 +87,7 @@ export const stockColumns = {
   damaged: quantity('damaged'),
   total: quantity('total'),
   note: column('note', { width: 180, max: 480 }),
-} satisfies Record<string, StockColumn>
+} satisfies Record<string, BrowseColumn>
 
 export type ColumnKey = keyof typeof stockColumns
 export const columnKeys = Object.keys(stockColumns) as ColumnKey[]
@@ -112,7 +120,11 @@ export function itemLink(row: OperatorRow) {
 }
 
 export function cellText(row: OperatorRow, key: ColumnKey, layout: BrowseLayout) {
-  return stockColumns[key].format?.(row, layout) ?? String(row.cells[key] ?? '—')
+  return formatColumn(row, key, layout, stockColumns[key])
+}
+
+export function formatColumn(row: OperatorRow, key: string, layout: BrowseLayout, definition: BrowseColumn) {
+  return definition.format?.(row, layout) ?? String(row.cells[key] ?? '—')
 }
 
 export const grainFields = [

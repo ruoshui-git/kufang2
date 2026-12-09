@@ -37,7 +37,7 @@ function toggle(group: PrefixGroup) {
 }
 function text(row: OperatorRow, column: ReportColumn) {
   const value = row.cells[column.key]
-  if (Array.isArray(value)) return value.map(part => `${decimal(part.quantity)} ${unitName(part.baseUnit)}`).join('、')
+  if (Array.isArray(value)) return value.flatMap(part => 'quantity' in part ? [`${decimal(part.quantity)} ${unitName(part.baseUnit)}`] : []).join('、')
   if (value === null || value === undefined) return '—'
   if (typeof value === 'object') return `${decimal(String(value.first))} 至 ${decimal(String(value.last))}`
   if (column.type === 'boolean') return value ? '是' : '否'

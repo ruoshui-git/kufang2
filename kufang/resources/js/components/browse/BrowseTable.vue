@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="K extends string">
 import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { computed, nextTick, ref, watch } from 'vue'
@@ -6,16 +6,18 @@ import BrowseCover from './BrowseCover.vue'
 import BrowseGroupBand from './BrowseGroupBand.vue'
 import type { BrowseEntry } from './browseGroups'
 import { identity } from './stockQuery'
-import { cellText, itemLink, stockColumns, type ColumnKey, type OperatorRow, type PrefixGroup } from './stockRegistry'
+import { formatColumn, type BrowseColumn, type OperatorRow, type PrefixGroup } from './stockRegistry'
 
 const props = defineProps<{
-  entries: BrowseEntry[]; visible: ColumnKey[]; collapsed: Set<string>; selected?: Set<string>;
+  entries: BrowseEntry[]; visible: K[]; collapsed: Set<string>; selected?: Set<string>;
+  registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K; caption: string;
+  rowHref: (row: OperatorRow) => string | undefined;
   sort: string; direction: 'asc' | 'desc'; sortable: string[];
 }>()
-const widths = defineModel<Partial<Record<ColumnKey, number>>>('widths', { required: true })
+const widths = defineModel<Partial<Record<K, number>>>('widths', { required: true })
 const wantedFocus = defineModel<string>('focusKey', { required: true })
 const emit = defineEmits<{
-  sort: [key: ColumnKey]; toggleGroup: [group: PrefixGroup]; select: [row: OperatorRow]; cover: [url: string, row: OperatorRow];
+  sort: [key: K]; toggleGroup: [group: PrefixGroup]; select: [row: OperatorRow]; cover: [url: string, row: OperatorRow];
 }>()
 
 // UTable provides a full-width expanded row after an anchor. Its hidden anchors have
@@ -33,20 +35,21 @@ const overflow = ref(false)
 const atStart = ref(true)
 const atEnd = ref(true)
 const scrollWidth = ref(0)
-const widthOf = (key: ColumnKey) => Math.max(stockColumns[key].min, Math.min(stockColumns[key].max, widths.value[key] ?? stockColumns[key].width))
+const cellText = (row: OperatorRow, key: K) => formatColumn(row, key, 'table', props.registry[key])
+const widthOf = (key: K) => Math.max(props.registry[key].min, Math.min(props.registry[key].max, widths.value[key] ?? props.registry[key].width))
 const minimumWidth = computed(() => props.visible.reduce((sum, key) => sum + widthOf(key), selection.value ? selectionWidth : 0))
-const pinned = computed(() => overflow.value && (!coarse.value || (widthOf('itemName') + (selection.value ? selectionWidth : 0)) <= scrollWidth.value * .45))
+const pinned = computed(() => overflow.value && (!coarse.value || (widthOf(props.identityColumn) + (selection.value ? selectionWidth : 0)) <= scrollWidth.value * .45))
 const definitions = computed<TableColumn<BrowseEntry>[]>(() => [
   ...(selection.value ? [{
     id: 'selection', header: '选择', size: selectionWidth, enableSorting: false,
     meta: { style: { th: { width: `${selectionWidth}px` } } },
   }] : []),
   ...props.visible.map(key => {
-    const isPinned = pinned.value && stockColumns[key].pin
+    const isPinned = pinned.value && props.registry[key].pin
     return {
-      id: key, accessorFn: (entry: BrowseEntry) => entry.row ? cellText(entry.row, key, 'table') : undefined,
-      header: stockColumns[key].label, enableSorting: props.sortable.includes(key),
-      size: widthOf(key), minSize: stockColumns[key].min, maxSize: stockColumns[key].max,
+      id: key, accessorFn: (entry: BrowseEntry) => entry.row ? cellText(entry.row, key) : undefined,
+      header: props.registry[key].label, enableSorting: props.sortable.includes(key),
+      size: widthOf(key), minSize: props.registry[key].min, maxSize: props.registry[key].max,
       meta: {
         class: { th: isPinned ? 'browse-pin' : '', td: isPinned ? 'browse-pin' : '' },
         style: { th: { width: `${widthOf(key)}px` } },
@@ -116,13 +119,13 @@ function selectByClick(event: MouseEvent) {
   const row = props.entries.find(entry => entry.id === id)?.row
   if (row) emit('select', row)
 }
-function setWidth(key: ColumnKey, value: number) {
-  const column = stockColumns[key]
+function setWidth(key: K, value: number) {
+  const column = props.registry[key]
   widths.value = { ...widths.value, [key]: Math.max(column.min, Math.min(column.max, value)) }
 }
 
-let drag: { key: ColumnKey; pointer: number; origin: number; width: number } | undefined
-function startWidth(event: PointerEvent, key: ColumnKey) {
+let drag: { key: K; pointer: number; origin: number; width: number } | undefined
+function startWidth(event: PointerEvent, key: K) {
   if (event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return
   event.preventDefault()
   event.currentTarget.focus()
@@ -132,8 +135,8 @@ function startWidth(event: PointerEvent, key: ColumnKey) {
 function dragWidth(event: PointerEvent) {
   if (drag?.pointer === event.pointerId) setWidth(drag.key, drag.width + event.clientX - drag.origin)
 }
-function keyWidth(event: KeyboardEvent, key: ColumnKey) {
-  const limits = stockColumns[key]
+function keyWidth(event: KeyboardEvent, key: K) {
+  const limits = props.registry[key]
   const delta = event.shiftKey ? 24 : 8
   const value = { ArrowLeft: widthOf(key) - delta, ArrowRight: widthOf(key) + delta, Home: limits.min, End: limits.max }[event.key]
   if (value === undefined) return
@@ -154,7 +157,7 @@ defineExpose({ focus })
     </div>
     <div class="browse-scroll-frame" :class="{ 'browse-overflow-start': !atStart, 'browse-overflow-end': !atEnd }">
       <UTable :data="rows" :columns="definitions" :get-row-id="rowId" :meta="meta" :expanded="expanded"
-        :expanded-options="expandable" :sorting="sorting" :sorting-options="manualSort" sticky="header" caption="库存结果"
+        :expanded-options="expandable" :sorting="sorting" :sorting-options="manualSort" sticky="header" :caption="caption"
         :ui="{ root: 'browse-scroller', base: 'browse-native-table', caption: 'sr-only', separator: 'hidden' }">
         <template #body-top>
           <tr v-if="leading?.group" class="browse-first-band" :data-level="leading.group.parentKey ? 2 : 1">
@@ -173,10 +176,10 @@ defineExpose({ focus })
           <div class="browse-column-header">
             <UButton v-if="sortable.includes(key)" color="neutral" variant="ghost" size="xs" type="button"
               class="browse-column-sort" :trailing-icon="sort === key ? (direction === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down') : 'i-lucide-arrow-up-down'"
-              @click="emit('sort', key)">{{ stockColumns[key].label }}</UButton>
-            <span v-else>{{ stockColumns[key].label }}</span>
-            <span v-if="key !== 'cover'" role="separator" tabindex="0" aria-orientation="vertical"
-              :aria-label="`调整${stockColumns[key].label}列宽`" :aria-valuemin="stockColumns[key].min" :aria-valuemax="stockColumns[key].max"
+              @click="emit('sort', key)">{{ registry[key].label }}</UButton>
+            <span v-else>{{ registry[key].label }}</span>
+            <span v-if="key !== coverColumn" role="separator" tabindex="0" aria-orientation="vertical"
+              :aria-label="`调整${registry[key].label}列宽`" :aria-valuemin="registry[key].min" :aria-valuemax="registry[key].max"
               :aria-valuenow="widthOf(key)" :aria-valuetext="`${widthOf(key)} 像素`" class="browse-resize"
               @pointerdown="startWidth($event, key)" @pointermove="dragWidth" @lostpointercapture="drag = undefined"
               @keydown="keyWidth($event, key)" />
@@ -184,23 +187,23 @@ defineExpose({ focus })
         </template>
         <template v-for="key in visible" :key="key" #[`${key}-cell`]="{ row }">
           <template v-if="row.original.row">
-            <BrowseCover v-if="key === 'cover'" :cover="row.original.row.operator?.thumbnail"
-              :name="cellText(row.original.row, 'itemName', 'table')" :interactive="!selection"
+            <BrowseCover v-if="key === coverColumn" :cover="row.original.row.operator?.thumbnail"
+              :name="cellText(row.original.row, identityColumn)" :interactive="!selection"
               @open="emit('cover', $event, row.original.row)" />
-            <div v-else-if="key === 'itemName'" data-m7-result-row class="browse-cell browse-identity" :tabindex="active === row.original.id ? 0 : -1"
+            <div v-else-if="key === identityColumn" data-m7-result-row class="browse-cell browse-identity" :tabindex="active === row.original.id ? 0 : -1"
               :data-browse-focus="row.original.id" @focus="wantedFocus = row.original.id">
-              <ULink v-if="!selection && itemLink(row.original.row)" :to="itemLink(row.original.row)?.href" external
-                :title="cellText(row.original.row, key, 'table')">{{ cellText(row.original.row, key, 'table') }}</ULink>
-              <span v-else :title="cellText(row.original.row, key, 'table')">{{ cellText(row.original.row, key, 'table') }}</span>
+              <ULink v-if="!selection && rowHref(row.original.row)" :to="rowHref(row.original.row)" external
+                :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</ULink>
+              <span v-else :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</span>
             </div>
-            <span v-else class="browse-cell" :title="key === 'place' ? String(row.original.row.cells.placeLabel ?? '') : cellText(row.original.row, key, 'table')">
-              {{ cellText(row.original.row, key, 'table') }}
+            <span v-else class="browse-cell" :title="key === 'place' ? String(row.original.row.cells.placeLabel ?? '') : cellText(row.original.row, key)">
+              {{ cellText(row.original.row, key) }}
             </span>
           </template>
         </template>
         <template #selection-cell="{ row }">
           <UCheckbox v-if="row.original.row" :model-value="selected?.has(identity(row.original.row.id))"
-            :aria-label="`选择 ${cellText(row.original.row, 'itemName', 'table')}`" @update:model-value="emit('select', row.original.row)" />
+            :aria-label="`选择 ${cellText(row.original.row, identityColumn)}`" @update:model-value="emit('select', row.original.row)" />
         </template>
       </UTable>
     </div>
