@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Commissioning\GoLiveQueries;
 use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
@@ -77,6 +79,10 @@ final class PageController
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
+                        if ($component === 'OperatorItem') {
+                            $props['canEditItem'] = $access->mode('catalog_read') === 'direct'
+                                && $access->mode('catalog_write') === 'direct';
+                        }
                         if ($component === 'Dashboard') {
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $scope = $access->descendants($data['cards'][0]['filters']['placeId']);
@@ -163,6 +169,14 @@ final class PageController
                 };
                 $display = $this->display($component, $data, $store, $access);
                 $props += ['data' => $data, 'display' => $display];
+                if ($component === 'OperatorTrace') {
+                    $props['canViewItem'] = $this->detailItemVisible($access, $data['itemId']);
+                }
+                if ($component === 'OperatorPlace') {
+                    $props['canManagePlace'] = in_array('places', $sections, true)
+                        && $access->mode('manage_places', $data['id']) === 'direct';
+                    $props['roomStatusHref'] = $this->roomStatusHref($store, $access, $data['roomId']);
+                }
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
                     $props['review'] = (new DraftReviews($store, $access))->status($data['id']);
@@ -176,13 +190,33 @@ final class PageController
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
                 }
+                if ($component === 'LoanDetail') {
+                    $places = (new CountBrowse($store, $access, $now))->operationPlaces('settle');
+                    $props['canSettle'] = array_any($data['allocations'], static fn ($row) => $row['remaining'] !== '0'
+                        && in_array($row['origin'], $places, true)
+                        && ($row['unitId'] === null || isset($display['units']->{$row['unitId']})));
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, array_column((array) $display['items'], 'baseUnit'));
+                    $props['visibleItems'] = array_values(array_filter(array_keys((array) $display['items']),
+                        fn ($id) => $this->detailItemVisible($access, $id)));
+                    $identifiers = new Identifiers($store, $access);
+                    $props['visibleLots'] = array_values(array_filter(array_keys((array) $display['lots']), $identifiers->lotVisible(...)));
+                }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
                 if ($component === 'EventDetail') {
                     if ($props['data']['opening'] !== null) {
                         $props['data']['opening']['source'] = null;
+                        $keys = array_column([...$data['opening']['before'], ...$data['opening']['target']], 'key');
+                        $props['openingUnitLabels'] = (object) ($access->mode('catalog_read') === 'direct'
+                            ? $store->table('item as i')->join('unit as u', 'u.code', '=', 'i.base_unit')
+                                ->whereIn('i.id', array_unique(array_column($keys, 'itemId')))->pluck('u.label', 'i.id')->all()
+                            : []);
                     }
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, [
+                        ...array_column($data['lines'], 'entryUnit'), ...array_column($data['lines'], 'baseUnit'),
+                        ...array_column($data['count']['rows'] ?? [], 'baseUnit'),
+                    ]);
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {
@@ -295,6 +329,47 @@ final class PageController
         usort($rooms, static fn (array $left, array $right) => [$left['codePath'], $left['id']] <=> [$right['codePath'], $right['id']]);
 
         return ['actions' => array_keys($capabilities), 'rooms' => $rooms];
+    }
+
+    /** @param list<string> $codes */
+    private function detailUnitLabels(Store $store, Access $access, array $codes): object
+    {
+        return (object) ($access->mode('catalog_read') === 'direct'
+            ? $store->table('unit')->whereIn('code', array_unique($codes))->pluck('label', 'code')->all()
+            : []);
+    }
+
+    private function detailItemVisible(Access $access, string $id): bool
+    {
+        try {
+            $access->visibleItem($id);
+
+            return true;
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return false;
+        }
+    }
+
+    private function roomStatusHref(Store $store, Access $access, ?string $room): ?string
+    {
+        if ($room === null) {
+            return null;
+        }
+        try {
+            (new GoLiveQueries($store, $access))->status($room);
+
+            return '/admin/places/rooms/'.$room.'/go-live';
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return null;
+        }
     }
 
     /**

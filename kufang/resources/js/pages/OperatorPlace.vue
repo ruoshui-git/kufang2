@@ -1,33 +1,45 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
+import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
+import DetailHeader from '../components/DetailHeader.vue'
 import IntakeEvidenceList from '../components/IntakeEvidenceList.vue'
 import ListDate from '../components/ListDate.vue'
+import { kinds } from '../admin'
 import { reportPath } from '../reportBrowse'
-import type { Session } from '../wire'
+import type { PlaceKind, Session } from '../wire'
 
-defineProps<{ session: Session; data: {
-  id: string; code: string; label: string; kind: string; retired: boolean; storable: boolean;
+const props = defineProps<{ session: Session; canManagePlace: boolean; roomStatusHref: string | null; data: {
+  id: string; code: string; label: string; kind: PlaceKind; retired: boolean; storable: boolean;
   phase: 'commissioning' | 'live' | null; liveAt: string | null; parentId: string | null; roomId: string | null
 } }>()
+const inventory = computed(() => ({ label: '查看库存', icon: 'i-lucide-package-search',
+  to: reportPath('/browse/locations', { profile: 'operator', placeId: props.data.id }) }))
+const actions = computed(() => {
+  const { id, parentId, roomId } = props.data
+  return [
+    ...(parentId ? [{ label: '上级库位', to: `/places/${parentId}`, external: true, icon: 'i-lucide-corner-left-up' }] : []),
+    ...(roomId && roomId !== id && roomId !== parentId ? [{ label: '所属库房', to: `/places/${roomId}`, external: true, icon: 'i-lucide-warehouse' }] : []),
+    ...(props.roomStatusHref ? [{ label: '库房启用状态', to: props.roomStatusHref, external: true, icon: 'i-lucide-clipboard-check' }] : []),
+    ...(props.canManagePlace ? [{ label: '管理库位', to: '/admin/places', external: true, icon: 'i-lucide-settings' }] : []),
+  ]
+})
 </script>
 
 <template>
   <Head :title="data.label" />
   <Shell :session="session" :title="data.label">
-    <UCard>
-      <div class="flex flex-wrap items-center gap-3">
-        <h1>{{ data.label }}</h1>
-        <UBadge color="neutral" variant="soft">{{ data.code }}</UBadge>
-        <UBadge v-if="data.retired" color="neutral" variant="outline">已停用</UBadge>
-        <UBadge v-else-if="data.phase" color="primary" variant="soft">{{ data.phase === 'live' ? '已启用' : '筹备中' }}</UBadge>
-      </div>
-      <p v-if="data.liveAt" class="mt-2 text-muted">启用时间 <ListDate :value="data.liveAt" show-time /></p>
-      <nav class="flex flex-wrap gap-2 mt-3" aria-label="库位相关记录">
-        <UButton :to="reportPath('/browse/locations', { profile: 'operator', placeId: data.id })" external variant="outline" color="neutral">查看库存</UButton>
-        <UButton v-if="data.parentId" :to="`/places/${data.parentId}`" external color="neutral" variant="outline">上级库位</UButton>
-        <UButton v-if="data.roomId && data.roomId !== data.id" :to="`/places/${data.roomId}`" external color="neutral" variant="outline">所属库房</UButton>
-      </nav>
+    <DetailHeader :title="data.label" :back="{ label: '返回库位', to: '/browse/locations?profile=operator' }" :primary="inventory" :actions="actions" />
+    <UCard data-detail-place>
+      <dl class="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <div><dt>库位编号</dt><dd class="break-anywhere font-medium">{{ data.code }}</dd></div>
+        <div><dt>类型</dt><dd>{{ kinds[data.kind] }}</dd></div>
+        <div><dt>可存放物品</dt><dd>{{ data.storable ? '是' : '否' }}</dd></div>
+        <div><dt>状态</dt><dd><UBadge :color="data.retired ? 'neutral' : 'primary'" variant="soft">
+          {{ data.retired ? '已停用' : data.phase === 'commissioning' ? '筹备中' : '已启用' }}
+        </UBadge></dd></div>
+        <div v-if="data.liveAt"><dt>启用时间</dt><dd><ListDate :value="data.liveAt" show-time /></dd></div>
+      </dl>
     </UCard>
     <IntakeEvidenceList v-if="data.kind === 'room'" parent-type="room" :id="data.id" />
   </Shell>

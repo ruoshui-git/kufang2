@@ -1,19 +1,18 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import Shell from '../OperatorShell.vue'
+import DetailHeader from '../components/DetailHeader.vue'
 import ListDate from '../components/ListDate.vue'
+import ItemDetailReport from '../components/ItemDetailReport.vue'
 import ItemTraceList from '../components/ItemTraceList.vue'
-import BrowseCover from '../components/browse/BrowseCover.vue'
-import BrowseLightbox from '../components/browse/BrowseLightbox.vue'
-import BrowseTotals from '../components/browse/BrowseTotals.vue'
 import ItemDetailMedia from '../components/media/ItemDetailMedia.vue'
-import type { Cover } from '../components/browse/stockRegistry'
-import { unitName } from '../locale'
-import type { Totals } from '../reportBrowse'
+import { decimal, type Cover } from '../components/browse/stockRegistry'
+import { detailUnitName } from '../components/detailLabels'
+import { reportPath, type Totals } from '../reportBrowse'
 import type { Session } from '../wire'
 
-const props = defineProps<{ session: Session; data: {
+const props = defineProps<{ session: Session; canEditItem: boolean; data: {
   item: { id: string; name: string; code: string | null; aliases: string[]; barcodes?: string[];
     category?: string | null; retired: boolean; description: string | null; baseUnit: string; tracking: 'none' | 'lot' | 'serial' }
   conversions: { entryUnit: string; factor: string }[]
@@ -22,59 +21,74 @@ const props = defineProps<{ session: Session; data: {
   thumbnail: Cover | null
   links: { label: string; href: string }[]
 } }>()
-const lightbox = ref<{ url: string; name: string }>()
-const selectedPlace = new URLSearchParams(window.location.search).has('placeId')
+const placeId = new URLSearchParams(window.location.search).get('placeId')
+const scope = computed(() => ({ profile: 'operator', itemId: props.data.item.id, placeId }))
+const stockScope = computed(() => ({ ...scope.value, asOf: props.data.stock.asOf }))
 const media = computed(() => props.data.links.find(link => link.href.startsWith(`/items/${props.data.item.id}/media`))?.href)
-const tracking = { none: '无追踪', lot: '批次', serial: '序列号' }
-const unit = (code: string) => props.data.unitLabels[code] ?? unitName(code)
+const provenance = computed(() => props.data.links.filter(link => link.href.startsWith('/events/')))
+const tracking = { none: '不追踪', lot: '批次', serial: '序列号' }
+const unit = (code: string) => detailUnitName(code, props.data.unitLabels)
+const metrics = [{ key: 'available', label: '可用' }, { key: 'loaned', label: '借出' }, { key: 'damaged', label: '损坏' }]
+const stock = computed(() => props.data.stock.totals.byUnit.length ? props.data.stock.totals.byUnit
+  : [{ baseUnit: props.data.item.baseUnit, quantities: {} }])
+const stockAction = computed(() => ({ label: '查看库存', icon: 'i-lucide-package',
+  to: reportPath('/browse/stock', { ...stockScope.value, locationDetail: placeId ? true : null }), external: true }))
+const primary = computed(() => props.canEditItem
+  ? { label: '编辑物品资料', to: `/admin/catalog/items/${props.data.item.id}`, icon: 'i-lucide-pencil' }
+  : stockAction.value)
+const actions = computed(() => [
+  ...(props.canEditItem ? [stockAction.value] : []),
+  ...props.data.links.filter(link => /^\/browse\/(locations|expiry)\?|^\/items\//.test(link.href))
+    .map(({ href, label }) => ({ label, to: href, external: true })),
+])
 </script>
 
 <template>
   <Head :title="data.item.name" />
   <Shell :session="session" :title="data.item.name">
-    <UCard :ui="{ body: 'grid gap-4 md:grid-cols-[14rem_minmax(0,1fr)]' }">
-      <BrowseCover :cover="data.thumbnail" :name="data.item.name" interactive class="item-detail-cover"
-        @open="url => lightbox = { url, name: data.item.name }" />
+    <DetailHeader title="物品详情" :back="{ label: '返回库存', to: reportPath('/browse/stock', { profile: 'operator', placeId, locationDetail: placeId ? true : null }) }"
+      :primary="primary" :actions="actions" />
+    <ItemDetailMedia :href="media" :cover="data.thumbnail" :name="data.item.name">
       <div class="stack">
-        <div class="flex items-center gap-3 flex-wrap">
-          <h1>{{ data.item.name }}</h1>
-          <UBadge :color="data.item.retired ? 'neutral' : 'primary'" variant="soft">{{ data.item.retired ? '已停用' : '在用' }}</UBadge>
+        <div class="stack">
+          <p v-if="data.item.category || data.item.code" class="text-muted break-anywhere">{{ [data.item.category, data.item.code].filter(Boolean).join(' · ') }}</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <h2 class="break-anywhere">{{ data.item.name }}</h2>
+            <UBadge :color="data.item.retired ? 'neutral' : 'primary'" variant="soft">{{ data.item.retired ? '已停用' : '在用' }}</UBadge>
+          </div>
         </div>
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
-          <dt>物品编号</dt><dd>{{ data.item.code ?? '—' }}</dd>
-          <template v-if="data.item.category"><dt>分类</dt><dd>{{ data.item.category }}</dd></template>
-          <dt>追踪方式</dt><dd>{{ tracking[data.item.tracking] }}</dd>
-          <dt>基本单位</dt><dd>{{ unit(data.item.baseUnit) }}</dd>
-          <template v-if="data.item.aliases.length"><dt>别名</dt><dd class="break-all">{{ data.item.aliases.join('、') }}</dd></template>
-          <template v-if="data.item.barcodes?.length"><dt>条码</dt><dd class="break-all">{{ data.item.barcodes.join('、') }}</dd></template>
-          <template v-if="data.item.description"><dt>备注</dt><dd class="whitespace-pre-wrap">{{ data.item.description }}</dd></template>
+        <dl v-for="balance in stock" :key="balance.baseUnit" class="grid grid-cols-3 gap-2" data-detail-item-stock>
+          <div v-for="metric in metrics" :key="metric.key" class="min-w-0 rounded-lg bg-elevated px-2 py-3 sm:px-3">
+            <dt class="text-muted text-sm">{{ metric.label }}</dt>
+            <dd class="break-anywhere tabular-nums"><b class="text-lg">{{ decimal(balance.quantities[metric.key] ?? '0') }}</b> {{ unit(balance.baseUnit) }}</dd>
+          </div>
         </dl>
+        <dl class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+          <div v-if="data.item.barcodes?.length"><dt>条码</dt><dd class="break-anywhere">{{ data.item.barcodes.join('、') }}</dd></div>
+          <div><dt>单位</dt><dd>{{ unit(data.item.baseUnit) }}</dd></div>
+          <div><dt>追踪方式</dt><dd>{{ tracking[data.item.tracking] }}</dd></div>
+          <div v-if="data.item.aliases.length"><dt>别名</dt><dd class="break-anywhere">{{ data.item.aliases.join('、') }}</dd></div>
+          <div v-if="data.conversions.length" class="col-span-full">
+            <dt>单位换算</dt>
+            <dd><ul class="flex flex-wrap gap-x-4 gap-y-1"><li v-for="conversion in data.conversions" :key="conversion.entryUnit">
+              1 {{ unit(conversion.entryUnit) }} = {{ conversion.factor }} {{ unit(data.item.baseUnit) }}
+            </li></ul></dd>
+          </div>
+          <div v-if="data.item.description" class="col-span-full"><dt>备注</dt><dd class="whitespace-pre-wrap break-anywhere">{{ data.item.description }}</dd></div>
+        </dl>
+        <p class="text-muted text-sm">库存截至 <ListDate :value="data.stock.asOf" show-time /></p>
       </div>
+    </ItemDetailMedia>
+    <ItemDetailReport view="locations" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    <template v-if="data.item.tracking !== 'none'">
+      <ItemTraceList v-if="!placeId" :item-id="data.item.id" :tracking="data.item.tracking" />
+      <ItemDetailReport v-else :view="data.item.tracking" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    </template>
+    <ItemDetailReport view="movements" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    <ItemDetailReport view="loans" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    <UCard v-if="provenance.length" data-detail-item-provenance>
+      <template #header><h2>导入来源</h2></template>
+      <ul class="grid gap-2"><li v-for="link in provenance" :key="link.href"><ULink :to="link.href" external class="text-link">{{ link.label }}</ULink></li></ul>
     </UCard>
-    <UCard>
-      <template #header><h2>库存</h2></template>
-      <BrowseTotals :totals="data.stock.totals" :unit-labels="data.unitLabels" />
-      <p class="text-muted mt-2">截至 <ListDate :value="data.stock.asOf" show-time /></p>
-    </UCard>
-    <UCard v-if="data.conversions.length">
-      <template #header><h2>单位换算</h2></template>
-      <ul class="grid gap-2">
-        <li v-for="conversion in data.conversions" :key="conversion.entryUnit">
-          1 {{ unit(conversion.entryUnit) }} = {{ conversion.factor }} {{ unit(data.item.baseUnit) }}
-        </li>
-      </ul>
-    </UCard>
-    <ItemTraceList v-if="data.item.tracking !== 'none' && !selectedPlace" :item-id="data.item.id" :tracking="data.item.tracking" />
-    <ItemDetailMedia v-if="media" :href="media" />
-    <nav class="flex flex-wrap gap-2" aria-label="物品相关记录">
-      <UButton v-for="link in data.links" :key="link.href" :to="link.href" external color="neutral" variant="outline">
-        {{ link.label }}
-      </UButton>
-    </nav>
-    <BrowseLightbox v-model="lightbox" />
   </Shell>
 </template>
-
-<style scoped>
-.item-detail-cover { --browse-cover-size: min(100%, 14rem); }
-</style>

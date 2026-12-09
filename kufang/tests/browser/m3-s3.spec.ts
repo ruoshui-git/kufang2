@@ -271,9 +271,10 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await login(page, seed.principal)
     const original = `/events/${receipt.eventId}`
     await page.goto(original)
-    const correct = page.getByRole('link', { name: '更正凭证', exact: true })
+    const detailsMenu = page.getByRole('button', { name: '更多操作', exact: true })
+    const correct = page.getByRole('menuitem', { name: '更正凭证', exact: true })
     await expect(page.getByRole('heading', { name: `入库凭证 ${receipt.eventId}` })).toBeVisible()
-    await expect(correct).toHaveCount(0)
+    await expect(detailsMenu).toHaveCount(0)
     await db.query(`INSERT INTO kufang.capability (account_id,name,place_id,mode)
       SELECT $1,name,$2,'direct' FROM unnest(ARRAY['correct', 'adjust']) AS name`,
     [seed.principal.accountId, seed.countPlace])
@@ -281,6 +282,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
       [seed.outsider.accountId, seed.temple])
     await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_read',NULL,'direct')", [seed.outsider.accountId])
     await page.reload()
+    await detailsMenu.click()
     await correct.click()
     await chooseMenuOption(page, page.getByRole('button', { name: '更正方式' }), /^冲销/)
     const firstReason = '合成撤销入库凭证'
