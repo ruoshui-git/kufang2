@@ -422,7 +422,7 @@ function browseShortcut(event: KeyboardEvent) {
   } else if (event.key === '/' && showSearch && event.target instanceof HTMLElement
     && !event.target.closest('input, textarea, select, [role="textbox"], [role="combobox"], [contenteditable="true"]')) {
     event.preventDefault()
-    browse.value?.querySelector<HTMLInputElement>('[data-m7-search] input')?.focus()
+    browse.value?.querySelector<HTMLInputElement>('input[data-m7-search]')?.focus()
   }
 }
 

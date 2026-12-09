@@ -71,7 +71,7 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
             </template>
             <template v-for="(key, index) in fields" :key="key">
               <span v-if="index" aria-hidden="true"> · </span>
-              <ULink v-if="!selected && registry[key].href?.(entry.row)" :to="registry[key].href?.(entry.row)" external class="text-primary">{{ cellText(entry.row, key) }}</ULink>
+              <ULink v-if="!selected && registry[key].href?.(entry.row)" :to="registry[key].href?.(entry.row)" external class="text-primary underline underline-offset-2">{{ cellText(entry.row, key) }}</ULink>
               <ListDate v-else-if="registry[key].date && typeof entry.row.cells[key] === 'string'"
                 :value="entry.row.cells[key]" :show-time="registry[key].date === 'minute'" />
               <span v-else :title="registry[key].label">{{ cellText(entry.row, key) }}</span>
