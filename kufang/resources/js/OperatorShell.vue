@@ -120,7 +120,7 @@ async function signOut() {
             class="operator-link" :aria-current="key === context.destination ? 'page' : undefined">
             {{ destination.label }}
           </UButton>
-          <UDropdownMenu v-if="desktop && key === 'stock'" :items="stockLinks" :content="{ align: 'start' }" :external-icon="false"
+          <UDropdownMenu v-if="desktop && key === 'stock'" :items="stockLinks" :content="{ align: 'start' }" :external-icon="false" :modal="false"
             :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-down"
               aria-label="展开库存导航" class="operator-link operator-disclosure" />
@@ -130,7 +130,7 @@ async function signOut() {
       <div v-if="session" class="operator-shortcuts" role="group" aria-label="快捷入口">
         <InboxBell :unread-count="inboxUnreadCount" />
         <JobTray :session="session" />
-        <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
+        <UDropdownMenu :items="accountMenu" :external-icon="false" :modal="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
           <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy"
             :aria-label="page.props.accountLabel ? `账户菜单 · ${page.props.accountLabel}` : '账户菜单'">
             <UAvatar icon="i-lucide-user-round" size="xs" />

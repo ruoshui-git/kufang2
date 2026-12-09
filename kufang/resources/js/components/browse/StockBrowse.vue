@@ -489,7 +489,7 @@ onBeforeUnmount(() => {
         </BrowseSearch>
 
         <div class="browse-toolbar-actions">
-          <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
+          <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :modal="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" :aria-label="stock ? '库存操作' : '结果操作'" />
           </UDropdownMenu>
           <UButton v-if="!historical && result?.rows.length && selectionActions.length" ref="selectionToggle" type="button" variant="outline" color="neutral"
@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
               :aria-pressed="view === 'loans' ? entry.key === criteria.state : kinds.includes(entry.key)" @click="chooseFacet(entry.key)">
               {{ facetLabels[entry.key] }} <UBadge color="neutral" variant="soft">{{ entry.count }}</UBadge>
             </UButton>
-            <UDropdownMenu v-if="otherKinds.length" :items="otherKinds" :content="{ align: 'start' }">
+            <UDropdownMenu v-if="otherKinds.length" :items="otherKinds" :content="{ align: 'start' }" :modal="false">
               <UButton type="button" color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down">更多类型</UButton>
             </UDropdownMenu>
             </div>
@@ -538,7 +538,7 @@ onBeforeUnmount(() => {
             <div class="browse-layout-actions">
               <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm"
                 :ui="{ label: 'sr-only', trigger: 'layout-switch' }" />
-              <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
+              <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }" :modal="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
                 <UButton type="button" color="neutral" variant="outline" icon="i-lucide-arrow-down-up" aria-label="排序" title="排序" />
               </UDropdownMenu>
               <SaveBrowseView :key="revision" :session="session" :view="view" :query="awaitingResult ? undefined : result?.query" />
