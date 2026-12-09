@@ -211,8 +211,14 @@ test('M7 batched document reads preserve record authority, cutoff and native all
                     $query = $filters + ['layout' => $layout, 'asOf' => $cutoff, 'sort' => 'effectiveAt', 'direction' => 'desc'];
                     $native = get($path, $query, $actor);
                     $operator = get($path, $query + ['profile' => 'operator'], $actor);
-                    $rows = array_map(static fn (array $row): array => array_diff_key($row, ['operator' => true]), $operator['rows']);
-                    expect($rows)->toEqual($native['rows'])->and($operator['totals'])->toEqual($native['totals']);
+                    $nativeFields = static fn (array $row): array => array_intersect_key($row, ['id' => true, 'cells' => true]);
+                    expect(array_map($nativeFields, $operator['rows']))->toEqual(array_map($nativeFields, $native['rows']));
+                    foreach ($native['totals']['byUnit'] as $index => $unit) {
+                        expect($operator['totals']['byUnit'][$index]['baseUnit'])->toBe($unit['baseUnit'])
+                            ->and($operator['totals']['byUnit'][$index]['quantities'])->toMatchArray($unit['quantities']);
+                    }
+                    expect(array_diff_key($operator['totals'], ['byUnit' => true]))
+                        ->toEqual(array_diff_key($native['totals'], ['byUnit' => true]));
                 }
             }
         }

@@ -7,8 +7,8 @@ use App\Domain\Shared\Wire;
 
 final class OperatorReportQuery
 {
-    private const STOCK_SETS = [
-        'baseUnits' => 'nonempty', 'categoryIds' => 'uuid', 'placeIds' => 'uuid', 'tracking' => 'none|lot|serial',
+    private const ITEM_SETS = [
+        'baseUnits' => 'nonempty', 'categoryIds' => 'uuid', 'tracking' => 'none|lot|serial',
     ];
 
     /** @param array<string,mixed> $raw
@@ -17,10 +17,9 @@ final class OperatorReportQuery
     public static function normalize(string $view, array $raw, bool $http = false, string $path = ''): array
     {
         $stock = in_array($view, ReportColumns::STOCK, true);
-        // Until the document lenses migrate, line reads expose the existing M4 relation with page covers.
-        ApiError::require($stock || in_array($view, ['movements', 'loans'], true), 'INVALID_FIELD', $path.'/profile');
         $schema = ReportQuery::schema($view);
-        if ($stock) {
+        $items = $view !== 'activities';
+        if ($items) {
             $schema += ['uncategorized' => 'bool', 'itemStatus' => 'active|retired|all'];
             if ($view === 'stock') {
                 $schema['stockless'] = 'bool';
@@ -33,7 +32,7 @@ final class OperatorReportQuery
         ];
         $default = [
             'stockStatus' => 'all', 'expiry' => 'all', 'layout' => 'records', 'state' => 'outstanding', 'due' => 'all',
-            'uncategorized' => false, 'itemStatus' => 'all', 'stockless' => false,
+            'uncategorized' => false, 'itemStatus' => 'all', 'stockless' => false, 'includeArchived' => false,
         ] + $grain;
         $shape = array_replace(array_intersect_key($default, $schema), array_intersect_key($raw, $schema));
         $shape['profile'] = 'operator';
@@ -44,16 +43,19 @@ final class OperatorReportQuery
         $columnKeys = ReportColumns::available($view, $shape);
         $sortKeys = ReportColumns::sorts($view, $shape);
         $units = $raw['baseUnits'] ?? null;
-        $singleUnit = $stock && ($http ? is_string($units) && ! str_contains($units, ',')
+        $singleUnit = ($stock || ($shape['layout'] ?? null) === 'lines') && ($http ? is_string($units) && ! str_contains($units, ',')
             : is_array($units) && count($units) === 1);
-        $sortKeys = array_values(array_diff($sortKeys, $singleUnit ? ['remainingDays'] : [...ReportColumns::metrics($view), 'remainingDays']));
-        $sets = $stock ? self::STOCK_SETS : [];
+        $sortKeys = array_values(array_diff($sortKeys, $singleUnit ? ['remainingDays'] : [...ReportColumns::metrics($view, true), 'remainingDays']));
+        $sets = ['placeIds' => 'uuid'] + ($items ? self::ITEM_SETS : []);
+        if ($view === 'movements') {
+            $sets['kinds'] = ReportColumns::KINDS;
+        }
         $lists = [
             'columns' => [implode('|', $columnKeys), 40],
             'groupBy' => [implode('|', $groupKeys), 2],
         ];
-        if ($stock) {
-            $lists['searchFields'] = ['item|lot|place|barcode|serial', 12];
+        if ($items) {
+            $lists['searchFields'] = ['item|lot|place|barcode|serial'.($stock ? '' : '|record'), 12];
         }
         foreach ($sets as $key => $rule) {
             $lists[$key] = [$rule, 20];
@@ -96,9 +98,12 @@ final class OperatorReportQuery
         ApiError::require($query['asOf'] === null || $query['asOfDay'] === null, 'INVALID_FIELD', $path.'/asOfDay');
         ApiError::require(! isset($query['from'], $query['through']) || $query['from'] <= $query['through'], 'INVALID_FIELD', $path.'/through');
         ApiError::require(! isset($query['placeId'], $query['placeIds']), 'INVALID_FIELD', $path.'/placeIds');
-        ApiError::require(! isset($query['purpose'], $query['kind']) || $query['kind'] === 'issue', 'INVALID_FIELD', $path.'/purpose');
+        ApiError::require(! isset($query['kind'], $query['kinds']), 'INVALID_FIELD', $path.'/kinds');
+        $kinds = $query['kinds'] ?? (isset($query['kind']) ? [$query['kind']] : []);
+        ApiError::require(! isset($query['purpose']) || array_diff($kinds, ['issue']) === [], 'INVALID_FIELD', $path.'/purpose');
         ApiError::require(! isset($query['limit']) || ($query['limit'] >= 1 && $query['limit'] <= 200), 'INVALID_FIELD', $path.'/limit');
         $query['q'] = self::search($query['q'], $path.'/q');
+        ApiError::require($items || $query['q'] === null, 'INVALID_FIELD', $path.'/q');
         ApiError::require(! isset($query['searchFields']) || $query['q'] !== null, 'INVALID_FIELD', $path.'/searchFields');
 
         if ($query['stockless'] ?? false) {
@@ -111,13 +116,14 @@ final class OperatorReportQuery
         $sort = match ($view) {
             'locations' => 'place',
             'expiry' => 'last',
-            'loans', 'movements' => 'effectiveAt',
+            'loans', 'movements', 'counts' => 'effectiveAt',
+            'activities' => 'from',
             default => 'itemCode',
         };
 
         return $query + [
             'columns' => ReportColumns::operatorDefaults($view, $shape), 'groupBy' => [],
-            'sort' => $sort, 'direction' => $sort === 'effectiveAt' ? 'desc' : 'asc',
+            'sort' => $sort, 'direction' => in_array($sort, ['effectiveAt', 'from'], true) ? 'desc' : 'asc',
         ];
     }
 

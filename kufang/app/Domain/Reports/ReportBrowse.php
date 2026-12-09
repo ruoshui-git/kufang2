@@ -88,6 +88,7 @@ final class ReportBrowse
         $relation = self::relation($store, $access, $visibility, $view, $query, $cutoff, $historical, $budget, $rowMode === 'sources');
         $rollup = new ReportTotals($view);
         $prefixes = $operator ? new ReportPrefixes($view) : null;
+        $facets = $operator && $rowMode === null ? new ReportDocumentFacets($view) : null;
         $groupTotals = $rows = $sources = [];
         $sourceFields = ($scope['collectItems'] ?? true) ? self::SOURCE_FIELDS : ['placeIds', 'eventIds', 'activityIds'];
         $maximum = $all ? ($scope['maxRows'] ?? 50000) : null;
@@ -95,6 +96,10 @@ final class ReportBrowse
         $order = static fn ($a, $b) => self::compare($a['_position'], $b['_position'], $query, $sortType);
         $count = 0;
         foreach ($relation as $row) {
+            $facets?->add($row);
+            if (! ($row['_matchesFacet'] ?? true)) {
+                continue;
+            }
             $count++;
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
             if ($all) {
@@ -110,6 +115,13 @@ final class ReportBrowse
             if ($rowMode === 'sources') {
                 continue;
             }
+            if ($operator && $scope !== null) {
+                foreach (['sourcePlace', 'destinationPlace', 'origin'] as $endpoint) {
+                    if (isset($row['cells'][$endpoint])) {
+                        $row['cells'][$endpoint] = ReportEndpointsProjection::label($row['cells'][$endpoint]);
+                    }
+                }
+            }
             if ($spill === null) {
                 $budget?->project($row, $query['columns'], $query['sort'], $query['groupBy']);
             } else {
@@ -124,7 +136,8 @@ final class ReportBrowse
                 $sort = $row['groupKeys'][$query['sort']];
             }
             $group = array_map(static fn ($key) => $row['groupKeys'][$key] ?? $row['cells'][$key] ?? null, $query['groupBy']);
-            $row['_position'] = [...$group, $sort, ...$row['orderId']];
+            $position = array_map(static fn ($key) => is_array($key) ? Wire::canonical($key) : $key, $group);
+            $row['_position'] = [...$position, $sort, ...$row['orderId']];
             $labels = array_map(static fn ($key) => $row['groupLabels'][$key] ?? match ($row['cells'][$key] ?? null) {
                 true => '是',
                 false => '否',
@@ -143,6 +156,7 @@ final class ReportBrowse
                 $prefixes->add($row, $authorizedGroup, $labels);
                 if ($authorizedGroup !== []) {
                     $row['_operatorGroup'] = $authorizedGroup;
+                    $row['_groupLabels'] = array_slice($labels, 0, $depth);
                 }
             } elseif ($group !== []) {
                 $groupKey = Wire::canonical($group);
@@ -219,6 +233,7 @@ final class ReportBrowse
         ];
         if ($operatorPage !== null) {
             $result['operator'] = $operatorPage['operator'];
+            $result['operator']['facets'] = $facets?->result() ?? (object) [];
         }
         if ($spill !== null) {
             $result['spill'] = $spill;
@@ -245,7 +260,7 @@ final class ReportBrowse
             return (new ReportStock($store, $access, $view, $query, $cutoff, $places, $budget, $sourcesOnly))->rows();
         }
 
-        return (new ReportDocuments($store, $visibility, $view, $query, $cutoff, $places, $historical, $budget, $sourcesOnly))->rows();
+        return (new ReportDocuments($store, $access, $visibility, $view, $query, $cutoff, $places, $historical, $budget, $sourcesOnly))->rows();
     }
 
     /** @param list<int|string|bool|null> $a
@@ -287,7 +302,7 @@ final class ReportBrowse
     {
         $cells = [];
         foreach ($columns as $column) {
-            if (! in_array($column, ReportColumns::metrics($view), true)) {
+            if (! in_array($column, ReportColumns::metrics($view, true), true)) {
                 $cells[$column] = $row['cells'][$column] ?? null;
 
                 continue;

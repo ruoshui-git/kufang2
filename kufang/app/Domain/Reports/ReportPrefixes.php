@@ -73,7 +73,8 @@ final class ReportPrefixes
 
         return [
             'groups' => $groups,
-            'operator' => ['prefixGroups' => array_values($prefixes), 'matchedItemCount' => (string) count($this->items), 'facets' => (object) []],
+            'operator' => ['prefixGroups' => array_values($prefixes),
+                'matchedItemCount' => $this->view === 'activities' ? null : (string) count($this->items)],
         ];
     }
 }

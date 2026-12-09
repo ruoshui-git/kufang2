@@ -6,6 +6,8 @@ use App\Domain\Access\Access;
 use App\Domain\Audit\EventRecords;
 use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Commissioning\GoLiveQueries;
+use App\Domain\Counts\Counts;
 use App\Domain\People\People;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
@@ -22,6 +24,9 @@ final class ReportAccess
     /** @var array<string, list<string>|null> */
     private array $activityScopes = [];
 
+    /** @var array<string,bool> */
+    private array $openingLinks = [];
+
     /** @var array<string, true>|null */
     private readonly ?array $documentPlaces;
 
@@ -29,7 +34,7 @@ final class ReportAccess
     public function __construct(
         private readonly Store $store,
         private readonly Access $access,
-        string $now,
+        private readonly string $now,
         private readonly ?array $export = null,
     ) {
         $this->events = new EventRecords($store, $access, $now);
@@ -66,6 +71,70 @@ final class ReportAccess
     public function eligiblePlaces(?string $root): array
     {
         return array_values(array_filter($this->access->descendants($root, false), $this->access->placeVisible(...)));
+    }
+
+    /** @param list<string> $scope
+     * @param  array<string,mixed>  $query
+     */
+    public function activityInPlaces(array $scope, array $query): bool
+    {
+        $roots = $query['placeIds'] ?? (isset($query['placeId']) ? [$query['placeId']] : []);
+
+        return $roots === [] || array_any($roots, fn ($root) => array_intersect($scope, $this->eligiblePlaces($root)) !== []);
+    }
+
+    /** @param list<string> $places
+     * @return list<array{label:string,href:string}>
+     */
+    public function countLinks(string $id, string $owner, array $places, string $cutoff): array
+    {
+        $links = [];
+        if ($owner === $this->access->actor) {
+            try {
+                (new Counts($this->store, $this->access, [], $this->now))->review($id);
+                $links[] = ['label' => '查看盘点观察', 'href' => '/counts/'.$id];
+            } catch (ApiError $error) {
+                if ($error->error !== 'NOT_FOUND') {
+                    throw $error;
+                }
+            }
+        }
+        $rooms = [];
+        foreach ($places as $place) {
+            $room = $this->access->places[$place]->room_id;
+            if ($room !== null && $this->access->placeVisible($room)) {
+                $rooms[$room] = true;
+            }
+        }
+        ksort($rooms, SORT_STRING);
+        foreach (array_keys($rooms) as $room) {
+            if ($this->openingLinks[$room] ??= $this->openingVisible($room, $cutoff)) {
+                $links[] = ['label' => '查看期初状态', 'href' => '/admin/places/rooms/'.$room.'/go-live'];
+            }
+        }
+
+        return $links;
+    }
+
+    private function openingVisible(string $room, string $cutoff): bool
+    {
+        $opening = $this->store->table('opening_revision as r')->join('event as e', 'e.id', '=', 'r.event_id')
+            ->where('r.room_id', $room)->where('e.effective_at', '<=', $cutoff)
+            ->orderByDesc('e.effective_at')->orderByDesc('e.id')->value('r.event_id');
+        if ($opening === null || $this->event((string) $opening) === null) {
+            return false;
+        }
+        try {
+            (new GoLiveQueries($this->store, $this->access))->status($room);
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     /** @param array<string,mixed> $query */
