@@ -186,9 +186,14 @@ test('receipt date and time retain the historical instant and allow an explicit 
   await page.getByRole('button', { name: '暂存凭证', exact: true }).click()
   const staged = await upload
   expect(staged.status()).toBe(201)
+  const { uploadId } = (await staged.json()).data as { uploadId: string }
+  const evidence = [{ uploadId, filename, required: true }]
+  await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({ effectiveAt, evidence })
+  await expect(offset).toBeEnabled()
   await chooseMenuOption(page, offset, /05:30:00 UTC/)
+  await expect(offset).toContainText('05:30:00 UTC')
   await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({
-    effectiveAt: '2026-11-01T05:30:00.000000Z', evidence: [{ filename, required: true }],
+    effectiveAt: '2026-11-01T05:30:00.000000Z', evidence,
   })
 })
 
