@@ -1,0 +1,83 @@
+<?php
+
+namespace Tests\Feature\M7;
+
+use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M5Blackbox\Intake;
+
+use function Tests\Feature\M2Blackbox\error;
+use function Tests\Feature\M2Blackbox\receipt;
+use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\post;
+use function Tests\Feature\M4Blackbox\seed;
+use function Tests\Feature\M5Blackbox\accept;
+use function Tests\Feature\M5Blackbox\change;
+use function Tests\Feature\M5Blackbox\plan;
+use function Tests\Feature\M5Blackbox\room;
+use function Tests\Feature\M5Blackbox\target;
+
+require_once __DIR__.'/../M4Blackbox/Support.php';
+require_once __DIR__.'/../M5Blackbox/Intake.php';
+
+test('operator item detail keeps place scope, stock and taxonomy authority separate', function (): void {
+    $fixture = seed();
+    post('/receipts', receipt(Fixture::ROOM, qty: '3'));
+    post('/receipts', receipt(Fixture::OTHER_ROOM, qty: '7'));
+    $item = '/operator/items/'.uid(Fixture::PLAIN);
+    $east = get($item, ['placeId' => uid(Fixture::OTHER_ROOM)]);
+    expect($east['item']['id'])->toBe(uid(Fixture::PLAIN))
+        ->and($east['stock']['totals']['byUnit'][0]['quantities']['available'])->toBe('7')
+        ->and($east['thumbnail'])->toBeNull()
+        ->and($east['unitLabels'])->toHaveKey('m2ea');
+    error(request('GET', $item.'?placeId='.uid(Fixture::OTHER_ROOM), actor: Fixture::WEST), 404, 'NOT_FOUND');
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    $west = get($item, actor: Fixture::WEST);
+    expect($west['stock']['totals']['byUnit'][0]['quantities']['available'])->toBe('3')
+        ->and(array_intersect(['categoryId', 'category', 'barcodes'], array_keys($west['item'])))->toBe([])
+        ->and($west['unitLabels'])->toBe([]);
+    error(request('GET', '/operator/items/'.uid(Fixture::SERIAL), actor: Fixture::WEST), 404, 'NOT_FOUND');
+});
+
+test('room intake evidence seeks the committed opening and pinned observation revision', function (): void {
+    $fixture = new Intake;
+    $place = uid(Intake::SECOND);
+    $target = target(Intake::SECOND, '2');
+    $plan = plan(866, [room(Intake::SECOND, [$target])], [change(Intake::ITEM)]);
+    $plan['collections'] = [['id' => uid(867), 'sourceRef' => 'synthetic retained collection', 'name' => 'Synthetic retained collection',
+        'placeId' => $place, 'sourceRevision' => 'first', 'deferredReason' => null, 'expectedRevision' => null]];
+    foreach ([868, 869] as $id) {
+        $plan['observations'][] = ['id' => uid($id), 'collectionId' => uid(867), 'sourceRef' => 'synthetic retained observation '.$id,
+            'sourceRevision' => 'first', 'expectedRevision' => null, 'observedAt' => null,
+            'sourceText' => ['title' => 'Synthetic retained observation'], 'status' => 'imported',
+            'reason' => null, 'followUp' => null, 'itemId' => uid(Intake::ITEM), 'placeId' => $place,
+            'reviewedTargets' => [$target['key']]];
+    }
+    $result = accept($fixture->call('POST', '/apply', $fixture->approved($plan), 866));
+    $event = $result['rooms'][0]['eventId'];
+    $path = '/operator/intake-evidence/room/'.$place;
+    $first = get($path, ['limit' => 1]);
+    expect($first['rows'])->toBe([[
+        'observationId' => uid(868), 'revision' => 1, 'sourceClass' => 'opening',
+        'effectiveAt' => $result['rooms'][0]['effectiveAt'], 'eventHref' => '/events/'.$event,
+    ]])->and($first['nextCursor'])->toBeString();
+    $second = get($path, ['limit' => 1, 'cursor' => $first['nextCursor']]);
+    expect(array_column($second['rows'], 'observationId'))->toBe([uid(869)])
+        ->and($second['nextCursor'])->toBeNull();
+
+    $edit = plan(870, [room(Intake::SECOND, [$target], 1, $event, 'verify')], [change(Intake::ITEM)], sourceTime: null);
+    $edit['collections'] = [array_replace($plan['collections'][0], ['expectedRevision' => 1])];
+    $edit['observations'] = [array_replace($plan['observations'][0], [
+        'expectedRevision' => 1, 'sourceRevision' => 'second', 'sourceText' => ['title' => 'Synthetic later observation'],
+    ])];
+    $edited = accept($fixture->call('POST', '/apply', $fixture->approved($edit), 870));
+    expect($edited['observations'][0]['revision'])->toBe(2)
+        ->and(get($path, ['limit' => 1])['rows'])->toBe($first['rows']);
+
+    error(request('GET', $path.'?cursor=malformed', actor: Fixture::WEST), 404, 'NOT_FOUND');
+    error(request('GET', '/operator/intake-evidence/item/'.$place), 404, 'NOT_FOUND');
+    error(request('GET', '/operator/intake-evidence/room/'.uid(Intake::SHELF)), 404, 'NOT_FOUND');
+    expect(get('/operator/intake-evidence/event/'.$event)['rows'])->toBe([]);
+    error(request('GET', '/operator/intake-evidence/event/'.$event, actor: Fixture::WEST), 404, 'NOT_FOUND');
+    expect(get('/events/'.$event.'/record')['opening']['source']['planId'])->toBe($plan['planId']);
+});
