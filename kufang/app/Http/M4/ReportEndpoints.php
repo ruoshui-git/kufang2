@@ -3,6 +3,7 @@
 namespace App\Http\M4;
 
 use App\Domain\Access\Access;
+use App\Domain\Places\OperatorPlaces;
 use App\Domain\Reports\ReportBrowse;
 use App\Domain\Reports\ReportDashboard;
 use App\Domain\Reports\SavedViews;
@@ -19,7 +20,7 @@ final class ReportEndpoints
         'GET /dashboard', 'GET /browse/stock', 'GET /browse/expiry', 'GET /browse/locations',
         'GET /browse/damage', 'GET /browse/loans', 'GET /browse/movements', 'GET /browse/counts',
         'GET /browse/activities', 'GET /browse/reconciliation', 'GET /saved-views', 'GET /saved-views/{id}',
-        'GET /saved-views/{id}/run',
+        'GET /saved-views/{id}/run', 'GET /operator/places',
     ];
 
     public const WRITES = ['POST /saved-views', 'PUT /saved-views/{id}', 'DELETE /saved-views/{id}'];
@@ -48,6 +49,9 @@ final class ReportEndpoints
             $view = basename($command);
 
             return ReportBrowse::result($store, $access, $view, ReportBrowse::httpQuery($view, $query), $now);
+        }
+        if ($command === 'GET /operator/places') {
+            return (new OperatorPlaces($store, $access))->browse($query);
         }
         $saved = new SavedViews($store, $access, $now);
 

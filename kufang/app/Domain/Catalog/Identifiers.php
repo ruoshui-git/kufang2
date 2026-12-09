@@ -97,16 +97,26 @@ final class Identifiers
 
     public function lotVisible(string $id): bool
     {
-        if (! $this->store->table('lot')->where('id', $id)->exists()) {
-            return false;
-        }
+        $lot = $this->store->table('lot as visible_lot')->where('visible_lot.id', $id);
+        $this->applyLotVisibility($lot, 'visible_lot.id');
+
+        return $lot->exists();
+    }
+
+    public function applyLotVisibility(Builder $query, string $lot): void
+    {
         if ($this->access->mode('catalog_read') === 'direct') {
-            return true;
+            return;
         }
         $places = $this->access->readableStorablePlaces();
-
-        return $this->store->table('holding')->where('lot_id', $id)->where('qty', '>', 0)->whereIn('place_id', $places)->exists()
-            || $this->store->loan()->where('a.lot_id', $id)->where('la.remaining', '>', 0)->whereIn('la.source_place_id', $places)->exists();
+        $held = $this->store->table('holding as current_stock')->whereColumn('current_stock.lot_id', $lot)
+            ->where('current_stock.qty', '>', 0)->whereIn('current_stock.place_id', $places);
+        $lent = $this->store->table('loan_allocation as current_loan')->join('allocation as trace', static fn ($join) => $join
+            ->on('trace.event_id', 'current_loan.checkout_id')->on('trace.line_no', 'current_loan.line_no')
+            ->on('trace.allocation_no', 'current_loan.allocation_no'))
+            ->whereColumn('trace.lot_id', $lot)->where('current_loan.remaining', '>', 0)
+            ->whereIn('current_loan.source_place_id', $places);
+        $query->where(static fn (Builder $where) => $where->whereExists($held)->orWhereExists($lent));
     }
 
     /** @return array<array-key,mixed> */

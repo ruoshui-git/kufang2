@@ -16,7 +16,7 @@ final class ReportQuery
     private const LAST_INSTANT = '9999-12-31T23:59:59.999999Z';
 
     /** @return array<string,string> */
-    private static function schema(string $view): array
+    public static function schema(string $view): array
     {
         ApiError::require(in_array($view, ReportColumns::VIEWS, true), 'INVALID_FIELD', '/view');
         $common = ['placeId' => '?uuid', 'q' => '?query', 'asOf' => '?instant', 'asOfDay' => '?date'];
