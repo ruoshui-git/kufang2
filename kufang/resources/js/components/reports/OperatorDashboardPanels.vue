@@ -59,7 +59,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
           <p v-else class="mt-2 text-muted">暂无数量</p>
           <UPopover v-if="metric.amounts.length > 3">
             <UButton class="touch" color="neutral" variant="ghost" type="button" trailing-icon="i-lucide-chevron-right"
-              :aria-label="`查看${metric.label}的全部单位`">+{{ metric.amounts.length - 3 }} 单位</UButton>
+              :aria-label="`+${metric.amounts.length - 3} 单位，查看${metric.label}的全部单位`">+{{ metric.amounts.length - 3 }} 单位</UButton>
             <template #content>
               <ul class="grid gap-1 p-3">
                 <li v-for="unit in metric.amounts" :key="unit.baseUnit">{{ unit.text }}</li>
