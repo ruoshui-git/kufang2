@@ -76,6 +76,16 @@ final class PageController
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
+                        if ($component === 'Dashboard') {
+                            $catalog = $access->mode('catalog_read') === 'direct';
+                            $scope = $access->descendants($data['cards'][0]['filters']['placeId']);
+                            $props['dashboardUi'] = [
+                                'catalog' => $catalog,
+                                'export' => array_any(array_intersect($scope, $access->readableStorablePlaces()),
+                                    fn ($place) => $access->mode('report', $place) === 'direct'),
+                                'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
+                            ];
+                        }
                         if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
                             $catalog = $access->mode('catalog_read') === 'direct';
                             $places = $access->readableStorablePlaces();

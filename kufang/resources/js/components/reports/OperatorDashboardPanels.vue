@@ -1,76 +1,156 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { kindName, unitName } from '../../locale'
-import { headers, type DashboardData } from '../../reportBrowse'
-import ListDate from '../ListDate.vue'
-import BrowseCover from '../browse/BrowseCover.vue'
+import { reportPath, type DashboardData } from '../../reportBrowse'
 import BrowseTotals from '../browse/BrowseTotals.vue'
+import { decimal } from '../browse/stockRegistry'
+import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ panels: NonNullable<DashboardData['operator']> }>()
-const previews = computed(() => [
-  { label: '近期货物流动', rows: props.panels.recentEvents },
-  { label: '批次效期', rows: props.panels.expiryPreview },
-  { label: '未归还借用', rows: props.panels.outstandingPreview },
-])
+const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string> }>()
+const panels = computed(() => props.data.operator)
+const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
+const loans = computed(() => props.data.cards.find(card => card.label === '未归还'))
+const expiry = computed(() => props.data.cards.filter(card => card.destination === '/browse/expiry'))
+const stockMetrics = [
+  { key: 'available', label: '可用库存' }, { key: 'total', label: '库存总量' },
+  { key: 'loaned', label: '借出' }, { key: 'damaged', label: '损坏' },
+]
+const distributionTab = ref<'place' | 'category'>('place')
+const distributions = computed(() => panels.value?.distribution.map(({ dimension }) => ({
+  value: dimension, label: dimension === 'place' ? '按库位' : '按类别',
+})) ?? [])
+const buckets = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value)?.buckets ?? [])
+const maximum = computed(() => Number(buckets.value[0]?.itemCount ?? '1'))
+const movementHref = computed(() => {
+  const first = panels.value?.kindCounts[0]?.href
+  if (!first) return '/browse/movements?profile=operator'
+  const url = new URL(first, location.origin)
+  url.searchParams.delete('kind')
+  return url.pathname + url.search
+})
+
+function amounts(metric: string) {
+  return (stock.value?.totals.byUnit ?? []).flatMap(({ baseUnit, quantities }) => quantities[metric] === undefined ? [] : [{
+    baseUnit, text: `${decimal(quantities[metric])} ${props.unitLabels?.[baseUnit] ?? unitName(baseUnit)}`,
+  }])
+}
 </script>
 
 <template>
-  <div class="grid gap-4">
-    <UCard>
-      <template #header><h2>货物流动类型</h2></template>
-      <ul class="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+  <div v-if="panels" class="dashboard-panels">
+    <UCard v-if="stock" class="dashboard-stats">
+      <template #header>
+        <div class="dashboard-panel-heading">
+          <h2>库存概览</h2>
+          <UButton :to="reportPath(stock.destination, stock.filters)" external color="primary" variant="link">查看库存</UButton>
+        </div>
+      </template>
+      <div class="dashboard-stats-grid">
+        <UCard v-for="metric in stockMetrics" :key="metric.key" class="bg-elevated/50" :ui="{ body: 'p-3 sm:p-3' }">
+          <h3 class="text-sm text-muted">{{ metric.label }}</h3>
+          <ul v-if="amounts(metric.key).length" class="mt-2 grid gap-1 font-semibold tabular-nums">
+            <li v-for="unit in amounts(metric.key).slice(0, 3)" :key="unit.baseUnit">{{ unit.text }}</li>
+          </ul>
+          <p v-else class="mt-2 text-muted">暂无数量</p>
+          <UPopover v-if="amounts(metric.key).length > 3">
+            <UButton class="touch" color="neutral" variant="ghost" type="button" trailing-icon="i-lucide-chevron-right"
+              :aria-label="`查看${metric.label}的全部单位`">+{{ amounts(metric.key).length - 3 }} 单位</UButton>
+            <template #content>
+              <ul class="grid gap-1 p-3">
+                <li v-for="unit in amounts(metric.key)" :key="unit.baseUnit">{{ unit.text }}</li>
+              </ul>
+            </template>
+          </UPopover>
+        </UCard>
+      </div>
+    </UCard>
+
+    <UCard class="dashboard-movements">
+      <template #header>
+        <div class="dashboard-panel-heading">
+          <h2>货物流动</h2>
+          <UButton :to="movementHref" external color="primary" variant="link">查看记录</UButton>
+        </div>
+      </template>
+      <slot name="period" />
+      <h3 class="sr-only">货物流动类型</h3>
+      <ul class="dashboard-kinds" aria-label="货物流动类型">
         <li v-for="entry in panels.kindCounts" :key="entry.kind">
-          <ULink :to="entry.href" external class="flex gap-2 items-center min-h-11 text-primary">
-            {{ kindName(entry.kind) }} <UBadge color="neutral" variant="soft">{{ entry.count }}</UBadge>
-          </ULink>
+          <UButton :to="entry.href" external class="rounded-full touch" color="primary" variant="soft">
+            {{ kindName(entry.kind) }} {{ entry.count }}
+          </UButton>
         </li>
       </ul>
+      <h3 class="mt-3 text-base">近期货物流动</h3>
+      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" movement />
     </UCard>
-    <div class="grid gap-4 xl:grid-cols-3">
-      <UCard v-for="preview in previews" :key="preview.label" class="min-w-0">
-        <template #header><h2>{{ preview.label }}</h2></template>
-        <UEmpty v-if="!preview.rows.length" icon="i-lucide-inbox" title="暂无可查看的记录" />
-        <ul v-else class="divide-y divide-default">
-          <li v-for="row in preview.rows" :key="row.href + JSON.stringify(row.id)" class="flex items-start gap-2 py-2">
-            <BrowseCover :cover="row.thumbnail" :name="row.title" />
-            <div class="grid min-w-0">
-              <ULink :to="row.href" external class="text-primary break-words">{{ row.title }}</ULink>
-              <p v-if="row.effectiveAt || row.dueOn || row.expiryLast" class="text-muted">
-                <ListDate v-if="row.effectiveAt" :value="row.effectiveAt" show-time />
-                <ListDate v-else :value="(row.dueOn ?? row.expiryLast)!" />
-              </p>
-              <ul class="text-sm text-muted">
-                <li v-for="{ baseUnit, quantities } in row.byUnit" :key="baseUnit">
-                  <span v-for="(value, metric) in quantities" :key="metric" class="me-2">
-                    {{ headers[metric] ?? '数量' }} {{ value }} {{ unitName(baseUnit) }}
-                  </span>
-                </li>
-              </ul>
-            </div>
-          </li>
-        </ul>
-      </UCard>
-    </div>
-    <div class="grid gap-4 xl:grid-cols-3">
-      <UCard v-for="distribution in panels.distribution" :key="distribution.dimension">
-        <template #header><h2>{{ distribution.dimension === 'category' ? '类别分布' : '库位分布' }}</h2></template>
-        <UEmpty v-if="!distribution.buckets.length" icon="i-lucide-inbox" title="暂无可查看的库存" />
-        <ol v-else class="divide-y divide-default">
-          <li v-for="bucket in distribution.buckets" :key="bucket.key ?? 'uncategorized'" class="py-2">
-            <ULink :to="bucket.href" external class="text-primary">{{ bucket.label }} · {{ bucket.itemCount }} 种物品</ULink>
-            <BrowseTotals :totals="{ byUnit: bucket.quantities, rowCount: bucket.itemCount, itemCount: bucket.itemCount }" summary />
-          </li>
-        </ol>
-      </UCard>
-      <UCard>
-        <template #header><h2>空库位 · {{ panels.emptyPlaces.count }}</h2></template>
-        <UEmpty v-if="!panels.emptyPlaces.rows.length" icon="i-lucide-warehouse" title="暂无可查看的空库位" />
-        <ul v-else class="grid gap-2">
-          <li v-for="place in panels.emptyPlaces.rows" :key="place.placeId">
-            <ULink :to="place.href" external class="text-primary">{{ place.codePath }}</ULink>
-          </li>
-        </ul>
-      </UCard>
-    </div>
+
+    <UCard class="dashboard-distribution">
+      <template #header><h2>库存分布</h2></template>
+      <UTabs v-if="distributions.length > 1" v-model="distributionTab" :items="distributions" :content="false" aria-label="库存分布维度" />
+      <UEmpty v-if="!buckets.length" icon="i-lucide-warehouse" title="暂无可查看的库存" />
+      <ol v-else class="mt-3 grid gap-2">
+        <li v-for="bucket in buckets" :key="bucket.key ?? 'uncategorized'" class="distribution-row">
+          <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ bucket.label }}</ULink>
+          <UProgress :model-value="Number(bucket.itemCount)" :max="maximum" :aria-label="`${bucket.label}物品种数`" />
+          <strong class="tabular-nums">{{ bucket.itemCount }}</strong>
+        </li>
+      </ol>
+      <UCollapsible class="mt-4">
+        <UButton class="touch" color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down">空库位 · {{ panels.emptyPlaces.count }}</UButton>
+        <template #content>
+          <UEmpty v-if="!panels.emptyPlaces.rows.length" icon="i-lucide-warehouse" title="暂无可查看的空库位" />
+          <ul v-else class="grid gap-1" aria-label="空库位">
+            <li v-for="place in panels.emptyPlaces.rows" :key="place.placeId">
+              <ULink :to="place.href" external class="touch text-link">{{ place.codePath }}</ULink>
+            </li>
+          </ul>
+        </template>
+      </UCollapsible>
+    </UCard>
+
+    <UCard class="dashboard-loans">
+      <template #header>
+        <div class="dashboard-panel-heading">
+          <h2>借出中</h2>
+          <UButton v-if="loans" :to="reportPath(loans.destination, { profile: 'operator', ...loans.filters })"
+            external color="primary" variant="link">查看借用</UButton>
+        </div>
+      </template>
+      <div v-if="loans" role="region" aria-label="未归还借用">
+        <BrowseTotals :totals="loans.totals" :unit-labels="unitLabels" />
+      </div>
+      <DashboardPreview :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
+    </UCard>
+
+    <UCard class="dashboard-expiry">
+      <template #header><h2>效期</h2></template>
+      <ul class="dashboard-kinds" aria-label="效期状态">
+        <li v-for="card in expiry" :key="card.label">
+          <UButton :to="reportPath(card.destination, { profile: 'operator', ...card.filters })" external color="primary"
+            variant="soft" class="rounded-full touch">{{ card.label }} {{ card.totals.rowCount }}</UButton>
+        </li>
+      </ul>
+      <h3 class="mt-3 text-base">批次效期</h3>
+      <DashboardPreview :rows="panels.expiryPreview" :unit-labels="unitLabels" />
+    </UCard>
   </div>
 </template>
+
+<style scoped>
+.dashboard-panels { display: grid; align-items: start; gap: 1rem; min-width: 0; }
+.dashboard-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.dashboard-panel-heading h2 { margin: 0; }
+.dashboard-stats-grid { display: grid; gap: .7rem; }
+.dashboard-kinds { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
+.distribution-row { min-height: 2.4rem; display: grid; align-items: center; gap: .75rem; grid-template-columns: minmax(0, 1fr) 2fr minmax(2rem, auto); }
+@media (min-width: 600px) {
+  .dashboard-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1024px) {
+  .dashboard-panels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+  .dashboard-distribution { grid-row: 5; }
+}
+</style>

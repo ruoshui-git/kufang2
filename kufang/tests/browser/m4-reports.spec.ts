@@ -25,11 +25,13 @@ test('dashboard, all browse routes, historical filters and saved views work at t
 
   await page.goto(`/dashboard?placeId=${seed.origin}`)
   await expect(page.getByRole('heading', { name: '库房总览', exact: true })).toBeVisible()
-  for (const name of ['货物流动类型', '近期货物流动', '批次效期', '未归还借用', '库位分布']) {
+  for (const name of ['库存概览', '货物流动', '近期货物流动', '借出中', '批次效期', '库存分布']) {
     await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   }
+  await expect(page.getByRole('navigation', { name: '快捷作业' }).getByRole('link', { name: '入库', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '总览范围' })).toBeVisible()
   await evidence('m4-dashboard')
-  await page.getByRole('heading', { name: '库存', exact: true }).getByRole('link').click()
+  await page.getByRole('link', { name: '查看库存', exact: true }).click()
   await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()
   await expect(page.getByLabel('生效筛选条件')).toContainText('历史查询')
