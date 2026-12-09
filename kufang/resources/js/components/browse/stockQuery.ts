@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
 import { reportPath } from '../../reportBrowse'
+import { stateWithoutStockPosition } from './stockPosition'
 import { columnsFor, stockColumns, stockFilterLabels, type GroupKey, type OperatorResult, type StockQuery } from './stockRegistry'
 
 const stockPath = '/browse/stock'
@@ -73,7 +74,7 @@ export function stockUrl(query: StockQuery) {
 
 export const identity = (key: string | GroupKey | null) => JSON.stringify(key)
 
-export function useStockBrowse(initial: () => OperatorResult, projection: () => string[]) {
+export function useStockBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition: () => void) {
   const data = shallowRef<OperatorResult | null>(initial())
   const criteria = ref(cleanStockQuery(readStockQuery(window.location.search)))
   const busy = ref(false)
@@ -170,6 +171,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     const previous = criteria.value
     const next = cleanStockQuery(source)
     if (stockUrl(previous) === stockUrl(next)) return
+    if (history === 'push') rememberPosition()
     if (grainChanged(previous, next)) {
       selected.value = new Set()
       focusKey.value = ''
@@ -178,8 +180,8 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     if (stockUrl({ groupBy: previous.groupBy }) !== stockUrl({ groupBy: next.groupBy })) collapsed.value = new Set()
     criteria.value = next
     restarted.value = false
-    if (history === 'push') window.history.pushState(window.history.state, '', stockUrl(next))
-    if (history === 'replace') window.history.replaceState(window.history.state, '', stockUrl(next))
+    if (history === 'push') window.history.pushState(stateWithoutStockPosition(window.history.state), '', stockUrl(next))
+    if (history === 'replace') window.history.replaceState(stateWithoutStockPosition(window.history.state), '', stockUrl(next))
     void request()
   }
 

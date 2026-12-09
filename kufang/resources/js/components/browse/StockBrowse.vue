@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrowseLightbox from './BrowseLightbox.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage } from '../../api'
 import BrowseItems from './BrowseItems.vue'
 import BrowseTable from './BrowseTable.vue'
@@ -8,6 +8,7 @@ import BrowseTotals from './BrowseTotals.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
+import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPosition } from './stockPosition'
 import { identity, sortsFor, stockUrl, useStockBrowse } from './stockQuery'
 import {
   arrangeColumns, cellText, columnsFor, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
@@ -18,7 +19,7 @@ import { siteTime, unitName } from '../../locale'
 import type { ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult }>()
-const state = useStockBrowse(() => props.data, projection)
+const state = useStockBrowse(() => props.data, projection, rememberPosition)
 const { apply, data: result, criteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, request } = state
 const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
 const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, () => grain.value)
@@ -35,11 +36,86 @@ const lightbox = ref<{ url: string; name: string }>()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const searchSession = ref(false)
+const browse = ref<HTMLElement>()
+const returningPosition = takeStockPosition()
+let position: StockPosition | undefined
+let focusedRow: string | null = null
+let scrollTimer: ReturnType<typeof setTimeout> | undefined
 let debounce: ReturnType<typeof setTimeout> | undefined
 
 function projection() {
   const selectedColumns = layoutOptions.flatMap(option => arrangeColumns(option.value, criteria.value, display.value.columns[option.value] ?? defaultColumns()))
   return [...new Set([...selectedColumns.flatMap(key => stockColumns[key].fields), ...(criteria.value.columns as string[] ?? [])])]
+}
+
+function resultScroller() {
+  return browse.value?.querySelector<HTMLElement>('.browse-scroller')
+}
+
+function rememberPosition() {
+  clearTimeout(scrollTimer)
+  scrollTimer = undefined
+  if (!position || !result.value) return
+  const scroll = resultScroller()
+  saveStockPosition({
+    ...position, count: result.value.rows.length,
+    left: scroll?.scrollLeft ?? 0, top: scroll?.scrollTop ?? 0, pageTop: window.scrollY,
+  })
+}
+
+function queuePosition() {
+  if (scrollTimer !== undefined) return
+  scrollTimer = setTimeout(() => {
+    scrollTimer = undefined
+    rememberPosition()
+  }, 400)
+}
+
+async function rememberFocus(event: FocusEvent) {
+  if (!position || !(event.target instanceof Element)) return
+  const target = event.target.closest<HTMLElement>('[data-browse-focus^="row:"]')?.dataset.browseFocus
+  if (!target || target === focusedRow) return
+  const current = position
+  focusedRow = target
+  const focus = await stockPositionProof(props.session, current.salt, target)
+  if (position === current && focusedRow === target) {
+    current.focus = focus
+    queuePosition()
+  }
+}
+
+async function initializePosition() {
+  await loadMissingProjection()
+  if (!window.isSecureContext) return
+  const url = location.href
+  const salt = returningPosition?.salt ?? crypto.randomUUID()
+  const scope = await stockPositionProof(props.session, salt)
+  const restore = returningPosition?.scope === scope ? returningPosition : undefined
+  if (restore) {
+    while (result.value?.nextCursor && result.value.rows.length < restore.count && url === location.href) {
+      const count = result.value.rows.length
+      await request(true)
+      if (!result.value || result.value.rows.length <= count || restarted.value) break
+    }
+    await nextTick()
+    if (result.value && url === location.href && !restarted.value) {
+      const targets = [...(browse.value?.querySelectorAll<HTMLElement>('[data-browse-focus^="row:"]') ?? [])]
+      if (restore.focus) {
+        const proofs = await Promise.all(targets.map(target => stockPositionProof(props.session, salt, target.dataset.browseFocus)))
+        const target = targets[proofs.indexOf(restore.focus)]
+        if (url === location.href && target?.isConnected) {
+          target.focus({ preventScroll: true })
+          focusedRow = target.dataset.browseFocus ?? null
+        }
+      }
+      if (url === location.href) {
+        resultScroller()?.scrollTo({ left: restore.left, top: restore.top })
+        window.scrollTo({ top: restore.pageTop })
+      }
+    }
+  }
+  position = { salt, scope, focus: focusedRow ? restore?.focus ?? null : null, count: 0, left: 0, top: 0, pageTop: 0 }
+  rememberPosition()
 }
 
 function closePrivateOverlays() {
@@ -49,12 +125,16 @@ function closePrivateOverlays() {
 }
 watch(revision, () => {
   labels.value = {}
+  focusedRow = null
+  if (position) position.focus = null
   selectionMode.value = false
   columnOpen.value = false
   closePrivateOverlays()
 }, { flush: 'sync' })
 watch(criteria, next => {
   search.value = String(next.q ?? '')
+  focusedRow = null
+  if (position) position.focus = null
   closePrivateOverlays()
 }, { flush: 'sync' })
 
@@ -163,12 +243,12 @@ function saveColumns(resetColumns = false) {
     shown: [...columnDraft.value], order: [...columnDraft.value],
   }
   editColumns(false)
-  loadMissingProjection()
+  void loadMissingProjection()
 }
 
-function loadMissingProjection() {
+async function loadMissingProjection() {
   const loaded = new Set(result.value?.columns.map(column => column.key))
-  if (projection().some(key => !loaded.has(key))) void request()
+  if (projection().some(key => !loaded.has(key))) await request()
 }
 const chooseOrder = computed(() => [...columnDraft.value, ...availableColumns.value.filter(key => !columnDraft.value.includes(key))])
 
@@ -198,13 +278,21 @@ defineExpose({
   ])]),
 })
 watch(historical, value => { if (value) setSelectionMode(false) })
-onMounted(loadMissingProjection)
-onBeforeUnmount(() => clearTimeout(debounce))
+watch(result, queuePosition, { flush: 'post' })
+onMounted(() => {
+  window.addEventListener('scroll', queuePosition, { passive: true })
+  void initializePosition()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', queuePosition)
+  clearTimeout(scrollTimer)
+  clearTimeout(debounce)
+})
 </script>
 
 <template>
   <div>
-    <section class="operator-browse" aria-labelledby="operator-browse-title">
+    <section ref="browse" class="operator-browse" aria-labelledby="operator-browse-title" @scroll.capture="queuePosition" @focusin="rememberFocus">
       <div class="browse-toolbar">
         <h1 id="operator-browse-title">库存</h1>
         <div class="browse-controls">

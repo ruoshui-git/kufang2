@@ -216,6 +216,38 @@ test('UTable spans both server prefixes, pins identity, resizes and roves with a
   expect(axe.violations.filter(issue => issue.impact === 'serious' || issue.impact === 'critical')).toEqual([])
 })
 
+test('stock Back reauthorizes the document and replays the fresh cursor before restoring row focus', async ({ page, baseURL }) => {
+  let cursorReads = 0
+  await page.route('**/api/v1/browse/stock?*', async route => {
+    const params = new URL(route.request().url()).searchParams
+    if (params.has('cursor')) cursorReads++
+    await send(route, fixture(params))
+  })
+  await openProof(page, fixtureOrigin(baseURL), '')
+  const rows = page.locator('[data-m7-result-row]')
+  await page.locator('[data-m7-load-more]').click()
+  await expect(rows).toHaveCount(24)
+  const previousRow = rows.filter({ hasText: '合成灯具 22' })
+  await previousRow.focus()
+  await expect(previousRow).toBeFocused()
+  await expect.poll(() => page.evaluate(() => history.state?.kufangStockPosition?.focus)).toMatch(/^[0-9a-f]{64}$/)
+
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
+  await search.fill('没有结果')
+  await search.press('Enter')
+  await expect(page.getByText('没有匹配的库存', { exact: true })).toBeVisible()
+  const reauthorized = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return response.request().isNavigationRequest() && url.pathname === '/browse/stock'
+      && url.searchParams.get('profile') === 'operator' && !url.searchParams.has('q')
+  })
+  await page.goBack()
+  expect((await reauthorized).status()).toBe(200)
+  await expect(rows).toHaveCount(24)
+  await expect(previousRow).toBeFocused()
+  expect(cursorReads).toBe(2)
+})
+
 test('stock stages hierarchy and history, resolves exact scan, switches layouts and clears denied data', async ({ page, baseURL, isMobile }) => {
   const params: URLSearchParams[] = []
   let revoked = false

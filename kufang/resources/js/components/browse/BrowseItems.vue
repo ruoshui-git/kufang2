@@ -29,7 +29,8 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
     <template v-for="entry in entries" :key="entry.id">
       <BrowseGroupBand v-if="entry.group" class="item-group" :group="entry.group" :collapsed="collapsed.has(identity(entry.group.key))"
         @toggle="emit('toggleGroup', entry.group)" />
-      <UCard v-else data-m7-result-row class="browse-item" :ui="{ body: 'browse-item-body' }" @click="selectByClick($event, entry.row)">
+      <UCard v-else data-m7-result-row :data-browse-focus="entry.id" tabindex="-1"
+        class="browse-item" :ui="{ body: 'browse-item-body' }" @click="selectByClick($event, entry.row)">
         <BrowseCover v-if="hasCover" :cover="entry.row.operator?.thumbnail" :name="cellText(entry.row, 'itemName', layout)"
           :interactive="!selected" @open="emit('cover', $event, entry.row)" />
         <div class="item-content">
