@@ -4,7 +4,7 @@ namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
 use App\Domain\Places\Places;
-use App\Domain\Reports\ReportBrowse;
+use App\Domain\Reports\ReportQuery;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -47,12 +47,16 @@ final class ExportJobs
     private function authorize(stdClass $row, bool $guard = false): void
     {
         $sets = [self::decode($row->admission)];
-        if ($row->published_dependencies !== null) {
-            $sets[] = self::decode($row->published_dependencies);
+        $published = $row->published_dependencies === null ? null : self::decode($row->published_dependencies);
+        if ($published !== null) {
+            $sets[] = $published;
         }
         $input = self::decode($row->request);
         ExportDependencies::check($this->store, $this->access, self::decode($row->scope), $input['view'], $sets, $guard);
         if (($input['query']['profile'] ?? null) === 'operator') {
+            // A pre-release file cannot prove which readable paths or barcode facts were used.
+            ApiError::require($row->state !== 'done' || ($published['operatorFacts'] ?? false)
+                || ! OperatorExportDependencies::needsRetainedEvidence($input['view'], $input['query']), 'NOT_FOUND');
             ExportQuery::authorize($this->store, $this->access, $input);
         }
     }
@@ -174,7 +178,9 @@ final class ExportJobs
     {
         $scope = ExportQuery::scope($this->access, $input['query']['placeId'] ?? null);
         if (($input['query']['profile'] ?? null) === 'operator') {
-            $input['query'] = ReportBrowse::resolvePeriod($input['view'], $input['query'], $now);
+            $cutoff = ReportQuery::cutoff($input['query'], $now, '/query');
+            $pinned = array_replace($input['query'], ['asOf' => $cutoff, 'asOfDay' => null]);
+            $input['query'] = ReportQuery::period($input['view'], $pinned, $cutoff, '/query');
             $input['projectionVersion'] = ExportQuery::OPERATOR_PROJECTION;
         }
         // The command owns the current account and topology guards. A sibling

@@ -42,6 +42,12 @@ final class ExportDependencies
         if ($result['catalogDependency'] ?? false) {
             $resultDependencies['catalogRead'] = true;
         }
+        if (isset($result['readPlaceDependencies'])) {
+            $resultDependencies['operatorFacts'] = true;
+            if ($result['readPlaceDependencies'] !== []) {
+                $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
+            }
+        }
 
         return $resultDependencies;
     }
@@ -167,6 +173,9 @@ final class ExportDependencies
             ApiError::require(isset($set['events']) || ! in_array($view, ['activities', 'counts', 'loans', 'movements'], true), 'NOT_FOUND');
             foreach ($set['places'] as $place) {
                 ApiError::require(isset($documentPlaces[$place]) && ExportQuery::canReport($access, $place), 'NOT_FOUND');
+            }
+            foreach ($set['readPlaces'] ?? [] as $place) {
+                $access->visiblePlace($place);
             }
             foreach ($set['activities'] as $id) {
                 ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');

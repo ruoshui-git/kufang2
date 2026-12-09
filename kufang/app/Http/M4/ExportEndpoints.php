@@ -6,11 +6,11 @@ use App\Domain\Access\Access;
 use App\Domain\Exports\ExportJobs;
 use App\Domain\Exports\ExportQuery;
 use App\Domain\Exports\ExportTable;
-use App\Domain\Reports\ReportBrowse;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use App\Domain\Stock\CommandResult;
+use App\Http\InventoryQueries;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -39,10 +39,14 @@ final class ExportEndpoints
         }
         if ($command === 'GET /exports/preview') {
             ExportQuery::linked();
+            $raw = InventoryQueries::query($request);
+            if (array_key_exists('profile', $raw)) {
+                $query = $raw;
+            }
             $view = Wire::normalize($query['view'] ?? null, ExportQuery::VIEWS, '/view');
             unset($query['view']);
             self::noPaging($query);
-            $input = ['view' => $view, 'query' => ReportBrowse::httpQuery($view, $query)];
+            $input = ['view' => $view, 'query' => ExportQuery::normalize($view, $query, http: true)];
             $input['query'] = ExportQuery::singleRoot($input['query']);
             ExportQuery::authorize($store, $access, $input);
             $scope = ExportQuery::scope($access, $input['query']['placeId'] ?? null);
@@ -78,11 +82,7 @@ final class ExportEndpoints
         $query = (array) $input['query'];
         self::noPaging($query, '/query');
         ExportQuery::linked();
-        try {
-            $input['query'] = ReportBrowse::normalize($input['view'], $query);
-        } catch (ApiError $error) {
-            throw new ApiError($error->error, $error->field === null ? '/query' : '/query'.$error->field);
-        }
+        $input['query'] = ExportQuery::normalize($input['view'], $query, path: '/query');
         unset($input['query']['limit'], $input['query']['cursor']);
         $input['query'] = ExportQuery::singleRoot($input['query'], '/query');
         if ($input['format'] === 'csv') {

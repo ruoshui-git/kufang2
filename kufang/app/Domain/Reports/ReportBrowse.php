@@ -103,6 +103,7 @@ final class ReportBrowse
             }
             $count++;
             ApiError::require($maximum === null || $count <= $maximum, 'LIMIT');
+            ($scope['observeRow'] ?? null)?->__invoke($row);
             if ($all) {
                 foreach ($sourceFields as $field) {
                     foreach ($row[$field] ?? [] as $id => $present) {

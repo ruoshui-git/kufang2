@@ -15,6 +15,29 @@ final class ExportQuery
 
     public const OPERATOR_PROJECTION = 2;
 
+    private const DISPLAY_ONLY_COLUMNS = ['remainingDays'];
+
+    /** @param array<string,mixed> $raw
+     * @return array<string,mixed>
+     */
+    public static function normalize(string $view, array $raw, bool $http = false, string $path = ''): array
+    {
+        try {
+            $query = $http ? ReportBrowse::httpQuery($view, $raw) : ReportBrowse::normalize($view, $raw);
+        } catch (ApiError $error) {
+            throw new ApiError($error->error, $error->field === null && $path === '' ? null : $path.$error->field);
+        }
+        if (($query['profile'] ?? null) === 'operator') {
+            $displayOnly = array_intersect($query['columns'], self::DISPLAY_ONLY_COLUMNS);
+            if ($displayOnly !== []) {
+                ApiError::require(! isset($raw['columns']), 'INVALID_FIELD', $path.'/columns/'.array_key_first($displayOnly));
+                $query['columns'] = array_values(array_diff_key($query['columns'], $displayOnly));
+            }
+        }
+
+        return $query;
+    }
+
     /** @param array<string,mixed> $query
      * @return array<string,mixed>
      */
@@ -98,19 +121,22 @@ final class ExportQuery
     public static function result(Store $store, Access $access, array $input, array $scope, string $now, bool $all, bool $admission = false, ?string $spillPath = null): array
     {
         self::linked();
+        $operator = ($input['query']['profile'] ?? null) === 'operator';
+        $dependencies = null;
         if ($all) {
             $scope['maxRows'] = $admission ? self::maxRows('csv') : self::maxRows($input['format']);
             $scope['rowMode'] = $admission ? 'sources' : 'export';
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
+            if ($operator) {
+                $dependencies = new OperatorExportDependencies($store, $access, $input['view'], $input['query']);
+                $scope['observeRow'] = $dependencies->observe(...);
+            }
         }
-        $operator = ($input['query']['profile'] ?? null) === 'operator';
         $result = ReportBrowse::result($store, $access, $input['view'], $input['query'], $now, $scope, $all, $spillPath);
-        if ($all && $operator) {
-            $query = $result['query'];
-            $result['catalogDependency'] = $access->mode('catalog_read') === 'direct'
-                && (isset($query['categoryIds']) || ($query['stockless'] ?? false) || ($query['uncategorized'] ?? false)
-                    || in_array('category', [...$query['columns'], ...$query['groupBy'], $query['sort']], true));
+        if ($dependencies !== null) {
+            $result['catalogDependency'] = $dependencies->catalogRead();
+            $result['readPlaceDependencies'] = $dependencies->readPlaces();
         }
         if ($admission) {
             return $result;
@@ -131,11 +157,33 @@ final class ExportQuery
         $result['restrictions'] = array_values($restrictions);
         if ($operator && ! $all) {
             $result['formatLimits'] = ['xlsx' => self::maxRows('xlsx'), 'csv' => self::maxRows('csv'), 'pdf' => self::maxRows('pdf')];
-            $matches = (new ReportAccess($store, $access, $now))->places($input['query']);
-            $result['scopeNarrower'] = array_diff($matches, $scope['places']) !== [];
+            $result['scopeNarrower'] = self::scopeNarrower($store, $access, $input['view'], $input['query'], $scope, $now, $result['totals']['rowCount']);
         }
 
         return $result;
+    }
+
+    /** @param array<string, mixed> $query
+     * @param  array<string, mixed>  $scope
+     */
+    private static function scopeNarrower(Store $store, Access $access, string $view, array $query, array $scope, string $now, string $exportRows): bool
+    {
+        $readable = new ReportAccess($store, $access, $now);
+        if (array_diff($readable->places($query), $scope['places']) !== []) {
+            return true;
+        }
+        if (! in_array($view, ['movements', 'loans', 'counts', 'activities'], true)) {
+            return false;
+        }
+        $restrictedDocuments = array_diff($readable->eligiblePlaces(null), $scope['documentPlaces']) !== [];
+        $restrictedActivities = ! $scope['globalReport'] && $access->mode('manage_people') === 'direct';
+        if (! $restrictedDocuments && ! $restrictedActivities) {
+            return false;
+        }
+        // Equal leaf sets can still exclude whole records with an endpoint outside the report envelope.
+        $screen = ReportBrowse::result($store, $access, $view, $query + ['limit' => 1], $now, thumbnails: false);
+
+        return $screen['totals']['rowCount'] !== $exportRows;
     }
 
     public static function maxRows(string $format): int
