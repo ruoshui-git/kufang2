@@ -236,7 +236,7 @@ defineExpose({ focus })
 .browse-table-frame :deep(.browse-band-anchor) { display: none; }
 .browse-table-frame :deep(tr:has(.browse-group-band)) { position: sticky; z-index: 9; top: calc(var(--browse-thead) + var(--group-row-height)); }
 .browse-table-frame :deep(tr:has(.browse-group-band[data-level='1'])) { z-index: 10; top: var(--browse-thead); }
-.browse-table-frame :deep(tr:has(.browse-group-band) > td) { padding: 0; border: none; }
+.browse-table-frame :deep(tr:has(.browse-group-band) > td) { height: var(--group-row-height); padding: 0; border: none; }
 .browse-table-frame :deep(.browse-group-band) { position: sticky; left: 0; width: min(100cqi, 100%); }
 .browse-scroll-frame { container-type: inline-size; }
 .browse-column-header { display: flex; align-items: center; position: relative; padding-inline-end: 12px; white-space: nowrap; min-height: var(--cell-control); }
