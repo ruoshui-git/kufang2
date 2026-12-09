@@ -12,7 +12,7 @@ defineProps<{ data: ExportListData; session: Session }>()
   <Head title="导出任务" />
   <Shell :session="session">
     <h1>导出任务</h1>
-    <Link href="/browse/stock" class="text-link touch">从库存报表导出</Link>
+    <Link href="/browse/stock?profile=operator" class="text-link touch">从库存报表导出</Link>
     <p v-if="data.rows.length === 0">没有可查看的导出任务。</p>
     <ul v-else class="export-list">
       <li v-for="job in data.rows" :key="job.id" class="panel">

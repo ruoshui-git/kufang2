@@ -39,6 +39,7 @@ final class ReportEndpoints
         '/browse/movements' => ['browse.movements', 'ReportBrowse', 'GET /browse/movements'],
         '/browse/counts' => ['browse.counts', 'ReportBrowse', 'GET /browse/counts'],
         '/browse/activities' => ['browse.activities', 'ReportBrowse', 'GET /browse/activities'],
+        '/activities/{id}' => ['activities.show', 'OperatorActivity', 'GET /operator/activities/{id}'],
         '/browse/reconciliation' => ['browse.reconciliation', 'ReportBrowse', 'GET /browse/reconciliation'],
         '/saved-views' => ['saved-views', 'SavedViews', 'GET /saved-views'],
     ];

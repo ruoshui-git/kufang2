@@ -9,7 +9,11 @@ const title = (key: string) => column(key, { pin: true, width: 170, min: 108, ro
 const status = (key: string) => column(key, { roles: { table: 'field', list: 'meta', card: 'meta' } })
 const count = (key: string, label: string) => column(key, { label, numeric: true, width: 98 })
 const time = column('effectiveAt', { width: 165, format: row => typeof row.cells.effectiveAt === 'string' ? siteTime(row.cells.effectiveAt) : '—' })
-const record = title('recordId')
+export function documentHref(row: OperatorRow) {
+  return row.links.find(link => /^\/(events|loans|counts|activities)\//.test(link.href))?.href
+}
+
+const record = { ...title('recordId'), href: documentHref }
 const item = { ...stockColumns.itemName, grain: undefined }
 const place = { ...stockColumns.place, fields: ['placeCodePath', 'placeLabel'], grain: undefined }
 const lot = { ...stockColumns.lot, grain: undefined }
@@ -49,7 +53,8 @@ function endpoint(key: string, label: string) {
 
 const fields: Record<string, BrowseColumn> = {
   ...stockColumns, cover, place, lot, serial, itemName: item, recordId: record,
-  effectiveAt: time, activity: title('activity'), kind: status('kind'), state: status('state'), archived: status('archived'),
+  effectiveAt: time, activity: { ...title('activity'), href: row => row.links.find(link => link.href.startsWith('/activities/'))?.href },
+  kind: status('kind'), state: status('state'), archived: status('archived'),
   expiry: status('expiry'), remainingDays: expiryDays, expiryMonth: column('expiryMonth', { label: '效期月份' }),
   sourcePlace: endpoint('sourcePlace', '来源'), destinationPlace: endpoint('destinationPlace', '去向'), origin: endpoint('origin', '借出库位'),
   itemCount: count('itemCount', '物品种数'), lineCount: count('lineCount', '观察数'),

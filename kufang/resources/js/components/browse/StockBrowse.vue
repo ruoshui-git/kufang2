@@ -11,7 +11,7 @@ import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
-import { lensCell, lensColumns, lensDisplayKeys, lensQuery, lensSpec } from './lensRegistry'
+import { documentHref, lensCell, lensColumns, lensDisplayKeys, lensQuery, lensSpec } from './lensRegistry'
 import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPosition } from './stockPosition'
 import { identity, sortsFor, stockUrl, useOperatorBrowse } from './stockQuery'
 import {
@@ -141,7 +141,7 @@ function unitLabel(code: string) {
 }
 
 function rowHref(row: OperatorRow) {
-  if (identityColumn.value !== 'itemName') return row.links.find(link => /^\/(events|loans|counts|activities)\//.test(link.href))?.href
+  if (identityColumn.value !== 'itemName') return documentHref(row)
   const item = Array.isArray(row.id) ? row.id[1] : row.cells.itemName ? row.links.find(link => link.href.startsWith('/items/'))?.href.split('/')[2] : null
   return itemLink(row)?.href ?? (props.stockUi?.catalog && item ? `/admin/catalog/items/${encodeURIComponent(item)}` : undefined)
 }
