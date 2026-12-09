@@ -578,3 +578,20 @@ Compared with the original dashboard and editor references and with D-080 (libra
 | M7UX-23 | Low | In the picker dialog the open option list overlaps the 取消 button. | Let the list portal over the footer, or reserve space for it. |
 
 **M7UX3 disposition (root, 2026-12-09):** fix M7UX-19..23 in Phase 4 before the perf protocol and axe matrix are finalized, because they change the measured pages. Recapture into `m7-shots/phase4/` for root review.
+
+## Review M7UX4 — root visual review of Phase 4 captures (`m7-shots/phase4/`, builds up to `a0a95d2`, 2026-12-09)
+M7UX-19..23 are resolved:
+- Editors use library controls in the original layout: back link, icon and subtitle, main card, summary rail (a sheet on phone), sticky footer, and the automatic or explicit time toggle.
+- The dashboard is the card layout with header actions, quick-action buttons and a scope line.
+- Admin lists use the shared toolbar and table with a proper breadcrumb.
+- Detail pages have header actions, linked tables and `UEmpty`.
+
+The remaining polish:
+
+| ID | Severity | Finding | Required fix |
+|---|---|---|---|
+| M7UX-24 | Medium | Editors show unit codes instead of labels: "m7pack" in the 录入单位 select, the row's "查找时可用 2 m7pack" and the 操作摘要 rail. The same item's detail page shows 包. | Use the shared unit-label formatter everywhere in editors and pickers, and add the unit-code guard from M7UX-15 to the editor tests. |
+| M7UX-25 | Medium | Detail tables (item 库存分布, loan 借出/待结算) left-align their quantity columns. Catalog rows top-align code, unit and status against the vertically centered thumbnail and name. | Use the shared numeric column definition (right-aligned, tabular) in detail tables. Vertically center every cell in rows that carry a thumbnail (shared table, matching the M7UX2 recheck nit). |
+| M7UX-26 | Low | Dashboard 近期货物流动 labels every row "库存操作 · N", shows thumbnails on only some rows, and prints four metrics per row. On phone the stat tiles stack one per row, so 库存概览 alone fills the first screen. | Row = kind label and record number, item thumbnail and name (or "N 种物品"), and one signed quantity with unit, as in the movement list. Phone stat tiles go in a 2-column grid. |
+
+**Disposition (root, 2026-12-09):** M7UX-24..26 are fixed in the Phase 4 polish before the perf protocol and axe matrix are finalized. No re-review round is needed: root checks them in the milestone verification.
