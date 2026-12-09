@@ -158,7 +158,7 @@ test('login, operator stock filters, Inertia asset mismatch and ordered keyset p
   await expect(page).toHaveURL(url => !url.searchParams.has('cursor') && url.searchParams.get('sort') === 'itemName')
 })
 
-test('receipt editor, transfer, settlement, count, printable record and report', async ({ page, request, baseURL }) => {
+test('receipt editor, transfer, settlement, count, printable record and report', async ({ page, request, baseURL, isMobile }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed, draft, receipt, workflows } = await seedScenario(origin, true)
   if (!workflows) throw new Error('Workflow fixtures missing.')
@@ -241,9 +241,20 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await expect(page.getByRole('button', { name: '打印凭证' })).toBeVisible()
   })
 
+  async function expectTransferNote(note: string) {
+    const trigger = page.getByTestId('editor-summary-trigger')
+    if (isMobile) await trigger.click()
+    const summary = page.getByRole(isMobile ? 'dialog' : 'complementary', { name: '操作摘要' })
+    await expect(summary.getByText(note, { exact: true })).toBeVisible()
+    if (isMobile) {
+      await summary.getByRole('button', { name: '关闭', exact: true }).last().click()
+      await expect(summary).toHaveCount(0)
+    }
+  }
+
   await privateResponse(await page.goto(`/drafts/${transfer.id}`), true)
   await expect(page.getByRole('heading', { name: '审核调拨草稿' })).toBeVisible()
-  await expect(page.getByText(transferNote)).toBeVisible()
+  await expectTransferNote(transferNote)
   await expect(page.getByRole('button', { name: '目标库位', exact: true })).toContainText(destinationLabel)
   await expect(page.locator('main')).not.toContainText(seed.destination)
   await capture(page, 'transfer-review')
@@ -259,7 +270,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   expect(await stale.json()).toEqual({ error: { code: 'STALE_VERSION', field: null } })
   await expect(page.getByRole('alert')).toBeFocused()
   await page.getByRole('link', { name: '重新加载草稿' }).click()
-  await expect(page.getByText('合成调拨更新备注')).toBeVisible()
+  await expectTransferNote('合成调拨更新备注')
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
 
