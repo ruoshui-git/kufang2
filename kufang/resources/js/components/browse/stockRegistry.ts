@@ -1,0 +1,145 @@
+import { unitName } from '../../locale'
+import { headers, type BrowseResult, type Cell, type ReportQuery, type ReportRow, type Totals } from '../../reportBrowse'
+
+export type BrowseLayout = 'table' | 'list' | 'card'
+export type GroupKey = (string | boolean | null)[]
+export type PrefixGroup = { key: GroupKey; parentKey: GroupKey | null; label: string; totals: Totals; childCount: string }
+export type Cover = { state: 'ready' | 'pending' | 'failed'; url: string | null }
+export type OperatorRow = ReportRow & {
+  operator?: { thumbnail: Cover | null; links: ReportRow['links'] }
+}
+export type OperatorResult = Omit<BrowseResult, 'rows'> & {
+  rows: OperatorRow[]
+  operator: { prefixGroups: PrefixGroup[]; matchedItemCount: string | null; facets: Record<string, unknown> }
+}
+export type StockQuery = ReportQuery
+type Role = 'cover' | 'identity' | 'amount' | 'meta' | 'field'
+type StockColumn = {
+  label: string
+  roles: Record<BrowseLayout, Role>
+  width: number
+  min: number
+  max: number
+  exportKeys: string[]
+  fields: string[]
+  pin?: boolean
+  sortable?: boolean
+  group?: string
+  grain?: string
+  format?: (row: OperatorRow, layout: BrowseLayout) => string
+}
+
+const field = { table: 'field', list: 'field', card: 'field' } as const
+function column(key: string, options: Partial<StockColumn> = {}): StockColumn {
+  return {
+    label: headers[key] ?? key, roles: field, width: 130, min: 80, max: 320,
+    exportKeys: [key], fields: [key], ...options,
+  }
+}
+
+export function decimal(value: string) {
+  return value.replace(/^-/, '−')
+}
+
+function amount(value: Cell | undefined, unit: Cell | undefined, withUnit: boolean): string {
+  if (Array.isArray(value)) return value.map(part => `${decimal(part.quantity)} ${unitName(part.baseUnit)}`).join('、')
+  if (typeof value !== 'string') return '—'
+  return withUnit && typeof unit === 'string' ? `${decimal(value)} ${unitName(unit)}` : decimal(value)
+}
+
+function quantity(key: string, primary = false) {
+  const roles = primary ? { table: 'field', list: 'amount', card: 'amount' } as const : field
+  return column(key, {
+    roles,
+    fields: [key, 'baseUnit'],
+    format: (row, layout) => amount(row.cells[key], row.cells.baseUnit, layout !== 'table'),
+  })
+}
+
+export const stockColumns = {
+  cover: column('cover', { label: '封面', roles: { table: 'cover', list: 'cover', card: 'cover' }, width: 66, min: 56, max: 124, exportKeys: [], fields: [] }),
+  itemName: column('itemName', { roles: { table: 'identity', list: 'identity', card: 'identity' }, width: 152, min: 112, max: 420, pin: true, sortable: true }),
+  itemCode: column('itemCode', { roles: { table: 'field', list: 'field', card: 'meta' }, sortable: true, group: 'itemCode' }),
+  available: quantity('available', true),
+  baseUnit: column('baseUnit', {
+    width: 86, min: 68, max: 180, sortable: true, group: 'baseUnit',
+    format: row => typeof row.cells.baseUnit === 'string' ? unitName(row.cells.baseUnit) : '—',
+  }),
+  category: column('category', { label: '分类', roles: { table: 'field', list: 'field', card: 'meta' } }),
+  place: column('place', {
+    fields: ['placeCodePath', 'placeLabel'], exportKeys: ['placeCodePath', 'placeLabel'],
+    sortable: true, group: 'place', grain: 'locationDetail', width: 190,
+    format: row => String(row.cells.placeCodePath ?? row.cells.placeLabel ?? row.cells.place ?? '—'),
+  }),
+  lot: column('lot', { grain: 'lotDetail', sortable: true, group: 'lot' }),
+  serial: column('serial', { grain: 'serialDetail', sortable: true }),
+  loaned: quantity('loaned'),
+  damaged: quantity('damaged'),
+  total: quantity('total'),
+  note: column('note', { width: 180, max: 480 }),
+} satisfies Record<string, StockColumn>
+
+export type ColumnKey = keyof typeof stockColumns
+export const columnKeys = Object.keys(stockColumns) as ColumnKey[]
+export const layoutOptions = [
+  { label: '表格', value: 'table', icon: 'i-lucide-table' },
+  { label: '列表', value: 'list', icon: 'i-lucide-list' },
+  { label: '卡片', value: 'card', icon: 'i-lucide-layout-grid' },
+] as const
+const layoutDefaults: Record<BrowseLayout, ColumnKey[]> = {
+  table: ['cover', 'itemName', 'itemCode', 'available', 'baseUnit', 'category', 'place', 'lot', 'serial'],
+  list: ['cover', 'itemName', 'available', 'category', 'itemCode', 'place', 'lot', 'serial'],
+  card: ['cover', 'category', 'itemCode', 'itemName', 'available', 'place', 'lot', 'serial'],
+}
+
+export function columnsFor(query: StockQuery) {
+  return columnKeys.filter(key => !stockColumns[key].grain || query[stockColumns[key].grain] === true)
+}
+
+export function arrangeColumns(layout: BrowseLayout, query: StockQuery, preference: { hidden: ColumnKey[]; shown: ColumnKey[]; order: ColumnKey[] }) {
+  const allowed = columnsFor(query)
+  const defaults = layoutDefaults[layout]
+  const visible = allowed.filter(key => key === 'itemName' || (key === 'serial' && query.serialDetail === true)
+    || (!preference.hidden.includes(key) && (defaults.includes(key) || preference.shown.includes(key))))
+  const order = [...new Set([...preference.order, ...defaults, ...columnKeys])]
+  return order.filter(key => visible.includes(key))
+}
+
+export function itemLink(row: OperatorRow) {
+  return row.operator?.links.find(link => /^\/items\/[^/?#]+(?:\?.*)?$/.test(link.href))
+}
+
+export function cellText(row: OperatorRow, key: ColumnKey, layout: BrowseLayout) {
+  return stockColumns[key].format?.(row, layout) ?? String(row.cells[key] ?? '—')
+}
+
+export const grainFields = [
+  { key: 'locationDetail', label: '库位明细' },
+  { key: 'lotDetail', label: '批次明细' },
+  { key: 'serialDetail', label: '序列号明细' },
+] as const
+export const searchFields = [
+  { value: 'item', label: '物品名称、编号及别名' },
+  { value: 'lot', label: '批次' },
+  { value: 'place', label: '库位' },
+  { value: 'barcode', label: '条码（精确）' },
+  { value: 'serial', label: '序列号（精确）' },
+]
+export const statusOptions = [
+  { value: 'all', label: '全部库存' },
+  { value: 'available', label: '有可用库存' },
+  { value: 'loaned', label: '有借出库存' },
+  { value: 'damaged', label: '有损坏库存' },
+]
+export const itemStatusOptions = [
+  { value: 'all', label: '全部物品状态' }, { value: 'active', label: '启用' }, { value: 'retired', label: '停用' },
+]
+export const trackingOptions = [
+  { value: 'none', label: '不跟踪' }, { value: 'lot', label: '批次' }, { value: 'serial', label: '序列号' },
+]
+export const stockFilterLabels: Record<string, string> = {
+  placeId: '库位', placeIds: '库位', itemId: '物品', lotId: '批次', unitId: '序列号', categoryIds: '分类',
+  baseUnits: '单位', tracking: '跟踪方式', itemStatus: '物品状态', stockStatus: '库存状态',
+  uncategorized: '未分类', stockless: '所选范围无库存', asOfDay: '历史日期', asOf: '历史截止',
+  locationDetail: '库位明细', lotDetail: '批次明细', serialDetail: '序列号明细',
+}
