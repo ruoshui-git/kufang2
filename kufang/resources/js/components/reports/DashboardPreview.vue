@@ -1,19 +1,28 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { kindName, unitName } from '../../locale'
-import { headers, type DashboardRow } from '../../reportBrowse'
+import { headers, type DashboardRow, type RecentMovementDisplay } from '../../reportBrowse'
 import ListDate from '../ListDate.vue'
 import BrowseCover from '../browse/BrowseCover.vue'
 import { decimal, movementQuantity } from '../browse/stockRegistry'
 
-defineProps<{ rows: DashboardRow[]; unitLabels?: Record<string, string> }>()
+const props = defineProps<{ rows: DashboardRow[]; unitLabels?: Record<string, string>; movementDisplay?: RecentMovementDisplay[] }>()
+const displayRows = computed(() => {
+  const displayById = new Map(props.movementDisplay?.map(entry => [entry.eventId, entry]))
+  return props.rows.map(row => ({
+    ...row,
+    movement: typeof row.id === 'string' ? displayById.get(row.id) : undefined,
+  }))
+})
 </script>
 
 <template>
   <UEmpty v-if="!rows.length" icon="i-lucide-inbox" title="暂无可查看的记录" :ui="{ root: 'py-5' }" />
   <ul v-else class="divide-y divide-default">
-    <li v-for="row in rows" :key="row.href + JSON.stringify(row.id)" class="flex flex-wrap items-center gap-2 py-2"
+    <li v-for="row in displayRows" :key="row.href + JSON.stringify(row.id)" class="flex flex-wrap items-center gap-2 py-2"
       :data-dashboard-movement="row.movement ? '' : undefined">
-      <BrowseCover v-if="row.movement || row.thumbnail" :cover="row.thumbnail" :name="row.movement?.itemName ?? row.title" />
+      <BrowseCover v-if="row.movement || row.thumbnail" :cover="row.movement ? row.movement.thumbnail : row.thumbnail"
+        :name="row.movement?.itemName ?? row.title" />
       <div class="flex-1 min-w-28">
         <ULink :to="row.href" external class="font-medium text-primary underline underline-offset-2 break-words">
           {{ row.movement ? `${kindName(row.movement.kind)} · ${row.id}` : row.title }}

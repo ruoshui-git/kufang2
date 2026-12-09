@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { kindName, unitName } from '../../locale'
-import { reportPath, type DashboardData } from '../../reportBrowse'
+import { reportPath, type DashboardData, type RecentMovementDisplay } from '../../reportBrowse'
 import BrowseTotals from '../browse/BrowseTotals.vue'
 import { decimal } from '../browse/stockRegistry'
 import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string> }>()
+const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
@@ -91,7 +91,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters })"
           external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
       </div>
-      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" />
+      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
     </UCard>
 
     <UCard class="dashboard-distribution">

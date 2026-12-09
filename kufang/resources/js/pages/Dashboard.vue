@@ -8,13 +8,13 @@ import ExportQueue from '../components/ExportQueue.vue'
 import ListDate from '../components/ListDate.vue'
 import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
 import { listDate } from '../locale'
-import { reportPath, views, type DashboardData, type ReportQuery } from '../reportBrowse'
+import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
 import type { Session } from '../wire'
 
 const props = defineProps<{
   session: Session
   data: DashboardData
-  dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string> }
+  dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }
 }>()
 const initial = new URLSearchParams(location.search)
 const appliedPlace = initial.get('placeId')
@@ -130,7 +130,7 @@ function pickPeriod(days: number | 'month') {
       </nav>
     </header>
 
-    <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels">
+    <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
           <UButton class="touch" color="neutral" variant="outline" type="button"
