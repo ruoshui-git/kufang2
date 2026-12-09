@@ -98,7 +98,7 @@ test('D-084 aggregate stock counts only positive holdings in readable places as 
         ->and(get(STOCK, $itemQuery)['rows'][0]['cells'])
         ->toBe(['locationCount' => '2', 'lotCount' => null, 'placeCodePath' => null]);
     expect(array_column(get(STOCK, $itemQuery)['columns'], 'type'))->toBe(['count', 'count', 'text']);
-    error(request('GET', path(STOCK, ['columns' => 'locationCount'])), 422, 'INVALID_FIELD', '/columns/0');
+    error(request('GET', path(STOCK, ['columns' => 'locationCount'])), 422, 'INVALID_FIELD', '/columns');
     error(request('GET', path(STOCK, OP + ['locationDetail' => 'true', 'columns' => 'lotCount'])), 422, 'INVALID_FIELD', '/columns/0');
 });
 
