@@ -802,3 +802,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
       - The table is a thin adapter on `UTable`. Phase 1B first proves grouped rows and roving focus on `UTable`, using `body-top`/`expanded`/cell slots, and may build a custom renderer only with recorded evidence of a gap.
   16. **M7SR-17:** acceptance assertions are tightened as listed, with exact outcomes per surface. R14's tray shows only fields in the native job DTO.
 - **Approved by:** root under D-046.
+
+## D-083: M7 Phase 1 review deferred while accounts are out of credits — root decision under D-046 (2026-12-08)
+- **Evidence:** Phase 1 is integrated at `integration/m7` `bc318ca` (`docs/project/reports/M7-Phase-1.md`).
+  - Movement data p50 fell from 1,292 to 127 ms and loans from 369 to 62 ms.
+  - Covers add exactly 3 SQL statements.
+  - 53 Pest tests (2,900 assertions) and 12 Playwright cases pass.
+
+  codex_ws1, ws2, ws4 and ws5 are out of credits, and the personal account is limited until about 05:41Z. Phase 1 authors include ws4, ws3 and the personal account, so no author-independent account is available.
+- **Ruling:** Phase 2 proceeds on ws3 now. The independent Phase 1 review runs on the first refilled account that authored none of Phase 1. If that comes after Phase 2 lands, one review covers both phases, each against its own diff. Its findings are fixed before Phase 3 builds on them. The milestone-level root review is unchanged.
+- **Approved by:** root under D-046.
