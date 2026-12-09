@@ -130,7 +130,8 @@ test('M7 operator operation lineage matches the committed event and disappears w
         'effectiveAt' => $posted['effectiveAt'], 'eventHref' => $event,
     ]]);
     expect(array_column(get('/operator/items/'.$item, actor: Fixture::WEST)['links'], 'href'))->toContain($event);
-    $fixture->native->grant(Fixture::WEST, ['read'], Fixture::SHELF, 'deny');
+    $fixture->sql("INSERT INTO capability (account_id, name, place_id, mode) VALUES (?, 'read', ?, 'deny')",
+        [uid(Fixture::WEST), uid(Fixture::SHELF)]);
     error(request('GET', $path, actor: Fixture::WEST), 404, 'NOT_FOUND');
     expect(in_array($event, array_column(get('/operator/items/'.$item, actor: Fixture::WEST)['links'], 'href'), true))->toBeFalse();
 })->group(INTAKE_V2);

@@ -31,7 +31,7 @@ final class ApiRequest
         try {
             $recoverLogoutToken = $command === 'POST /session/logout-token';
             $write = ! $recoverLogoutToken && ! str_starts_with($command, 'GET ');
-            $endpoint = Endpoints::forCommand($command);
+            $endpoint = $write ? null : Endpoints::forCommand($command);
             $upload = match ($command) {
                 'POST /uploads' => Media::upload($request),
                 'POST /media/uploads' => MediaEndpoints::upload($request),
@@ -111,10 +111,11 @@ final class ApiRequest
                             ApiError::require(hash_equals($digest, hash('sha256', $upload['bytes'])), 'INVALID_FIELD', '/digest');
                             $body = (object) ['digest' => $digest, 'mediaType' => $upload['type']];
                         }
-                        if ($endpoint !== null && $endpoint !== WorkflowEndpoints::class) {
-                            $input = $endpoint::normalize($command, $body);
+                        $writer = Endpoints::forWrite($command);
+                        if ($writer !== null) {
+                            $input = $writer::normalize($command, $body);
                             $key = CommandInput::requestKey($request, $command);
-                            $result = (new CommandBus)->executeM4($store, $access, $hooks, $endpoint, $command, $target, $input,
+                            $result = (new CommandBus)->executeM4($store, $access, $hooks, $writer, $command, $target, $input,
                                 $key, $attempt, $upload['bytes'] ?? null, Session::tokenDigest($request));
 
                             $response = ApiResponse::data($result->data, $result->status, $result->replayed ? ['Idempotency-Replayed' => 'true'] : []);
