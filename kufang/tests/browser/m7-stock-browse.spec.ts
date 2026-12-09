@@ -162,6 +162,11 @@ test('UTable spans both server prefixes, pins identity, resizes and roves with a
     await page.mouse.move(handle.x + handle.width / 2 + 20, handle.y + handle.height / 2)
     await page.mouse.up()
     await expect(resize).toHaveAttribute('aria-valuenow', String(initialWidth + 12))
+  } else {
+    await page.keyboard.press('End')
+    await expect(identity).not.toHaveCSS('position', 'sticky')
+    await page.keyboard.press('Home')
+    await expect(identity).toHaveCSS('position', 'sticky')
   }
   const scroller = page.locator('.browse-scroller')
   await scroller.evaluate(el => { el.scrollLeft = 180; el.scrollTop = 100 })

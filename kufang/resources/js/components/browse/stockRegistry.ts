@@ -58,7 +58,7 @@ function quantity(key: string, primary = false) {
 
 export const stockColumns = {
   cover: column('cover', { label: '封面', roles: { table: 'cover', list: 'cover', card: 'cover' }, width: 66, min: 56, max: 124, exportKeys: [], fields: [] }),
-  itemName: column('itemName', { roles: { table: 'identity', list: 'identity', card: 'identity' }, width: 168, min: 112, max: 420, pin: true, sortable: true }),
+  itemName: column('itemName', { roles: { table: 'identity', list: 'identity', card: 'identity' }, width: 152, min: 112, max: 420, pin: true, sortable: true }),
   itemCode: column('itemCode', { roles: { table: 'field', list: 'field', card: 'meta' }, sortable: true, group: 'itemCode' }),
   available: quantity('available', true),
   baseUnit: column('baseUnit', {

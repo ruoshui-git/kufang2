@@ -334,6 +334,5 @@ onBeforeUnmount(() => clearTimeout(debounce))
   .browse-search { flex-basis: 8rem; }
   .browse-controls :deep(button), .browse-layout-bar :deep(button), .browse-chip-remove, .browse-pagination :deep(button) { min-height: var(--touch-size); }
   .browse-chip-remove { min-width: var(--touch-size); justify-content: center; }
-  .browse-toolbar { position: static; }
 }
 </style>

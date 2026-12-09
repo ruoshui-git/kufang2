@@ -1,16 +1,26 @@
 <script setup lang="ts">
+import { useIntersectionObserver } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import type { Cover } from './stockRegistry'
 
 const props = defineProps<{ cover?: Cover | null; name: string; interactive?: boolean }>()
 const emit = defineEmits<{ open: [url: string] }>()
 const failed = ref(false)
+const root = ref<HTMLElement>()
+const nearViewport = ref(false)
+const { isSupported, stop } = useIntersectionObserver(root, entries => {
+  if (entries.some(entry => entry.isIntersecting)) {
+    nearViewport.value = true
+    stop()
+  }
+}, { rootMargin: '300px 0px' })
 const url = computed(() => {
   const path = props.cover?.url
   return props.cover?.state === 'ready' && path && /^\/api\/v1\/attachments\/[0-9a-f-]+\/thumbnail$/i.test(path) ? path : ''
 })
 watch(() => props.cover, () => { failed.value = false })
 const ready = computed(() => Boolean(url.value && !failed.value))
+const load = computed(() => ready.value && (nearViewport.value || !isSupported.value))
 const label = computed(() => {
   if (failed.value || props.cover?.state === 'failed') return '封面不可用'
   if (props.cover?.state === 'pending') return '封面处理中'
@@ -19,12 +29,13 @@ const label = computed(() => {
 </script>
 
 <template>
-  <div class="browse-cover" :data-m7-thumbnail="ready ? url : undefined">
-    <UButton v-if="ready && interactive" class="cover-button" color="neutral" variant="ghost" type="button"
+  <div ref="root" class="browse-cover" :data-m7-thumbnail="load ? url : undefined">
+    <UButton v-if="load && interactive" class="cover-button" color="neutral" variant="ghost" type="button"
       :aria-label="`查看封面：${name}`" @click="emit('open', url)">
       <img :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
     </UButton>
-    <img v-else-if="ready" :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
+    <img v-else-if="load" :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
+    <USkeleton v-else-if="ready" class="size-full" aria-hidden="true" />
     <div v-else class="cover-placeholder" role="img" :aria-label="label" :title="label">
       <UIcon :name="cover?.state === 'pending' ? 'i-lucide-clock-3' : 'i-lucide-image-off'" aria-hidden="true" />
     </div>
