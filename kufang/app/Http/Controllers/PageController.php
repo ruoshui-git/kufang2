@@ -26,6 +26,7 @@ use App\Http\InventoryQueries;
 use App\Http\LoanCountQueries;
 use App\Http\M4\Endpoints;
 use App\Http\M4\MediaEndpoints;
+use App\Http\M4\ReportEndpoints;
 use App\Http\MovementQueries;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -77,6 +78,7 @@ final class PageController
                         $data = match ($component) {
                             'Dashboard' => (new OperatorDashboard($store, $access, $now))->read(InventoryQueries::query($request) + ['profile' => 'operator']),
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
+                            'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
                         if ($component === 'OperatorItem') {

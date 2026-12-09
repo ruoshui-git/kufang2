@@ -48,13 +48,27 @@ final class ReportEndpoints
     /** @param array<string,string> $target
      * @return array<string,mixed>
      */
-    public static function read(Store $store, Access $access, string $command, array $target, Request $request, string $now): array
+    public static function read(Store $store, Access $access, string $command, array $target, Request $request, string $now, bool $forPage = false): array
     {
         $query = InventoryQueries::query($request);
         if (str_starts_with($command, 'GET /browse/')) {
             $view = basename($command);
+            $filters = ReportBrowse::httpQuery($view, $query);
+            // The first browser page already needs the registry's default fields in every layout.
+            if ($forPage && ($filters['profile'] ?? null) === 'operator' && ! isset($query['columns']) && ! isset($filters['cursor'])) {
+                $displayFields = match ($view) {
+                    'movements' => $filters['layout'] === 'lines'
+                        ? ['sourcePlace', 'destinationPlace']
+                        : ['sourcePlace', 'destinationPlace', 'itemCount'],
+                    'loans' => $filters['layout'] === 'lines'
+                        ? ['activity', 'origin']
+                        : ['activity', 'origin', 'itemCount'],
+                    default => [],
+                };
+                $filters['columns'] = array_values(array_unique([...$filters['columns'], ...$displayFields]));
+            }
 
-            return ReportBrowse::result($store, $access, $view, ReportBrowse::httpQuery($view, $query), $now);
+            return ReportBrowse::result($store, $access, $view, $filters, $now);
         }
         if ($command === 'GET /operator/places') {
             return (new OperatorPlaces($store, $access))->browse($query);

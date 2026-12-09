@@ -17,6 +17,11 @@ test('operator tables fit their default columns and document metadata uses the s
   await expect(page).toHaveURL(/\/dashboard$/)
 
   const desktop = info.project.name !== 'mobile'
+  const projectionReads: string[] = []
+  page.on('request', request => {
+    const { pathname } = new URL(request.url())
+    if (/^\/api\/v1\/browse\/(movements|loans)$/.test(pathname)) projectionReads.push(pathname)
+  })
   for (const lens of ['movements', 'loans'] as const) {
     for (const grain of desktop ? ['records', 'lines'] : ['lines']) {
       await page.goto(`/browse/${lens}?profile=operator&layout=${grain}&placeId=${seed.temple}`)
@@ -74,6 +79,7 @@ test('operator tables fit their default columns and document metadata uses the s
     await page.keyboard.press('Escape')
     await expect(create).toBeFocused()
   }
+  expect(projectionReads).toEqual([])
 
   if (!desktop) {
     let release!: () => void
@@ -86,7 +92,7 @@ test('operator tables fit their default columns and document metadata uses the s
     const projected = page.waitForRequest(projection)
     const results = page.locator('.browse-result')
     try {
-      await page.goto(`/browse/movements?profile=operator&layout=lines&placeId=${seed.temple}`)
+      await page.goto(`/browse/movements?profile=operator&layout=lines&placeId=${seed.temple}&columns=itemName`)
       await projected
       await expect(results).toHaveAttribute('aria-busy', 'true')
       const before = await results.boundingBox()

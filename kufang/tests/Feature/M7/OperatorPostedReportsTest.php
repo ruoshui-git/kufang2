@@ -21,6 +21,7 @@ use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\lot;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
@@ -31,6 +32,38 @@ use function Tests\Feature\M4Blackbox\weightedItem;
 require_once __DIR__.'/../M4Blackbox/Support.php';
 
 uses(ProjectionTestCase::class);
+
+test('initial posted browser lists include their display columns in the authorized result', function (): void {
+    seed();
+    post('/receipts', receipt(A, qty: '8'), BASELINE);
+    post('/transfers', ['lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
+    ]]);
+    post('/loans', ['memberId' => uid(Fixture::MEMBER), 'dueOn' => null, 'lines' => [
+        line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(1890)]],
+    ]]);
+    $headers = clock() + ['X-Inertia' => 'true'];
+    foreach (['movements' => ['sourcePlace', 'destinationPlace'], 'loans' => ['activity', 'origin']] as $view => $fields) {
+        $url = '/browse/'.$view;
+        foreach (['records', 'lines'] as $grain) {
+            $query = ['profile' => 'operator', 'layout' => $grain, 'limit' => '1'];
+            $default = get($url, $query);
+            expect(array_intersect($fields, $default['query']['columns']))->toBe([]);
+            [$status, $body] = \sendRaw('GET', path($url, $query), actor: Fixture::ADMIN, headers: $headers);
+            $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+            $expected = $grain === 'records' ? [...$fields, 'itemCount'] : $fields;
+            $columns = [...$default['query']['columns'], ...$expected];
+            $expanded = get($url, $query + ['columns' => implode(',', $columns)]);
+            expect($status)->toBe(200)
+                ->and($page['component'])->toBe('OperatorBrowse')
+                ->and($page['props']['data'])->toBe($expanded);
+
+            [$status, $body] = \sendRaw('GET', path($url, $query + ['columns' => 'recordId']), actor: Fixture::ADMIN, headers: $headers);
+            $explicit = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+            expect($status)->toBe(200)->and($explicit['props']['data']['query']['columns'])->toBe(['recordId']);
+        }
+    }
+});
 
 test('operator movements fence whole records then group and total matched child effects', function (): void {
     $fixture = seed();
