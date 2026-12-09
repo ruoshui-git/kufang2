@@ -24,7 +24,7 @@ const emit = defineEmits<{ submit: []; clear: [] }>()
   border: 1px solid var(--control-boundary); border-radius: var(--radius-control); background: var(--surface);
 }
 .browse-search:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
-.browse-search :deep(.browse-search-input) { flex: 1; width: auto; min-width: 5rem; padding-inline: .45rem; border: 0; outline: 0; }
+.browse-search :deep(.browse-search-input) { flex: 1; width: auto; min-width: 5rem; min-height: var(--touch-size); padding-inline: .45rem; border: 0; outline: 0; }
 .browse-search :deep(.browse-search-leading), .browse-search :deep(.browse-search-trailing) {
   position: static; padding: 0; pointer-events: auto;
 }

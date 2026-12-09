@@ -481,7 +481,7 @@ onBeforeUnmount(() => {
           </template>
           <template #actions>
             <UModal v-if="showSearch" v-model:open="scanOpen" title="扫码查找" description="扫码或输入完整编码。">
-              <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
+              <UButton class="touch" type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
               <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
             </UModal>
             <StockFilters :key="revision" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
