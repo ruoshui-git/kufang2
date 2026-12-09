@@ -5,7 +5,7 @@ import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { ApiError, api } from './api'
 import { csrfToken, refreshScope, requireLogin, takeAccessDenial } from './privacy'
 import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
-import { destinations, moreLinks, routeContext, stockLinks } from './operatorRoutes'
+import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
 import type { DisplayPreference, LoginResult, Session } from './wire'
 
 const { session } = defineProps<{ session: Session | null }>()
@@ -20,7 +20,7 @@ const nav = ref<HTMLElement>()
 const environmentLabels = { development: '开发', sample: '演示', staging: '预发布' }
 const environment = computed(() => page.props.uiEnvironment ?? null)
 const parent = computed(() => destinations[context.value.destination])
-const breadcrumbs = computed(() => context.value.pathname === parent.value.href || context.value.pathname.startsWith('/admin')
+const breadcrumbs = computed(() => context.value.pathname === routePathname(parent.value.href) || context.value.pathname.startsWith('/admin')
   ? []
   : [{ label: parent.value.label, to: parent.value.href, external: true }])
 
@@ -138,7 +138,7 @@ async function signOut() {
   <main id="main" class="content" tabindex="-1">
     <nav v-if="session && !desktop && context.destination === 'stock'" aria-label="库存导航" class="actions">
       <UButton v-for="link in stockLinks" :key="link.to" :to="link.to" external class="touch"
-        color="neutral" variant="ghost" :aria-current="link.to === context.pathname ? 'page' : undefined">{{ link.label }}</UButton>
+        color="neutral" variant="ghost" :aria-current="routePathname(link.to) === context.pathname ? 'page' : undefined">{{ link.label }}</UButton>
     </nav>
     <UBreadcrumb v-if="session && breadcrumbs.length && (desktop || context.destination !== 'stock')" aria-label="当前位置" :items="breadcrumbs" />
     <p v-if="accessDenied" class="error" role="alert">当前账号无权执行此操作。</p>

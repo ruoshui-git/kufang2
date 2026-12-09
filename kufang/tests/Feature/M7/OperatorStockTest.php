@@ -45,6 +45,34 @@ function echoQuery(array $echo): array
     return $result;
 }
 
+test('M7 marked stock opens the authorized operator page with its default location fields', function (): void {
+    seed();
+    post('/receipts', receipt(A, qty: '5'), BASELINE);
+    $headers = ['X-Inertia' => 'true'];
+    $url = STOCK.'?placeId='.uid(A);
+
+    [$status, $body] = \sendRaw('GET', $url.'&profile=operator&locationDetail=true', actor: Fixture::WEST, headers: $headers);
+    $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+    expect($status)->toBe(200)
+        ->and($page['component'])->toBe('OperatorBrowse')
+        ->and($page['props']['data']['rows'][0]['cells'])->toMatchArray([
+            'placeCodePath' => 'P210/P211', 'placeLabel' => 'M2 place 211', 'available' => '5',
+        ])
+        ->and($page['props']['data']['operator'])->toHaveKey('matchedItemCount');
+
+    [$status, $body] = \sendRaw('GET', $url, actor: Fixture::WEST, headers: $headers);
+    $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+    expect($status)->toBe(200)
+        ->and($page['component'])->toBe('ReportBrowse')
+        ->and($page['props']['data'])->not->toHaveKey('operator');
+
+    [$status, $body] = \sendRaw('GET', STOCK.'?profile=operator&placeId='.uid(B), actor: Fixture::WEST, headers: $headers);
+    $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+    expect($status)->toBe(404)
+        ->and($page['component'])->toBe('M4ReadError')
+        ->and($page['props']['data'])->toBeNull();
+});
+
 test('M7 stock shares cutoff arithmetic and full prefix totals across live pages', function (): void {
     $fixture = seed();
     post('/receipts', receipt(A, qty: '5'), BASELINE);

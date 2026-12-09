@@ -5,7 +5,9 @@ export type BrowseLayout = 'table' | 'list' | 'card'
 export type GroupKey = (string | boolean | null)[]
 export type PrefixGroup = { key: GroupKey; parentKey: GroupKey | null; label: string; totals: Totals; childCount: string }
 export type Cover = { state: 'ready' | 'pending' | 'failed'; url: string | null }
-export type OperatorRow = ReportRow & {
+type OperatorCell = Cell | number | { first: number; last: number }
+export type OperatorRow = Omit<ReportRow, 'cells'> & {
+  cells: Record<string, OperatorCell>
   operator?: { thumbnail: Cover | null; links: ReportRow['links'] }
 }
 export type OperatorResult = Omit<BrowseResult, 'rows'> & {
@@ -41,7 +43,7 @@ export function decimal(value: string) {
   return value.replace(/^-/, '−')
 }
 
-function amount(value: Cell | undefined, unit: Cell | undefined, withUnit: boolean): string {
+function amount(value: OperatorCell | undefined, unit: OperatorCell | undefined, withUnit: boolean): string {
   if (Array.isArray(value)) return value.map(part => `${decimal(part.quantity)} ${unitName(part.baseUnit)}`).join('、')
   if (typeof value !== 'string') return '—'
   return withUnit && typeof unit === 'string' ? `${decimal(value)} ${unitName(unit)}` : decimal(value)

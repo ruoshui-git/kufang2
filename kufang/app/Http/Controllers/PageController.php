@@ -177,6 +177,9 @@ final class PageController
         if (isset($props['status'])) {
             return Inertia::render('M4ReadError', $props)->toResponse($request)->setStatusCode($props['status']);
         }
+        if ($component === 'ReportBrowse' && isset($props['data']['operator'])) {
+            $component = 'OperatorBrowse';
+        }
         if ($component === 'DraftReview' && isset($props['movementOptions'])) {
             $component = 'MovementDraft';
         }

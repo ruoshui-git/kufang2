@@ -98,7 +98,8 @@ final class ReportColumns
         $serial = $query['serialDetail'] ? ['serial'] : [];
 
         return match ($view) {
-            'stock' => ['itemName', 'itemCode', 'available', 'baseUnit', 'category', ...$place, ...$lot, ...$serial],
+            'stock' => ['itemName', 'itemCode', 'available', 'baseUnit', 'category',
+                ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []), ...$lot, ...$serial],
             'locations' => ['itemName', 'itemCode', 'place', ...$lot, ...$serial, 'total', 'baseUnit'],
             'expiry' => ['itemName', 'itemCode', 'category', 'lot', ...$serial, 'first', 'last', 'remainingDays', 'onHand', 'baseUnit', ...$place],
             'damage' => ['itemName', 'itemCode', 'damaged', 'baseUnit', ...$lot, ...$serial, ...$place],

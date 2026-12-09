@@ -1,6 +1,6 @@
 export const destinations = {
   home: { label: '首页', href: '/dashboard' },
-  stock: { label: '库存', href: '/browse/stock' },
+  stock: { label: '库存', href: '/browse/stock?profile=operator' },
   movements: { label: '货物流动', href: '/browse/movements' },
   loans: { label: '借用', href: '/browse/loans' },
   more: { label: '更多', href: '/more' },
@@ -39,8 +39,12 @@ const routeGroups: ReadonlyArray<{ destination: Destination; pattern: RegExp }> 
 
 const editorRoute = /^\/(?:movements\/new\/[^/]+|counts\/new|loans\/new|settlements\/new|loans\/[^/]+\/settle|events\/[^/]+\/correct)\/?$/
 
+export function routePathname(url: string) {
+  return url.split(/[?#]/, 1)[0] ?? '/'
+}
+
 export function routeContext(url: string) {
-  const pathname = url.split(/[?#]/, 1)[0] ?? '/'
+  const pathname = routePathname(url)
   const destination = routeGroups.find(group => group.pattern.test(pathname))?.destination ?? 'more'
 
   return { pathname, destination, editor: editorRoute.test(pathname) }
