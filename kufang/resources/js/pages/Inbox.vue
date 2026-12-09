@@ -58,6 +58,6 @@ async function changeRead(row: InboxEntry) {
     <a v-if="inbox.nextCursor" class="text-link touch w-fit" :href="queryPath('/inbox', {
       cursor: inbox.nextCursor, unreadOnly: unreadOnly ? 'true' : null,
     })">下一页</a>
-    <NotificationSettings id="notification-settings" :session="session" />
+    <NotificationSettings :session="session" />
   </Shell>
 </template>
