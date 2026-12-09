@@ -162,18 +162,57 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await page.goto('/movements/new/transfer')
   await chooseMenuOption(page, page.getByRole('button', { name: '默认目标库位', exact: true }), new RegExp(destinationLabel))
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
-  await chooseStock(page, lampName)
-  const secondSource = await openStockPicker(page)
-  await page.clock.runFor(1200)
-  await expect(page).toHaveURL(/\/movements\/new\/transfer$/)
-  await expect(secondSource).toBeVisible()
-  await secondSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlName)
-  await secondSource.getByRole('option', { name: new RegExp(bowlName) }).click()
-  await secondSource.getByRole('button', { name: '加入明细' }).click()
-  await expect(secondSource).toHaveCount(0)
+  const firstSource = await openStockPicker(page)
+  await firstSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(lampName)
+  await firstSource.getByRole('option', { name: new RegExp(lampName) }).click()
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+
+  const draftsPath = '**/api/v1/drafts'
+  let releaseSave!: () => void
+  const holdSave = new Promise<void>(resolve => { releaseSave = resolve })
+  let saveStarted = false
+  await page.route(draftsPath, async route => {
+    saveStarted = true
+    await holdSave
+    await route.continue()
+  }, { times: 1 })
+  const saveButton = page.getByRole('button', { name: '保存草稿', exact: true })
   const targets = page.getByRole('button', { name: '目标库位', exact: true })
-  await chooseMenuOption(page, targets.nth(1), /合成盘点库位/)
-  await saveReview(page)
+  const persisted = page.waitForResponse(response => response.url().endsWith('/api/v1/drafts')
+    && response.request().method() === 'POST')
+  try {
+    await firstSource.getByRole('button', { name: '加入明细' }).click()
+    await expect(firstSource).toHaveCount(0)
+    const secondSource = await openStockPicker(page)
+    await page.clock.runFor(1200)
+    await expect(page).toHaveURL(/\/movements\/new\/transfer$/)
+    await expect(secondSource).toBeVisible()
+    expect(saveStarted).toBe(false)
+
+    await secondSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlName)
+    await page.clock.runFor(200)
+    await secondSource.getByRole('option', { name: new RegExp(bowlName) }).click()
+    await secondSource.getByRole('button', { name: '加入明细' }).click()
+    await expect(secondSource).toHaveCount(0)
+    await targets.nth(1).click()
+    await page.clock.runFor(1200)
+    expect(saveStarted).toBe(false)
+    await page.getByRole('listbox', { name: '目标库位' }).getByRole('option', { name: /合成盘点库位/ }).click()
+    await expect(saveButton).toBeEnabled()
+
+    await page.clock.resume()
+    await expect.poll(() => saveStarted).toBe(true)
+    await expect(saveButton).toBeDisabled()
+  } finally {
+    releaseSave()
+  }
+  const response = await persisted
+  expect(response.status()).toBe(201)
+  expect(response.request().postDataJSON()).toMatchObject({ input: { lines: [
+    { itemId: seed.lamp, to: seed.destination }, { itemId: seed.bowl, to: seed.countPlace },
+  ] } })
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  await expect(page.getByRole('button', { name: '确认入账', exact: true })).toBeEnabled()
   await expect(targets.first()).toContainText(destinationLabel)
   await expect(targets.nth(1)).toContainText('合成盘点库位')
   expect((await wire<{ place: { id: string } }>(page.request, '/preferences/destinations/transfer')).place.id).toBe(seed.destination)

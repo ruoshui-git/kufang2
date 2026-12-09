@@ -334,7 +334,7 @@ const errorText = computed(() => {
               label="重复的当地时间，请选择时区偏移" placeholder="请选择一个时刻"
               :items="instants.map(value => ({ value, label: `${siteTime(value)} · ${value.slice(11, 19)} UTC` }))" @update:model-value="buffer" />
           </EditorEffectiveTime>
-          <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled"
+          <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled" :editor="editor"
             @update:model-value="changeDestination" />
           <MovementSource v-model:place="sourcePlace" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
             :mode="operation" :fefo="isIssue" :as-of="wireTime()" :editor="editor" :disabled="disabled"
@@ -350,7 +350,7 @@ const errorText = computed(() => {
                 <EditorSelect :id="`movement-unit-${row.id}`" v-model="row.line.entryUnit" label="录入单位" :disabled="disabled"
                   :items="[...new Set([row.line.entryUnit, ...entryOptions(row.line).map(unit => unit.entryUnit)])].map(value => ({ value, label: unitName(value) }))"
                   @update:model-value="editQty(row.line, row.line.qty)" />
-                <EditorSelect v-if="kind === 'transfer'" :id="`transfer-to-${row.id}`" label="目标库位" :disabled="disabled"
+                <EditorSelect v-if="kind === 'transfer'" :id="`transfer-to-${row.id}`" label="目标库位" :disabled="disabled" :editor="editor"
                   :model-value="row.followsDefault ? '' : row.line.to ?? ''"
                   :items="[{ value: '', label: defaultDestinationLabel(row.line) },
                     ...allDestinations(row.line).map(place => ({ value: place.id, label: placeName(place), disabled: !place.selectable }))]"
