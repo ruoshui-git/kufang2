@@ -41,3 +41,33 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   await picker.getByRole('button', { name: '取消', exact: true }).click()
   await expect(trigger).toBeVisible()
 })
+
+test('rechecks a staged stock selection before adding it to the native receipt editor', async ({ page, baseURL }) => {
+  const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
+  await page.goto('/login')
+  await page.getByLabel('账号').fill(seed.principal.login)
+  await page.getByLabel('密码').fill(seed.principal.password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/dashboard$/)
+  await page.goto(`/browse/stock?profile=operator&placeId=${seed.origin}`)
+
+  await page.getByRole('button', { name: '选择', exact: true }).click()
+  await page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true }).click()
+  const selection = page.locator('.browse-selection')
+  await selection.getByRole('button', { name: '入库', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: '检查所选项目' })
+  await expect(modal).toContainText('已核对 1 项')
+  const authorization = page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/v1/operator/picker' && url.searchParams.get('mode') === 'receipt'
+      && url.searchParams.get('itemId') === seed.lamp
+  })
+  await modal.getByRole('button', { name: '继续填写' }).click()
+  await expect(page).toHaveURL(/\/movements\/new\/receipt$/)
+  expect((await authorization).status()).toBe(200)
+  await expect(page.getByText('已检查 1 个所选来源')).toBeVisible()
+  await page.getByRole('button', { name: '将所选来源加入草稿' }).click()
+  await expect(page.getByRole('button', { name: lampName, exact: true })).toBeVisible()
+  await expect(page.getByText('已检查 1 个所选来源')).toHaveCount(0)
+  expect(page.url()).not.toContain(seed.lamp)
+})

@@ -1,6 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { api, ApiError, handleAccessError } from './api'
-import { queryPath } from './admin'
 import type { PageRows } from './wire'
 
 export function usePrivatePages<Row>(path: string) {
@@ -15,7 +14,9 @@ export function usePrivatePages<Row>(path: string) {
     busy.value = true
     failed.value = false
     try {
-      const page = await api<PageRows<Row>>(queryPath(path, { cursor: next.value }), { signal: request.signal })
+      const url = new URL(path, window.location.origin)
+      if (next.value) url.searchParams.set('cursor', next.value)
+      const page = await api<PageRows<Row>>(url.pathname + url.search, { signal: request.signal })
       rows.value = [...rows.value, ...page.rows]
       next.value = page.nextCursor
     } catch (error) {

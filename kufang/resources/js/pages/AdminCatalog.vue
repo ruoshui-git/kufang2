@@ -4,6 +4,7 @@ import type { TableColumn } from '@nuxt/ui'
 import AdminShell from '../components/AdminShell.vue'
 import CatalogStructure from '../components/CatalogStructure.vue'
 import ItemForm from '../components/ItemForm.vue'
+import OperatorUnitList from '../components/OperatorUnitList.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { categoryName, queryPath } from '../admin'
 import type { CatalogItem, CatalogOptions, PageRows, Session } from '../wire'
@@ -19,6 +20,7 @@ const q = ref(original.q ?? '')
 const category = ref(original.uncategorized === 'true' ? 'uncategorized' : original.categoryId ?? '')
 const inactive = ref(original.includeRetired === 'true')
 const creating = ref(writable && location.hash === '#new-item')
+const unitPath = ref('/operator/units')
 function filter() {
   location.assign(queryPath(path, { q: q.value, categoryId: category.value === 'uncategorized' ? null : category.value,
     uncategorized: category.value === 'uncategorized' || null, includeRetired: inactive.value || null }))
@@ -37,6 +39,12 @@ const columns: TableColumn<CatalogItem>[] = [
 <template>
   <AdminShell title="物品目录" :session="session">
     <CatalogStructure :session="session" :options="catalogOptions" :writable="writable" />
+    <UModal title="计量单位" description="查看当前目录中引用每个单位的物品数。">
+      <UButton type="button" variant="outline" color="neutral">查看计量单位</UButton>
+      <template #body>
+        <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+      </template>
+    </UModal>
     <UButton v-if="writable" class="touch" type="button" :aria-expanded="creating" @click="creating = !creating">{{ creating ? '关闭新建物品' : '新建物品' }}</UButton>
     <div v-if="creating" id="new-item">
       <ItemForm :session="session" :options="catalogOptions" @saved="openItem" />
