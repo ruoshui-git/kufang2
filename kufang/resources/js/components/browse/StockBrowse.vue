@@ -101,6 +101,7 @@ const entries = computed(() => {
 })
 const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
+const filtersChanging = computed(() => criteria.value !== appliedCriteria.value)
 const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
 const operationLinks: Record<string, { label: string; to: string; icon: string }> = {
   receipt: { label: '入库', to: '/movements/new/receipt', icon: 'i-lucide-package-plus' },
@@ -576,7 +577,9 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="restarted" role="status" class="browse-notice">结果已更新，已从第一页重新加载。</p>
-          <p v-if="busy && result" role="status" class="browse-notice">正在更新筛选条件，仍显示上次查询结果。</p>
+          <p v-if="busy && result" role="status" :class="filtersChanging ? 'browse-notice' : 'sr-only'">
+            {{ filtersChanging ? '正在更新筛选条件，仍显示上次查询结果。' : '正在刷新结果。' }}
+          </p>
           <div v-if="busy && !result" role="status" :aria-label="`正在加载${title}`" class="browse-loading">
             <USkeleton v-for="line in 4" :key="line" class="browse-skeleton" />
           </div>
