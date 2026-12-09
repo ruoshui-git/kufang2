@@ -53,11 +53,11 @@ async function openStockPicker(page: Page) {
   return page.getByRole('dialog', { name: '选择来源库存' })
 }
 
-async function chooseStock(page: Page, name: string) {
+async function chooseStock(page: Page, query: string, match = query) {
   const picker = await openStockPicker(page)
   const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
-  await search.fill(name)
-  await page.getByRole('listbox').getByRole('option', { name: new RegExp(name) }).click()
+  await search.fill(query)
+  await page.getByRole('listbox').getByRole('option', { name: new RegExp(match) }).click()
   await picker.getByRole('button', { name: '加入明细' }).click()
   await expect(picker).toHaveCount(0)
 }
@@ -131,9 +131,9 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).click()
   await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-VALID/ })).toBeVisible()
   await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ })).toHaveCount(0)
-  await page.keyboard.press('Escape')
   await sources.getByRole('button', { name: '取消', exact: true }).click()
-  await chooseStock(page, 'SYN-EXPIRED')
+  await chooseStock(page, '合成批次库存', 'SYN-EXPIRED')
+  await showSupplementaryRecords(page)
   await page.getByLabel('发放用途或备注').fill('合成过期批发放')
   await saveReview(page)
   const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
