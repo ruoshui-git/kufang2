@@ -657,7 +657,9 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified for the operator implementation.** The Phase 3 PostgreSQL worker gate passed 60 selected cases with 2,854 assertions. The Phase 4 cutover and export worker gate passed 22 cases with 1,091 assertions. The cutover recheck plus the native document, scope, history and serial reads passed 36 cases with 2,345 assertions. The final M7 suite at `57d0be7` passed 53 PostgreSQL cases with 2,392 assertions. Pint, Larastan, Vue type checking and ESLint passed. The 16 focused browser cases passed across the initial run and the fixture-label recheck at `d510c05`. These suites overlap and their counts are reported separately. [Phase 3 verification](../docs/project/reports/M7-Phase-3.md#verification-on-wsl2) · [Final Phase 4 verification](../docs/project/reports/M7-Phase-4.md#m7ux4-polish)
 
-**Pending.** D-086 requires cumulative author-independent review and its fixes before the fresh-clone milestone gate for the integrated M7 application. The pre-UI baseline above remains the measured gate comparison. [D-086](../docs/project/DECISIONS.md#L844)
+**Verified pre-review regression rerun.** A fresh detached clone at `600212d` passed the full milestone gate in 1,644.34 seconds. Pest passed 528 native tests with 18,249 assertions and three production tests with 20 assertions. Playwright passed 178 with the same four skips, zero failures and zero flakes. All 87 SQL probes and 45 shared database tests passed. Independent runner parity was exact at 84 passed, zero failed and three deferred, with 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and zero reconciliation failures. The report explains the count increases and records the three native shards and repaired browser cases. [Fresh-clone verification](../docs/project/reports/M7-Phase-4.md#pre-review-full-suite-regression-gate)
+
+**Pending.** D-086 orders the cumulative author-independent review and its fixes before the final milestone gate. [D-086](../docs/project/DECISIONS.md#L844)
 
 ## Thumbnail performance
 

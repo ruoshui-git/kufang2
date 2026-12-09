@@ -98,3 +98,24 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 **Verified results.** The 1,680 samples recorded zero hard failures and zero latency outliers. The highest median per-scenario p50/p95 was 151.8/174.4 ms on data requests, 580.0/613.6 ms on settled view paint and 711.2/793.6 ms on visible thumbnails. The raw samples also verified the byte and CLS ceilings. The report retains all 48 distributions and three-run summaries. [Full timings](../../../kufang/RESULTS.md#thumbnail-performance)
 
 **Pending under D-085.4 and D-086.3.** The author-independent review of Phases 1–3 and resolution of its findings precede the fresh-clone milestone gate. [Review and gate ordering](../DECISIONS.md#L853)
+
+## Pre-review full-suite regression gate
+
+**Verified.** Root's initial fresh-clone gate at `70f1b19` found three native and 24 browser failures. The native cases now exercise the dashboard and mapped holdings redirects, the canonical stock lens's authorization before Inertia props or version handling, and numeric sort with stable ties and cursor rejection. The sort fixture uses one base unit as required by D-082. The frozen API still rejects the legacy sort argument. The focused native recheck passed all three cases with 46 assertions. [Original gate](../TASK_LEDGER.md#L187) · [Dashboard and legacy redirect](../../../kufang/tests/Feature/FoundationTest.php) · [Inventory checks](../../../kufang/tests/Feature/InventoryTest.php)
+
+**Verified.** The app defers autosave navigation while the source picker is open, clears posting actions during stale draft recovery, and uses Inertia links for inbox notices so Back reauthorizes the inbox after source revocation. The export preview has a full-size keyboard target. The shared editor select passes option objects to Reka and preserves the native empty-string default. The browser tests exercise the current controls and keep their original native write, history, and focus assertions. The updated movement case holds the second picker open across an autosave interval. The phone transfer test opens the summary drawer to verify both the original and reloaded notes. All 24 previously failing desktop and phone cases passed across the focused recheck and the movement rerun. [Source picker](../../../kufang/resources/js/components/MovementSource.vue) · [Draft recovery](../../../kufang/resources/js/pages/DraftReview.vue) · [Inbox](../../../kufang/resources/js/pages/Inbox.vue) · [Export preview](../../../kufang/resources/js/components/ExportQueue.vue) · [Editor select](../../../kufang/resources/js/components/editors/EditorSelect.vue) · [Movement regression](../../../kufang/tests/browser/m3-movement.spec.ts) · [Phone transfer regression](../../../kufang/tests/browser/operator.spec.ts)
+
+**Verified at `600212dfe730bb49ec6b704c8c97c756d249d128`.** The root-requested fresh-clone regression rerun of `scripts/m-gate.sh milestone` exited zero in 1,644.34 seconds on WSL2. The checkout was detached at the reported commit. The gate removed its disposable containers, volumes, networks and image tags. [Gate command and cleanup](../../../scripts/m-gate.sh) · [Baseline measurements](M7-G.md#integration-confirmation-at-4b8bc19)
+
+| Suite | Fresh-clone result |
+| --- | --- |
+| Native Pest | 528 passed, 18,249 assertions. The three shards recorded 161 / 5,831, 132 / 5,555 and 235 / 6,863. |
+| Production | 3 passed, 20 assertions. Hooks-off refusal and HTTP smoke passed. |
+| Playwright | 178 passed, the same 4 skips, zero failures and zero flakes. Browser wall time was 677 seconds. |
+| Independent runner | 84 passed, zero failed, 3 deferred. Exactly 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and zero reconciliation failures. |
+| SQL probes and shared database | 87/87 and 45/45 passed. |
+| Static checks and audits | Pint, Larastan, Vue type checking, ESLint, dependency audit and publication scan passed. |
+
+**Verified count parity.** The native increase over the 474 tests and 15,816 assertions at the M6 baseline is 54 tests and 2,433 assertions. The M7 native suite contributes 53 tests and 2,392 assertions. The M3 operator-lineage test contributes one test and 37 assertions. The updated redirect and authorization cases add four assertions. Playwright adds 14 scenarios at both widths for 28 additional passes over the 150-pass baseline. Comparing the two pre-review browser reports matched all 182 scenario and viewport combinations by name, including the two mobile export skips and the two dev CSP skips. Every case that failed in the first run passed in the rerun. [M7 native suite](../../../kufang/tests/Feature/M7) · [M3 lineage case](../../../kufang/tests/Feature/M3Blackbox/TransactionIntakeTest.php)
+
+**Pending under D-085.4 and D-086.3.** The cumulative author-independent review is still due. Its findings and their verified fixes precede the final milestone gate. [Review and gate ordering](../DECISIONS.md#L853)
