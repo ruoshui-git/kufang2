@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import { randomUUID } from 'node:crypto'
-import { connectFixtureDb, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import { chooseMenuOption, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, openEditorDisclosure, seedScenario, synthetic, wire } from './fixtures.ts'
 import type { Count, Draft, Loan, LoginResult, Posted, EventRecord } from '../../resources/js/wire.ts'
 
 test.skip(synthetic, 'Loan and count workflows exercise the native posting and authorization engine.')
@@ -172,17 +172,21 @@ test('dated and undated checkouts and an ordered multi-borrower settlement', asy
   const session = await login(page, seed.principal)
   const checkoutIds: string[] = []
   const allocations: string[] = []
-  for (const [index, memberId] of [seed.memberId, otherMember].entries()) {
+  for (const [index, memberName] of memberNames.entries()) {
     await page.goto('/loans/new')
-    await page.getByLabel('借出库位').selectOption(seed.origin)
-    await page.getByRole('button', { name: new RegExp(`添加 ${lampName}`) }).click()
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '借出库位', exact: true }), /合成起始库位/)
+    await page.getByRole('button', { name: '添加物品', exact: true }).click()
+    const sources = page.getByRole('dialog', { name: '选择来源库存' })
+    await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(lampName)
+    await sources.getByRole('option', { name: new RegExp(lampName) }).click()
+    await sources.getByRole('button', { name: '加入明细', exact: true }).click()
     await page.getByLabel('第 1 项借出数量').fill(index === 0 ? '2' : '1')
     await page.getByLabel('搜索借用人').fill(memberNames[index]!)
     await page.getByRole('button', { name: '查找借用人', exact: true }).click()
-    await page.getByLabel('借用人', { exact: true }).selectOption(memberId)
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '借用人', exact: true }), memberName)
     await page.getByLabel('搜索活动').fill(activityNames[index]!)
     await page.getByRole('button', { name: '查找活动', exact: true }).click()
-    await page.getByLabel('活动', { exact: true }).selectOption(activities[index]!)
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '活动', exact: true }), activityNames[index]!)
     if (index === 0) await page.getByLabel('应还日期').fill('2027-01-02')
     const result = await confirmDraft(page)
     checkoutIds.push(result.eventId)
@@ -219,15 +223,18 @@ test('dated and undated checkouts and an ordered multi-borrower settlement', asy
     await expect(selected.nth(0)).toContainText('正在载入借用明细')
     releaseFirst()
     await expect(selected.nth(0)).toContainText(memberNames[1]!)
-    await selected.nth(0).getByLabel('结算结果').selectOption('lost')
+    await chooseMenuOption(page, selected.nth(0).getByRole('combobox', { name: '结算结果' }), '遗失')
     await page.getByLabel('第 2 项结算数量').fill('1')
-    await selected.nth(1).getByLabel('结算结果').selectOption('damaged')
-    await selected.nth(1).getByLabel('归还库位').selectOption(seed.destination)
-    await page.getByLabel('结算时间').fill('2026-10-15T11:59')
+    await chooseMenuOption(page, selected.nth(1).getByRole('combobox', { name: '结算结果' }), '损坏归还')
+    await chooseMenuOption(page, selected.nth(1).getByRole('combobox', { name: '归还库位' }), new RegExp(destinationLabel))
+    const time = page.getByRole('region', { name: '结算时间' })
+    await time.getByRole('button', { name: '指定时间', exact: true }).click()
+    await time.getByLabel('日期（纽约）', { exact: true }).fill('2026-10-15')
+    await time.getByLabel('时间（纽约，24 小时制）', { exact: true }).fill('11:59')
     await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
     await page.getByRole('button', { name: '确认入账', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('结算时间超出允许的借用期间')
-    await page.getByLabel('结算时间').fill('')
+    await time.getByRole('button', { name: '使用自动时间', exact: true }).click()
     const settled = await confirmDraft(page)
     const record = await wire<EventRecord>(page.request, `/events/${settled.eventId}/record`)
     expect(record.lines.map(line => line.allocations[0]!.loan?.allocationId)).toEqual([allocations[1], allocations[0]])
@@ -294,14 +301,14 @@ test('count observations survive paging and scanning, then renew stale basis and
   await page.getByRole('checkbox', { name: /合成盘点库位/ }).check()
   await page.getByRole('checkbox', { name: /合成入库库位/ }).check()
   await page.getByRole('button', { name: '开始盘点' }).click()
-  await page.getByLabel('每页明细').selectOption('10')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '每页明细' }), /^10/)
   const list = page.getByRole('list', { name: '盘点录入明细' })
   const first = list.getByRole('textbox', { name: /合成分页物品.*实盘数量/ }).first()
   const firstName = await list.getByRole('heading', { name: /合成分页物品/ }).first().innerText()
   await first.fill('1')
   await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
   const draftPath = new URL(page.url()).pathname
-  await page.getByLabel('每页明细').selectOption('10')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '每页明细' }), /^10/)
   await page.getByRole('button', { name: '下一页库存' }).click()
   const nextHeading = list.getByRole('heading', { name: /合成分页物品/ }).first()
   await expect(nextHeading).not.toHaveText(firstName)
@@ -310,8 +317,7 @@ test('count observations survive paging and scanning, then renew stale basis and
   await expect(page.getByRole('list', { name: '已录入盘点数量' })).toContainText(firstName)
   await expect(page.getByRole('heading', { name: '已录入 2 项' })).toBeVisible()
 
-  const locate = page.locator('details').filter({ has: page.getByText('扫描定位盘点明细', { exact: true }) })
-  await locate.getByText('扫描定位盘点明细', { exact: true }).click()
+  const locate = await openEditorDisclosure(page, '扫描定位盘点明细')
   await locate.getByLabel('扫描或输入编码').fill(missingTag)
   await locate.getByRole('button', { name: '解析编码' }).click()
   const serialMissing = list.getByRole('listitem').filter({ hasText: missingTag })
@@ -319,9 +325,8 @@ test('count observations survive paging and scanning, then renew stale basis and
   await serialMissing.getByLabel(`${itemName}盘点原因`).fill('合成单件未找到')
   await serialMissing.getByLabel(`${itemName}实盘数量`).fill('0')
 
-  const finding = page.locator('details').filter({ has: page.getByText('添加零账面发现', { exact: true }) })
-  await finding.getByText('添加零账面发现', { exact: true }).click()
-  await finding.getByLabel('发现库位').selectOption(seed.origin)
+  const finding = await openEditorDisclosure(page, '添加零账面发现')
+  await chooseMenuOption(page, finding.getByRole('combobox', { name: '发现库位' }), /合成起始库位/)
   await finding.getByLabel('扫描或输入编码').fill(foundTag)
   await finding.getByRole('button', { name: '解析编码' }).click()
   await finding.getByRole('button', { name: `添加发现 ${itemName}` }).click()

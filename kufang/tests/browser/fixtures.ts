@@ -256,10 +256,17 @@ export async function chooseMenuOption(page: Page, menu: Locator, name: string |
   await page.getByRole('option', { name, exact: typeof name === 'string' }).click()
 }
 
-export async function showSupplementaryRecords(page: Page) {
-  const disclosure = page.getByRole('button', { name: /^补充记录/ })
+export async function openEditorDisclosure(page: Page, name: string | RegExp) {
+  const disclosure = page.getByRole('button', { name, exact: typeof name === 'string' })
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click()
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+  const id = await disclosure.getAttribute('aria-controls')
+  if (!id) throw new Error('Editor disclosure has no controlled section.')
+  return page.locator(`[id="${id}"]`)
+}
+
+export async function showSupplementaryRecords(page: Page) {
+  return openEditorDisclosure(page, /^补充记录/)
 }
 
 export function fixtureOrigin(baseURL?: string) {
