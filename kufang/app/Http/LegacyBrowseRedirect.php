@@ -11,6 +11,7 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 
 final class LegacyBrowseRedirect
 {
+    /** @param  'stock'|'movements'|'loans'|'damage'  $view */
     public static function to(Request $request, string $view): RedirectResponse
     {
         $raw = InventoryQueries::query($request);

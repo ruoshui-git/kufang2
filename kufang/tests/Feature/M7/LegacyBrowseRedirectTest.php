@@ -19,8 +19,8 @@ test('legacy browser lists map only valid equivalent filters to marked lenses', 
     $redirect = static function (string $uri): string {
         [$status, , $headers] = \sendRaw('GET', $uri, actor: Fixture::WEST);
         expect($status)->toBe(302);
-        $location = array_values(preg_grep('/^Location: /i', $headers));
-        expect($location)->toHaveCount(1);
+        $location = array_values(array_filter($headers, static fn (string $header): bool => str_starts_with(strtolower($header), 'location: ')));
+        expect(count($location))->toBe(1);
 
         return substr($location[0], strlen('Location: '));
     };
