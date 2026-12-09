@@ -107,7 +107,7 @@ onBeforeUnmount(() => recoveryRequest.abort())
                 </UBadge>
                 <time :datetime="row.lastSavedAt">
                   <UTooltip :text="siteTime(row.lastSavedAt)" :content="{ side: 'top' }">
-                    <UButton color="neutral" variant="link" class="p-0 text-muted" :aria-label="siteTime(row.lastSavedAt)">
+                    <UButton color="neutral" variant="link" class="p-0 text-muted" :aria-label="`${relativeTime(row.lastSavedAt)}，${siteTime(row.lastSavedAt)}`">
                       {{ relativeTime(row.lastSavedAt) }}
                     </UButton>
                   </UTooltip>

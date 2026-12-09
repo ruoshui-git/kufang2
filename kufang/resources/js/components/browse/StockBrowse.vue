@@ -480,7 +480,7 @@ onBeforeUnmount(() => {
           <UButton v-if="!historical && result?.rows.length && selectionActions.length" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
-          <UFieldGroup v-if="stockUi?.createItem && !historical" class="stock-create">
+          <UFieldGroup v-if="stockUi?.createItem && !historical && !selectionMode" class="stock-create">
             <UButton to="/admin/catalog#new-item" external icon="i-lucide-package-plus">新建物品</UButton>
             <UDropdownMenu :items="createMenu" :content="{ align: 'end' }" :external-icon="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
               <UButton type="button" icon="i-lucide-chevron-down" aria-label="更多新建选项" />
@@ -578,17 +578,19 @@ onBeforeUnmount(() => {
             <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :row-href="rowHref"
               :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
               @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
-            <StageSelection v-if="selectionMode" :session="session" :view="view" :query="awaitingResult ? undefined : result.query"
-              :row-ids="selectedIds" :allowed-actions="selectionActions" @cancel="setSelectionMode(false)"
-              @remove="removeSelected" @invalidated="selectionInvalid" @stage="stageSelection" />
-            <UAlert v-if="stagedSelection" color="success" variant="soft"
-              :title="`${selectionLabels[stagedSelection.action]} · 已核对 ${stagedSelection.options.length} 条明细`" />
             <div v-if="result.nextCursor" class="browse-pagination">
               <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
               <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
                 {{ moreFailure ? '重试加载更多' : '加载更多' }}
               </UButton>
               <p v-if="moreFailure" role="alert">{{ errorMessage(moreFailure) }}</p>
+            </div>
+            <div v-if="selectionMode" class="browse-selection">
+              <StageSelection :session="session" :view="view" :query="awaitingResult ? undefined : result.query"
+                :row-ids="selectedIds" :allowed-actions="selectionActions" @cancel="setSelectionMode(false)"
+                @remove="removeSelected" @invalidated="selectionInvalid" @stage="stageSelection" />
+              <UAlert v-if="stagedSelection" color="success" variant="soft"
+                :title="`${selectionLabels[stagedSelection.action]} · 已核对 ${stagedSelection.options.length} 条明细`" />
             </div>
           </div>
         </div>
@@ -647,6 +649,11 @@ onBeforeUnmount(() => {
 .browse-loading { display: grid; gap: .35rem; }
 .browse-skeleton { height: var(--table-row-height); }
 .browse-notice { color: var(--secondary); }
+.browse-selection {
+  position: sticky; bottom: var(--operator-bottom-height); z-index: var(--layer-chrome);
+  display: grid; gap: .35rem; padding: .5rem;
+  border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--surface);
+}
 .browse-column-options { display: grid; gap: .35rem; }
 .browse-column-options li { display: flex; gap: .6rem; align-items: center; justify-content: space-between; min-height: var(--control-height); }
 .browse-column-actions { display: flex; }
@@ -665,7 +672,7 @@ onBeforeUnmount(() => {
   .browse-search :deep(.browse-search-leading) { grid-column: 1 / -1; grid-row: 2; max-width: 100%; }
   .browse-search :deep(.browse-search-trailing) { grid-row: 1; grid-column: 2; }
   .browse-chips { gap: .25rem; }
-  .browse-search :deep(button), .browse-layout-actions :deep(button), .browse-pagination :deep(button) { min-height: var(--touch-size); }
+  .browse-search :deep(button), .browse-layout-actions :deep(button), .browse-pagination :deep(button), .browse-selection :deep(button) { min-height: var(--touch-size); }
   .browse-chip { min-height: 2.35rem; }
   .browse-chip :deep(button.browse-chip-remove) { min-height: var(--touch-size); }
   .browse-chip-remove { min-width: var(--touch-size); justify-content: center; }
