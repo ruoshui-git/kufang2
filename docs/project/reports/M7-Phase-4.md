@@ -145,3 +145,7 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 | 3 | 178 | 4 | 0 | 0 | 627.466 |
 
 **Verified.** The fresh detached clone of the same commit passed `scripts/m-gate.sh milestone` in 1,666.85 seconds. Playwright matched every case and outcome in all three reset runs. Native Pest passed 528 cases with 18,249 assertions, and production Pest passed three with 20 assertions. The SQL probes passed 87/87 and shared database tests 45/45. The independent runner matched 84 passed, zero failed and three deferred, with 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries and zero reconciliation failures. Production checks, static checks, dependency audit and publication scan passed. Cleanup removed the containers, volumes, networks and image tags for both disposable verification namespaces. [Fresh-clone gate](../../../scripts/m-gate.sh)
+
+## Pre-release marked export artifacts
+
+**Verified.** Ready pre-release M7 marked exports using place paths or place/barcode search without retained publication evidence are omitted from the tray and return opaque 404 on detail and download. Regenerate an affected artifact using its original query. Root approved this behavior for the unreleased M7 profile. The M4 unmarked path and pending-job worker path retain their existing behavior. [Pre-release cases](../../../kufang/tests/Feature/M7/OperatorExportsTest.php) · [Authorization](../../../kufang/app/Domain/Exports/ExportJobs.php)
