@@ -99,6 +99,8 @@ function pickPeriod(days: number | 'month') {
           <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-down">导出</UButton>
           <template #body><ExportQueue :session="session" view="stock" :query="exportQuery" /></template>
         </UModal>
+      </div>
+      <div class="dashboard-scope-picker">
         <UPopover :content="{ align: 'end' }" @update:open="resetScope">
           <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">总览范围</UButton>
           <template #content="{ close }">
@@ -119,15 +121,14 @@ function pickPeriod(days: number | 'month') {
         </UPopover>
       </div>
       <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" show-time /></p>
+      <nav class="dashboard-quick" aria-label="快捷作业">
+        <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
+          color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>
+        <UDropdownMenu :items="more" :modal="false" :content="{ align: 'start' }">
+          <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">更多</UButton>
+        </UDropdownMenu>
+      </nav>
     </header>
-
-    <nav class="dashboard-quick" aria-label="快捷作业">
-      <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
-        color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>
-      <UDropdownMenu :items="more" :modal="false" :content="{ align: 'start' }">
-        <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">更多</UButton>
-      </UDropdownMenu>
-    </nav>
 
     <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels">
       <template #period>
@@ -154,14 +155,27 @@ function pickPeriod(days: number | 'month') {
 </template>
 
 <style scoped>
-.dashboard-header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
-.dashboard-header h1 { flex: 1; margin: 0; }
+.dashboard-header {
+  display: grid; align-items: center; gap: .5rem;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "title controls scope range" "quick quick quick quick";
+}
+.dashboard-header h1 { grid-area: title; margin: 0; }
 .dashboard-controls, .dashboard-quick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.dashboard-scope { color: var(--secondary); font-size: var(--text-label); }
+.dashboard-controls { grid-area: controls; }
+.dashboard-quick { grid-area: quick; }
+.dashboard-scope-picker { grid-area: scope; }
+.dashboard-scope { grid-area: range; color: var(--secondary); font-size: var(--text-label); }
 .dashboard-popover { width: min(22rem, calc(100vw - 2rem)); max-height: min(70vh, 40rem); overflow: auto; padding: .9rem; }
+@media (max-width: 800px) {
+  .dashboard-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title scope" "range range" "quick quick" "controls controls";
+  }
+  .dashboard-scope { text-align: end; }
+  .dashboard-controls { justify-content: flex-end; }
+}
 @media (max-width: 599px) {
-  .dashboard-header h1 { flex-basis: calc(100% - 13rem); }
-  .dashboard-scope { flex: 1 0 100%; text-align: end; }
   .dashboard-quick :deep(.quick-action) { flex: 1; min-width: 3.6rem; flex-direction: column; gap: .25rem; min-height: 3.75rem; justify-content: center; }
 }
 </style>
