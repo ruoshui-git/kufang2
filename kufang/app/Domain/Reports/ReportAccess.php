@@ -9,6 +9,7 @@ use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Commissioning\GoLiveQueries;
 use App\Domain\Counts\Counts;
 use App\Domain\People\People;
+use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 
@@ -100,9 +101,10 @@ final class ReportAccess
             }
         }
         $rooms = [];
+        $topology = new Places($this->store, $this->access);
         foreach ($places as $place) {
-            $room = $this->access->places[$place]->room_id;
-            if ($room !== null && $this->access->placeVisible($room)) {
+            $room = $topology->visibleRoom($place);
+            if ($room !== null) {
                 $rooms[$room] = true;
             }
         }

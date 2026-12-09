@@ -14,12 +14,42 @@ use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
+use function Tests\Feature\M4Blackbox\countAt;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\observation;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\seed;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
+
+test('M7IR-R06 count room links stop at a denied intermediate shelf', function (): void {
+    $fixture = seed();
+    $room = Fixture::COMMISSIONING;
+    $shelf = 1913;
+    $leaf = 1914;
+    $fixture->sql("INSERT INTO place (id,parent_id,room_id,code,label,kind,storable) VALUES (?,?,?,?,?,'shelf',false)",
+        [uid($shelf), uid($room), uid($room), 'P'.$shelf, 'Synthetic intermediate shelf']);
+    $fixture->place($leaf, $shelf, 'shelf', $room);
+    $fixture->grant(Fixture::ADMIN, ['commission']);
+    post('/openings/replace', ['roomId' => uid($room), 'expectedRevision' => 0,
+        'targets' => [observation($leaf, '5')]], BASELINE);
+    post('/rooms/'.uid($room).'/go-live', ['expectedRevision' => 1], BASELINE, status: 200);
+    $posted = countAt(1915, [observation($leaf, '3')], [$leaf], Fixture::NOW);
+    $query = ['profile' => 'operator', 'placeId' => uid($leaf)];
+    $href = '/admin/places/rooms/'.uid($room).'/go-live';
+
+    $before = get('/browse/counts', $query, Fixture::WEST)['rows'];
+    expect(array_column($before, 'id'))->toBe([$posted['eventId']])
+        ->and(array_column($before[0]['links'], 'href'))->toContain($href);
+
+    $fixture->sql("INSERT INTO capability (account_id, name, place_id, mode) VALUES (?, 'read', ?, 'deny')",
+        [uid(Fixture::WEST), uid($shelf)]);
+    $fixture->grant(Fixture::WEST, ['read'], $leaf);
+    $after = get('/browse/counts', $query, Fixture::WEST)['rows'];
+    expect(array_column($after, 'id'))->toBe([$posted['eventId']])
+        ->and(in_array($href, array_column($after[0]['links'], 'href'), true))->toBeFalse();
+});
 
 test('detail pages attach readable unit labels only to authorized browser records', function (): void {
     $fixture = seed();
