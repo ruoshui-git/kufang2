@@ -256,7 +256,7 @@ export async function chooseMenuOption(page: Page, menu: Locator, name: string |
   await page.getByRole('option', { name, exact: typeof name === 'string' }).click()
 }
 
-export async function showReceiptNotes(page: Page) {
+export async function showSupplementaryRecords(page: Page) {
   const disclosure = page.getByRole('button', { name: /^补充记录/ })
   if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click()
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true')

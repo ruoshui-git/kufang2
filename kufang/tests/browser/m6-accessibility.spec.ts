@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
-import { destinationLabel, fixtureOrigin, lampName, pdfFixture, seedReport, synthetic, wire } from './fixtures.ts'
+import { chooseMenuOption, destinationLabel, fixtureOrigin, lampName, pdfFixture, seedReport, synthetic, wire } from './fixtures.ts'
 import { accessibilityFixture, fixturePost, signInForFixture } from './m6-accessibility-fixtures.ts'
 import type { Draft, PlaceSummary } from '../../resources/js/wire.ts'
 
@@ -413,10 +413,14 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
 
   for (const operation of ['issue', 'damage']) {
     await page.goto(`/movements/new/${operation}`)
-    await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
-    await activate(page, page.getByRole('button', { name: '查找库存', exact: true }))
-    const stock = page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: lampName })
-    await activate(page, stock.getByRole('button', { name: '加入明细' }))
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), /合成起始库位/)
+    await activate(page, page.getByRole('button', { name: '添加物品', exact: true }))
+    const picker = page.getByRole('dialog', { name: '选择来源库存' })
+    const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+    await search.fill(lampName)
+    await page.getByRole('option', { name: new RegExp(lampName) }).click()
+    await expect(picker).toHaveCSS('opacity', '1')
+    await activate(page, picker.getByRole('button', { name: '加入明细' }))
     await activate(page, page.getByRole('button', { name: '保存草稿', exact: true }))
     await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]+$/)
     await activate(page, page.getByRole('button', { name: '确认入账', exact: true }))

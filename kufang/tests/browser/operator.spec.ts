@@ -5,7 +5,7 @@ import { test } from './worker-fixture.ts'
 import type { Draft, Session } from '../../resources/js/wire.ts'
 import {
   bowlName, boxUnit, chooseMenuOption, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
-  receiptNote, roomLabel, seedReport, seedScenario, showReceiptNotes, synthetic, transferNote, wire,
+  receiptNote, roomLabel, seedReport, seedScenario, showSupplementaryRecords, synthetic, transferNote, wire,
 } from './fixtures.ts'
 
 function isResponse(response: Response, path: string, method: string) {
@@ -170,7 +170,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     const fixtureCode = (item: 'LAMP' | 'BOWL') => `SYN-${item}-${seed.tag.toUpperCase()}`
     await privateResponse(await page.goto(`${view}?itemQ=${fixtureCode('LAMP')}`), true)
     await expect(page.getByRole('heading', { name: '审核入库草稿' })).toBeVisible()
-    await showReceiptNotes(page)
+    await showSupplementaryRecords(page)
     const note = page.getByLabel('备注', { exact: true })
     await expect(note).toHaveValue(receiptNote)
     const qty = page.getByLabel('数量', { exact: true })
@@ -350,7 +350,7 @@ test('logout revokes a draft write already waiting on account authorization', as
   const view = `/drafts/${draft.id}`
   const path = `/api/v1${view}/confirm`
   await privateResponse(await page.goto(view), true)
-  await showReceiptNotes(page)
+  await showSupplementaryRecords(page)
   await expect(page.getByLabel('备注', { exact: true })).toHaveValue(receiptNote)
 
   const db = synthetic ? undefined : await connectFixtureDb()

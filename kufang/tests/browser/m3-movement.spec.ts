@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import { randomUUID } from 'node:crypto'
-import { connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import { bowlName, chooseMenuOption, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 import type { Draft, HoldingsData, LoginResult, Posted } from '../../resources/js/wire.ts'
 
 test.skip(synthetic, 'Movement workflows exercise the native posting and authorization engine.')
@@ -48,10 +48,18 @@ async function grant(account: string, temple: string, capabilities: string[], mo
   }
 }
 
+async function openStockPicker(page: Page) {
+  await page.getByRole('button', { name: '添加物品', exact: true }).click()
+  return page.getByRole('dialog', { name: '选择来源库存' })
+}
+
 async function chooseStock(page: Page, name: string) {
-  await page.getByRole('button', { name: '查找库存', exact: true }).click()
-  const choice = page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: name })
-  await choice.getByRole('button', { name: '加入明细' }).click()
+  const picker = await openStockPicker(page)
+  const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  await search.fill(name)
+  await page.getByRole('listbox').getByRole('option', { name: new RegExp(name) }).click()
+  await picker.getByRole('button', { name: '加入明细' }).click()
+  await expect(picker).toHaveCount(0)
 }
 
 async function saveReview(page: Page) {
@@ -101,6 +109,7 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
     ],
   } })
   await page.goto(`/drafts/${draft.id}`)
+  await showSupplementaryRecords(page)
   await expect(page.getByLabel('来源', { exact: true })).toHaveValue('合成捐赠来源')
   await expect(page.getByLabel('用途', { exact: true })).toHaveValue('合成发放用途')
   const receipt = await confirm(page)
@@ -113,12 +122,17 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await capture(page, 'receipt-with-signed-copy')
 
   await page.goto('/movements/new/issue')
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
-  await page.getByLabel('物品名称或编码').fill('合成批次库存')
-  await page.getByRole('button', { name: '查找库存', exact: true }).click()
-  await page.getByRole('button', { name: '查看先到期批次' }).first().click()
-  await expect(page.getByRole('list', { name: '库存选择' })).toContainText('SYN-VALID')
-  await expect(page.getByRole('list', { name: '库存选择' })).not.toContainText('SYN-EXPIRED')
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
+  const sources = await openStockPicker(page)
+  const lookup = sources.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  await lookup.fill('合成批次库存')
+  await page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ }).click()
+  await sources.getByRole('button', { name: '查看先到期批次' }).click()
+  await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).click()
+  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-VALID/ })).toBeVisible()
+  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await sources.getByRole('button', { name: '取消', exact: true }).click()
   await chooseStock(page, 'SYN-EXPIRED')
   await page.getByLabel('发放用途或备注').fill('合成过期批发放')
   await saveReview(page)
@@ -145,21 +159,21 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await grant(seed.outsider.accountId, seed.temple, ['read', 'approve'])
   await login(page, seed.principal)
   await page.goto('/movements/new/transfer')
-  await page.getByLabel('默认目标库位', { exact: true }).selectOption(seed.destination)
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '默认目标库位', exact: true }), new RegExp(destinationLabel))
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   await chooseStock(page, lampName)
-  await page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: '合成测试碗' })
-    .getByRole('button', { name: '加入明细' }).click()
-  await page.getByLabel('目标库位', { exact: true }).nth(1).selectOption(seed.countPlace)
+  await chooseStock(page, bowlName)
+  const targets = page.getByRole('combobox', { name: '目标库位', exact: true })
+  await chooseMenuOption(page, targets.nth(1), /合成盘点库位/)
   await saveReview(page)
-  await expect(page.getByLabel('目标库位', { exact: true }).first().locator('option:checked')).toContainText(destinationLabel)
-  await expect(page.getByLabel('目标库位', { exact: true }).nth(1).locator('option:checked')).toContainText('合成盘点库位')
+  await expect(targets.first()).toContainText(destinationLabel)
+  await expect(targets.nth(1)).toContainText('合成盘点库位')
   expect((await wire<{ place: { id: string } }>(page.request, '/preferences/destinations/transfer')).place.id).toBe(seed.destination)
   await capture(page, 'transfer-with-override')
   expect((await confirm(page)).placeIds).toHaveLength(3)
 
   await page.goto('/movements/new/damage')
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   await chooseStock(page, lampName)
   await expect(page.getByText(sourceLabel, { exact: false }).first()).toBeVisible()
   await page.getByLabel('录入数量').fill('2')
@@ -221,8 +235,9 @@ test('transfer with a destination override, damage stock, repair a portion and r
   expect((await wire<{ fit: string }>(page.request, balances)).fit).toBe('6')
   await page.goto('/operations')
   await page.getByRole('link', { name: '登记盘亏' }).click()
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   await chooseStock(page, lampName)
+  await showSupplementaryRecords(page)
   await page.getByLabel('原因或备注').fill('合成盘亏原因')
   await saveReview(page)
   await confirm(page)
