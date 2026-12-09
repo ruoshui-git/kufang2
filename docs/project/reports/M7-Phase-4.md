@@ -42,3 +42,9 @@
 **Verified at `81d9025`.** The next run passed exact fixture preflight, including 1,300 checksummed thumbnails and all 18 SQL comparisons at a delta of three statements. All 35 phone movement samples exceeded the 0.05 CLS ceiling, peaking at 0.06924. The run stopped during repeat one and recorded 492 samples. The native same-digest, pending, failed and revoked media byte controls passed and cleanup removed the stack. A targeted Chromium layout-shift trace is underway. [Browser metric and hard-ceiling checks](../../../scripts/m7/thumbnail-browser.mjs)
 
 **Pending.** The final axe and keyboard recheck, browser cutover rerun and three-repeat performance protocol are outstanding. D-086 requires cumulative author-independent review on ws1 or ws2 and resolution of its findings before the fresh-clone milestone gate. [Review ruling](../DECISIONS.md#L853)
+
+## M7UX3 restart
+
+**Verified.** Integration merged the root visual review from main at `634a0ab` into `69dedaf`. At recovery the integration checkout was clean and pushed at `fadec17`. The three ws3 workers for editors, dashboard and admin/detail all stopped on the account limit. Their isolated worktrees were clean at `69dedaf`, with no implementation commits to recover. The diagnostic browser run finished 19 passed, seven failed and two skipped, with all four static checks passing. Its orphaned disposable resources were removed. The five visual findings remain open. [M7UX3 findings](../REVIEW_FINDINGS.md#L569)
+
+**Pending.** The personal account is the only available author account. One editor worker is active. Orchestration owns the dashboard and integration. Final captures, axe and performance measurements will use the rebuilt application. The author-independent review prerequisite in D-086 continues to apply.
