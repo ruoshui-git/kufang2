@@ -4,8 +4,8 @@ import { expect, type Page, type Response } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import type { Draft, Session } from '../../resources/js/wire.ts'
 import {
-  bowlName, boxUnit, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
-  receiptNote, roomLabel, seedReport, seedScenario, synthetic, transferNote, wire,
+  bowlName, boxUnit, chooseMenuOption, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
+  receiptNote, roomLabel, seedReport, seedScenario, showReceiptNotes, synthetic, transferNote, wire,
 } from './fixtures.ts'
 
 function isResponse(response: Response, path: string, method: string) {
@@ -170,7 +170,9 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     const fixtureCode = (item: 'LAMP' | 'BOWL') => `SYN-${item}-${seed.tag.toUpperCase()}`
     await privateResponse(await page.goto(`${view}?itemQ=${fixtureCode('LAMP')}`), true)
     await expect(page.getByRole('heading', { name: '审核入库草稿' })).toBeVisible()
-    await expect(page.getByText(receiptNote)).toBeVisible()
+    await showReceiptNotes(page)
+    const note = page.getByLabel('备注', { exact: true })
+    await expect(note).toHaveValue(receiptNote)
     const qty = page.getByLabel('数量', { exact: true })
     await qty.fill('3.')
     await page.getByRole('button', { name: lampName }).click()
@@ -188,9 +190,8 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await page.getByRole('listbox').getByRole('option', { name: new RegExp(bowlName) }).click()
     await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
-    await expect(page.getByText(receiptNote)).toBeVisible()
-    await expect(page.getByLabel('录入单位').locator(`option[value="${boxUnit}"]`)).toHaveCount(1)
-    await page.getByLabel('录入单位').selectOption(boxUnit)
+    await expect(note).toHaveValue(receiptNote)
+    await chooseMenuOption(page, page.getByRole('combobox', { name: '录入单位', exact: true }), boxUnit)
     await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()
     await expect(page.getByText(new RegExp(roomLabel))).toBeVisible()
     await page.getByRole('radio', { name: new RegExp(destinationLabel) }).check()
@@ -349,7 +350,8 @@ test('logout revokes a draft write already waiting on account authorization', as
   const view = `/drafts/${draft.id}`
   const path = `/api/v1${view}/confirm`
   await privateResponse(await page.goto(view), true)
-  await expect(page.getByText(receiptNote)).toBeVisible()
+  await showReceiptNotes(page)
+  await expect(page.getByLabel('备注', { exact: true })).toHaveValue(receiptNote)
 
   const db = synthetic ? undefined : await connectFixtureDb()
   const gateKey = randomInt(1, 2_147_483_647)

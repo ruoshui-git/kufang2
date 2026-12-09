@@ -3,7 +3,7 @@ import { argon2Sync, randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { expect, request } from '@playwright/test'
-import type { APIRequestContext } from '@playwright/test'
+import type { APIRequestContext, Locator, Page } from '@playwright/test'
 import { Client } from 'pg'
 import type { BrowserEndpoint } from './endpoints.ts'
 import type { Count, Draft, Loan, LoginResult, Posted, ReportData } from '../../resources/js/wire.ts'
@@ -249,6 +249,17 @@ export async function seedScenario(baseURL: string, includeWorkflows: boolean) {
   } finally {
     await context.dispose()
   }
+}
+
+export async function chooseMenuOption(page: Page, menu: Locator, name: string | RegExp) {
+  await menu.click()
+  await page.getByRole('option', { name, exact: typeof name === 'string' }).click()
+}
+
+export async function showReceiptNotes(page: Page) {
+  const disclosure = page.getByRole('button', { name: /^补充记录/ })
+  if (await disclosure.getAttribute('aria-expanded') === 'false') await disclosure.click()
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
 }
 
 export function fixtureOrigin(baseURL?: string) {

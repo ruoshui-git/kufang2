@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
-import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
+import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, showReceiptNotes, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
 
@@ -39,6 +39,7 @@ test('valid edits autosave across devices and a stale editor offers explicit rec
     await login(otherPage, seed.principal)
     const path = `/drafts/${draft.id}`
     await Promise.all([page.goto(path), otherPage.goto(path)])
+    await Promise.all([showReceiptNotes(page), showReceiptNotes(otherPage)])
     await page.getByLabel('备注', { exact: true }).fill('同一账号的另一部设备可以看见此版本')
     await expect.poll(async () => (await wire<Draft>(otherPage.request, path)).version).toBe(2)
     await otherPage.getByLabel('备注', { exact: true }).fill('第二部设备上保留的输入')
@@ -68,6 +69,7 @@ test('a lost save acknowledgement retries the same payload and idempotency key',
       await route.abort()
     } else await route.continue()
   })
+  await showReceiptNotes(page)
   await page.getByLabel('备注', { exact: true }).fill('需要确认的保存')
   await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible()
   await page.getByRole('button', { name: '重试保存' }).click()
@@ -98,6 +100,7 @@ test('optional attribution can be cancelled when saving and stopped navigation r
   await login(page, seed.principal)
   const path = `/drafts/${draft.id}`
   await page.goto(path)
+  await showReceiptNotes(page)
   await page.getByText('活动和业务署名', { exact: true }).click()
   const release = hold()
   const seen = hold()
@@ -136,6 +139,7 @@ test('superseded attribution cannot set choices and a stale response still handl
   const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
   await page.goto(`/drafts/${draft.id}`)
+  await showReceiptNotes(page)
   await page.getByText('活动和业务署名', { exact: true }).click()
   for (const response of [200, 401]) {
     const release = hold()
