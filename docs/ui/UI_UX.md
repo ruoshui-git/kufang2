@@ -16,7 +16,14 @@
 
 ## Page map and read models
 
-**Recommendation.** Paths are browser URLs. Named API reads omit `/api/v1`. The M4-shaped operator profile is used for the nine inventory/report lenses. Workflow, management and account lists use their own authorized projections through the same browse shell. Registry entries declare only supported controls and actions, including export where an authorized export relation exists. At cutover, `/` opens 首页. Existing `/browse/*` routes stay deep-linkable, with old query shapes selecting old semantics. New links carry the explicit operator profile. Old browser list links for `/holdings`, `/events`, `/loans` and `/damage` use a compatibility adapter. These paths keep their old reader, query meaning, named route and page-prop compatibility, including bare links and existing cursors. Share the underlying browse presentation behind the adapter and offer a link to the canonical operator lens. Legacy API and detail URLs remain callable. Remove redundant view implementations only after in-app callers and deep-link compatibility tests pass. [Web routes](../../kufang/routes/web.php#L9) · [M4 §A](../project/contracts/M4.md#a--common-http-and-browse-contract)
+**Recommendation.** Paths are browser URLs. Named API reads omit `/api/v1`. The M4-shaped operator profile is used for the nine inventory/report lenses. Workflow, management and account lists use their own authorized projections through the same browse shell. Registry entries declare only supported controls and actions, including export where an authorized export relation exists. At cutover, `/` opens 首页. Existing `/browse/*` routes stay deep-linkable, with old query shapes selecting old semantics. New links carry the explicit operator profile. At cutover the old browser list URLs redirect to their canonical operator lenses using the mappings below. Each redirect carries valid equivalents and drops old cursors, unsupported inputs and other legacy presentation state. Move every in-app link to the canonical lens and delete the old view when its workflow is available there. The frozen API and browser detail URLs keep their existing behavior under D-081. [Web routes](../../kufang/routes/web.php#L9) · [M4 §A](../project/contracts/M4.md#a--common-http-and-browse-contract)
+
+| Old browser URL | Canonical lens and equivalent filters |
+| --- | --- |
+| `/holdings` | `/browse/stock` accepts `placeId,itemId,lotId,unitId,q,asOf` and the item-code/name sort with its direction. |
+| `/events` | `/browse/movements` accepts `placeId` and a kind admitted by the movement relation. |
+| `/loans` | `/browse/loans` accepts `placeId,memberId,activityId` and maps `status` to `state`. |
+| `/damage` | `/browse/damage` accepts `placeId,itemId`. |
 
 | Browser page | Read model, primary fields and action |
 | --- | --- |
@@ -42,7 +49,7 @@
 | `/counts/{id}` | M3 count context/review and bounded `/counts/holdings` display around the anchored baseline. Observation, review and posted outcomes share the same workspace. |
 | `/drafts/{id}/print`, `/counts/{id}/print`, `/events/{E}/print` | M3 printable record read. Render durable printable state, draft watermark where applicable and authorized PDF queue entry. |
 | `/movements/new/{receipt,issue,transfer,damage}`, `/loans/new`, `/loans/{E}/settle`, `/settlements/new`, `/counts/new` | Existing PageController action context, R13 picker reads and native draft/command endpoints. R09 feeds repair/disposal and eligible settlement starts. No new posting endpoint. |
-| `/operations`, `/admin`, display and notification settings | Work/admin tiles within 更多. Existing session capabilities, R12 display read/write, M4 notification preferences/devices. |
+| `/more`, `/operations`, `/admin`, display and notification settings | Work/admin tiles within 更多. Existing session capabilities, R12 display read/write, M4 notification preferences/devices. |
 | `/admin/catalog`, `/admin/catalog/items/{id}` | M2 item/category/unit/unit-category lists, lot revisions, conversions and media. R11 supplements authorized unit labels/usage. Reuse same browse controls for category and unit subpanels. |
 | `/admin/places`, `/admin/places/rooms/{id}/go-live` | M2 places + R02 tree, M3 go-live status and room review, R11 scoped opening/intake evidence. Actions use existing place and commissioning commands. |
 | `/admin/people`, `/admin/activities`, `/admin/access`, `/admin/access/{id}` | M2 members/groups, activities/types and account/grants. Shared registry/fields, authorized edit sheets and account grant editor. Account lifecycle remains the operator CLI. |
