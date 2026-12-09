@@ -49,4 +49,14 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-phase1-b
   --http-port 8340 --cpuset 0,1 --seed 7 --warmups 5 --samples 30 --repeats 1 --output "$results"
 ```
 
-**Pending.** Independent phase review. Both attempts on the available author-independent account failed for lack of credits. Phase 2 starts after the review and its fixes.
+**Pending.** D-083 defers independent Phase 1 review until an author-independent account has credits and permits Phase 2 to start. The M7UX1 disposition holds Phase 2 UI adoption for root's screenshot review. [D-083](../DECISIONS.md#L806) · [M7UX1 findings](../REVIEW_FINDINGS.md#L530)
+
+## M7UX1 visual recheck
+
+**Verified.** The capture at `bc7a8d6` used disposable production-test with the development badge, 560 synthetic items, 660 positive holdings, four Chinese unit labels and 96 native item covers. The first-page row IDs, query counts and per-unit totals matched all seven HTTP scenarios checked from the localized benchmark fixture. Chromium verified local SVG navigation icons under CSP with third-party requests blocked. The balanced and extra-compact table cover columns measured 52 and 32 CSS px respectively. On phone, layout and field controls shared a row with sorting and analysis. Both open desktop menus received pointer events above the sticky toolbar. The native category rail collapsed, reopened, found 办公用品 and filtered 560 items to 70 before chip removal restored 560. [Localized fixture](../../../scripts/m7/thumbnail-bench) · [Browser icon assertions](../../../kufang/tests/browser/m3-navigation.spec.ts)
+
+**Verified.** The external `m7-shots/phase1b` index contains eight new captures and the two original stock references. The ten PNGs have distinct hashes and match their labeled dimensions. The capture namespace, volumes, network and image tags were removed.
+
+**Verified.** The browser recheck at `0ad2e69` passed 10 desktop and phone cases covering the shell, inbox, saved views, grouped table and staged stock filters. The earlier runs exposed stale test selectors, clipped menus, a phone dialog visibility regression and insufficient contrast on a Nuxt placeholder. The recheck exercised the corrected menu, thumbnail dialog, save dialog and inbox. [Navigation test](../../../kufang/tests/browser/m3-navigation.spec.ts) · [Inbox test](../../../kufang/tests/browser/m4-notifications.spec.ts) · [Stock tests](../../../kufang/tests/browser/m7-stock-browse.spec.ts)
+
+**Pending.** Applied filter chips are removable. The live cutoff and the native positive-stock or outstanding-loan predicate are fixed page restrictions. The stock aggregate shows item-grain facts. The location and lot detail columns appear when their grain is enabled. The proposed aggregate location and batch counts await a contract ruling. [M7 stock grain](../contracts/M7.md#r01--stock-grain-and-cutoff) · [Filter authorization](../contracts/M7.md#r05--explicit-filters-and-facets)
