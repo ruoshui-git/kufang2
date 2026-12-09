@@ -3,6 +3,7 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
+use App\Domain\Reports\ReportAccess;
 use App\Domain\Reports\ReportBrowse;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
@@ -11,6 +12,22 @@ use App\Domain\Stock\WriteScope;
 final class ExportQuery
 {
     public const VIEWS = 'stock|expiry|locations|damage|loans|movements|counts|activities|reconciliation';
+
+    public const OPERATOR_PROJECTION = 2;
+
+    /** @param array<string,mixed> $query
+     * @return array<string,mixed>
+     */
+    public static function singleRoot(array $query, string $path = ''): array
+    {
+        if (isset($query['placeIds'])) {
+            ApiError::require(count($query['placeIds']) === 1, 'INVALID_FIELD', $path.'/placeIds');
+            [$query['placeId']] = $query['placeIds'];
+            unset($query['placeIds']);
+        }
+
+        return $query;
+    }
 
     /** @return array{places: list<string>, documentPlaces: list<string>, globalReport: bool} */
     public static function scope(Access $access, ?string $root): array
@@ -51,6 +68,9 @@ final class ExportQuery
                 'memberId' => 'member', 'activityId' => 'activity', 'typeId' => 'activity_type'] as $field => $table) {
                 $scope->master($table, $query[$field] ?? null);
             }
+            foreach ($query['categoryIds'] ?? [] as $category) {
+                $scope->master('category', $category);
+            }
             if (isset($query['recordId'])) {
                 $records[(string) $query['recordId']] = true;
             }
@@ -84,7 +104,14 @@ final class ExportQuery
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
         }
+        $operator = ($input['query']['profile'] ?? null) === 'operator';
         $result = ReportBrowse::result($store, $access, $input['view'], $input['query'], $now, $scope, $all, $spillPath);
+        if ($all && $operator) {
+            $query = $result['query'];
+            $result['catalogDependency'] = $access->mode('catalog_read') === 'direct'
+                && (isset($query['categoryIds']) || ($query['stockless'] ?? false) || ($query['uncategorized'] ?? false)
+                    || in_array('category', [...$query['columns'], ...$query['groupBy'], $query['sort']], true));
+        }
         if ($admission) {
             return $result;
         }
@@ -102,6 +129,11 @@ final class ExportQuery
         }
         $restrictions['exportScope'] = ['key' => 'exportScope', 'label' => '可导出范围', 'value' => implode('、', $scopeLabels)];
         $result['restrictions'] = array_values($restrictions);
+        if ($operator && ! $all) {
+            $result['formatLimits'] = ['xlsx' => self::maxRows('xlsx'), 'csv' => self::maxRows('csv'), 'pdf' => self::maxRows('pdf')];
+            $matches = (new ReportAccess($store, $access, $now))->places($input['query']);
+            $result['scopeNarrower'] = array_diff($matches, $scope['places']) !== [];
+        }
 
         return $result;
     }

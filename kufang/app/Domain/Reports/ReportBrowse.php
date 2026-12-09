@@ -201,7 +201,7 @@ final class ReportBrowse
         $totals = $rollup->result();
         $sourceIds = $all ? self::sources($sources) : [];
         unset($rollup, $sources);
-        $spill?->finish($view, count($query['groupBy']));
+        $spill?->finish($view, count($query['groupBy']), $operator);
         usort($rows, $order);
         $next = null;
         if (! $all && count($rows) > $paging['limit']) {

@@ -43,6 +43,7 @@ final class ExportEndpoints
             unset($query['view']);
             self::noPaging($query);
             $input = ['view' => $view, 'query' => ReportBrowse::httpQuery($view, $query)];
+            $input['query'] = ExportQuery::singleRoot($input['query']);
             ExportQuery::authorize($store, $access, $input);
             $scope = ExportQuery::scope($access, $input['query']['placeId'] ?? null);
 
@@ -83,6 +84,7 @@ final class ExportEndpoints
             throw new ApiError($error->error, $error->field === null ? '/query' : '/query'.$error->field);
         }
         unset($input['query']['limit'], $input['query']['cursor']);
+        $input['query'] = ExportQuery::singleRoot($input['query'], '/query');
         if ($input['format'] === 'csv') {
             ApiError::require(array_diff($input['query']['groupBy'], $input['query']['columns']) === [], 'INVALID_FIELD', '/query/columns');
         }

@@ -38,7 +38,12 @@ final class ExportDependencies
         }
         $attachments = $archive ? self::select($store, $access, $sources['itemIds'], $events, $scope) : [];
 
-        return ['places' => array_keys($places), 'activities' => $activities, 'events' => $events, 'attachments' => $attachments];
+        $resultDependencies = ['places' => array_keys($places), 'activities' => $activities, 'events' => $events, 'attachments' => $attachments];
+        if ($result['catalogDependency'] ?? false) {
+            $resultDependencies['catalogRead'] = true;
+        }
+
+        return $resultDependencies;
     }
 
     /**
@@ -157,6 +162,7 @@ final class ExportDependencies
         $visibility = new ReportAccess($store, $access, Wire::instant($store->db->scalar('SELECT transaction_timestamp()')), $scope);
         $attachments = [];
         foreach ($dependencies as $set) {
+            ApiError::require(! ($set['catalogRead'] ?? false) || $access->mode('catalog_read') === 'direct', 'NOT_FOUND');
             // Pre-release document snapshots without retained event IDs cannot be reauthorized.
             ApiError::require(isset($set['events']) || ! in_array($view, ['activities', 'counts', 'loans', 'movements'], true), 'NOT_FOUND');
             foreach ($set['places'] as $place) {

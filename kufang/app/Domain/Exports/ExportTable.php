@@ -343,6 +343,7 @@ final class ExportTable
             'lent' => '借出', 'outstanding' => '未归还', 'touched' => '流动数量', 'netAvailable' => '可用变化',
             'difference' => '盘点差异', 'opening' => '期初', 'incoming' => '入库', 'outgoing' => '出库',
             'adjustments' => '调整', 'closing' => '期末',
+            'availableIn' => '可用增加', 'availableOut' => '可用减少', 'increase' => '盘盈', 'decrease' => '盘亏',
         ];
         $metrics = [];
         foreach ($this->result['totals']['byUnit'] as $part) {
