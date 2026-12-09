@@ -5,7 +5,11 @@ import UModal from '@nuxt/ui/components/Modal.vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import StagePickerReview from './editors/StagePickerReview.vue'
-import FieldInput from './FieldInput.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorDisclosure from './editors/EditorDisclosure.vue'
+import EditorEffectiveTime from './editors/EditorEffectiveTime.vue'
+import EditorSelect from './editors/EditorSelect.vue'
+import FieldInput from './editors/EditorText.vue'
 import PlacePicker from './PlacePicker.vue'
 import DestinationDefault from './DestinationDefault.vue'
 import OperatorPickerMenu from './editors/OperatorPickerMenu.vue'
@@ -102,7 +106,6 @@ const amount = ref(props.input.declared?.amount ?? '')
 const currency = ref(props.input.declared?.currency ?? '')
 const evidence = ref([...(props.input.evidence ?? [])])
 const upload = ref<File>()
-const evidencePicker = ref<HTMLInputElement>()
 const uploading = ref(false)
 let evidenceBinding: ReturnType<EditorAsync['bind']>
 let uploadKey = crypto.randomUUID()
@@ -267,9 +270,9 @@ function search() {
   })
 }
 
-function pickEvidence(event: Event) {
+function pickEvidence(file: File | null | undefined) {
   evidenceBinding?.finish()
-  upload.value = (event.target as HTMLInputElement).files?.[0]
+  upload.value = file ?? undefined
   evidenceBinding = upload.value ? props.editor.bind() : undefined
   uploadKey = crypto.randomUUID()
 }
@@ -278,7 +281,6 @@ function cancelEvidence() {
   upload.value = undefined
   evidenceBinding?.finish()
   evidenceBinding = undefined
-  if (evidencePicker.value) evidencePicker.value.value = ''
 }
 
 async function uploadEvidence() {
@@ -721,48 +723,34 @@ function save() {
 
 <template>
   <div class="stack">
-  <h2>入库明细</h2>
-  <StagePickerReview :busy="stage.busy.value" :message="stage.message.value" :count="stage.resolved.value.length"
-        @accept="stage.accept" @cancel="stage.cancel" />
-  <details class="panel stack">
-    <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
-    <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
-    <UButton v-if="staged !== undefined" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
-  </details>
-  <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
-  <div v-if="catalogOptions" class="stack">
-    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || creatingItem" :aria-expanded="makingItemFor !== undefined"
-      @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
-    <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
-  </div>
-  <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
-    <fieldset class="fields panel" :disabled="disabled">
-      <legend>入库信息</legend>
-      <FieldInput id="receipt-source" v-model="source" label="来源" />
-      <FieldInput id="receipt-purpose" v-model="receiptPurpose" label="用途" />
-      <FieldInput id="receipt-donor" v-model="donorId" label="捐赠人编号" />
-      <FieldInput id="receipt-note" v-model="note" label="备注" />
-      <FieldInput id="receipt-clock" v-model="clock" type="datetime-local" label="生效时间（库房当地时间）" />
-      <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" />
-      <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" />
-    </fieldset>
-    <fieldset class="panel stack" :disabled="disabled || uploading">
-      <legend>入库凭证</legend>
-      <label for="receipt-evidence">选择图片（JPEG 或 PNG）</label>
-      <input id="receipt-evidence" ref="evidencePicker" class="touch" type="file" accept="image/jpeg,image/png" @change="pickEvidence" />
+    <StagePickerReview :busy="stage.busy.value" :message="stage.message.value" :count="stage.resolved.value.length"
+      @accept="stage.accept" @cancel="stage.cancel" />
+    <div class="stack">
+      <EditorEffectiveTime id="receipt-clock" v-model="clock" :disabled="disabled" :invalid="!!clock && !siteInstant(clock)">
+        <p v-if="clock && !siteInstant(clock)" class="error" role="status">请输入有效的纽约日期和时间。</p>
+      </EditorEffectiveTime>
+      <h2>操作物资</h2>
+      <p class="muted">登记每项物资的数量、批次与存放位置。</p>
+      <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
       <div class="actions">
-        <UButton class="touch w-fit" type="button" :disabled="!upload" @click="uploadEvidence">暂存凭证</UButton>
-        <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" @click="cancelEvidence">取消所选图片</UButton>
+        <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-package-plus"
+          :disabled="disabled || rows.length >= 1000" @click="addRow">添加物品</UButton>
       </div>
-      <div v-for="(item, index) in evidence" :key="item.uploadId" class="actions">
-        <span>{{ item.filename }}</span>
-        <label class="touch actions"><input v-model="item.required" type="checkbox" />必需</label>
-        <UButton class="touch" type="button" color="neutral" variant="outline" @click="evidence.splice(index, 1)">移除凭证</UButton>
-      </div>
-    </fieldset>
-    <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
-    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" @focusin="activeRow = row.key">
-      <legend>第 {{ index + 1 }} 项</legend>
+    </div>
+    <EditorDisclosure label="扫描入库明细" description="扫码添加">
+      <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
+      <UButton v-if="staged !== undefined" class="touch w-fit" type="button" color="neutral" variant="outline"
+        :disabled="disabled" @click="undo">撤销暂存</UButton>
+    </EditorDisclosure>
+    <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
+    <div v-if="catalogOptions" class="stack">
+      <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || creatingItem" :aria-expanded="makingItemFor !== undefined"
+        @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
+      <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
+    </div>
+    <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
+    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" :aria-label="`第 ${index + 1} 项`" @focusin="activeRow = row.key">
+      <h3>第 {{ index + 1 }} 项</h3>
 
       <UFormField label="物品" :error="invalid(index, 'itemId') ? '请选择物品。' : undefined">
         <component :is="phone ? UDrawer : UModal" :open="selectedRow === row.key" title="选择入库物品"
@@ -789,16 +777,10 @@ function save() {
         @click="placePicked(row, '')">此项使用默认库位</UButton>
 
       <div class="fields">
-        <div class="field">
-          <label :for="`entry-unit-${row.key}`">录入单位</label>
-          <select :id="`entry-unit-${row.key}`" v-model="row.line.entryUnit" class="touch" required
-            :aria-invalid="invalid(index, 'entryUnit') || undefined"
-            :aria-describedby="invalid(index, 'entryUnit') ? 'draft-error' : undefined" @change="changed(row)">
-            <option v-if="!row.line.entryUnit" value="" disabled>请先选择物品</option>
-            <option v-for="unit in new Set([row.line.entryUnit, ...(findOption(row)?.entryUnits ?? [])].filter(Boolean))"
-              :key="unit" :value="unit">{{ unitName(unit) }}</option>
-          </select>
-        </div>
+        <EditorSelect :id="`entry-unit-${row.key}`" v-model="row.line.entryUnit" label="录入单位"
+          :items="[...new Set([row.line.entryUnit, ...(findOption(row)?.entryUnits ?? [])].filter(Boolean))].map(value => ({ value, label: unitName(value) }))"
+          placeholder="请先选择物品" :disabled="disabled" :required="!!row.line.itemId"
+          :error="invalid(index, 'entryUnit') ? '请选择录入单位。' : undefined" @update:model-value="changed(row)" />
         <FieldInput :id="`qty-${row.key}`" v-model="row.line.qty" label="数量" inputmode="decimal" required
           :invalid="invalid(index, 'qty')" :aria-describedby="invalid(index, 'qty') ? 'draft-error' : undefined"
           @update:model-value="changed(row)" />
@@ -833,15 +815,39 @@ function save() {
         @click="removeRow(row)">移除此项</UButton>
     </fieldset>
 
-    <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
-      :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
-    <div class="actions">
-      <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
-        @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty || blocking > 0 || conflicted">
+    <EditorDisclosure label="补充记录" description="活动、人员、备注与附件">
+      <div class="fields">
+        <FieldInput id="receipt-source" v-model="source" label="来源" :disabled="disabled" />
+        <FieldInput id="receipt-purpose" v-model="receiptPurpose" label="用途" :disabled="disabled" />
+        <FieldInput id="receipt-donor" v-model="donorId" label="捐赠人编号" :disabled="disabled" />
+        <FieldInput id="receipt-note" v-model="note" label="备注" :disabled="disabled" />
+        <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" :disabled="disabled" />
+        <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" :disabled="disabled" />
+      </div>
+      <UFormField label="入库凭证">
+        <UFileUpload id="receipt-evidence" :model-value="upload" accept="image/jpeg,image/png" label="选择图片（JPEG 或 PNG）"
+          layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
+      </UFormField>
+      <div class="actions">
+        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存凭证</UButton>
+        <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
+          @click="cancelEvidence">取消所选图片</UButton>
+      </div>
+      <div v-for="(item, index) in evidence" :key="item.uploadId" class="actions">
+        <span>{{ item.filename }}</span>
+        <UCheckbox v-model="item.required" label="必需" :disabled="disabled || uploading" />
+        <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
+          @click="evidence.splice(index, 1)">移除凭证</UButton>
+      </div>
+      <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
+        :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
+    </EditorDisclosure>
+    <EditorActions :count="rows.length">
+      <UButton class="touch" type="submit" color="neutral" variant="outline" :disabled="disabled || !dirty || blocking > 0 || conflicted">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
-    </div>
-  </form>
+      <slot name="actions" />
+    </EditorActions>
+    </form>
   </div>
 </template>

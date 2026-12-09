@@ -1,0 +1,43 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
+
+defineProps<{ count: number; summaryTitle?: string }>()
+const summaryOpen = ref(false)
+const desktop = useMediaQuery('(min-width: 1024px)')
+</script>
+
+<template>
+  <div class="editor-workspace" data-testid="editor-workspace">
+    <UCard class="editor-main min-w-0" :ui="{ body: 'stack min-w-0', root: 'rounded-[var(--radius-card)]' }">
+      <slot />
+    </UCard>
+    <aside v-if="$slots.summary" class="min-w-0" aria-label="操作摘要">
+      <UCard v-if="desktop" :ui="{ body: 'stack', root: 'rounded-[var(--radius-card)]' }">
+        <h2>{{ summaryTitle ?? '操作摘要' }}</h2>
+        <slot name="summary" />
+      </UCard>
+      <UDrawer v-else v-model:open="summaryOpen" :title="summaryTitle ?? '操作摘要'" description="查看作业明细和已保存的记录" :ui="{ body: 'stack overflow-auto' }">
+        <UButton type="button" color="neutral" variant="outline" icon="i-lucide-chevron-right" class="touch w-full justify-start"
+          data-testid="editor-summary-trigger">
+          {{ count ? (summaryTitle ?? '操作摘要') + ' · ' + count + ' 行' : summaryTitle ?? '操作摘要' }}
+        </UButton>
+        <template #body><slot name="summary" /></template>
+        <template #footer>
+          <UButton type="button" color="neutral" variant="outline" class="touch" @click="summaryOpen = false">关闭</UButton>
+        </template>
+      </UDrawer>
+    </aside>
+  </div>
+</template>
+
+<style scoped>
+.editor-workspace { display: grid; gap: 1rem; align-items: start; }
+@media (min-width: 1024px) {
+  .editor-workspace { grid-template-columns: minmax(0, 1fr) minmax(16rem, 26%); }
+  aside { position: sticky; top: calc(var(--operator-header-height) + 1rem); max-height: calc(100dvh - var(--operator-header-height) - 2rem); overflow: auto; }
+}
+@media (max-width: 1023px) {
+  .editor-workspace { padding-bottom: .75rem; }
+}
+</style>
