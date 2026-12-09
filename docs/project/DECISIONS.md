@@ -829,3 +829,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
   2. **M7UX1 accepted.** The live-cutoff and positive-stock chips stay as fixed, explanatory page restrictions. The account button shows the signed-in account's display name, not "账户".
   3. **Phase 2 UI may proceed** on the corrected shared components.
 - **Approved by:** root under D-046.
+
+## D-085: M7UX2 fixes before Phase 3; review deferral extended — root decision under D-046 (2026-12-09)
+- **Evidence:**
+  - Root visual review M7UX2 of the Phase 2 captures (`0cdc639`) found layout regressions in the shared layer: fixed-width container, overflowing tables, date format, header alignment, breadcrumb, i18n and inconsistent toolbars (REVIEW_FINDINGS, "Review M7UX2").
+  - The accounts that authored none of M7 (ws1, ws2) are still out of credits.
+- **Rulings:**
+  1. **Shared-layer fixes first.** M7UX-09..17 are fixed in the shared layer before Phase 3 builds on it. The orchestrator recaptures the affected pages to `m7-shots/phase2b/` and then starts Phase 3 without waiting on root. Root checks the recaptures asynchronously, and anything still open is fixed in Phase 3.
+  2. **Primary create actions in Phase 3.** M7UX-18, the primary create split buttons and phone FAB on movements and loans, ships with the Phase 3 editors.
+  3. **Account button keeps the login.** It shows the signed-in login, because the account schema has no display-name field; this amends D-084.2. Adding a display-name field is not M7 scope.
+  4. **Independent review deferral extended (amends D-083).** It becomes one cumulative review of Phases 1–3, each against its own diff, run on an account that authored none of M7 once one refills. It is run and its findings are fixed before Phase 4's milestone gate. If no such account refills, root asks the owner before closing M7.
+- **Approved by:** root under D-046.
