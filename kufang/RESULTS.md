@@ -663,15 +663,19 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 
 **Verified Phase 1 smoke.** The batched one-repeat run passed 560 total samples, including warmups, at `6c0447d`. At 1440×900 the median data request measured 127.5 ms for movements and 62.1 ms for loans, down from 1,291.8 ms and 369.3 ms respectively. The cover batch added exactly three SQL statements across all 18 view and page-size comparisons. The full three-repeat Phase 4 protocol is pending. [Smoke timings and fixture proof](../docs/project/reports/M7-Phase-1.md#one-repeat-performance-smoke) · [Performance contract](../docs/project/contracts/M7.md#thumbnail-performance-gate)
 
+## Browser layout and accessibility
+
+**Verified.** The Phase 4 production-test matrix indexed 153 PNGs at 1440×900 and 390×844 alongside 16 original references. It covered the rebuilt dashboard, editors and open pickers, administration and detail pages, movement and loan create actions, and the four stock densities in table, list and card. The indexed states recorded zero serious or critical axe findings, page overflows, JavaScript errors, unexpected request origins and interaction failures. The focused recheck at `a0a95d2` verified the dashboard accessible labels and scrolling in event and unit tables. [Capture evidence](../docs/project/reports/M7-Phase-4.md#final-m7ux3-capture)
+
 ## Source size
 
-**Verified.** Physical changed lines from `git diff --numstat fcd0af8..d59485e -- kufang scripts`, grouped by path and excluding this report. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
+**Verified.** Physical changed lines from `git diff --numstat fcd0af8..dfb2467 -- kufang scripts`, grouped by path and excluding this report. The main contract, M1–M6 contract addenda, frozen SQL probes and prototypes have no diff across that range. [Implementation and tooling](../docs/project/reports/M7-Phase-4.md)
 
 | Area | Changed files | Added lines | Removed lines |
 | --- | ---: | ---: | ---: |
 | Application, routes and additive migrations | 61 | 3,663 | 308 |
-| Frontend, styles and public assets | 120 | 7,650 | 1,730 |
+| Frontend, styles and public assets | 120 | 7,655 | 1,730 |
 | Pest cases and fixtures | 20 | 2,059 | 10 |
 | Browser specs and fixtures | 20 | 1,352 | 228 |
 | Verification and runtime tooling | 13 | 1,548 | 125 |
-| Total | 234 | 16,272 | 2,401 |
+| Total | 234 | 16,277 | 2,401 |
