@@ -101,7 +101,19 @@ const entries = computed(() => {
 const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
 const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
-const createMenu = [{ label: '物品目录', to: '/admin/catalog', external: true, icon: 'i-lucide-library' }]
+const operationLinks: Record<string, { label: string; to: string; icon: string }> = {
+  receipt: { label: '入库', to: '/movements/new/receipt', icon: 'i-lucide-package-plus' },
+  issue: { label: '出库', to: '/movements/new/issue', icon: 'i-lucide-package-minus' },
+  transfer: { label: '移库', to: '/movements/new/transfer', icon: 'i-lucide-arrow-right-left' },
+  damage: { label: '报损', to: '/movements/new/damage', icon: 'i-lucide-package-x' },
+  lend: { label: '登记借出', to: '/loans/new', icon: 'i-lucide-redo-2' },
+  settle: { label: '归还结算', to: '/settlements/new', icon: 'i-lucide-undo-2' },
+}
+const createActions = computed(() => props.stockUi?.createItem ? [
+  { label: '新建物品', to: '/admin/catalog#new-item', external: true, icon: 'i-lucide-package-plus' },
+  { label: '物品目录', to: '/admin/catalog', external: true, icon: 'i-lucide-library' },
+] : (props.stockUi?.createOperations ?? []).flatMap(action =>
+  operationLinks[action] ? [{ ...operationLinks[action], external: true }] : []))
 const exportOpen = ref(false)
 const exportQuery = computed(() => {
   if (!result.value || awaitingResult.value) return undefined
@@ -477,9 +489,9 @@ onBeforeUnmount(() => {
           <UButton v-if="!historical && result?.rows.length && selectionActions.length" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
-          <UFieldGroup v-if="stockUi?.createItem && !historical && !selectionMode" class="stock-create">
-            <UButton to="/admin/catalog#new-item" external icon="i-lucide-package-plus">新建物品</UButton>
-            <UDropdownMenu :items="createMenu" :content="{ align: 'end' }" :external-icon="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
+          <UFieldGroup v-if="createActions[0] && !historical && !selectionMode" class="browse-create">
+            <UButton :to="createActions[0].to" external :icon="createActions[0].icon">{{ createActions[0].label }}</UButton>
+            <UDropdownMenu v-if="createActions.length > 1" :items="createActions.slice(1)" :content="{ align: 'end' }" :external-icon="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
               <UButton type="button" icon="i-lucide-chevron-down" aria-label="更多新建选项" />
             </UDropdownMenu>
           </UFieldGroup>
@@ -666,15 +678,15 @@ onBeforeUnmount(() => {
   .browse-layout-actions { justify-content: start; margin-inline-start: 0; }
   .browse-layout-actions :deep(button) { min-width: var(--touch-size); justify-content: center; }
   .browse-facets button { min-height: var(--touch-size); }
-  .stock-create {
+  .browse-create {
     position: fixed; inset-inline-end: max(1rem, env(safe-area-inset-right));
     inset-block-end: calc(var(--operator-bottom-height) + .75rem); z-index: var(--layer-fab);
     box-shadow: 0 3px 12px var(--separator); border-radius: var(--radius-pill);
   }
-  .stock-create :deep(a), .stock-create :deep(button) { min-height: 48px; }
-  .stock-create :deep(a) { border-start-start-radius: var(--radius-pill); border-end-start-radius: var(--radius-pill); }
-  .stock-create :deep(button) { min-width: 44px; border-start-end-radius: var(--radius-pill); border-end-end-radius: var(--radius-pill); }
-  .browse-toolbar:has(:deep(.browse-search-input:focus)) .stock-create,
-  :global(body:has([role="dialog"][data-state="open"]) .stock-create) { visibility: hidden; }
+  .browse-create :deep(a), .browse-create :deep(button) { min-height: 48px; }
+  .browse-create :deep(a) { border-start-start-radius: var(--radius-pill); border-end-start-radius: var(--radius-pill); }
+  .browse-create :deep(button) { min-width: 44px; border-start-end-radius: var(--radius-pill); border-end-end-radius: var(--radius-pill); }
+  .browse-toolbar:has(:deep(.browse-search-input:focus)) .browse-create,
+  :global(body:has([role="dialog"][data-state="open"]) .browse-create) { visibility: hidden; }
 }
 </style>

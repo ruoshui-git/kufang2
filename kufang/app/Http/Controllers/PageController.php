@@ -6,6 +6,7 @@ use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Places\DisplayPreferences;
@@ -78,9 +79,16 @@ final class PageController
                                 'damage' => ['repair', 'dispose'],
                                 default => [],
                             };
+                            $create = match ($data['view']) {
+                                'movements' => ['receipt', 'issue', 'transfer', 'damage'],
+                                'loans' => ['lend', 'settle'],
+                                default => [],
+                            };
+                            $operations = new CountBrowse($store, $access, $now);
                             $props['stockUi'] = [
                                 'catalog' => $catalog,
                                 'createItem' => $query === 'GET /browse/stock' && $catalog && $access->mode('catalog_write') === 'direct',
+                                'createOperations' => array_values(array_filter($create, fn ($action) => $operations->operationPlaces($action) !== [])),
                                 'export' => array_any($places, fn ($place) => $access->mode('report', $place) === 'direct'),
                                 'selection' => array_values(array_filter($selection, fn ($action) => array_any($places,
                                     fn ($place) => $access->mode($action, $place) === 'direct'

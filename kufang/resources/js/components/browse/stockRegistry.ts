@@ -23,7 +23,7 @@ export type OperatorResult = Omit<BrowseResult, 'rows'> & {
   operator: { prefixGroups: PrefixGroup[]; matchedItemCount: string | null; facets: Record<string, unknown> }
 }
 export type StockQuery = ReportQuery
-export type StockUi = { catalog: boolean; createItem: boolean; export: boolean; selection: string[]; unitLabels: Record<string, string> }
+export type StockUi = { catalog: boolean; createItem: boolean; createOperations?: string[]; export: boolean; selection: string[]; unitLabels: Record<string, string> }
 type Role = 'cover' | 'identity' | 'amount' | 'meta' | 'field'
 export type BrowseColumn = {
   label: string
