@@ -22,8 +22,8 @@ function select(date: unknown) {
 </script>
 
 <template>
-  <UFormField :label="label" :required="required" :error="error || undefined">
-    <UInput :id="id" ref="input" v-model="value" :required="required" :disabled="disabled" :aria-invalid="invalid || !!error || undefined"
+  <UFormField :label="label" :required="required" :error="error || invalid || undefined">
+    <UInput :id="id" ref="input" v-model="value" :required="required" :disabled="disabled"
       placeholder="YYYY-MM-DD" autocomplete="off" class="w-full" :ui="{ base: 'touch text-base' }">
       <template #trailing>
         <UPopover v-model:open="open" :ui="{ content: 'z-[calc(var(--layer-overlay)+1)]' }">

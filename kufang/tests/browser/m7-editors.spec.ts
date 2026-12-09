@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { randomUUID } from 'node:crypto'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { bowlName, chooseMenuOption, connectFixtureDb, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import { bowlName, chooseMenuOption, connectFixtureDb, fixtureOrigin, lampName, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 import { test } from './worker-fixture.ts'
 import type { Draft, LoginResult, LotEvidence } from '../../resources/js/wire.ts'
 
@@ -30,11 +30,13 @@ async function expectFooterClear(picker: Locator) {
 
 test('cancel the receipt picker, then deny a previously visible choice after a grant change', async ({ page, baseURL }) => {
   const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
-  const searchTerm = `合成选项-${seed.tag}`
+  const searchTerm = `SYN-PICKER-${seed.tag.toUpperCase()}`
   const db = await connectFixtureDb()
   try {
-    await db.query(`INSERT INTO kufang.item (id,name,base_unit,tracking)
-      SELECT gen_random_uuid(), $1 || '-' || n, 'ea', 'none' FROM generate_series(1, 24) AS n`, [searchTerm])
+    await db.query(`WITH items AS (
+        INSERT INTO kufang.item (id,name,base_unit,tracking)
+        SELECT gen_random_uuid(), $1 || '-' || n, 'ea', 'none' FROM generate_series(1, 24) AS n RETURNING id,name
+      ) INSERT INTO kufang.item_code SELECT name,id,true FROM items`, [searchTerm])
   } finally {
     await db.end()
   }
@@ -106,7 +108,7 @@ test('transfer picks exact source stock and keeps the action bar above navigatio
   await login(page, seed.principal)
   await page.goto('/movements/new/transfer')
   await expect(page.getByRole('heading', { name: '调拨', exact: true })).toBeVisible()
-  await chooseMenuOption(page, page.getByRole('combobox', { name: '来源库位', exact: true }), /合成起始库位/)
+  await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
   await page.getByRole('button', { name: '添加物品', exact: true }).click()
   const picker = page.getByRole('dialog', { name: '选择来源库存' })
   const code = `SYN-LAMP-${seed.tag.toUpperCase()}`
@@ -115,7 +117,7 @@ test('transfer picks exact source stock and keeps the action bar above navigatio
   await picker.getByRole('option', { name: new RegExp(code) }).click()
   await picker.getByRole('button', { name: '加入明细', exact: true }).click()
   await expect(picker).toBeHidden()
-  await chooseMenuOption(page, page.getByRole('combobox', { name: '目标库位', exact: true }), /合成入库库位/)
+  await chooseMenuOption(page, page.getByRole('button', { name: '目标库位', exact: true }), /合成入库库位/)
   await page.getByLabel('录入数量').fill('2')
   await page.evaluate(() => window.scrollTo(0, 0))
   const actions = page.getByTestId('editor-actions')
@@ -153,9 +155,15 @@ test('count summary shows the pinned facts and confirms the saved digest', async
   expect(response.status()).toBe(201)
 })
 
-test('receipt date and time retain the historical instant and allow an explicit offset change', async ({ page, baseURL }) => {
+test('receipt date and time retain the historical instant and allow an explicit offset change and evidence', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed, draft } = await seedScenario(origin, false)
+  const db = await connectFixtureDb()
+  try {
+    await db.query("INSERT INTO kufang.capability VALUES ($1,'attach',$2,'direct')", [seed.principal.accountId, seed.origin])
+  } finally {
+    await db.end()
+  }
   const { csrfToken } = await login(page, seed.principal)
   const id = randomUUID()
   const effectiveAt = '2026-11-01T06:30:00.123456Z'
@@ -165,15 +173,26 @@ test('receipt date and time retain the historical instant and allow an explicit 
   await page.goto(path)
   await expect(page.getByLabel('日期（纽约）', { exact: true })).toHaveValue('2026-11-01')
   await expect(page.getByLabel('时间（纽约，24 小时制）', { exact: true })).toHaveValue('01:30:00')
-  const offset = page.getByRole('combobox', { name: '选择对应的 UTC 时间' })
+  const offset = page.getByRole('button', { name: '选择对应的 UTC 时间', exact: true })
   await expect(offset).toContainText('06:30:00 UTC')
   await page.getByLabel('数量', { exact: true }).fill('3')
   const save = page.getByRole('button', { name: '保存草稿', exact: true })
   await save.click()
   await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({ effectiveAt, lines: [{ qty: '3' }] })
   await chooseMenuOption(page, offset, /05:30:00 UTC/)
+  await showSupplementaryRecords(page)
+  const filename = 'synthetic-receipt-evidence.png'
+  await page.locator('#receipt-evidence').setInputFiles({ name: filename, mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQImWNgYGAAAAAEAAGjChXjAAAAAElFTkSuQmCC', 'base64') })
+  await expect(page.getByText(filename, { exact: true })).toBeVisible()
+  const upload = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/uploads' && response.request().method() === 'POST')
+  await page.getByRole('button', { name: '暂存凭证', exact: true }).click()
+  const staged = await upload
+  expect(staged.status()).toBe(201)
   await save.click()
-  await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({ effectiveAt: '2026-11-01T05:30:00.000000Z' })
+  await expect.poll(async () => (await wire<Draft>(page.request, path)).input).toMatchObject({
+    effectiveAt: '2026-11-01T05:30:00.000000Z', evidence: [{ filename, required: true }],
+  })
 })
 
 test('item trace registers and edits the shared lot dates', async ({ page, baseURL }) => {
@@ -182,6 +201,7 @@ test('item trace registers and edits the shared lot dates', async ({ page, baseU
   const db = await connectFixtureDb()
   try {
     await db.query("INSERT INTO kufang.item (id,name,base_unit,tracking) VALUES ($1,'合成日期物品','ea','lot')", [itemId])
+    await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [`SYN-LOT-DATES-${seed.tag.toUpperCase()}`, itemId])
     await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_write',NULL,'direct')", [seed.principal.accountId])
   } finally {
     await db.end()
@@ -190,7 +210,7 @@ test('item trace registers and edits the shared lot dates', async ({ page, baseU
   await page.goto(`/admin/catalog/items/${itemId}`)
   await page.getByRole('button', { name: '登记批次', exact: true }).click()
   const form = page.getByRole('form', { name: '维护批次或单件' })
-  const precision = form.getByRole('combobox', { name: '有效期精度' })
+  const precision = form.getByRole('button', { name: '有效期精度', exact: true })
   await form.getByLabel('批次编码').fill(`SYN-DATES-${seed.tag}`)
   await form.getByLabel('生产日期', { exact: true }).fill('2026-11-01')
   await chooseMenuOption(page, precision, '具体日期')

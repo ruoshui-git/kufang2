@@ -827,7 +827,7 @@ function save() {
       </div>
       <UFormField label="入库凭证">
         <UFileUpload id="receipt-evidence" :model-value="upload" accept="image/jpeg,image/png" label="选择图片（JPEG 或 PNG）"
-          layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
+          :description="upload?.name" layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
       </UFormField>
       <div class="actions">
         <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存凭证</UButton>

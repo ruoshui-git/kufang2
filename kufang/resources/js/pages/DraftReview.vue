@@ -214,7 +214,6 @@ async function propose() {
     <EditorHeader :title="title" v-bind="heading" />
     <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或当前账号的访问权限已变更。" />
     <EditorWorkspace v-else :count="rowCount">
-      <slot name="context" />
       <p v-if="error" id="draft-error" ref="draftError" tabindex="-1" class="error" role="alert">{{ errorMessage(error, fields) }}</p>
       <NavigationRetry :editor="editor" />
       <section v-if="recovery || conflict" class="panel stack" aria-label="草稿恢复">
@@ -324,22 +323,22 @@ async function propose() {
         </ul>
         <p v-else class="muted">{{ rowCount }} 行</p>
         <section v-if="currentDraft" class="stack" aria-label="草稿信息">
-        <dl class="details">
-          <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
-          <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
-          <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
-          <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
-          <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
-          <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
-          <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
-            <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
-          </template>
-        </dl>
-        <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
-          <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
-            {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
-          </li>
-        </ul>
+          <dl class="details">
+            <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
+            <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
+            <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
+            <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
+            <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
+            <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
+            <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
+              <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
+            </template>
+          </dl>
+          <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
+            <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
+              {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
+            </li>
+          </ul>
         </section>
       </template>
     </EditorWorkspace>
