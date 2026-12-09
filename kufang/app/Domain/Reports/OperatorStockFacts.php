@@ -16,6 +16,8 @@ final class OperatorStockFacts
 
     private readonly OperatorPlaces $places;
 
+    private readonly bool $documents;
+
     /** @var list<string> */
     private array $categoryScope = [];
 
@@ -34,6 +36,7 @@ final class OperatorStockFacts
     ) {
         $this->catalog = $access->mode('catalog_read') === 'direct';
         $this->places = new OperatorPlaces($store, $access);
+        $this->documents = ! in_array($view, ReportColumns::STOCK, true);
         $roots = $query['categoryIds'] ?? [];
         if ($roots !== []) {
             $closure = $store->db->select(
@@ -46,11 +49,14 @@ final class OperatorStockFacts
         }
         if ($query['q'] !== null && in_array('place', $this->fields(), true)) {
             $needle = OperatorPlaces::normalize($query['q']);
+            if ($this->documents) {
+                $places = array_values(array_filter(array_keys($access->places), $access->placeVisible(...)));
+            }
             $this->placeMatches = array_values(array_filter($places, fn ($id) => $this->places->rank($id, $needle) !== null));
         }
     }
 
-    /** @return list<'item'|'place'|'barcode'|'lot'|'serial'> */
+    /** @return list<'item'|'place'|'barcode'|'lot'|'serial'|'record'> */
     private function fields(): array
     {
         return $this->query['searchFields'] ?? [$this->view === 'locations' ? 'place' : 'item'];
@@ -92,13 +98,61 @@ final class OperatorStockFacts
             foreach ($this->fields() as $field) {
                 match ($field) {
                     'item' => $match->orWhere(fn (Builder $item) => ItemSearch::operator($this->store, $item, $needle)),
-                    'place' => $stockless ? null : $match->orWhereIn('k.place_id', $this->placeMatches),
+                    'place' => $stockless ? null : $this->matchPlace($match),
                     'barcode' => $this->barcodes($match, $needle, $stockless),
                     'lot' => $stockless ? null : $match->orWhereExists($this->lot($needle)),
                     'serial' => $stockless ? null : $match->orWhereExists($this->serial($needle)),
+                    'record' => $match->orWhere(fn (Builder $record) => ItemSearch::contains(
+                        $record, ($this->view === 'counts' ? 'c.event_id' : 'k.event_id').'::text', $needle,
+                    )),
                 };
             }
         });
+    }
+
+    public function visibleLots(): Builder
+    {
+        $lot = $this->store->table('lot as authorized_lot')->select('authorized_lot.id', 'authorized_lot.code');
+        (new Identifiers($this->store, $this->access))->applyLotVisibility($lot, 'authorized_lot.id');
+
+        return $lot;
+    }
+
+    private function matchPlace(Builder $match, ?string $barcode = null): void
+    {
+        if ($this->view !== 'movements') {
+            $column = $this->view === 'loans' ? 'la.source_place_id' : 'k.place_id';
+            if ($barcode === null) {
+                $match->orWhereIn($column, $this->placeMatches);
+            } else {
+                $match->orWhereExists($this->barcode($barcode, 'place', $column));
+            }
+
+            return;
+        }
+        $physical = $this->store->table('stock_delta as leg')->join('holding as h', 'h.id', '=', 'leg.holding_id');
+        $origins = $this->store->table('loan_delta as leg')->join('loan_allocation as origin', 'origin.id', '=', 'leg.loan_allocation_id');
+        foreach (['h.place_id' => $physical, 'origin.source_place_id' => $origins] as $column => $endpoints) {
+            foreach (['event_id', 'line_no', 'allocation_no'] as $coordinate) {
+                $endpoints->whereColumn('leg.'.$coordinate, 'k.'.$coordinate);
+            }
+            $this->restrictPlace($endpoints, $column, $barcode);
+            $match->orWhereExists($endpoints);
+        }
+        $recovery = $this->store->table('event as movement')->join('custody_recovery as recovery',
+            static fn ($join) => $join->on('recovery.event_id', 'movement.id')->orOn('recovery.event_id', 'movement.original_id'))
+            ->whereColumn('movement.id', 'k.event_id')->whereColumn('recovery.tracked_unit_id', 'k.tracked_unit_id');
+        $this->restrictPlace($recovery, 'recovery.origin_id', $barcode);
+        $match->orWhereExists($recovery);
+    }
+
+    private function restrictPlace(Builder $endpoints, string $column, ?string $barcode): void
+    {
+        if ($barcode === null) {
+            $endpoints->whereIn($column, $this->placeMatches);
+        } else {
+            $endpoints->whereExists($this->barcode($barcode, 'place', $column));
+        }
     }
 
     private function lot(string $needle, bool $barcode = false): Builder
@@ -144,8 +198,8 @@ final class OperatorStockFacts
             $query->orWhereExists($this->barcode($needle, 'item', 'i.id'));
         }
         if (! $stockless) {
-            $query->orWhereExists($this->lot($needle, true))->orWhereExists($this->serial($needle, true))
-                ->orWhereExists($this->barcode($needle, 'place', 'k.place_id'));
+            $query->orWhereExists($this->lot($needle, true))->orWhereExists($this->serial($needle, true));
+            $this->matchPlace($query, $needle);
         }
     }
 

@@ -30,6 +30,9 @@ final class ReportColumns
         'line' => '行号', 'allocation' => '分配号', 'siteDay' => '业务日期', 'dueState' => '到期状态',
         'note' => '备注', 'placeCodePath' => '库位路径', 'placeLabel' => '库位名称',
         'category' => '类别', 'remainingDays' => '剩余天数', 'expiryMonth' => '效期月份',
+        'sourcePlace' => '来源', 'destinationPlace' => '去向', 'origin' => '借出库位',
+        'itemCount' => '物品种数', 'availableIn' => '可用增加', 'availableOut' => '可用减少',
+        'siteMonth' => '业务月份', 'increase' => '盘盈', 'decrease' => '盘亏',
     ];
 
     public const VALUES = [
@@ -47,15 +50,15 @@ final class ReportColumns
     public const KINDS = 'receipt|issue|transfer|checkout|settle|damage|repair|opening_declaration|reverse|correction|provenance|custody_recovery';
 
     /** @return list<string> */
-    public static function metrics(string $view): array
+    public static function metrics(string $view, bool $operator = false): array
     {
         return match ($view) {
             'stock', 'locations' => ['available', 'loaned', 'damaged', 'total'],
             'expiry' => ['onHand'],
             'damage' => ['damaged'],
             'loans' => ['lent', 'outstanding'],
-            'movements' => ['touched', 'netAvailable'],
-            'counts' => ['difference'],
+            'movements' => $operator ? ['touched', 'netAvailable', 'availableIn', 'availableOut'] : ['touched', 'netAvailable'],
+            'counts' => $operator ? ['difference', 'increase', 'decrease'] : ['difference'],
             'reconciliation' => ['opening', 'incoming', 'outgoing', 'adjustments', 'closing'],
             default => [],
         };
@@ -112,8 +115,18 @@ final class ReportColumns
      */
     private static function operatorColumns(string $view, array $query): array
     {
-        if (($query['profile'] ?? null) !== 'operator' || ! in_array($view, self::STOCK, true)) {
+        if (($query['profile'] ?? null) !== 'operator') {
             return [];
+        }
+        if (! in_array($view, self::STOCK, true)) {
+            $place = ['placeCodePath', 'placeLabel'];
+
+            return match ($view) {
+                'movements' => ['sourcePlace', 'destinationPlace', 'itemCount', 'availableIn', 'availableOut', 'siteMonth', 'category', ...$place],
+                'loans' => ['origin', 'itemCount', 'activity', 'siteMonth', 'category', ...$place],
+                'counts' => ['increase', 'decrease', 'category', ...$place],
+                default => [],
+            };
         }
 
         return [
@@ -141,6 +154,13 @@ final class ReportColumns
             'activities' => ['type', 'archived'],
             default => throw new \LogicException('Unknown report view'),
         };
+        if (($query['profile'] ?? null) === 'operator') {
+            $groups = [...$groups, ...match ($view) {
+                'movements' => ['siteMonth', ...(($query['layout'] ?? null) === 'lines' ? ['sourcePlace', 'destinationPlace', 'category'] : [])],
+                'loans' => ['member', 'activity', 'siteMonth', ...(($query['layout'] ?? null) === 'lines' ? ['origin', 'category'] : [])],
+                default => [],
+            }];
+        }
 
         return ($query['layout'] ?? null) === 'lines' ? [...$groups, 'itemCode', 'baseUnit'] : $groups;
     }
@@ -169,7 +189,8 @@ final class ReportColumns
             'counts' => ['effectiveAt', 'recordId'],
             'activities' => ['from', 'activity', 'type'],
             default => array_values(array_diff(self::available($view, $query),
-                in_array($view, ['loans', 'movements'], true) && $query['layout'] === 'records' ? self::metrics($view) : [])),
+                in_array($view, ['loans', 'movements'], true) && $query['layout'] === 'records' ? self::metrics($view, true) : [],
+                ['sourcePlace', 'destinationPlace', 'origin'])),
         };
     }
 
@@ -183,8 +204,8 @@ final class ReportColumns
             default => self::HEADERS[$key],
         };
         $type = match (true) {
-            in_array($key, self::metrics($view), true) => 'quantity',
-            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount'], true) => 'count',
+            in_array($key, self::metrics($view, true), true) => 'quantity',
+            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount', 'itemCount'], true) => 'count',
             in_array($key, ['first', 'last', 'siteDay', 'dueOn', 'from', 'through'], true) => 'date',
             $key === 'effectiveAt' => 'instant',
             $key === 'archived' => 'boolean',

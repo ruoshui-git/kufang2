@@ -78,6 +78,7 @@ final class ReportRestrictions
         $result = [];
         foreach ([
             'placeIds' => '库位范围', 'categoryIds' => '类别', 'baseUnits' => '单位', 'tracking' => '跟踪方式',
+            'kinds' => '业务类型',
             'uncategorized' => '未分类', 'itemStatus' => '物品状态', 'searchFields' => '搜索字段', 'stockless' => '库存状态',
         ] as $key => $label) {
             if (! isset($query[$key]) || $query[$key] === false) {
@@ -86,6 +87,7 @@ final class ReportRestrictions
             $value = match ($key) {
                 'placeIds' => implode(' / ', array_map(static fn ($id) => $access->places[$id]->label, $query[$key])),
                 'categoryIds' => implode(' / ', $store->table('category')->whereIn('id', $query[$key])->orderBy('id')->pluck('label')->all()),
+                'kinds' => implode(' / ', array_map(static fn ($kind) => ReportColumns::VALUES[$kind], $query[$key])),
                 'uncategorized' => '是',
                 'stockless' => '所选范围无库存（当前可查看目录，按生效截止查询库存）',
                 'itemStatus' => ['active' => '在用', 'retired' => '停用', 'all' => '全部'][$query[$key]],

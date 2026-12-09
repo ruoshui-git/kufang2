@@ -4,6 +4,9 @@ namespace App\Http\M4;
 
 use App\Domain\Access\Access;
 use App\Domain\Places\OperatorPlaces;
+use App\Domain\Reports\OperatorActivityDetail;
+use App\Domain\Reports\OperatorLoanHistory;
+use App\Domain\Reports\ReportAccess;
 use App\Domain\Reports\ReportBrowse;
 use App\Domain\Reports\ReportDashboard;
 use App\Domain\Reports\SavedViews;
@@ -21,6 +24,7 @@ final class ReportEndpoints
         'GET /browse/damage', 'GET /browse/loans', 'GET /browse/movements', 'GET /browse/counts',
         'GET /browse/activities', 'GET /browse/reconciliation', 'GET /saved-views', 'GET /saved-views/{id}',
         'GET /saved-views/{id}/run', 'GET /operator/places',
+        'GET /operator/loans/{E}/history', 'GET /operator/activities/{id}',
     ];
 
     public const WRITES = ['POST /saved-views', 'PUT /saved-views/{id}', 'DELETE /saved-views/{id}'];
@@ -52,6 +56,12 @@ final class ReportEndpoints
         }
         if ($command === 'GET /operator/places') {
             return (new OperatorPlaces($store, $access))->browse($query);
+        }
+        if ($command === 'GET /operator/loans/{E}/history') {
+            return (new OperatorLoanHistory($store, $access, new ReportAccess($store, $access, $now)))->read($target['E'], $query);
+        }
+        if ($command === 'GET /operator/activities/{id}') {
+            return (new OperatorActivityDetail($store, $access, new ReportAccess($store, $access, $now), $now))->read($target['id'], $query);
         }
         $saved = new SavedViews($store, $access, $now);
 
