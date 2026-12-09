@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="T extends string">
-import { computed, onScopeDispose } from 'vue'
-import type { EditorAsync } from '../../editorAsync'
+import { computed, inject, onScopeDispose } from 'vue'
+import { draftEditorKey, type EditorAsync } from '../../editorAsync'
 
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{
@@ -12,10 +12,11 @@ const value = defineModel<T>({ required: true })
 const options = computed<{ value: string; label: string; disabled?: boolean }[]>(() => props.items)
 // Reka reserves the empty string, which native editors use for explicit defaults.
 const selected = computed(() => options.value.find(option => option.value === value.value))
+const draftEditor = inject(draftEditorKey, undefined)
 let menuBinding: ReturnType<EditorAsync['bind']>
 
 function updateOpen(open: boolean) {
-  if (open) menuBinding ??= props.editor?.bind()
+  if (open) menuBinding ??= (props.editor ?? draftEditor)?.bind()
   else {
     menuBinding?.finish()
     menuBinding = undefined

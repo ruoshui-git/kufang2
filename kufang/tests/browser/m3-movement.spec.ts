@@ -195,6 +195,17 @@ test('transfer with a destination override, damage stock, repair a portion and r
   try {
     await firstSource.getByRole('button', { name: '加入明细' }).click()
     await expect(firstSource).toHaveCount(0)
+    const effectiveTime = page.getByRole('region', { name: '生效时间', exact: true })
+    await effectiveTime.getByRole('button', { name: '指定时间', exact: true }).click()
+    await effectiveTime.getByRole('button', { name: '选择日期（纽约）', exact: true }).click()
+    const calendar = page.getByRole('dialog', { name: '选择日期（纽约）', exact: true })
+    await expect(calendar).toBeVisible()
+    await page.clock.runFor(1200)
+    expect(saveStarted, 'M7IR-05 defers transfer autosave while the effective date calendar is open').toBe(false)
+    await page.keyboard.press('Escape')
+    await expect(calendar).toBeHidden()
+    await effectiveTime.getByRole('button', { name: '使用自动时间', exact: true }).click()
+
     const secondSource = await openStockPicker(page)
     await page.clock.runFor(1200)
     await expect(page).toHaveURL(/\/movements\/new\/transfer$/)

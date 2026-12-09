@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
-import type { EditorAsync } from '../../editorAsync'
+import { computed, inject, onScopeDispose, ref, useTemplateRef, watch, watchEffect } from 'vue'
+import { draftEditorKey, type EditorAsync } from '../../editorAsync'
 
 const props = defineProps<{
   id: string; label: string; disabled?: boolean; required?: boolean; invalid?: boolean; min?: string; editor?: EditorAsync
 }>()
 const value = defineModel<string>({ required: true })
 const open = ref(false)
+const draftEditor = inject(draftEditorKey, undefined)
 let calendarBinding: ReturnType<EditorAsync['bind']>
 watch(open, visible => {
-  if (visible) calendarBinding = props.editor?.bind()
+  if (visible) calendarBinding = (props.editor ?? draftEditor)?.bind()
   else {
     calendarBinding?.finish()
     calendarBinding = undefined

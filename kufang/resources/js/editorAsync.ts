@@ -1,4 +1,4 @@
-import { onScopeDispose, readonly, ref, shallowRef } from 'vue'
+import { onScopeDispose, readonly, ref, shallowRef, type InjectionKey } from 'vue'
 import type { ScanMatch } from './wire'
 
 export type ScanSession = {
@@ -84,3 +84,4 @@ export function useEditorAsync() {
 }
 
 export type EditorAsync = ReturnType<typeof useEditorAsync>
+export const draftEditorKey: InjectionKey<EditorAsync> = Symbol('draft editor')
