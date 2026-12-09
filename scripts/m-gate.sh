@@ -57,8 +57,8 @@ if [[ $mode == worker ]]; then
 fi
 if [[ $mode == worker && $slice != check ]]; then
     ports[dev]=${P3A_HTTP_PORT:-8300}
-    if [[ ! ${ports[dev]} =~ ^83[012356][0-8]$ ]]; then
-        echo 'Use the first of two consecutive assigned worker ports.' >&2
+    if [[ ! ${ports[dev]} =~ ^83[0-6][0-8]$ ]]; then
+        echo 'Use the first of two consecutive assigned M7 worker or integration ports.' >&2
         exit 2
     fi
 fi
