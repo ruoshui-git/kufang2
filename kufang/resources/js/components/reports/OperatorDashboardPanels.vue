@@ -11,6 +11,7 @@ const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const loans = computed(() => props.data.cards.find(card => card.label === '未归还'))
 const expiry = computed(() => props.data.cards.filter(card => card.destination === '/browse/expiry'))
+const recentDistribution = computed(() => props.data.cards.find(card => card.label === '近 30 日发放'))
 const stockMetrics = [
   { key: 'available', label: '可用库存' }, { key: 'total', label: '库存总量' },
   { key: 'loaned', label: '借出' }, { key: 'damaged', label: '损坏' },
@@ -81,7 +82,11 @@ function amounts(metric: string) {
           </UButton>
         </li>
       </ul>
-      <h3 class="mt-3 text-base">近期货物流动</h3>
+      <div class="dashboard-panel-heading mt-3">
+        <h3 class="text-base">近期货物流动</h3>
+        <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters })"
+          external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
+      </div>
       <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" movement />
     </UCard>
 
@@ -94,6 +99,16 @@ function amounts(metric: string) {
           <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ bucket.label }}</ULink>
           <UProgress :model-value="Number(bucket.itemCount)" :max="maximum" :aria-label="`${bucket.label}物品种数`" />
           <strong class="tabular-nums">{{ bucket.itemCount }}</strong>
+          <UPopover :content="{ align: 'end' }">
+            <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="touch"
+              :aria-label="`查看${bucket.label}的库存数量`" />
+            <template #content>
+              <div class="p-3">
+                <BrowseTotals :totals="{ rowCount: bucket.itemCount, itemCount: bucket.itemCount, byUnit: bucket.quantities }"
+                  :unit-labels="unitLabels" />
+              </div>
+            </template>
+          </UPopover>
         </li>
       </ol>
       <UCollapsible class="mt-4">
@@ -143,7 +158,7 @@ function amounts(metric: string) {
 .dashboard-panel-heading h2 { margin: 0; }
 .dashboard-stats-grid { display: grid; gap: .7rem; }
 .dashboard-kinds { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .6rem; }
-.distribution-row { min-height: 2.4rem; display: grid; align-items: center; gap: .75rem; grid-template-columns: minmax(0, 1fr) 2fr minmax(2rem, auto); }
+.distribution-row { min-height: 2.4rem; display: grid; align-items: center; gap: .75rem; grid-template-columns: minmax(0, 1fr) 2fr minmax(2rem, auto) auto; }
 @media (min-width: 600px) {
   .dashboard-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
