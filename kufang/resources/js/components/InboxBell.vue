@@ -31,7 +31,7 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <UPopover :content="{ align: 'end' }" @update:open="load">
+  <UPopover :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }" @update:open="load">
     <UButton color="neutral" variant="ghost" icon="i-lucide-bell" aria-label="收件箱" class="touch operator-link" />
     <template #content>
       <section class="grid w-[min(20rem,85vw)] gap-3 p-3" aria-label="最近通知">

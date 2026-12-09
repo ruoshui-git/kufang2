@@ -36,7 +36,9 @@ async function save() {
 
 <template>
   <UModal :open="open" :dismissible="!busy" title="保存视图" description="保存当前查询，用于稍后重新运行。" @update:open="edit">
-    <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-bookmark-plus" :disabled="!query">保存视图</UButton>
+    <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-bookmark-plus" :disabled="!query" aria-label="保存视图">
+      <span class="hidden sm:inline">保存视图</span>
+    </UButton>
     <template #body>
       <UForm id="save-browse-view" :state="{ name }" @submit="save">
         <UFormField label="视图名称" name="name" required>

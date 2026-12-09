@@ -365,7 +365,7 @@ onBeforeUnmount(() => {
         </UInput>
 
         <div class="browse-toolbar-actions">
-          <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }">
+          <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" aria-label="库存操作" />
           </UDropdownMenu>
           <UButton v-if="!historical && result?.rows.length" type="button" variant="outline" color="neutral"
@@ -373,7 +373,7 @@ onBeforeUnmount(() => {
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="stockUi?.createItem && !historical" class="stock-create">
             <UButton to="/admin/catalog#new-item" external icon="i-lucide-package-plus">新建物品</UButton>
-            <UDropdownMenu :items="createMenu" :content="{ align: 'end' }" :external-icon="false">
+            <UDropdownMenu :items="createMenu" :content="{ align: 'end' }" :external-icon="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
               <UButton type="button" icon="i-lucide-chevron-down" aria-label="更多新建选项" />
             </UDropdownMenu>
           </UFieldGroup>
@@ -397,7 +397,7 @@ onBeforeUnmount(() => {
             <div class="browse-layout-actions">
               <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm"
                 :ui="{ label: 'sr-only', trigger: 'layout-switch' }" />
-              <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }">
+              <UDropdownMenu v-if="layout !== 'table'" :items="sortMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
                 <UButton type="button" color="neutral" variant="outline" icon="i-lucide-arrow-down-up" aria-label="排序" title="排序" />
               </UDropdownMenu>
               <SaveBrowseView :key="revision" :session="session" view="stock" :query="awaitingResult ? undefined : result?.query" />
@@ -423,7 +423,7 @@ onBeforeUnmount(() => {
                   <UButton type="button" variant="ghost" color="neutral" @click="saveColumns(true)">恢复默认字段</UButton>
                 </template>
               </UModal>
-              <UPopover v-if="result" :content="{ align: 'end' }">
+              <UPopover v-if="result" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
                 <UButton type="button" color="neutral" variant="outline" icon="i-lucide-chart-no-axes-column" aria-label="分析结果" title="分析结果" />
                 <template #content>
                   <div class="p-3">
@@ -542,14 +542,15 @@ onBeforeUnmount(() => {
   .browse-chip-remove { min-width: var(--touch-size); justify-content: center; }
   .browse-layout-bar { display: grid; gap: .3rem; }
   .browse-layout-actions { justify-content: start; margin-inline-start: 0; }
-  .browse-layout-actions :deep(.layout-switch) { min-width: var(--touch-size); }
+  .browse-layout-actions :deep(button) { min-width: var(--touch-size); justify-content: center; }
   .stock-create {
     position: fixed; inset-inline-end: max(1rem, env(safe-area-inset-right));
     inset-block-end: calc(var(--operator-bottom-height) + .75rem); z-index: var(--layer-fab);
     box-shadow: 0 3px 12px var(--separator); border-radius: var(--radius-pill);
   }
-  .stock-create :deep(a), .stock-create :deep(button) { min-height: 48px; border-radius: var(--radius-pill); }
-  .stock-create :deep(button) { min-width: 44px; }
+  .stock-create :deep(a), .stock-create :deep(button) { min-height: 48px; }
+  .stock-create :deep(a) { border-start-start-radius: var(--radius-pill); border-end-start-radius: var(--radius-pill); }
+  .stock-create :deep(button) { min-width: 44px; border-start-end-radius: var(--radius-pill); border-end-end-radius: var(--radius-pill); }
   .browse-toolbar:has(.browse-search-input:focus) .stock-create,
   :global(body:has([role="dialog"][data-state="open"])) .stock-create { visibility: hidden; }
 }

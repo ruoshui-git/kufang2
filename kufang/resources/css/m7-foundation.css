@@ -201,7 +201,9 @@ html {
 .operator-subnav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .operator-subnav [aria-current="page"] { color: var(--brand); box-shadow: inset 0 -2px var(--brand); border-radius: 0; }
 @media (min-width: 1024px) {
-  .operator-nav { flex: 0 1 auto; margin-inline: clamp(1rem, 12vw, 13rem) auto; gap: .25rem; }
+  .site-header .bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .operator-nav { gap: .25rem; }
+  .operator-shortcuts { grid-column: 3; }
   .operator-destination { border-radius: var(--radius-card); }
   .operator-destination[data-active="true"] { background: var(--brand-tint); color: var(--brand); }
   .operator-destination[data-active="true"] .operator-link { background: transparent; }

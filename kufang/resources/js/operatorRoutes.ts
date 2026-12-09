@@ -7,10 +7,10 @@ export const destinations = {
 } as const
 
 export const stockLinks = [
-  { label: '库存列表', to: destinations.stock.href, icon: 'i-lucide-package', external: true },
-  { label: '效期批次', to: '/browse/expiry', icon: 'i-lucide-calendar-clock', external: true },
-  { label: '库位', to: '/browse/locations', icon: 'i-lucide-warehouse', external: true },
-  { label: '损坏待处理', to: '/browse/damage', icon: 'i-lucide-package-x', external: true },
+  { label: '库存列表', shortLabel: '库存', to: destinations.stock.href, icon: 'i-lucide-package', external: true },
+  { label: '效期批次', shortLabel: '效期', to: '/browse/expiry', icon: 'i-lucide-calendar-clock', external: true },
+  { label: '库位', shortLabel: '库位', to: '/browse/locations', icon: 'i-lucide-warehouse', external: true },
+  { label: '损坏待处理', shortLabel: '损坏', to: '/browse/damage', icon: 'i-lucide-package-x', external: true },
 ]
 
 export const moreLinks = {

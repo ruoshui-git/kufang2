@@ -39,6 +39,16 @@ const scrollWidth = ref(0)
 const cellText = (row: OperatorRow, key: K) => formatColumn(row, key, 'table', props.registry[key])
 const widthOf = (key: K) => Math.max(props.registry[key].min, Math.min(props.registry[key].max, widths.value[key] ?? props.registry[key].width))
 const minimumWidth = computed(() => props.visible.reduce((sum, key) => sum + widthOf(key), selection.value ? selectionWidth : 0))
+const coverWidth = 'calc(var(--cell-thumbnail) + 2 * var(--cell-pad-inline))'
+const hasCover = computed(() => props.visible.includes(props.coverColumn))
+const tableWidth = computed(() => hasCover.value
+  ? `calc(${minimumWidth.value - widthOf(props.coverColumn)}px + ${coverWidth})`
+  : `${minimumWidth.value}px`)
+function headerWidth(key: K) {
+  if (key === props.coverColumn) return coverWidth
+  const flexible = props.visible.length - Number(hasCover.value)
+  return `calc(${widthOf(key)}px + max(0px, (100% - ${tableWidth.value}) / ${flexible}))`
+}
 const pinned = computed(() => overflow.value && (!coarse.value || (widthOf(props.identityColumn) + (selection.value ? selectionWidth : 0)) <= scrollWidth.value * .45))
 const definitions = computed<TableColumn<BrowseEntry>[]>(() => [
   ...(selection.value ? [{
@@ -52,8 +62,11 @@ const definitions = computed<TableColumn<BrowseEntry>[]>(() => [
       header: props.registry[key].label, enableSorting: props.sortable.includes(key),
       size: widthOf(key), minSize: props.registry[key].min, maxSize: props.registry[key].max,
       meta: {
-        class: { th: isPinned ? 'browse-pin' : '', td: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number'].filter(Boolean).join(' ') },
-        style: { th: { width: key === props.coverColumn ? 'calc(var(--cell-thumbnail) + 2 * var(--cell-pad-inline))' : `${widthOf(key)}px` } },
+        class: {
+          th: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number-heading'].filter(Boolean).join(' '),
+          td: [isPinned && 'browse-pin', props.registry[key].numeric && 'browse-number'].filter(Boolean).join(' '),
+        },
+        style: { th: { width: headerWidth(key) } },
       },
     }
   }),
@@ -150,7 +163,7 @@ defineExpose({ focus })
 
 <template>
   <div ref="frame" class="browse-table-frame" :class="{ 'browse-pin-selection': pinned && selection }"
-    :style="{ '--browse-min-width': `${minimumWidth}px`, '--browse-identity-left': pinned && selection ? `${selectionWidth}px` : '0px' }"
+    :style="{ '--browse-min-width': tableWidth, '--browse-identity-left': pinned && selection ? `${selectionWidth}px` : '0px' }"
     @keydown="moveFocus" @click="selectByClick" @scroll.capture="measure">
     <div v-if="overflow" class="browse-table-advances" role="group" aria-label="表格横向滚动">
       <UButton icon="i-lucide-arrow-left" type="button" color="neutral" variant="ghost" size="xs" aria-label="向左滚动表格" :disabled="atStart" @click="advance(-1)" />
@@ -198,7 +211,7 @@ defineExpose({ focus })
               <span v-else :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</span>
             </div>
             <UBadge v-else-if="key === 'place' && row.original.row.cells.placeCodePath" color="primary" variant="soft" icon="i-lucide-warehouse"
-              :title="String(row.original.row.cells.placeLabel ?? '')" class="browse-cell">{{ cellText(row.original.row, key) }}</UBadge>
+              :title="String(row.original.row.cells.placeLabel ?? '')" class="browse-place"><span class="browse-cell">{{ cellText(row.original.row, key) }}</span></UBadge>
             <span v-else class="browse-cell" :class="{ 'browse-available': key === 'available' }" :title="cellText(row.original.row, key)">
               {{ cellText(row.original.row, key) }}
             </span>
@@ -251,10 +264,12 @@ defineExpose({ focus })
 .browse-resize::after { content: ''; position: absolute; inset: 25% 8px; background: transparent; }
 .browse-column-header:hover .browse-resize::after, .browse-resize:focus-visible::after { background: var(--focus); width: 2px; }
 .browse-cell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.browse-place { display: inline-flex; max-width: 100%; vertical-align: middle; }
 .browse-identity { font-weight: 650; }
 .browse-identity a { color: var(--brand); }
 .browse-identity a:hover { text-decoration: underline; }
 .browse-table-frame :deep(.browse-number) { text-align: end; }
+.browse-table-frame :deep(.browse-number-heading .browse-column-header) { justify-content: flex-end; }
 .browse-available { font-weight: 750; }
 .browse-identity:focus-visible { outline-offset: -2px; }
 @media (max-width: 599px), (pointer: coarse) {

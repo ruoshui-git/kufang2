@@ -116,7 +116,8 @@ async function signOut() {
             class="operator-link" :aria-current="key === context.destination ? 'page' : undefined">
             {{ destination.label }}
           </UButton>
-          <UDropdownMenu v-if="desktop && key === 'stock'" :items="stockLinks" :content="{ align: 'start' }" :external-icon="false">
+          <UDropdownMenu v-if="desktop && key === 'stock'" :items="stockLinks" :content="{ align: 'start' }" :external-icon="false"
+            :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-down"
               aria-label="展开库存导航" class="operator-link operator-disclosure" />
           </UDropdownMenu>
@@ -128,7 +129,7 @@ async function signOut() {
           <UButton :to="moreLinks.exports.href" external color="neutral" variant="ghost" icon="i-lucide-list-checks"
             :aria-label="moreLinks.exports.label" class="touch operator-link" />
         </UTooltip>
-        <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }">
+        <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
           <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy" aria-label="账户菜单">
             <UAvatar icon="i-lucide-user-round" size="xs" />
             <span v-if="desktop">账户</span>
@@ -144,7 +145,8 @@ async function signOut() {
   <main id="main" class="content" :class="{ 'operator-fluid': context.destination === 'stock' }" tabindex="-1">
     <nav v-if="session && !desktop && context.destination === 'stock'" aria-label="库存导航" class="operator-subnav">
       <UButton v-for="link in stockLinks" :key="link.to" :to="link.to" external class="touch"
-        color="neutral" variant="ghost" :aria-current="routePathname(link.to) === context.pathname ? 'page' : undefined">{{ link.label }}</UButton>
+        color="neutral" variant="ghost" :aria-label="link.label"
+        :aria-current="routePathname(link.to) === context.pathname ? 'page' : undefined">{{ link.shortLabel }}</UButton>
     </nav>
     <UBreadcrumb v-if="session && breadcrumbs.length && (desktop || context.destination !== 'stock')" aria-label="当前位置" :items="breadcrumbs" />
     <p v-if="accessDenied" class="error" role="alert">当前账号无权执行此操作。</p>
