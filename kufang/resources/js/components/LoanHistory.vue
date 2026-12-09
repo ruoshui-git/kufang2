@@ -27,7 +27,7 @@ const columns: TableColumn<LoanHistoryRow>[] = [
     <template #header><h2>结算与找回记录</h2></template>
     <USkeleton v-if="busy && !rows.length" class="h-10 w-full" role="status" aria-label="正在加载结算记录" />
     <UTable v-if="rows.length" :data="rows" :columns="columns" caption="结算与找回记录">
-      <template #eventId-cell="{ row }"><ULink :to="row.original.href" external class="text-primary">{{ row.original.eventId }}</ULink></template>
+      <template #eventId-cell="{ row }"><ULink :to="row.original.href" external class="text-primary">结算凭证 {{ row.original.eventId }}</ULink></template>
       <template #kind-cell="{ row }">{{ labels[row.original.kind] ?? '库存操作' }}</template>
       <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
       <template #quantity-cell="{ row }">{{ row.original.quantity }} {{ unitName(row.original.baseUnit) }}</template>

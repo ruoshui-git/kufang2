@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import type { TableColumn } from '@nuxt/ui'
 import AdminShell from '../components/AdminShell.vue'
 import CatalogStructure from '../components/CatalogStructure.vue'
 import ItemForm from '../components/ItemForm.vue'
@@ -25,6 +26,12 @@ function filter() {
 function openItem(item: CatalogItem) {
   location.assign(`${path}/items/${item.id}`)
 }
+const columns: TableColumn<CatalogItem>[] = [
+  { id: 'name', header: '物品名称' },
+  { accessorKey: 'code', header: '物品编号' },
+  { accessorKey: 'baseUnit', header: '基本单位' },
+  { id: 'state', header: '状态' },
+]
 </script>
 
 <template>
@@ -50,13 +57,18 @@ function openItem(item: CatalogItem) {
         <UButton type="submit" class="touch">筛选</UButton>
       </div>
     </form>
-    <ul v-if="data.rows.length" class="panel stack">
-      <li v-for="item in data.rows" :key="item.id" class="actions">
-        <a class="text-link touch break-anywhere" :href="`${path}/items/${item.id}`">{{ item.name }} · {{ item.code }}</a>
-        <span v-if="item.retired" class="muted">已停用</span>
-      </li>
-    </ul>
-    <p v-else>没有符合条件的物品。</p>
+    <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="物品目录">
+      <template #name-cell="{ row: { original: item } }">
+        <ULink :to="`${path}/items/${item.id}`" external class="text-primary">{{ item.name }}</ULink>
+      </template>
+      <template #baseUnit-cell="{ row }">
+        {{ catalogOptions.units.find(unit => unit.code === row.original.baseUnit)?.label ?? row.original.baseUnit }}
+      </template>
+      <template #state-cell="{ row }">
+        <UBadge :color="row.original.retired ? 'neutral' : 'primary'" variant="soft">{{ row.original.retired ? '已停用' : '在用' }}</UBadge>
+      </template>
+    </UTable>
+    <UEmpty v-else icon="i-lucide-package" title="没有符合条件的物品" />
     <a v-if="data.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.nextCursor })">下一页</a>
   </AdminShell>
 </template>

@@ -86,8 +86,10 @@ export const stockColumns = {
     label: '位置', fields: ['placeCodePath', 'placeLabel'], exportKeys: ['placeCodePath', 'placeLabel'],
     sortable: true, group: 'place', grain: 'locationDetail', width: 190,
     format: row => String(row.cells.placeCodePath ?? row.cells.placeLabel ?? row.cells.place ?? '—'),
+    href: row => Array.isArray(row.id) && row.id[0] ? `/places/${row.id[0]}` : undefined,
   }),
-  lot: column('lot', { grain: 'lotDetail', sortable: true, group: 'lot' }),
+  lot: column('lot', { grain: 'lotDetail', sortable: true, group: 'lot',
+    href: row => Array.isArray(row.id) && row.id[2] ? `/lots/${row.id[2]}` : undefined }),
   locationCount: column('locationCount', {
     label: '位置', grain: 'item', fields: ['locationCount', 'placeCodePath'], exportKeys: ['locationCount', 'placeCodePath'],
     format: row => typeof row.cells.locationCount === 'string'
@@ -95,7 +97,8 @@ export const stockColumns = {
       : '—',
   }),
   lotCount: column('lotCount', { label: '批次', grain: 'item', numeric: true }),
-  serial: column('serial', { grain: 'serialDetail', sortable: true }),
+  serial: column('serial', { grain: 'serialDetail', sortable: true,
+    href: row => Array.isArray(row.id) && row.id[3] ? `/units/${row.id[3]}` : undefined }),
   loaned: quantity('loaned'),
   damaged: quantity('damaged'),
   total: quantity('total'),

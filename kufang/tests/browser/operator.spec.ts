@@ -182,7 +182,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     expect((await response.json()).data.rows).toEqual([expect.objectContaining({
       key: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]),
     })])
-    await picker.getByRole('option', { name: new RegExp(bowlName) }).click()
+    await page.getByRole('listbox').getByRole('option', { name: new RegExp(bowlName) }).click()
     await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
     await expect(page.getByText(receiptNote)).toBeVisible()
