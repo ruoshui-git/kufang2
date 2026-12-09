@@ -418,13 +418,17 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
     await expect(page).toHaveURL(/\/events\/\d+(\/print)?$/)
   }
 
-  await page.goto(`/damage?placeId=${seed.origin}`)
-  const arrival = page.getByRole('checkbox', { name: /选择损坏批段/ })
+  await page.goto(`/browse/damage?profile=operator&locationDetail=true&lotDetail=true&placeId=${seed.origin}&itemId=${seed.lamp}`)
+  await activate(page, page.getByRole('button', { name: '选择', exact: true }))
+  const arrival = page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true })
   await tabTo(page, arrival)
   await page.keyboard.press('Space')
   await expect(arrival).toBeChecked()
   await audit(page, 'damage-arrival-selected')
-  await activate(page, page.getByRole('link', { name: '修复入库' }))
+  await activate(page, page.locator('.browse-selection').getByRole('button', { name: '修复', exact: true }))
+  const preflight = page.getByRole('dialog', { name: '检查所选项目' })
+  await expect(preflight).toContainText('已核对 1 项')
+  await activate(page, preflight.getByRole('button', { name: '继续填写', exact: true }))
   await expect(page).toHaveURL(url => url.searchParams.get('action') === 'repair')
   await audit(page, 'repair-editor')
 

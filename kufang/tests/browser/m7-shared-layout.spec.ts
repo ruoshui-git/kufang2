@@ -44,7 +44,7 @@ test('operator tables fit their default columns and document metadata uses the s
         const quantity = page.getByRole('columnheader', { name: lens === 'loans' ? '未归还' : '可用变化' }).first()
         await expect(quantity).toBeInViewport({ ratio: 1 })
         await expect(quantity).toHaveCSS('text-align', 'end')
-        await expect(rows.first().getByRole('cell').first()).toHaveCSS('vertical-align', 'middle')
+        expect(await rows.first().evaluate(row => getComputedStyle(row.closest('td')!).verticalAlign)).toBe('middle')
       } else if (lens === 'loans') {
         const row = rows.first()
         await expect(row.locator('.item-amount')).toHaveCount(1)

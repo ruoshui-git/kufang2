@@ -111,7 +111,7 @@ function proceed() {
     <USelect v-if="actions.length > 1" v-model="action" :items="actions" aria-label="选择操作" :disabled="!query" />
     <UModal :open="open" title="检查所选项目" description="请在操作表单中核对明细后提交。"
       @update:open="value => { if (!value) clear() }">
-      <UButton type="button" :disabled="!query || !action || ids.size === 0" :loading="busy"
+      <UButton class="touch" type="button" :ui="confirmButtonUi" :disabled="!query || !action || ids.size === 0" :loading="busy"
         @click="check">{{ action ? selectionLabels[action] : '检查所选项目' }}</UButton>
       <template #body>
         <p v-if="unavailable.length" role="status">{{ unavailable.length }} 项当前不可用。移除后可重新检查。</p>
@@ -122,9 +122,9 @@ function proceed() {
         </template>
       </template>
       <template #footer>
-        <UButton v-if="unavailable.length" type="button" :ui="confirmButtonUi" @click="removeUnavailable">移除不可用项目</UButton>
-        <UButton v-else type="button" :ui="confirmButtonUi" :disabled="!ready?.options.length || requiresNarrowing" @click="proceed">继续填写</UButton>
-        <UButton type="button" color="neutral" variant="ghost" @click="clear">返回</UButton>
+        <UButton v-if="unavailable.length" class="touch" type="button" :ui="confirmButtonUi" @click="removeUnavailable">移除不可用项目</UButton>
+        <UButton v-else class="touch" type="button" :ui="confirmButtonUi" :disabled="!ready?.options.length || requiresNarrowing" @click="proceed">继续填写</UButton>
+        <UButton class="touch" type="button" color="neutral" variant="ghost" @click="clear">返回</UButton>
       </template>
     </UModal>
     <UButton type="button" color="neutral" variant="ghost" @click="cancel">取消选择</UButton>

@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
           <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :modal="false" :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" :aria-label="stock ? '库存操作' : '结果操作'" />
           </UDropdownMenu>
-          <UButton v-if="!historical && result?.rows.length && selectionActions.length" ref="selectionToggle" type="button" variant="outline" color="neutral"
+          <UButton v-if="!historical && result?.rows.length && selectionActions.length" ref="selectionToggle" class="touch" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="createActions[0] && !historical && !selectionMode" class="browse-create">
