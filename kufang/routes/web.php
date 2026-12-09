@@ -17,7 +17,7 @@ foreach ([
     '/admin/places/rooms/{id}/go-live' => ['rooms.go-live', 'RoomGoLive', 'GET /rooms/{id}/go-live-status'],
     '/places/{id}' => ['places.show', 'OperatorPlace', 'GET /places/{id}'],
     '/lots/{id}' => ['lots.show', 'OperatorTrace', 'GET /lots/{id}'],
-    '/units/{id}' => ['units.show', 'OperatorTrace', 'GET /units/tracked/{id}'],
+    '/units/tracked/{id}' => ['units.show', 'OperatorTrace', 'GET /units/tracked/{id}'],
     '/admin/people' => ['admin.people', 'AdminPeople', 'GET /people/members'],
     '/admin/activities' => ['admin.activities', 'AdminActivities', 'GET /activities'],
     '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],

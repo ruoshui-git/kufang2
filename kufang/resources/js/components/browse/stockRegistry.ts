@@ -98,7 +98,7 @@ export const stockColumns = {
   }),
   lotCount: column('lotCount', { label: '批次', grain: 'item', numeric: true }),
   serial: column('serial', { grain: 'serialDetail', sortable: true,
-    href: row => Array.isArray(row.id) && row.id[3] ? `/units/${row.id[3]}` : undefined }),
+    href: row => Array.isArray(row.id) && row.id[3] ? `/units/tracked/${row.id[3]}` : undefined }),
   loaned: quantity('loaned'),
   damaged: quantity('damaged'),
   total: quantity('total'),

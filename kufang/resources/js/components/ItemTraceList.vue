@@ -17,7 +17,7 @@ const title = computed(() => lots ? '批次与效期' : '序列号与保管')
     <USkeleton v-if="busy && !rows.length" class="h-10 w-full" role="status" :aria-label="`正在加载${title}`" />
     <ul v-if="rows.length" class="grid gap-2">
       <li v-for="row in rows" :key="row.id" class="flex flex-wrap gap-2">
-        <ULink :to="`/${lots ? 'lots' : 'units'}/${row.id}`" external class="text-primary">{{ row.code ?? row.assetTag }}</ULink>
+        <ULink :to="`/${lots ? 'lots' : 'units/tracked'}/${row.id}`" external class="text-primary">{{ row.code ?? row.assetTag }}</ULink>
         <span v-if="row.first" class="text-muted"><ListDate :value="row.first" />
           <template v-if="row.last && row.last !== row.first"> 至 <ListDate :value="row.last" /></template>
         </span>
