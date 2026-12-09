@@ -244,7 +244,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   await privateResponse(await page.goto(`/drafts/${transfer.id}`), true)
   await expect(page.getByRole('heading', { name: '审核调拨草稿' })).toBeVisible()
   await expect(page.getByText(transferNote)).toBeVisible()
-  await expect(page.getByLabel('目标库位', { exact: true }).locator('option:checked')).toContainText(destinationLabel)
+  await expect(page.getByRole('combobox', { name: '目标库位', exact: true })).toContainText(destinationLabel)
   await expect(page.locator('main')).not.toContainText(seed.destination)
   await capture(page, 'transfer-review')
   const transferPath = `/drafts/${transfer.id}`
