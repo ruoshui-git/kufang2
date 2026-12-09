@@ -334,9 +334,10 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   const otherTemple = randomUUID()
   const type = randomUUID()
   const category = randomUUID()
+  const categoryLabel = `合成无障碍分类 ${seed.tag}`
   const activity = `合成无障碍活动 ${seed.tag}`
   await post('/places', { id: otherTemple, code: `SYN-A11Y-${seed.tag}`, parentId: null, label: '合成另一寺院', kind: 'temple', storable: false })
-  await post('/catalog/categories', { id: category, parentId: null, label: `合成无障碍分类 ${seed.tag}` })
+  await post('/catalog/categories', { id: category, parentId: null, label: categoryLabel })
   await post('/activities/types', { id: type, label: `合成无障碍类型 ${seed.tag}`, position: 0, active: true })
   await post('/activities', {
     id: randomUUID(), label: activity, typeId: type, startsOn: '2026-12-04',
@@ -374,14 +375,14 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await dismissConfirm(page, page.getByRole('button', { name: '删除物品' }), /删除物品/)
   await page.goto('/admin/catalog')
   await activate(page, page.getByRole('button', { name: '分类和单位', exact: true }))
-  await chooseMenuOption(page, page.getByRole('combobox', { name: '记录', exact: true }), /合成无障碍分类/)
+  await chooseMenuOption(page, page.getByRole('combobox', { name: '记录', exact: true }), categoryLabel)
   await audit(page, 'catalog-structure-expanded')
   await dismissConfirm(page, page.getByRole('button', { name: '删除分类' }), /删除分类/)
 
   await page.goto(`/admin/activities?q=${encodeURIComponent(activity)}`)
   await activate(page, page.getByRole('button', { name: activity, exact: true }))
   await dismissConfirm(page, page.getByRole('button', { name: '删除活动', exact: true }), /删除活动/)
-  await activate(page, page.locator('summary').filter({ hasText: '活动类型' }))
+  await activate(page, page.getByRole('button', { name: '活动类型', exact: true }))
   await page.getByLabel('维护记录').selectOption(type)
   await audit(page, 'activity-type-expanded')
   const typeForm = page.getByRole('form', { name: '维护活动类型' })
