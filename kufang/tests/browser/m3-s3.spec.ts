@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
-import { chooseMenuOption, connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
+import { chooseMenuOption, connectFixtureDb, fixtureOrigin, openEditorDisclosure, runFixtureWorker, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
 
@@ -102,7 +102,7 @@ test('optional attribution can be cancelled when saving and stopped navigation r
   const path = `/drafts/${draft.id}`
   await page.goto(path)
   await showSupplementaryRecords(page)
-  await page.getByText('活动和业务署名', { exact: true }).click()
+  await openEditorDisclosure(page, '活动和业务署名')
   const release = hold()
   const seen = hold()
   await page.route('**/api/v1/activities?**', async route => {
@@ -141,7 +141,7 @@ test('superseded attribution cannot set choices and a stale response still handl
   await login(page, seed.principal)
   await page.goto(`/drafts/${draft.id}`)
   await showSupplementaryRecords(page)
-  await page.getByText('活动和业务署名', { exact: true }).click()
+  await openEditorDisclosure(page, '活动和业务署名')
   for (const response of [200, 401]) {
     const release = hold()
     const seen = hold()

@@ -3,7 +3,8 @@ defineProps<{ label: string; description?: string }>()
 </script>
 
 <template>
-  <UCollapsible class="editor-disclosure" :unmount-on-hide="false">
+  <UCollapsible class="editor-disclosure" :unmount-on-hide="false"
+    :ui="{ content: 'data-[state=open]:animate-none data-[state=closed]:animate-none' }">
     <UButton type="button" color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down"
       class="touch w-full justify-start" :ui="{ trailingIcon: 'ms-auto group-data-[state=open]:rotate-180' }">
       <span>{{ label }}</span>
