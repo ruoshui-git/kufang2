@@ -52,6 +52,7 @@ const columns: TableColumn<UnitUsage>[] = [
   </AdminSearch>
   <USkeleton v-if="busy && !rows.length" role="status" aria-label="正在加载单位" class="h-10 w-full" />
   <UTable v-if="rows.length" :data="rows" :columns="columns" caption="计量单位使用情况" class="table-scroll"
+    role="region" aria-label="计量单位使用情况" tabindex="0"
     :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
     <template #categoryCode-cell="{ row }">
       {{ categories.find(category => category.value === row.original.categoryCode)?.label ?? row.original.categoryCode }}
