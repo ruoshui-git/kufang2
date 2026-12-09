@@ -103,7 +103,7 @@ test('rechecks a staged stock selection before adding it to the native receipt e
   expect(page.url()).not.toContain(seed.lamp)
 })
 
-test('transfer picks exact source stock and keeps the action bar in view', async ({ page, baseURL }) => {
+test('transfer picks exact source stock and keeps the action bar in view', async ({ page, baseURL, isMobile }) => {
   const { seed } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
   await page.goto('/movements/new/transfer')
@@ -111,6 +111,7 @@ test('transfer picks exact source stock and keeps the action bar in view', async
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
   await page.getByRole('button', { name: '添加物品', exact: true }).click()
   const picker = page.getByRole('dialog', { name: '选择来源库存' })
+  if (isMobile) await expect.poll(() => picker.evaluate(element => element.clientHeight / window.innerHeight)).toBeGreaterThan(0.85)
   const code = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(code)
   await expectFooterClear(picker)

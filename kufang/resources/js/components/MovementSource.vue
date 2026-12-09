@@ -253,7 +253,7 @@ function scanSession() {
     </div>
     <component :is="phone ? UDrawer : UModal" :open="open" title="选择来源库存" description="按物品名称或编码选择库存明细。"
       :ui="phone ? {
-        content: 'h-[calc(100dvh-var(--safe-area-top))]', container: 'min-h-0 flex-1 overflow-hidden',
+        content: 'h-[calc(100dvh-env(safe-area-inset-top))]', container: 'min-h-0 flex-1 overflow-hidden',
         body: 'stack min-h-0 content-start overflow-auto', footer: 'shrink-0',
       } : { body: 'stack' }"
       @update:open="closePicker">
