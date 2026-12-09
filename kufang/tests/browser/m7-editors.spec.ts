@@ -25,8 +25,9 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   await expect(trigger).toBeFocused()
 
   await trigger.click()
-  await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlName)
-  const bowl = page.getByRole('listbox').getByRole('option', { name: new RegExp(bowlName) })
+  const bowlCode = `SYN-BOWL-${seed.tag.toUpperCase()}`
+  await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlCode)
+  const bowl = page.getByRole('listbox').getByRole('option', { name: new RegExp(`${bowlName} · ${bowlCode}`) })
   await expect(bowl).toBeVisible()
 
   const db = await connectFixtureDb()

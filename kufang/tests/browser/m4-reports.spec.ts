@@ -77,7 +77,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await page.getByRole('link', { name: '已保存视图' }).click()
   await page.getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText('还没有可查看的已保存视图。')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '还没有可查看的已保存视图', exact: true })).toBeVisible()
 })
 
 test('hidden explicit scope clears prior report rows and keeps the failed selection', async ({ page, baseURL }) => {
