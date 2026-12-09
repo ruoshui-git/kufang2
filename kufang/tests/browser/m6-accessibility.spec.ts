@@ -412,6 +412,7 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await activate(page, page.getByRole('button', { name: '确认入账', exact: true }))
   await expect(page).toHaveURL(/\/events\/\d+(\/print)?$/)
 
+  await page.clock.install()
   for (const operation of ['issue', 'damage']) {
     await page.goto(`/movements/new/${operation}`)
     await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
@@ -421,8 +422,20 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
     await search.fill(lampName)
     await page.getByRole('option', { name: new RegExp(lampName) }).click()
     await expect(picker).toHaveCSS('opacity', '1')
-    await activate(page, picker.getByRole('button', { name: '加入明细' }))
-    await activate(page, page.getByRole('button', { name: '保存草稿', exact: true }))
+    // The keyboard test owns the save while it tabs through the line controls.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/drafts'
+      && response.request().method() === 'POST')
+    try {
+      await activate(page, picker.getByRole('button', { name: '加入明细' }))
+      await expect(picker).toHaveCount(0)
+      await activate(page, page.getByRole('button', { name: '保存草稿', exact: true }))
+    } finally {
+      await page.clock.resume()
+    }
+    const response = await saved
+    expect(response.status()).toBe(201)
+    expect(response.request().postDataJSON()).toMatchObject({ kind: operation, input: { lines: [{ itemId: seed.lamp }] } })
     await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]+$/)
     await activate(page, page.getByRole('button', { name: '确认入账', exact: true }))
     await expect(page).toHaveURL(/\/events\/\d+(\/print)?$/)
