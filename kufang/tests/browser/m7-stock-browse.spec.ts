@@ -334,7 +334,7 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   await openProof(page, fixtureOrigin(baseURL), '')
   const first = page.locator('[data-m7-result-row]').first()
   await expect(first).toContainText('合成灯具 1')
-  if (!isMobile) await expect(page.getByRole('columnheader')).toHaveText(['封面', '物品名称', '物品编号', '可用', '单位', '分类'])
+  if (!isMobile) await expect(page.getByRole('columnheader')).toHaveText(['图片', '物品名称', '物品编号', '可用', '单位', '分类'])
   await page.getByRole('tab', { name: '卡片' }).click()
   await expect(page.getByRole('table')).toHaveCount(0)
   const coverButton = page.getByRole('button', { name: '查看封面：合成灯具 1' })
