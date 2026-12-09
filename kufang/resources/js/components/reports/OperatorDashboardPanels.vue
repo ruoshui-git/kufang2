@@ -9,6 +9,8 @@ import DashboardPreview from './DashboardPreview.vue'
 const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string> }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
+const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
+  entry.key === 'categoryIds' || entry.key === 'uncategorized'))
 const loans = computed(() => props.data.cards.find(card => card.label === '未归还'))
 const expiry = computed(() => props.data.cards.filter(card => card.destination === '/browse/expiry'))
 const recentDistribution = computed(() => props.data.cards.find(card => card.label === '近 30 日发放'))
@@ -46,6 +48,7 @@ function amounts(metric: string) {
           <UButton :to="reportPath(stock.destination, stock.filters)" external color="primary" variant="link">查看库存</UButton>
         </div>
       </template>
+      <p v-if="categoryFiltered" class="mb-3 text-xs text-muted">库存概览仅按库位统计</p>
       <div class="dashboard-stats-grid">
         <UCard v-for="metric in stockMetrics" :key="metric.key" class="bg-elevated/50" :ui="{ body: 'p-3 sm:p-3' }">
           <h3 class="text-sm text-muted">{{ metric.label }}</h3>
@@ -133,6 +136,7 @@ function amounts(metric: string) {
         </div>
       </template>
       <div v-if="loans" role="region" aria-label="未归还借用">
+        <p v-if="categoryFiltered" class="text-xs text-muted">未归还总计仅按库位统计</p>
         <BrowseTotals :totals="loans.totals" :unit-labels="unitLabels" />
       </div>
       <DashboardPreview :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
@@ -140,6 +144,7 @@ function amounts(metric: string) {
 
     <UCard class="dashboard-expiry">
       <template #header><h2>效期</h2></template>
+      <p v-if="categoryFiltered" class="text-xs text-muted">效期总计仅按库位统计</p>
       <ul class="dashboard-kinds" aria-label="效期状态">
         <li v-for="card in expiry" :key="card.label">
           <UButton :to="reportPath(card.destination, { profile: 'operator', ...card.filters })" external color="primary"
