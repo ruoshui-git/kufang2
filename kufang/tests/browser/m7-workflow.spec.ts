@@ -41,7 +41,7 @@ test('filter owner drafts, continue the native draft and keep browser recovery s
 
   const search = page.getByRole('searchbox', { name: '搜索草稿' })
   await search.fill('无匹配')
-  await page.getByRole('button', { name: '应用' }).click()
+  await search.press('Enter')
   await expect(results).toHaveCount(0)
   await expect(local).toBeVisible()
   await search.fill(bowlName)

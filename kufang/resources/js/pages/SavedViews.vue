@@ -122,7 +122,7 @@ async function remove(row: SavedView) {
 
 <template>
   <Head title="已保存视图" />
-  <Shell :session="session">
+  <Shell :session="session" title="已保存视图">
     <h1>已保存视图</h1>
     <nav class="actions" aria-label="报表导航">
       <a class="touch text-link" href="/dashboard">总览</a>
@@ -180,7 +180,7 @@ async function remove(row: SavedView) {
         </UCard>
       </li>
     </ul>
-    <p v-else-if="data">还没有可查看的已保存视图。</p>
+    <UEmpty v-else-if="data" icon="i-lucide-bookmark" title="还没有可查看的已保存视图" />
     <UButton v-if="data?.nextCursor" class="touch w-fit" type="button" color="neutral" variant="outline"
       @click="list(data.nextCursor)">下一页</UButton>
   </Shell>

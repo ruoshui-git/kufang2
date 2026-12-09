@@ -10,7 +10,7 @@ import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
 import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
 import type { DisplayPreference, LoginResult, Session } from './wire'
 
-const { session, inboxUnreadCount } = defineProps<{ session: Session | null; inboxUnreadCount?: number }>()
+const { session, inboxUnreadCount, title } = defineProps<{ session: Session | null; inboxUnreadCount?: number; title?: string }>()
 const page = usePage<{
   displayPreferences?: DisplayPreference
   accountLabel?: string | null
@@ -26,8 +26,10 @@ const parent = computed(() => destinations[context.value.destination])
 const breadcrumbs = computed(() => context.value.destination === 'home' || context.value.pathname.startsWith('/admin') ? []
   : [
       { label: '库房', to: destinations.home.href, external: true },
-      { label: parent.value.label, to: parent.value.href, external: true },
-      ...stockLinks.filter(link => link.to !== parent.value.href && routePathname(link.to) === context.value.pathname),
+      ...(title ? [{ label: title }] : [
+        { label: parent.value.label, to: parent.value.href, external: true },
+        ...stockLinks.filter(link => link.to !== parent.value.href && routePathname(link.to) === context.value.pathname),
+      ]),
     ])
 
 function measureChrome() {
@@ -142,7 +144,7 @@ async function signOut() {
       无法确认是否已退出，请重试。
     </p>
   </header>
-  <main id="main" class="content" :class="{ 'operator-fluid': context.destination === 'stock' }" tabindex="-1">
+  <main id="main" class="content operator-fluid" tabindex="-1">
     <nav v-if="session && !desktop && context.destination === 'stock'" aria-label="库存导航" class="operator-subnav">
       <UButton v-for="link in stockLinks" :key="link.to" :to="link.to" external class="touch"
         color="neutral" variant="ghost" :aria-label="link.label"

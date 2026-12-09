@@ -1,4 +1,4 @@
-import { siteTime, unitName } from '../../locale'
+import { listDate, unitName } from '../../locale'
 import { reportDefaults, type ReportQuery, type View } from '../../reportBrowse'
 import type { ColumnPreference } from './browseDisplay'
 import { column, decimal, quantity, stockColumns, type BrowseColumn, type BrowseLayout, type OperatorEndpoint, type OperatorRow } from './stockRegistry'
@@ -8,7 +8,11 @@ type LayoutFields = Record<BrowseLayout, string[]>
 const title = (key: string) => column(key, { pin: true, width: 170, min: 108, roles: { table: 'identity', list: 'identity', card: 'identity' } })
 const status = (key: string) => column(key, { roles: { table: 'field', list: 'meta', card: 'meta' } })
 const count = (key: string, label: string) => column(key, { label, numeric: true, width: 98 })
-const time = column('effectiveAt', { width: 165, format: row => typeof row.cells.effectiveAt === 'string' ? siteTime(row.cells.effectiveAt) : '—' })
+const date = (key: string, precision: 'day' | 'minute' = 'day') => column(key, {
+  date: precision,
+  format: row => typeof row.cells[key] === 'string' ? listDate(row.cells[key], precision === 'minute') : '—',
+})
+const time = date('effectiveAt', 'minute')
 export function documentHref(row: OperatorRow) {
   return row.links.find(link => /^\/(events|loans|counts|activities)\//.test(link.href))?.href
 }
@@ -55,6 +59,7 @@ const fields: Record<string, BrowseColumn> = {
   ...stockColumns, cover, place, lot, serial, itemName: item, recordId: record,
   effectiveAt: time, activity: { ...title('activity'), href: row => row.links.find(link => link.href.startsWith('/activities/'))?.href },
   kind: status('kind'), state: status('state'), archived: status('archived'),
+  from: date('from'), through: date('through'), first: date('first'), last: date('last'), dueOn: date('dueOn'),
   expiry: status('expiry'), remainingDays: expiryDays, expiryMonth: column('expiryMonth', { label: '效期月份' }),
   sourcePlace: endpoint('sourcePlace', '来源'), destinationPlace: endpoint('destinationPlace', '去向'), origin: endpoint('origin', '借出库位'),
   itemCount: count('itemCount', '物品种数'), lineCount: count('lineCount', '观察数'),
@@ -66,6 +71,14 @@ const fields: Record<string, BrowseColumn> = {
   increase: { ...quantity('increase'), label: '盘盈' }, decrease: { ...quantity('decrease'), label: '盘亏' },
   opening: quantity('opening'), incoming: quantity('incoming'), outgoing: quantity('outgoing'), adjustments: quantity('adjustments'), closing: quantity('closing', true),
 }
+
+const documentWidths: Record<string, number> = {
+  itemCode: 108, itemName: 148, recordId: 76, kind: 100, effectiveAt: 144,
+  sourcePlace: 154, destinationPlace: 154, origin: 148, serial: 92,
+  activity: 105, member: 110, state: 86, dueOn: 115, itemCount: 106,
+  netAvailable: 104, touched: 104, outstanding: 94, lent: 88,
+}
+const flexibleDocumentFields = ['itemName', 'sourcePlace', 'destinationPlace', 'origin']
 
 const lensDefaults: Record<Lens | 'movementLines' | 'loanLines', { table: string; list: string; card: string; extra?: string }> = {
   locations: { table: 'cover itemName itemCode place lot serial total baseUnit', list: 'cover itemName total itemCode place lot serial', card: 'cover itemCode itemName total place lot serial', extra: 'category available loaned damaged' },
@@ -111,7 +124,12 @@ export function lensSpec(view: Lens, query: ReportQuery) {
   const keys = [...new Set([...defaults.table, ...defaults.list, ...defaults.card, ...(spec.extra?.split(' ') ?? []).filter(admitted)])]
   const registry = Object.fromEntries(keys.map(key => {
     const definition = fields[key] ?? column(key)
-    return [key, document && !lines ? { ...definition, fields: definition.fields.filter(field => field !== 'baseUnit') } : definition]
+    const width = view === 'movements' || view === 'loans' ? documentWidths[key] : undefined
+    return [key, {
+      ...definition,
+      ...(width === undefined ? {} : { width, min: Math.min(width, definition.min), flex: flexibleDocumentFields.includes(key) }),
+      fields: document && !lines ? definition.fields.filter(field => field !== 'baseUnit') : definition.fields,
+    }]
   }))
   const sortKeys = view === 'counts' ? ['effectiveAt', 'recordId'] : view === 'activities' ? ['from', 'activity', 'type']
     : keys.flatMap(key => key === 'place' ? ['place'] : key === 'cover' ? [] : [key])

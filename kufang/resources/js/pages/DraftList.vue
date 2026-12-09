@@ -4,8 +4,10 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { queryPath } from '../admin'
 import { ApiError, api, errorMessage, useCommand } from '../api'
+import BrowseSearch from '../components/browse/BrowseSearch.vue'
+import ListDate from '../components/ListDate.vue'
 import { draftRecoveryEntries, draftRecoveryKey, storeDraftRecovery } from '../draftRecovery'
-import { kindName, siteTime } from '../locale'
+import { kindName } from '../locale'
 import { requireLogin } from '../privacy'
 import type { Draft, DraftInfo, DraftKind, PageRows, Session } from '../wire'
 
@@ -28,17 +30,19 @@ const search = ref(applied.q ?? '')
 const next = computed(() => queryPath('/drafts', { ...applied, cursor: props.data.nextCursor }))
 const recovered = shallowRef<ReturnType<typeof draftRecoveryEntries>>([])
 const recoveryRequest = new AbortController()
-const relativeFormat = new Intl.RelativeTimeFormat('zh-CN', { numeric: 'auto' })
+const chips = [
+  { key: 'kind', label: '单据类型', value: kinds.find(option => option.value === applied.kind)?.label },
+  { key: 'status', label: '状态', value: statuses.find(option => option.value === applied.status)?.label },
+] as const
 
-function relativeTime(instant: string) {
-  const minutes = Math.round((Date.parse(instant) - Date.now()) / 60_000)
-  if (Math.abs(minutes) < 60) return relativeFormat.format(minutes, 'minute')
-  if (Math.abs(minutes) < 1440) return relativeFormat.format(Math.round(minutes / 60), 'hour')
-  return Math.abs(minutes) < 43_200 ? relativeFormat.format(Math.round(minutes / 1440), 'day') : siteTime(instant)
+function apply(filters: Partial<typeof applied> = {}) {
+  const q = [...search.value.replaceAll('\u0000', '').trim()].slice(0, 120).join('')
+  window.location.assign(queryPath('/drafts', { ...applied, q, ...filters }))
 }
 
-function apply() {
-  window.location.assign(queryPath('/drafts', { kind: kind.value, status: status.value, q: search.value.trim(), limit: applied.limit }))
+function resetFilterDraft() {
+  kind.value = applied.kind ?? ''
+  status.value = applied.status ?? ''
 }
 
 function discardLocal(id: string, draftKind: DraftKind) {
@@ -73,23 +77,40 @@ onBeforeUnmount(() => recoveryRequest.abort())
 </script>
 
 <template>
-  <Head title="草稿" />
-  <Shell :session="session">
-    <h1>我的草稿</h1>
-    <form aria-label="筛选草稿" class="flex flex-wrap items-end gap-3" @submit.prevent="apply">
-      <UFormField label="搜索草稿" class="w-full sm:w-auto">
-        <UInput v-model="search" type="search" placeholder="物品名称或库位代码" class="w-full" />
-      </UFormField>
-      <UFormField label="单据类型">
-        <USelect v-model="kind" :items="kinds" />
-      </UFormField>
-      <UFormField label="状态">
-        <USelect v-model="status" :items="statuses" />
-      </UFormField>
-      <UButton type="submit" color="neutral" variant="outline">应用</UButton>
-    </form>
+  <Head title="我的草稿" />
+  <Shell :session="session" title="我的草稿">
+    <div class="grid items-center gap-3 sm:grid-cols-[auto_minmax(0,1fr)]">
+      <h1>我的草稿</h1>
+      <BrowseSearch v-model="search" label="搜索草稿" placeholder="物品名称或库位代码"
+        @submit="apply()" @clear="search = ''; apply()">
+        <template v-if="chips.some(chip => chip.value)" #chips>
+          <template v-for="chip in chips" :key="chip.key">
+            <UBadge v-if="chip.value" class="browse-chip" color="primary" variant="soft">
+              {{ chip.label }} · {{ chip.value }}
+              <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x"
+                :aria-label="`移除${chip.label}`" @click="apply({ [chip.key]: null })" />
+            </UBadge>
+          </template>
+        </template>
+        <template #actions>
+          <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-search" aria-label="提交草稿搜索" @click="apply()" />
+          <UModal title="筛选草稿" description="按单据类型或状态缩小草稿范围。" @update:open="open => { if (open) resetFilterDraft() }">
+            <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-filter" aria-label="筛选草稿" />
+            <template #body>
+              <div class="grid gap-3">
+                <UFormField label="单据类型"><USelect v-model="kind" :items="kinds" /></UFormField>
+                <UFormField label="状态"><USelect v-model="status" :items="statuses" /></UFormField>
+              </div>
+            </template>
+            <template #footer>
+              <UButton type="button" @click="apply({ kind, status })">应用筛选</UButton>
+            </template>
+          </UModal>
+        </template>
+      </BrowseSearch>
+    </div>
     <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ errorMessage(error) }}</p>
-    <p v-if="!rows.length">没有可查看的草稿。</p>
+    <UEmpty v-if="!rows.length" icon="i-lucide-file-text" title="没有可查看的草稿" />
     <ul v-else class="grid gap-2" aria-label="服务器草稿">
       <li v-for="row in rows" :key="row.id">
         <UCard :ui="{ body: 'grid gap-2 px-3 py-2 sm:p-3' }">
@@ -105,13 +126,7 @@ onBeforeUnmount(() => recoveryRequest.abort())
                 <UBadge :color="row.status === 'draft' ? 'neutral' : 'success'" variant="soft">
                   {{ row.status === 'draft' ? '待入账' : '已入账' }}
                 </UBadge>
-                <time :datetime="row.lastSavedAt">
-                  <UTooltip :text="siteTime(row.lastSavedAt)" :content="{ side: 'top' }">
-                    <UButton color="neutral" variant="link" class="p-0 text-muted" :aria-label="`${relativeTime(row.lastSavedAt)}，${siteTime(row.lastSavedAt)}`">
-                      {{ relativeTime(row.lastSavedAt) }}
-                    </UButton>
-                  </UTooltip>
-                </time>
+                <ListDate :value="row.lastSavedAt" show-time />
               </div>
             </div>
             <div class="actions">

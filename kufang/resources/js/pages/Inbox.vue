@@ -5,7 +5,7 @@ import Shell from '../OperatorShell.vue'
 import { queryPath } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import NotificationSettings from '../components/NotificationSettings.vue'
-import { siteTime } from '../locale'
+import ListDate from '../components/ListDate.vue'
 import { inboxKinds, type InboxEntry, type OperatorInboxPage } from '../notifications'
 import type { Session } from '../wire'
 
@@ -48,7 +48,7 @@ async function changeRead(row: InboxEntry) {
 
 <template>
   <Head title="收件箱" />
-  <Shell :session="session" :inbox-unread-count="inbox.unreadCount">
+  <Shell :session="session" :inbox-unread-count="inbox.unreadCount" title="收件箱">
     <h1 ref="inboxHeading" tabindex="-1">收件箱</h1>
     <p aria-live="polite">未读通知 {{ inbox.unreadCount }} 条</p>
     <nav aria-label="通知筛选" class="flex flex-wrap gap-3">
@@ -65,7 +65,7 @@ async function changeRead(row: InboxEntry) {
       <UButton type="submit" color="neutral" variant="outline">应用</UButton>
     </form>
     <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ errorMessage(error) }}</p>
-    <p v-if="inbox.rows.length === 0">{{ unreadOnly ? '没有未读通知。' : '暂无通知。' }}</p>
+    <UEmpty v-if="inbox.rows.length === 0" icon="i-lucide-inbox" :title="unreadOnly ? '没有未读通知。' : '暂无通知。'" />
     <ul v-else class="grid gap-2" aria-label="通知">
       <li v-for="row in inbox.rows" :key="row.id">
         <UCard :ui="{ body: 'grid gap-2 px-3 py-2 sm:p-3' }">
@@ -77,7 +77,7 @@ async function changeRead(row: InboxEntry) {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2 text-sm text-muted">
               <UBadge color="neutral" variant="soft">{{ inboxKinds[row.kind] }}</UBadge>
-              <time :datetime="row.createdAt">{{ siteTime(row.createdAt) }}</time>
+              <ListDate :value="row.createdAt" show-time />
             </div>
             <UButton color="neutral" variant="outline" :disabled="busy" @click="changeRead(row)">
               {{ row.readAt ? '标记为未读' : '标记为已读' }}

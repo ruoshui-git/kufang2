@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="K extends string">
 import { computed } from 'vue'
+import ListDate from '../ListDate.vue'
 import BrowseCover from './BrowseCover.vue'
 import BrowseGroupBand from './BrowseGroupBand.vue'
 import type { BrowseEntry } from './browseGroups'
@@ -10,7 +11,7 @@ const props = defineProps<{
   registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K;
   rowHref: (row: OperatorRow) => string | undefined;
   unitLabels?: Record<string, string>;
-  layout: 'card' | 'list'; visible: K[]; entries: BrowseEntry[]; collapsed: Set<string>; selected?: Set<string>;
+  layout: 'card' | 'list'; visible: K[]; entries: BrowseEntry[]; collapsed: Set<string>; selected?: Set<string>; loanQuantities?: boolean;
 }>()
 const emit = defineEmits<{
   toggleGroup: [group: PrefixGroup]; cover: [url: string, row: OperatorRow]; details: [row: OperatorRow]; select: [row: OperatorRow];
@@ -22,6 +23,14 @@ const meta = computed(() => props.visible.filter(key => props.registry[key].role
 const fields = computed(() => props.visible
   .filter(key => props.registry[key].roles[props.layout] === 'field')
   .slice(0, props.layout === 'card' ? 8 : 6))
+function secondaryAmount(row: OperatorRow) {
+  if (!props.loanQuantities || props.layout !== 'list' || primary.value.length < 2) return undefined
+  const outstanding = row.cells.outstanding
+  const amounts = Array.isArray(outstanding) ? outstanding.flatMap(part => 'quantity' in part ? [part.quantity] : [])
+    : [String(outstanding ?? '0')]
+  const open = amounts.some(value => /[1-9]/.test(value))
+  return primary.value.find(key => key === (open ? 'lent' : 'outstanding'))
+}
 function selectByClick(event: MouseEvent, row: OperatorRow) {
   if (props.selected && event.target instanceof Element
     && !event.target.closest('a, button, input, label, [role=checkbox]')) emit('select', row)
@@ -49,12 +58,19 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
               {{ cellText(entry.row, identityColumn) }}
             </ULink>
             <strong v-else class="item-name">{{ cellText(entry.row, identityColumn) }}</strong>
-            <span v-for="key in primary" :key="key" class="item-amount" :aria-label="registry[key].label">{{ cellText(entry.row, key) }}</span>
+            <template v-for="key in primary" :key="key">
+              <span v-if="key !== secondaryAmount(entry.row)" class="item-amount" :aria-label="registry[key].label">{{ cellText(entry.row, key) }}</span>
+            </template>
           </div>
-          <p v-if="layout === 'list' && fields.length" class="item-metadata">
+          <p v-if="layout === 'list' && (fields.length || secondaryAmount(entry.row))" class="item-metadata">
+            <template v-for="key in primary" :key="key">
+              <span v-if="key === secondaryAmount(entry.row)" class="item-secondary-amount">{{ registry[key].label }} {{ cellText(entry.row, key) }}<span v-if="fields.length" aria-hidden="true"> · </span></span>
+            </template>
             <template v-for="(key, index) in fields" :key="key">
               <span v-if="index" aria-hidden="true"> · </span>
               <ULink v-if="!selected && registry[key].href?.(entry.row)" :to="registry[key].href?.(entry.row)" external class="text-primary">{{ cellText(entry.row, key) }}</ULink>
+              <ListDate v-else-if="registry[key].date && typeof entry.row.cells[key] === 'string'"
+                :value="entry.row.cells[key]" :show-time="registry[key].date === 'minute'" />
               <span v-else :title="registry[key].label">{{ cellText(entry.row, key) }}</span>
             </template>
           </p>

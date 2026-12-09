@@ -20,6 +20,12 @@ export function siteCivil(instant: string) {
   return civilTime.format(new Date(instant)).replace(' ', 'T')
 }
 
+export function listDate(value: string, showTime = false) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+  const civil = siteCivil(value)
+  return showTime ? civil.slice(0, 16).replace('T', ' ') : civil.slice(0, 10)
+}
+
 export function siteInstant(value: string) {
   const full = value.length === 16 ? `${value}:00` : value
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(full)) return null

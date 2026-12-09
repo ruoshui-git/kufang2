@@ -8,7 +8,7 @@ const props = defineProps<{ totals: Totals; matchedItems?: string | null; group?
 const unitLabel = (code: string) => props.unitLabels?.[code] ?? unitName(code)
 const values = computed(() => props.totals.byUnit.flatMap(({ baseUnit, quantities }) =>
   Object.entries(quantities).map(([key, value]) => ({
-    key: JSON.stringify([baseUnit, key]), label: headers[key] ?? key, value: `${decimal(value)} ${unitLabel(baseUnit)}`,
+    key: JSON.stringify([baseUnit, key]), label: headers[key] ?? '数量', value: `${decimal(value)} ${unitLabel(baseUnit)}`,
   }))))
 const itemCount = computed(() => props.matchedItems ?? props.totals.itemCount)
 const available = computed(() => props.totals.byUnit.flatMap(({ baseUnit, quantities }) =>

@@ -1,0 +1,73 @@
+import { expect } from '@playwright/test'
+import { fixtureOrigin, seedScenario, synthetic, wire } from './fixtures.ts'
+import { test } from './worker-fixture.ts'
+import type { LoginResult } from '../../resources/js/wire.ts'
+
+test.skip(synthetic, 'The shared shell and table checks use native operator reads.')
+test.use({ timezoneId: 'Asia/Tokyo' })
+
+test('operator tables fit their default columns and document metadata uses the site timezone', async ({ page, baseURL }, info) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed, workflows } = await seedScenario(origin, true)
+  await page.goto('/login')
+  await page.getByLabel('账号').fill(seed.principal.login)
+  await page.getByLabel('密码').fill(seed.principal.password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/dashboard$/)
+
+  const desktop = info.project.name !== 'mobile'
+  for (const lens of ['movements', 'loans'] as const) {
+    for (const grain of desktop ? ['records', 'lines'] : ['lines']) {
+      await page.goto(`/browse/${lens}?profile=operator&layout=${grain}&placeId=${seed.temple}`)
+      const rows = page.locator('[data-m7-result-row]')
+      await expect(rows.first()).toBeVisible()
+      const date = page.locator('[data-m7-view-ready] time').first()
+      const instant = await date.getAttribute('datetime')
+      expect(instant).toBeTruthy()
+      const expected = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York', dateStyle: 'short', timeStyle: 'short' }).format(new Date(instant!))
+      await expect(date).toHaveText(expected)
+
+      if (desktop) {
+        const main = page.locator('main')
+        const geometry = await main.evaluate(element => {
+          const style = getComputedStyle(element)
+          return { viewport: document.documentElement.clientWidth, page: element.clientWidth,
+            gutter: parseFloat(style.paddingLeft) + parseFloat(style.paddingRight),
+            content: element.querySelector('section')!.clientWidth }
+        })
+        expect(geometry.viewport).toBe(1440)
+        expect(geometry.page).toBe(geometry.viewport)
+        expect(Math.abs(geometry.content - (geometry.viewport - geometry.gutter))).toBeLessThanOrEqual(1)
+        const scroller = page.locator('.browse-scroller')
+        await expect.poll(() => scroller.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+        const quantity = page.getByRole('columnheader', { name: lens === 'loans' ? '未归还' : '可用变化' }).first()
+        await expect(quantity).toBeInViewport({ ratio: 1 })
+        await expect(quantity).toHaveCSS('text-align', 'end')
+      } else if (lens === 'loans') {
+        const row = rows.first()
+        await expect(row.locator('.item-amount')).toHaveCount(1)
+        await expect(row.locator('.item-amount')).toHaveAttribute('aria-label', '未归还')
+        await expect(row.locator('.item-metadata')).toContainText('借出 3 个')
+      }
+      if (lens === 'movements' && grain === 'lines') {
+        const facets = page.locator('.browse-movement-types')
+        await expect(facets.getByRole('button', { name: '出库 0' })).toHaveCount(0)
+        await facets.getByRole('button', { name: '更多类型' }).click()
+        await expect(page.getByRole('menuitemcheckbox', { name: '出库', exact: true })).toBeVisible()
+        await page.keyboard.press('Escape')
+        if (!desktop) await expect(facets).toHaveCSS('flex-wrap', 'nowrap')
+      }
+    }
+  }
+
+  const { csrfToken } = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
+  await wire(page.request, `/counts/${workflows!.count.id}/confirm`, {
+    method: 'POST', origin, csrf: csrfToken, status: 201, data: { reviewDigest: workflows!.count.reviewDigest },
+  })
+  await page.goto(`/browse/counts?profile=operator&placeId=${seed.countPlace}`)
+  await expect(page.getByRole('navigation', { name: '当前位置' }).getByText('盘点记录', { exact: true })).toBeVisible()
+  const summary = page.getByRole('region', { name: '查询合计' })
+  await expect(summary).toContainText('盘盈')
+  await expect(summary).toContainText('盘亏')
+  await expect(summary).not.toContainText(/\b(increase|decrease|difference)\b/)
+})

@@ -12,7 +12,7 @@ const limit = new URLSearchParams(window.location.search).get('limit')
 
 <template>
   <Head title="待审批" />
-  <Shell :session="session">
+  <Shell :session="session" title="待审批">
     <h1>待审批</h1>
     <ul v-if="data.rows.length" class="grid gap-2" aria-label="审批申请">
       <li v-for="row in data.rows" :key="row.id">
@@ -31,7 +31,7 @@ const limit = new URLSearchParams(window.location.search).get('limit')
         </UCard>
       </li>
     </ul>
-    <p v-else>没有待审批记录。</p>
+    <UEmpty v-else icon="i-lucide-clipboard-check" title="没有待审批记录" />
     <UButton v-if="data.nextCursor" :to="queryPath('/approvals', { cursor: data.nextCursor, limit })" external
       color="neutral" variant="outline" class="w-fit">下一页</UButton>
   </Shell>

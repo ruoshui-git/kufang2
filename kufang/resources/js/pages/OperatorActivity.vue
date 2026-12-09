@@ -2,7 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import Shell from '../OperatorShell.vue'
 import BrowseTotals from '../components/browse/BrowseTotals.vue'
-import { siteTime } from '../locale'
+import ListDate from '../components/ListDate.vue'
 import type { Restriction, Totals } from '../reportBrowse'
 import type { Session } from '../wire'
 
@@ -23,14 +23,14 @@ const labels: Record<string, string> = {
 
 <template>
   <Head :title="data.activity.label" />
-  <Shell :session="session">
+  <Shell :session="session" :title="data.activity.label">
     <div class="stack">
       <div class="flex flex-wrap items-center gap-3">
         <h1>{{ data.activity.label }}</h1>
         <UBadge color="neutral" variant="soft">{{ data.activity.typeLabel }}</UBadge>
         <UBadge v-if="data.activity.archived" color="neutral" variant="outline">已归档</UBadge>
       </div>
-      <p class="muted">{{ data.activity.startsOn ?? '—' }} 至 {{ data.activity.endsOn ?? '—' }} · 截至 {{ siteTime(data.asOf) }}</p>
+      <p class="muted">{{ data.activity.startsOn ?? '—' }} 至 {{ data.activity.endsOn ?? '—' }} · 截至 <ListDate :value="data.asOf" show-time /></p>
       <div class="flex flex-wrap gap-2">
         <UButton v-for="link in data.links" :key="link.href" :to="link.href" external variant="outline" color="neutral">{{ link.label }}</UButton>
       </div>

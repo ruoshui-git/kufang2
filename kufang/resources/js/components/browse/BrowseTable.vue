@@ -2,6 +2,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { computed, nextTick, ref, watch } from 'vue'
+import ListDate from '../ListDate.vue'
 import BrowseCover from './BrowseCover.vue'
 import BrowseGroupBand from './BrowseGroupBand.vue'
 import type { BrowseEntry } from './browseGroups'
@@ -44,9 +45,11 @@ const hasCover = computed(() => props.visible.includes(props.coverColumn))
 const tableWidth = computed(() => hasCover.value
   ? `calc(${minimumWidth.value - widthOf(props.coverColumn)}px + ${coverWidth})`
   : `${minimumWidth.value}px`)
+const flexibleColumns = computed(() => props.visible.filter(key => key !== props.coverColumn && props.registry[key].flex === true))
 function headerWidth(key: K) {
   if (key === props.coverColumn) return coverWidth
-  const flexible = props.visible.length - Number(hasCover.value)
+  if (flexibleColumns.value.length && !flexibleColumns.value.includes(key)) return `${widthOf(key)}px`
+  const flexible = flexibleColumns.value.length || props.visible.length - Number(hasCover.value)
   return `calc(${widthOf(key)}px + max(0px, (100% - ${tableWidth.value}) / ${flexible}))`
 }
 const pinned = computed(() => overflow.value && (!coarse.value || (widthOf(props.identityColumn) + (selection.value ? selectionWidth : 0)) <= scrollWidth.value * .45))
@@ -215,6 +218,8 @@ defineExpose({ focus })
             </ULink>
             <UBadge v-else-if="['place', 'locationCount'].includes(key) && row.original.row.cells.placeCodePath" color="primary" variant="soft" icon="i-lucide-warehouse"
               :title="String(row.original.row.cells.placeLabel ?? '')" class="browse-place"><span class="browse-cell">{{ cellText(row.original.row, key) }}</span></UBadge>
+            <ListDate v-else-if="registry[key].date && typeof row.original.row.cells[key] === 'string'" class="browse-cell"
+              :value="row.original.row.cells[key]" :show-time="registry[key].date === 'minute'" />
             <span v-else class="browse-cell" :class="{ 'browse-available': key === 'available' }" :title="cellText(row.original.row, key)">
               {{ cellText(row.original.row, key) }}
             </span>
@@ -272,7 +277,8 @@ defineExpose({ focus })
 .browse-identity a { color: var(--brand); }
 .browse-identity a:hover { text-decoration: underline; }
 .browse-table-frame :deep(.browse-number) { text-align: end; }
-.browse-table-frame :deep(.browse-number-heading .browse-column-header) { justify-content: flex-end; }
+.browse-table-frame :deep(.browse-number-heading) { text-align: end; }
+.browse-table-frame :deep(.browse-number-heading .browse-column-header) { justify-content: flex-end; padding-inline-end: 0; }
 .browse-available { font-weight: 750; }
 .browse-identity:focus-visible { outline-offset: -2px; }
 @media (max-width: 599px), (pointer: coarse) {

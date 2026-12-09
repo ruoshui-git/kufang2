@@ -34,6 +34,8 @@ export type BrowseColumn = {
   exportKeys: string[]
   fields: string[]
   numeric?: boolean
+  flex?: boolean
+  date?: 'day' | 'minute'
   pin?: boolean
   sortable?: boolean
   group?: string
