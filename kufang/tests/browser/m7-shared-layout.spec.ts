@@ -56,7 +56,8 @@ test('operator tables fit their default columns and document metadata uses the s
         expect(dateBounds!.x + dateBounds!.width).toBeLessThanOrEqual(metadataBounds!.x + metadataBounds!.width)
       }
       if (lens === 'movements' && grain === 'lines') {
-        await expect(rows.filter({ hasText: /[+−]\d+ 个 [↑↓]/ }).first()).toBeVisible()
+        const movementRows = desktop ? page.getByRole('row').filter({ has: rows }) : rows
+        await expect(movementRows.filter({ hasText: /[+−]\d+ 个 [↑↓]/ }).first()).toBeVisible()
         const facets = page.locator('.browse-movement-types')
         await expect(facets.getByRole('button', { name: '出库 0' })).toHaveCount(0)
         await facets.getByRole('button', { name: '更多类型' }).click()
