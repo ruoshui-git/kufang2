@@ -297,7 +297,9 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   await page.keyboard.insertText(lampCode)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(url => url.searchParams.get('q') === lampCode)
-  await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName })).toBeVisible()
+  const filteredRows = page.locator('[data-m7-view-ready] [data-m7-result-row]')
+  await expect(filteredRows).toHaveCount(1)
+  await expect(filteredRows.first()).toContainText(lampName)
 
   const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '更多', exact: true })
   await activate(page, operations)
@@ -431,6 +433,7 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await activate(page, page.locator('.browse-selection').getByRole('button', { name: '修复', exact: true }))
   const preflight = page.getByRole('dialog', { name: '检查所选项目' })
   await expect(preflight).toContainText('已核对 1 项')
+  await expect(preflight).toHaveCSS('opacity', '1')
   await activate(page, preflight.getByRole('button', { name: '继续填写', exact: true }))
   await expect(page).toHaveURL(url => url.searchParams.get('action') === 'repair')
   await audit(page, 'repair-editor')
