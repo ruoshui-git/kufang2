@@ -5,6 +5,7 @@ import { errorMessage } from '../../api'
 import BrowseItems from './BrowseItems.vue'
 import BrowseTable from './BrowseTable.vue'
 import BrowseTotals from './BrowseTotals.vue'
+import SaveBrowseView from './SaveBrowseView.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
@@ -330,6 +331,7 @@ onBeforeUnmount(() => {
 
       <div class="browse-layout-bar">
         <UTabs v-model="layout" :items="[...layoutOptions]" :content="false" aria-label="显示布局" size="sm" />
+        <SaveBrowseView :key="revision" :session="session" view="stock" :query="awaitingResult ? undefined : result?.query" />
         <UModal :open="columnOpen" title="显示字段" description="调整字段顺序和可见性。" @update:open="editColumns">
           <UButton type="button" variant="ghost" color="neutral" icon="i-lucide-columns-3">字段</UButton>
           <template #body>

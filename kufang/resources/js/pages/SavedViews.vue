@@ -3,6 +3,9 @@ import { Head } from '@inertiajs/vue3'
 import { nextTick, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, useCommand } from '../api'
+import StockFilters from '../components/browse/StockFilters.vue'
+import { cleanStockQuery } from '../components/browse/stockQuery'
+import { destinations } from '../operatorRoutes'
 import ReportFilters from '../components/reports/ReportFilters.vue'
 import { requireLogin } from '../privacy'
 import { adaptQuery, periodViews, reportPath, views, type BrowseResult, type ReportQuery, type SavedList, type SavedView, type View } from '../reportBrowse'
@@ -53,6 +56,9 @@ function viewChanged(view: View) {
   edit.value.view = view
   if (!periodViews.includes(view)) relative.value = false
 }
+function editStockSearch(value: string) {
+  filters.value = { ...filters.value, q: value || null, searchFields: value.trim() ? filters.value.searchFields : null }
+}
 async function list(cursor?: string) {
   const path = reportPath('/saved-views', { cursor: cursor ?? null })
   reading.value = true
@@ -89,7 +95,7 @@ async function run(row: SavedView) {
 async function save() {
   if (!edit.value) return
   const row = edit.value
-  const query = adaptQuery(row.view, filters.value).query
+  const query = row.query.profile === 'operator' ? { ...filters.value } : adaptQuery(row.view, filters.value).query
   if (relative.value) {
     for (const key of ['asOf', 'asOfDay', 'from', 'through']) query[key] = null
   }
@@ -119,7 +125,7 @@ async function remove(row: SavedView) {
     <h1>已保存视图</h1>
     <nav class="actions" aria-label="报表导航">
       <a class="touch text-link" href="/dashboard">总览</a>
-      <a class="touch text-link" href="/browse/stock">查询库存</a>
+      <UButton :to="destinations.stock.href" external variant="ghost" color="neutral">查询库存</UButton>
     </nav>
     <p v-if="reading" role="status">正在加载…</p>
     <p v-if="notice" role="status">{{ notice }}</p>
@@ -147,7 +153,7 @@ async function remove(row: SavedView) {
             <span>视图名称</span>
             <input v-model="edit.name" maxlength="120" required class="touch">
           </label>
-          <label class="field">
+          <label v-if="edit.query.profile !== 'operator'" class="field">
             <span>报表视图</span>
             <select :value="edit.view" class="touch" @change="viewChanged(($event.target as HTMLSelectElement).value as View)">
               <option v-for="(label, view) in views" :key="view" :value="view">{{ label }}</option>
@@ -160,7 +166,13 @@ async function remove(row: SavedView) {
             <span>最近天数</span>
             <input v-model.number="days" type="number" min="1" max="366" required class="touch">
           </label>
-          <ReportFilters :key="`${edit.view}:${relative}`" v-model="filters" :view="edit.view" :relative="relative" />
+          <template v-if="edit.query.profile === 'operator' && edit.view === 'stock'">
+            <UFormField label="搜索库存">
+              <UInput :model-value="String(filters.q ?? '')" type="search" :maxlength="120" @update:model-value="editStockSearch(String($event ?? ''))" />
+            </UFormField>
+            <StockFilters :query="filters" layout="list" @apply="filters = { ...cleanStockQuery($event), profile: 'operator' }" />
+          </template>
+          <ReportFilters v-else-if="edit.query.profile !== 'operator'" :key="`${edit.view}:${relative}`" v-model="filters" :view="edit.view" :relative="relative" />
           <div class="actions">
             <UButton class="touch" type="submit" :disabled="command.busy.value">保存更改</UButton>
             <UButton class="touch" type="button" color="neutral" variant="outline" @click="edit = null">取消</UButton>
