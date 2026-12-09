@@ -117,6 +117,7 @@ const detail = ref<OperatorRow>()
 const lightbox = ref<{ url: string; name: string }>()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
+const selectionActions = computed(() => (props.stockUi?.selection ?? []).filter(action => !criteria.value.stockless || action === 'receipt'))
 const searchSession = ref(false)
 const browse = ref<HTMLElement>()
 let position: { url: string; key: string; saved: StockPosition } | undefined
@@ -451,7 +452,7 @@ onBeforeUnmount(() => {
           <UDropdownMenu :items="moreMenu" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
             <UButton type="button" variant="outline" color="neutral" icon="i-lucide-ellipsis" :aria-label="stock ? '库存操作' : '结果操作'" />
           </UDropdownMenu>
-          <UButton v-if="!historical && result?.rows.length && (stock || ['expiry', 'damage', 'loans'].includes(view))" type="button" variant="outline" color="neutral"
+          <UButton v-if="!historical && result?.rows.length && selectionActions.length" type="button" variant="outline" color="neutral"
             icon="i-lucide-list-checks" :disabled="awaitingResult" :aria-pressed="selectionMode"
             @click="setSelectionMode(!selectionMode)">选择</UButton>
           <UFieldGroup v-if="stockUi?.createItem && !historical" class="stock-create">

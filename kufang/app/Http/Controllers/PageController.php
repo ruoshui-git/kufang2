@@ -71,10 +71,20 @@ final class PageController
                         $data = $endpoint::read($store, $access, $query, $target, $request, $now);
                         if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
                             $catalog = $access->mode('catalog_read') === 'direct';
+                            $places = $access->readableStorablePlaces();
+                            $selection = match ($data['view']) {
+                                'stock', 'expiry' => ['receipt', 'issue', 'transfer', 'lend'],
+                                'loans' => ['settle'],
+                                'damage' => ['repair', 'dispose'],
+                                default => [],
+                            };
                             $props['stockUi'] = [
                                 'catalog' => $catalog,
                                 'createItem' => $query === 'GET /browse/stock' && $catalog && $access->mode('catalog_write') === 'direct',
-                                'export' => array_any($access->readableStorablePlaces(), fn ($place) => $access->mode('report', $place) === 'direct'),
+                                'export' => array_any($places, fn ($place) => $access->mode('report', $place) === 'direct'),
+                                'selection' => array_values(array_filter($selection, fn ($action) => array_any($places,
+                                    fn ($place) => $access->mode($action, $place) === 'direct'
+                                        || ($action === 'dispose' && $access->mode($action, $place) === 'approval')))),
                                 'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
                             ];
                         }
