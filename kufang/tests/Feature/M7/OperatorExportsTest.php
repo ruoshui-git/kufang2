@@ -13,21 +13,26 @@ use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\finishWorker;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\privateBytes;
 use function Tests\Feature\M4Blackbox\seed;
-use function Tests\Feature\M4Blackbox\workUntil;
+use function Tests\Feature\M4Blackbox\startWorker;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
 
 test('M7 operator export preview and render share one root and the frozen cutoff', function (): void {
-    seed();
+    $fixture = seed();
+    $fixture->sql("INSERT INTO category (id, label) VALUES (?, 'Synthetic export category')", [uid(798)]);
+    $fixture->sql('UPDATE item SET category_id = ? WHERE id = ?', [uid(798), uid(ITEM)]);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7-EXPORT-BARCODE','item',?,'barcode',true)", [uid(ITEM)]);
     post('/receipts', receipt(A, qty: '5'), BASELINE);
     post('/receipts', receipt(B, qty: '3'), BASELINE);
-    $query = ['profile' => 'operator', 'itemId' => uid(ITEM), 'placeIds' => [uid(A)],
-        'columns' => ['itemCode', 'locationCount', 'lotCount', 'placeCodePath', 'available']];
+    $query = ['profile' => 'operator', 'itemId' => uid(ITEM), 'placeIds' => [uid(A)], 'categoryIds' => [uid(798)],
+        'q' => 'M7-EXPORT-BARCODE', 'searchFields' => ['barcode'],
+        'columns' => ['itemCode', 'category', 'locationCount', 'lotCount', 'placeCodePath', 'available']];
     $flat = array_map(static fn ($value) => is_array($value) ? implode(',', $value) : $value, $query);
     $preview = get('/exports/preview', ['view' => 'stock'] + $flat);
     expect($preview['query']['placeId'])->toBe(uid(A))
@@ -35,7 +40,7 @@ test('M7 operator export preview and render share one root and the frozen cutoff
         ->and($preview['scopeNarrower'])->toBeFalse()
         ->and($preview['formatLimits'])->toBe(['xlsx' => 5000, 'csv' => 50000, 'pdf' => 250])
         ->and($preview['rows'][0]['cells'])->toMatchArray([
-            'locationCount' => '1', 'lotCount' => null, 'placeCodePath' => 'P210/P211', 'available' => '5',
+            'category' => 'Synthetic export category', 'locationCount' => '1', 'lotCount' => null, 'placeCodePath' => 'P210/P211', 'available' => '5',
         ]);
     $queued = post('/exports', ['view' => 'stock', 'format' => 'csv', 'query' => (object) $query,
         'paper' => null, 'archive' => null], status: 202);
@@ -43,7 +48,10 @@ test('M7 operator export preview and render share one root and the frozen cutoff
     post('/transfers', ['lines' => [
         line(ITEM, '2') + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
     ]], Fixture::LATER);
-    $job = workUntil(fn () => get($jobPath), fn (array $job) => in_array($job['status'], ['ready', 'failed'], true));
+    $outboxId = (string) $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$queued['id']])[0]['outbox_id'];
+    [$worker, $log] = startWorker(Fixture::LATER, jobId: $outboxId);
+    finishWorker($worker, $log);
+    $job = get($jobPath, time: Fixture::LATER);
     expect($job['status'])->toBe('ready')
         ->and($job['manifest']['asOf'])->toBe($preview['asOf'])
         ->and($job['totals']['byUnit'])->toBe($preview['totals']['byUnit']);
@@ -55,19 +63,23 @@ test('M7 operator export preview and render share one root and the frozen cutoff
         'paper' => null, 'archive' => null]), 422, 'INVALID_FIELD', '/query/placeIds');
     error(request('GET', path('/exports/preview', ['view' => 'stock'] + array_replace($flat, ['placeIds' => uid(B)])), actor: Fixture::WEST),
         404, 'NOT_FOUND');
-    error(request('GET', path('/exports/preview', ['view' => 'stock'] + $flat), actor: Fixture::WEST), 403, 'FORBIDDEN');
+    error(request('GET', path('/exports/preview', ['view' => 'stock'] + array_replace($flat, ['placeIds' => uid(B)])), actor: Fixture::EAST),
+        403, 'FORBIDDEN');
 });
 
 test('M7 operator export preserves a readable prefix when a category is withheld', function (): void {
     $fixture = seed();
-    $fixture->grant(Fixture::WEST, ['report'], Fixture::WEST_TEMPLE);
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
     post('/receipts', receipt(A, qty: '5'), BASELINE);
     $query = ['profile' => 'operator', 'placeId' => uid(A),
         'columns' => ['baseUnit', 'category', 'available'], 'groupBy' => ['baseUnit', 'category']];
     $queued = post('/exports', ['view' => 'stock', 'format' => 'csv', 'query' => (object) $query,
         'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
     $jobPath = '/exports/'.$queued['id'];
-    $job = workUntil(fn () => get($jobPath, actor: Fixture::WEST), fn (array $job) => in_array($job['status'], ['ready', 'failed'], true));
+    $outboxId = (string) $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$queued['id']])[0]['outbox_id'];
+    [$worker, $log] = startWorker(Fixture::NOW, jobId: $outboxId);
+    finishWorker($worker, $log);
+    $job = get($jobPath, actor: Fixture::WEST);
     expect($job['status'])->toBe('ready')->and($job['totals']['rowCount'])->toBe('1');
 
     $csv = privateBytes($jobPath.'/summary', Fixture::WEST);

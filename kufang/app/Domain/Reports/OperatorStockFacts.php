@@ -175,7 +175,7 @@ final class OperatorStockFacts
         if ($barcode) {
             $unit->whereExists($this->barcode($needle, 'unit', 'matched_unit.id'));
         } else {
-            $formerly = $this->store->table('scan_identifier as former')->where('former.kind', 'manufacturer')
+            $formerly = $this->store->table('scan_identifier as former')->selectRaw('1')->where('former.kind', 'manufacturer')
                 ->where('former.target_kind', 'unit')->where('former.code', $needle)
                 ->whereColumn('former.target_id', 'matched_unit.id');
             $unit->where(static fn (Builder $serial) => $serial->where('matched_unit.asset_tag', $needle)
@@ -188,7 +188,7 @@ final class OperatorStockFacts
     private function barcode(string $needle, string $kind, string $column): Builder
     {
         // As in native scan, a retained identifier still resolves to its actual authorized target.
-        return $this->store->table('scan_identifier as scan')->where('scan.kind', 'barcode')->where('scan.code', $needle)
+        return $this->store->table('scan_identifier as scan')->selectRaw('1')->where('scan.kind', 'barcode')->where('scan.code', $needle)
             ->where('scan.target_kind', $kind)->whereColumn('scan.target_id', $column);
     }
 
