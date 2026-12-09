@@ -12,9 +12,10 @@ import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { stagedImage } from '../recordEvidence'
 import { conditions, kindName, recordStates } from '../locale'
 import { detailUnitName } from '../components/detailLabels'
-import type { Display, EventRecord, Session } from '../wire'
+import type { EventRecord, Session } from '../wire'
 
-const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null; display?: Display; unitLabels: Record<string, string> }>()
+const props = defineProps<{ data: EventRecord; session: Session; media?: EventMediaData | null;
+  unitLabels: Record<string, string>; openingUnitLabels?: Record<string, string> }>()
 const { error, showError, submit } = useCommand(() => props.session)
 const file = ref<File>()
 const uploading = ref(false)
@@ -146,10 +147,10 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
         <section v-for="(rows, name) in { '替换前': data.opening.before, '替换后': data.opening.target }" :key="name" class="stack">
           <h3>{{ name }}</h3>
           <UTable v-if="rows.length" :data="rows" :columns="openingColumns" :caption="name" :ui="{ caption: 'sr-only' }">
-            <template #item-cell="{ row }">{{ display?.items[row.original.key.itemId]?.name ?? row.original.key.itemId }}</template>
+            <template #item-cell="{ row }">{{ row.original.key.itemId }}</template>
             <template #place-cell="{ row }">{{ place(row.original.key.placeId) }}</template>
             <template #condition-cell="{ row }">{{ conditions[row.original.key.condition] }}</template>
-            <template #qty-cell="{ row }">{{ row.original.qty }} {{ unit(display?.items[row.original.key.itemId]?.baseUnit ?? '') }}</template>
+            <template #qty-cell="{ row }">{{ row.original.qty }} {{ openingUnitLabels?.[row.original.key.itemId] }}</template>
           </UTable>
           <UEmpty v-else icon="i-lucide-package" title="无库存" />
         </section>

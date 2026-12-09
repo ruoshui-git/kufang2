@@ -15,6 +15,7 @@ const request = new AbortController()
 const active = ref<string>()
 const preview = ref('')
 const previewFailed = ref(false)
+const previewRevision = ref(0)
 const failedThumbnails = ref(new Set<string>())
 let trigger: HTMLElement | undefined
 const unique = (key: 'gallery' | 'files') => [...new Map(data.value?.scopes.flatMap(scope =>
@@ -54,13 +55,14 @@ async function close() {
   await nextTick()
   previous?.focus()
 }
-async function load() {
+async function load(retryPreview = false) {
   if (!props.href || busy.value || denied.value) return
   busy.value = true
   failed.value = false
   try {
     data.value = await api<ItemMediaData>(props.href, { signal: request.signal })
     failedThumbnails.value = new Set()
+    if (retryPreview && previewFailed.value) previewRevision.value++
   } catch (error) {
     if (request.signal.aborted) return
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
@@ -76,7 +78,7 @@ async function load() {
   }
 }
 
-watch(() => image.value?.url, async (url, _previous, cleanup) => {
+watch([() => image.value?.url, previewRevision], async ([url], _previous, cleanup) => {
   preview.value = ''
   previewFailed.value = false
   if (!url) {
@@ -128,7 +130,7 @@ onBeforeUnmount(() => request.abort())
       </UCarousel>
       <USkeleton v-if="busy && !data" class="h-10 w-full" role="status" aria-label="正在加载图片与附件" />
       <UAlert v-if="failed" color="error" variant="soft" title="无法加载图片与附件" role="alert">
-        <template #actions><UButton color="neutral" variant="outline" @click="load">重试</UButton></template>
+        <template #actions><UButton color="neutral" variant="outline" @click="load()">重试</UButton></template>
       </UAlert>
     </div>
     <slot />
@@ -147,7 +149,7 @@ onBeforeUnmount(() => request.abort())
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-between gap-2" @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)">
-        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="busy" aria-label="刷新图库" @click="load" />
+        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="busy" aria-label="刷新图库" @click="load(true)" />
         <div v-if="slides.length > 1" class="flex items-center gap-2">
           <UButton color="neutral" variant="outline" icon="i-lucide-chevron-left" :disabled="index <= 0" aria-label="上一张" @click="move(-1)" />
           <span aria-live="polite">{{ index + 1 }} / {{ slides.length }}</span>

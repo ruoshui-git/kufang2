@@ -207,10 +207,15 @@ final class PageController
                 if ($component === 'EventDetail') {
                     if ($props['data']['opening'] !== null) {
                         $props['data']['opening']['source'] = null;
+                        $keys = array_column([...$data['opening']['before'], ...$data['opening']['target']], 'key');
+                        $props['openingUnitLabels'] = (object) ($access->mode('catalog_read') === 'direct'
+                            ? $store->table('item as i')->join('unit as u', 'u.code', '=', 'i.base_unit')
+                                ->whereIn('i.id', array_unique(array_column($keys, 'itemId')))->pluck('u.label', 'i.id')->all()
+                            : []);
                     }
                     $props['unitLabels'] = $this->detailUnitLabels($store, $access, [
                         ...array_column($data['lines'], 'entryUnit'), ...array_column($data['lines'], 'baseUnit'),
-                        ...array_column($data['count']['rows'] ?? [], 'baseUnit'), ...array_column((array) $display['items'], 'baseUnit'),
+                        ...array_column($data['count']['rows'] ?? [], 'baseUnit'),
                     ]);
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
@@ -578,7 +583,6 @@ final class PageController
             'DraftReview' => $data['input']['lines'] ?? array_column($data['input']['observations'] ?? [], 'key'),
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanDetail', 'LoanSettlement' => $data['allocations'],
-            'EventDetail' => array_column([...($data['opening']['before'] ?? []), ...($data['opening']['target'] ?? [])], 'key'),
             'Report' => [$data['manifest']['query'] ?? []],
             default => [],
         };
