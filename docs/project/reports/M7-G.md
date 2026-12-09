@@ -109,4 +109,31 @@ done
 
 **Verified.** The first full gate after the namespace fix passed at `4537522` in 1,385.44 s. The scope description was then changed to a plain action label. `systemctl --user show -p Description -p MemoryMax -p MemorySwapMax` on the next active contract scope reported `Kufang disposable contract`, `536870912` bytes and zero swap. [Runner scope](../../../kufang/run)
 
-**Verified scope.** The restarted series tests `fb8a21e`. Runs 1 and 2 exited 0 in 1,695.51 s and 1,672.14 s with exact parity across all suites. Run 3 remains in progress.
+**Verified.** Three consecutive fresh-clone milestones passed. The first used `4537522`. The next two used `fb8a21e`, whose only application-directory change from `4537522` sets the systemd scope description. Each recorded 474 hooks-on Pest tests and 15,816 assertions, three production Pest tests and 20 assertions, 150 Playwright passes and four expected skips, 87/87 probes, 45/45 shared database tests, exact independent runner parity, production refusal and HTTP smoke, and clean static checks and audits. [Scope change](https://github.com/ruoshui-git/kufang2/commit/fb8a21e) · [Reproduction commands](#reproduce-the-gates)
+
+| Verified new elapsed seconds | `4537522` | `fb8a21e` run 1 | `fb8a21e` run 2 |
+| --- | ---: | ---: | ---: |
+| Publication | 14 | 15 | 20 |
+| Disposable-stack guard | 1 | 0 | 2 |
+| Cold builds (dev / production-test / production) | 322 / 281 / 277 | 360 / 298 / 289 | 451 / 391 / 385 |
+| Dev stack startup (3 shards) | 22 / 22 / 22 | 38 / 38 / 35 | Unpreserved |
+| Production-test stack startup | 22 | 35 | Unpreserved |
+| Production stack startup | 20 | 34 | 30 |
+| Dev Pest (3 shards) | 391 / 381 / 513 | 534 / 526 / 668 | 477 / 479 / 609 |
+| Reset before browser suite (3 stacks) | 14 / 14 / 22 | 22 / 25 / 31 | 31 / 32 / 33 |
+| Browser suite | 492 | Unpreserved | Unpreserved |
+| Roles | 6 | 16 | 7 |
+| SQL probes | 9 | 14 | 13 |
+| Ingress | 42 | 46 | 44 |
+| Reset before shared database tests | 18 | 21 | 24 |
+| Shared database tests | 3 | 5 | 3 |
+| Reset before independent runner | 16 | 21 | 23 |
+| Independent runner | 730 | 890 | 801 |
+| Production test-hook refusal | 2 | 8 | 4 |
+| Production HTTP smoke | 2 | 2 | 2 |
+| Production Pest | 3 | 5 | 3 |
+| Static checks | 115 | 155 | 147 |
+| Audit | 10 | 11 | 15 |
+| **Full milestone gate** | **1,385.44** | **1,695.51** | **1,672.14** |
+
+**Verified scope.** The third run on `fb8a21e` was interrupted after the production checks, static checks, audit and all Pest shards passed. Its browser suite was active at the last check. WSL had restarted by the next inspection and the temporary logs were unavailable. The table records the timings captured before the restart. Cleanup removed the interrupted run's containers, volumes, networks, image tags and generated credential directories. A third completed milestone run at the exact final code revision remains unverified.
