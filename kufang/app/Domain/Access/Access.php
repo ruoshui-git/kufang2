@@ -23,8 +23,12 @@ final class Access
 
     private bool $basisPreview = false;
 
-    private function __construct(private readonly Store $store, public readonly string $actor, private readonly string $expiresAt)
-    {
+    private function __construct(
+        private readonly Store $store,
+        public readonly string $actor,
+        private readonly string $expiresAt,
+        public readonly ?string $login = null,
+    ) {
         $this->refreshPlaces();
         foreach ($store->table('capability')->where('account_id', $actor)->get() as $row) {
             $this->grants[$row->name][$row->place_id ?? ''] = $row->mode;
@@ -100,7 +104,7 @@ final class Access
         }
         ApiError::require($account !== null && $account->enabled && $session !== null
             && $session->account_id === $actor, 'UNAUTHENTICATED');
-        $access = new self($store, $actor, Wire::instant($session->expires_at));
+        $access = new self($store, $actor, Wire::instant($session->expires_at), $account->login);
         $access->assertSessionAt($checkedAt ?? $harness->now());
         if ($csrfToken !== null) {
             $csrf = Wire::decode64($csrfToken);

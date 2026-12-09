@@ -12,6 +12,7 @@ import type { DisplayPreference, LoginResult, Session } from './wire'
 const { session } = defineProps<{ session: Session | null }>()
 const page = usePage<{
   displayPreferences?: DisplayPreference
+  accountLabel?: string | null
   uiEnvironment?: 'development' | 'sample' | 'staging' | null
 }>()
 const context = computed(() => routeContext(page.url))
@@ -132,7 +133,7 @@ async function signOut() {
         <UDropdownMenu :items="accountMenu" :external-icon="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
           <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy" aria-label="账户菜单">
             <UAvatar icon="i-lucide-user-round" size="xs" />
-            <span v-if="desktop">账户</span>
+            <span v-if="page.props.accountLabel" class="operator-account-label" :title="page.props.accountLabel">{{ page.props.accountLabel }}</span>
             <UIcon name="i-lucide-chevron-down" aria-hidden="true" />
           </UButton>
         </UDropdownMenu>

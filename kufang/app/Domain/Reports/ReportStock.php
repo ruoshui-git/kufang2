@@ -20,6 +20,8 @@ final class ReportStock
 {
     private readonly ?OperatorStockFacts $operator;
 
+    private readonly bool $projectCounts;
+
     /** @param array<string,mixed> $query
      * @param  list<string>  $places
      */
@@ -35,10 +37,14 @@ final class ReportStock
     ) {
         $this->operator = ($query['profile'] ?? null) === 'operator'
             ? new OperatorStockFacts($store, $access, $view, $query, $places) : null;
+        $this->projectCounts = ReportColumns::stockItemGrain($view, $query)
+            && array_intersect($query['columns'], ReportColumns::STOCK_COUNTS) !== [];
     }
 
-    /** @return iterable<array<string,mixed>> */
-    public function rows(): iterable
+    /** @param array<string,true>|null $selection Canonical stock row identities
+     * @return iterable<array<string,mixed>>
+     */
+    public function rows(?array $selection = null): iterable
     {
         $reconcile = $this->view === 'reconciliation';
         $bounds = $reconcile ? [ReportQuery::start($this->query['from']), min($this->cutoff, ReportQuery::end($this->query['through']))] : null;
@@ -50,7 +56,7 @@ final class ReportStock
             $ledger->unionAll($this->loans());
         }
         $day = Wire::siteDate($this->cutoff);
-        foreach ($this->grouped($ledger) as $row) {
+        foreach ($this->grouped($ledger, $selection) as $row) {
             $cells = $row['cells'];
             $qty = $row['quantities'];
             if ($reconcile) {
@@ -91,6 +97,9 @@ final class ReportStock
             }
             if ($this->operator !== null) {
                 $row['_coverPlace'] = count($row['placeIds']) === 1 ? array_key_first($row['placeIds']) : null;
+                if ($this->projectCounts) {
+                    $this->operator->projectCounts($row);
+                }
             }
             $row['byUnit'] = [$cells['baseUnit'] => $qty];
             unset($row['quantities']);
@@ -177,6 +186,9 @@ final class ReportStock
         $this->text($items, 'code.code', 'code');
         $this->operator?->items($items);
         $this->operator?->search($items, stockless: true);
+        if ($this->projectCounts) {
+            $items->addSelect('i.tracking');
+        }
 
         return $items;
     }
@@ -220,6 +232,9 @@ final class ReportStock
         $this->text($query, 'i.name', 'name');
         $this->text($query, 'i.base_unit', 'base_unit');
         $this->text($query, 'code.code', 'code');
+        if ($this->projectCounts) {
+            $query->addSelect('i.tracking');
+        }
         if ($this->budget === null || (! $this->sourcesOnly
             && (in_array('note', $this->query['columns'], true) || $this->query['sort'] === 'note'))) {
             $this->text($query, 'i.description', 'description');
@@ -255,8 +270,10 @@ final class ReportStock
         }
     }
 
-    /** @return iterable<array<string,mixed>> */
-    private function grouped(Builder $ledger): iterable
+    /** @param array<string,true>|null $selection
+     * @return iterable<array<string,mixed>>
+     */
+    private function grouped(Builder $ledger, ?array $selection): iterable
     {
         // Consume adjacent physical and loan entries for each selected grain.
         $entries = $this->store->db->query()->fromSub($ledger, 'entries')->orderBy('item_id');
@@ -266,6 +283,7 @@ final class ReportStock
             }
         }
         $row = [];
+        $selected = false;
         foreach ($this->budget === null ? $entries->cursor() : ReportExportBudget::fetch($entries) as $entry) {
             $id = [($this->query['locationDetail'] ?? false) ? $entry->place_id : null, $entry->item_id,
                 ($this->query['lotDetail'] ?? false) ? $entry->lot_id : null, ($this->query['serialDetail'] ?? false) ? $entry->tracked_unit_id : null];
@@ -273,7 +291,17 @@ final class ReportStock
                 yield $row;
                 $row = [];
             }
+            if ($row === []) {
+                $selected = $selection !== null && isset($selection[Wire::canonical($id)]);
+            }
             $this->fold($row, $entry, $id);
+            if ($selected && $entry->place_id !== null) {
+                $row['_selection'][] = [
+                    'placeId' => $entry->place_id, 'itemId' => $entry->item_id, 'lotId' => $entry->lot_id,
+                    'unitId' => $entry->tracked_unit_id, 'available' => Wire::decimal($entry->available ?? '0'),
+                    'damaged' => Wire::decimal($entry->damaged ?? '0'),
+                ];
+            }
         }
         if ($row !== []) {
             yield $row;
@@ -304,9 +332,19 @@ final class ReportStock
                 $row['cells']['category'] = $entry->category_label ?? null;
                 $this->operator->project($row, $place, $entry->category_id ?? null);
             }
+            if ($this->projectCounts) {
+                $row['_positivePlaces'] = $row['_positiveLots'] = [];
+                $row['_tracking'] = $entry->tracking;
+            }
         }
         if ($entry->place_id !== null) {
             $row['placeIds'][$entry->place_id] = true;
+            if ($this->projectCounts && BigDecimal::of($entry->onHand)->isPositive()) {
+                $row['_positivePlaces'][$entry->place_id] = true;
+                if ($entry->lot_id !== null) {
+                    $row['_positiveLots'][$entry->lot_id] = true;
+                }
+            }
         }
         foreach (ReportColumns::metrics($this->view) as $name) {
             $row['quantities'][$name] = ($row['quantities'][$name] ?? BigDecimal::zero())->plus($entry->$name);

@@ -217,4 +217,14 @@ final class OperatorStockFacts
         $row['groupKeys']['placeCodePath'] = $place;
         $row['groupKeys']['placeLabel'] = $place;
     }
+
+    /** @param array<string,mixed> $row */
+    public function projectCounts(array &$row): void
+    {
+        $places = $row['_positivePlaces'];
+        $row['cells']['locationCount'] = (string) count($places);
+        $row['cells']['placeCodePath'] = count($places) === 1 ? $this->places->codePath(array_key_first($places)) : null;
+        $row['cells']['lotCount'] = $row['_tracking'] === 'none' ? null : (string) count($row['_positiveLots']);
+        unset($row['_positivePlaces'], $row['_positiveLots'], $row['_tracking']);
+    }
 }

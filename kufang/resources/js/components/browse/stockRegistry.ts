@@ -39,6 +39,7 @@ export type BrowseColumn = {
   group?: string
   grain?: string
   format?: (row: OperatorRow, layout: BrowseLayout) => string
+  href?: (row: OperatorRow) => string | undefined
 }
 
 const field = { table: 'field', list: 'field', card: 'field' } as const
@@ -85,6 +86,13 @@ export const stockColumns = {
     format: row => String(row.cells.placeCodePath ?? row.cells.placeLabel ?? row.cells.place ?? '—'),
   }),
   lot: column('lot', { grain: 'lotDetail', sortable: true, group: 'lot' }),
+  locationCount: column('locationCount', {
+    label: '位置', grain: 'item', fields: ['locationCount', 'placeCodePath'], exportKeys: ['locationCount', 'placeCodePath'],
+    format: row => typeof row.cells.locationCount === 'string'
+      ? (row.cells.locationCount === '1' && typeof row.cells.placeCodePath === 'string' ? row.cells.placeCodePath : `${row.cells.locationCount} 个库位`)
+      : '—',
+  }),
+  lotCount: column('lotCount', { label: '批次', grain: 'item', numeric: true }),
   serial: column('serial', { grain: 'serialDetail', sortable: true }),
   loaned: quantity('loaned'),
   damaged: quantity('damaged'),
@@ -100,13 +108,17 @@ export const layoutOptions = [
   { label: '卡片', value: 'card', icon: 'i-lucide-layout-grid' },
 ] as const
 const layoutDefaults: Record<BrowseLayout, ColumnKey[]> = {
-  table: ['cover', 'itemName', 'itemCode', 'available', 'baseUnit', 'category', 'place', 'lot', 'serial'],
-  list: ['cover', 'itemName', 'available', 'category', 'itemCode', 'place', 'lot', 'serial'],
-  card: ['cover', 'category', 'itemCode', 'itemName', 'available', 'place', 'lot', 'serial'],
+  table: ['cover', 'itemName', 'itemCode', 'available', 'baseUnit', 'category', 'place', 'locationCount', 'lot', 'lotCount', 'serial'],
+  list: ['cover', 'itemName', 'available', 'category', 'itemCode', 'place', 'locationCount', 'lot', 'lotCount', 'serial'],
+  card: ['cover', 'category', 'itemCode', 'itemName', 'available', 'place', 'locationCount', 'lot', 'lotCount', 'serial'],
 }
 
 export function columnsFor(query: StockQuery) {
-  return columnKeys.filter(key => !stockColumns[key].grain || query[stockColumns[key].grain] === true)
+  const itemGrain = !query.locationDetail && !query.lotDetail && !query.serialDetail
+  return columnKeys.filter(key => {
+    const grain = stockColumns[key].grain
+    return !grain || (grain === 'item' ? itemGrain : query[grain] === true)
+  })
 }
 
 export function arrangeColumns(layout: BrowseLayout, query: StockQuery, preference: { hidden: ColumnKey[]; shown: ColumnKey[]; order: ColumnKey[] }) {

@@ -210,7 +210,10 @@ defineExpose({ focus })
                 :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</ULink>
               <span v-else :title="cellText(row.original.row, key)">{{ cellText(row.original.row, key) }}</span>
             </div>
-            <UBadge v-else-if="key === 'place' && row.original.row.cells.placeCodePath" color="primary" variant="soft" icon="i-lucide-warehouse"
+            <ULink v-else-if="!selection && registry[key].href?.(row.original.row)" :to="registry[key].href?.(row.original.row)" external class="browse-cell text-primary">
+              {{ cellText(row.original.row, key) }}
+            </ULink>
+            <UBadge v-else-if="['place', 'locationCount'].includes(key) && row.original.row.cells.placeCodePath" color="primary" variant="soft" icon="i-lucide-warehouse"
               :title="String(row.original.row.cells.placeLabel ?? '')" class="browse-place"><span class="browse-cell">{{ cellText(row.original.row, key) }}</span></UBadge>
             <span v-else class="browse-cell" :class="{ 'browse-available': key === 'available' }" :title="cellText(row.original.row, key)">
               {{ cellText(row.original.row, key) }}

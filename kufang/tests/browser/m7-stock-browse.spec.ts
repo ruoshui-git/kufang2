@@ -14,6 +14,7 @@ const fixtureImage = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height=
 const columns = [
   ['itemName', '物品名称'], ['itemCode', '物品编号'], ['available', '可用'], ['baseUnit', '单位'], ['category', '分类'],
   ['placeLabel', '库位名称'], ['placeCodePath', '库位路径'], ['lot', '批次'], ['serial', '序列号'],
+  ['locationCount', '库位数'], ['lotCount', '批次数'],
 ].map(([key, label]) => ({ key: key!, label: label!, type: 'text' as const }))
 
 function row(index: number, grouped: boolean): OperatorRow {
@@ -23,6 +24,7 @@ function row(index: number, grouped: boolean): OperatorRow {
     cells: {
       itemName: `合成灯具 ${index}`, itemCode: `${code}-${index}`, available: '123456789012345678.0001',
       baseUnit: index > 20 ? 'syn-box' : 'ea', category: '电器', lot: 'L1', serial: 'SN-1', placeLabel: '测试库位', placeCodePath: 'TEST / A',
+      locationCount: '1', lotCount: '1',
     },
     groupKey: grouped ? (index > 20 ? ['syn-box', 'B'] : ['ea', code]) : undefined,
     links: [],
@@ -334,7 +336,7 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   await openProof(page, fixtureOrigin(baseURL), '')
   const first = page.locator('[data-m7-result-row]').first()
   await expect(first).toContainText('合成灯具 1')
-  if (!isMobile) await expect(page.getByRole('columnheader')).toHaveText(['图片', '物品名称', '物品编号', '可用', '单位', '分类'])
+  if (!isMobile) await expect(page.getByRole('columnheader')).toHaveText(['图片', '物品名称', '物品编号', '可用', '单位', '分类', '位置', '批次'])
   await page.getByRole('tab', { name: '卡片' }).click()
   await expect(page.getByRole('table')).toHaveCount(0)
   const coverButton = page.getByRole('button', { name: '查看封面：合成灯具 1' })

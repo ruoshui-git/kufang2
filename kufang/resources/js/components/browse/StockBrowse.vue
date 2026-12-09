@@ -18,6 +18,7 @@ import {
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
 import { siteTime, unitName } from '../../locale'
+import { reportPath } from '../../reportBrowse'
 import type { Category, ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
@@ -31,6 +32,15 @@ const availableColumns = computed(() => columnsFor(criteria.value))
 const unitLabels = computed(() => props.stockUi?.unitLabels ?? {})
 const registry = computed(() => ({
   ...stockColumns,
+  locationCount: {
+    ...stockColumns.locationCount,
+    href(row: OperatorRow) {
+      const itemId = Array.isArray(row.id) ? row.id[1] : null
+      if (!itemId || row.cells.locationCount === '1' || row.cells.locationCount == null) return
+      const { asOf, asOfDay, placeId, placeIds } = result.value?.query ?? {}
+      return reportPath('/browse/locations', { profile: 'operator', itemId, asOf, asOfDay, placeId, placeIds })
+    },
+  },
   baseUnit: { ...stockColumns.baseUnit, format: (row: OperatorRow) => unitLabel(String(row.cells.baseUnit ?? '—')) },
   ...Object.fromEntries((['available', 'loaned', 'damaged', 'total'] as const).map(key => [key, {
     ...stockColumns[key],

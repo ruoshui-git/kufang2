@@ -8,6 +8,8 @@ final class ReportColumns
 
     public const STOCK = ['stock', 'expiry', 'locations', 'damage', 'reconciliation'];
 
+    public const STOCK_COUNTS = ['locationCount', 'lotCount', 'placeCodePath'];
+
     public const PERIOD = ['loans', 'movements', 'counts', 'activities', 'reconciliation'];
 
     public const LABELS = [
@@ -33,6 +35,7 @@ final class ReportColumns
         'sourcePlace' => '来源', 'destinationPlace' => '去向', 'origin' => '借出库位',
         'itemCount' => '物品种数', 'availableIn' => '可用增加', 'availableOut' => '可用减少',
         'siteMonth' => '业务月份', 'increase' => '盘盈', 'decrease' => '盘亏',
+        'locationCount' => '库位数', 'lotCount' => '批次数',
     ];
 
     public const VALUES = [
@@ -102,7 +105,8 @@ final class ReportColumns
 
         return match ($view) {
             'stock' => ['itemName', 'itemCode', 'available', 'baseUnit', 'category',
-                ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []), ...$lot, ...$serial],
+                ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []), ...$lot, ...$serial,
+                ...(self::stockItemGrain($view, $query) ? self::STOCK_COUNTS : [])],
             'locations' => ['itemName', 'itemCode', 'place', ...$lot, ...$serial, 'total', 'baseUnit'],
             'expiry' => ['itemName', 'itemCode', 'category', 'lot', ...$serial, 'first', 'last', 'remainingDays', 'onHand', 'baseUnit', ...$place],
             'damage' => ['itemName', 'itemCode', 'damaged', 'baseUnit', ...$lot, ...$serial, ...$place],
@@ -132,6 +136,7 @@ final class ReportColumns
         return [
             'category',
             ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []),
+            ...(self::stockItemGrain($view, $query) ? self::STOCK_COUNTS : []),
             ...($view === 'expiry' ? ['remainingDays', 'expiryMonth', ...($query['serialDetail'] ? ['serial'] : [])] : []),
         ];
     }
@@ -144,7 +149,8 @@ final class ReportColumns
         if (in_array($view, self::STOCK, true)) {
             return [
                 ...array_values(array_intersect(['place', 'itemCode', 'lot', 'baseUnit', 'expiry'], self::defaults($view, $query))),
-                ...array_values(array_diff(self::operatorColumns($view, $query), ['remainingDays', 'serial'])),
+                ...array_values(array_diff(self::operatorColumns($view, $query), ['remainingDays', 'serial', 'locationCount', 'lotCount'],
+                    self::stockItemGrain($view, $query) ? ['placeCodePath'] : [])),
             ];
         }
         $groups = match ($view) {
@@ -190,7 +196,8 @@ final class ReportColumns
             'activities' => ['from', 'activity', 'type'],
             default => array_values(array_diff(self::available($view, $query),
                 in_array($view, ['loans', 'movements'], true) && $query['layout'] === 'records' ? self::metrics($view, true) : [],
-                ['sourcePlace', 'destinationPlace', 'origin'])),
+                ['sourcePlace', 'destinationPlace', 'origin', 'locationCount', 'lotCount'],
+                self::stockItemGrain($view, $query) ? ['placeCodePath'] : [])),
         };
     }
 
@@ -205,7 +212,7 @@ final class ReportColumns
         };
         $type = match (true) {
             in_array($key, self::metrics($view, true), true) => 'quantity',
-            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount', 'itemCount'], true) => 'count',
+            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount', 'itemCount', 'locationCount', 'lotCount'], true) => 'count',
             in_array($key, ['first', 'last', 'siteDay', 'dueOn', 'from', 'through'], true) => 'date',
             $key === 'effectiveAt' => 'instant',
             $key === 'archived' => 'boolean',
@@ -213,5 +220,12 @@ final class ReportColumns
         };
 
         return ['key' => $key, 'label' => $label, 'type' => $type];
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function stockItemGrain(string $view, array $query): bool
+    {
+        return $view === 'stock' && ($query['profile'] ?? null) === 'operator'
+            && ! (($query['locationDetail'] ?? false) || ($query['lotDetail'] ?? false) || ($query['serialDetail'] ?? false));
     }
 }

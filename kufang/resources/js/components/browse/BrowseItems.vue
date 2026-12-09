@@ -54,12 +54,17 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
           <p v-if="layout === 'list' && fields.length" class="item-metadata">
             <template v-for="(key, index) in fields" :key="key">
               <span v-if="index" aria-hidden="true"> · </span>
-              <span :title="registry[key].label">{{ cellText(entry.row, key) }}</span>
+              <ULink v-if="!selected && registry[key].href?.(entry.row)" :to="registry[key].href?.(entry.row)" external class="text-primary">{{ cellText(entry.row, key) }}</ULink>
+              <span v-else :title="registry[key].label">{{ cellText(entry.row, key) }}</span>
             </template>
           </p>
           <dl v-else-if="fields.length" class="item-fields">
             <div v-for="key in fields" :key="key">
-              <dt>{{ registry[key].label }}</dt><dd :title="cellText(entry.row, key)">{{ cellText(entry.row, key) }}</dd>
+              <dt>{{ registry[key].label }}</dt>
+              <dd :title="cellText(entry.row, key)">
+                <ULink v-if="!selected && registry[key].href?.(entry.row)" :to="registry[key].href?.(entry.row)" external class="text-primary">{{ cellText(entry.row, key) }}</ULink>
+                <template v-else>{{ cellText(entry.row, key) }}</template>
+              </dd>
             </div>
           </dl>
         </div>

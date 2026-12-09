@@ -50,7 +50,7 @@ final class PageController
                     'staging' => 'staging',
                     default => null,
                 };
-                $shell = ['session' => $access?->session(), 'uiEnvironment' => $environment];
+                $shell = ['session' => $access?->session(), 'uiEnvironment' => $environment, 'accountLabel' => $access?->login];
                 if ($access === null || $query === null) {
                     return $shell + ['data' => null];
                 }

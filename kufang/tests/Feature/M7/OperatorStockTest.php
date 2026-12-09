@@ -73,6 +73,35 @@ test('M7 marked stock opens the authorized operator page with its default locati
         ->and($page['props']['data'])->toBeNull();
 });
 
+test('D-084 aggregate stock counts only positive holdings in readable places as of the cutoff', function (): void {
+    seed();
+    post('/lots', lot(741, '2026-10-15', '2026-10-15'), BASELINE);
+    post('/lots', lot(742, '2026-10-16', '2026-10-16'), BASELINE);
+    post('/receipts', receipt(A, LOT_ITEM, '4', [allocation('4', 741)]), BASELINE);
+    post('/receipts', receipt(B, LOT_ITEM, '3', [allocation('3', 742)]), BASELINE);
+    post('/receipts', receipt(A, qty: '5'), BASELINE);
+    post('/transfers', ['lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit'],
+    ]]);
+    $query = OP + ['columns' => 'locationCount,lotCount,placeCodePath'];
+
+    $lotQuery = $query + ['itemId' => uid(LOT_ITEM)];
+    $scoped = get(STOCK, $lotQuery, Fixture::WEST);
+    expect($scoped['rows'][0]['cells'])->toBe(['locationCount' => '1', 'lotCount' => '1', 'placeCodePath' => 'P210/P211'])
+        ->and(json_encode($scoped, JSON_THROW_ON_ERROR))->not->toContain('P220/P221', uid(B), uid(742));
+    expect(get(STOCK, $lotQuery)['rows'][0]['cells'])
+        ->toBe(['locationCount' => '2', 'lotCount' => '2', 'placeCodePath' => null]);
+
+    $itemQuery = $query + ['itemId' => uid(ITEM)];
+    expect(get(STOCK, $itemQuery + ['asOf' => BASELINE])['rows'][0]['cells'])
+        ->toBe(['locationCount' => '1', 'lotCount' => null, 'placeCodePath' => 'P210/P211'])
+        ->and(get(STOCK, $itemQuery)['rows'][0]['cells'])
+        ->toBe(['locationCount' => '2', 'lotCount' => null, 'placeCodePath' => null]);
+    expect(array_column(get(STOCK, $itemQuery)['columns'], 'type'))->toBe(['count', 'count', 'text']);
+    error(request('GET', path(STOCK, ['columns' => 'locationCount'])), 422, 'INVALID_FIELD', '/columns/0');
+    error(request('GET', path(STOCK, OP + ['locationDetail' => 'true', 'columns' => 'lotCount'])), 422, 'INVALID_FIELD', '/columns/0');
+});
+
 test('M7 stock shares cutoff arithmetic and full prefix totals across live pages', function (): void {
     $fixture = seed();
     post('/receipts', receipt(A, qty: '5'), BASELINE);
