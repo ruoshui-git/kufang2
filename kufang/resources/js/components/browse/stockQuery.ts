@@ -73,9 +73,15 @@ export function stockUrl(query: StockQuery) {
 
 export const identity = (key: string | GroupKey | null) => JSON.stringify(key)
 
-export function useStockBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition: () => void) {
+export function useOperatorBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition?: () => void) {
+  const view = initial().view
+  const path = `/browse/${view}`
+  const url = (query: StockQuery) => view === 'stock' ? stockUrl(query) : reportPath(path, { ...query, profile: 'operator', cursor: null })
+  const fromPage = (page: OperatorResult): StockQuery => view === 'stock'
+    ? cleanStockQuery(readStockQuery(window.location.search))
+    : { ...page.query, limit: new URLSearchParams(location.search).get('limit') }
   const data = shallowRef<OperatorResult | null>(initial())
-  const criteria = ref(cleanStockQuery(readStockQuery(window.location.search)))
+  const criteria = ref(fromPage(initial()))
   const appliedCriteria = shallowRef(criteria.value)
   const busy = ref(false)
   const moreBusy = ref(false)
@@ -103,7 +109,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
     controller?.abort()
     clearPrivate()
     data.value = next
-    criteria.value = cleanStockQuery(readStockQuery(window.location.search))
+    criteria.value = fromPage(next)
     appliedCriteria.value = criteria.value
     failure.value = undefined
     moreFailure.value = undefined
@@ -127,7 +133,7 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
       const query = append && previous
         ? { ...previous.query, profile: 'operator', limit: wanted.limit, cursor: cursor ?? null }
         : { ...wanted, profile: 'operator', columns: projection() }
-      const next = await api<OperatorResult>(reportPath(stockPath, query), { signal: current.signal })
+      const next = await api<OperatorResult>(reportPath(path, query), { signal: current.signal })
       if (current.signal.aborted) return
       if (append && previous) {
         const rows = new Map(previous.rows.map(row => [identity(row.id), row]))
@@ -175,19 +181,23 @@ export function useStockBrowse(initial: () => OperatorResult, projection: () => 
 
   function apply(source: StockQuery, history: 'push' | 'replace' | 'keep' = 'push') {
     const previous = criteria.value
-    const next = cleanStockQuery(source)
-    if (stockUrl(previous) === stockUrl(next)) return
-    if (history === 'push') rememberPosition()
+    const next = view === 'stock' ? cleanStockQuery(source) : source
+    if (url(previous) === url(next)) return
+    if (history === 'push') rememberPosition?.()
     if (grainChanged(previous, next)) {
       selected.value = new Set()
       focusKey.value = ''
     }
     if (historical.value !== Boolean(next.asOf || next.asOfDay)) selected.value = new Set()
-    if (stockUrl({ groupBy: previous.groupBy }) !== stockUrl({ groupBy: next.groupBy })) collapsed.value = new Set()
+    if (previous.layout !== next.layout) {
+      selected.value = new Set()
+      focusKey.value = ''
+    }
+    if (url({ groupBy: previous.groupBy }) !== url({ groupBy: next.groupBy })) collapsed.value = new Set()
     criteria.value = next
     restarted.value = false
-    if (history === 'push') window.history.pushState(window.history.state, '', stockUrl(next))
-    if (history === 'replace') window.history.replaceState(window.history.state, '', stockUrl(next))
+    if (history === 'push') window.history.pushState(window.history.state, '', url(next))
+    if (history === 'replace') window.history.replaceState(window.history.state, '', url(next))
     void request()
   }
 

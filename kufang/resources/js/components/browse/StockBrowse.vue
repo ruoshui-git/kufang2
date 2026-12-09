@@ -11,9 +11,9 @@ import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
 import { browseEntries } from './browseGroups'
 import { saveStockPosition, stockPositionProof, takeStockPosition, type StockPosition } from './stockPosition'
-import { identity, sortsFor, stockUrl, useStockBrowse } from './stockQuery'
+import { identity, sortsFor, stockUrl, useOperatorBrowse } from './stockQuery'
 import {
-  arrangeColumns, cellText, columnsFor, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
+  arrangeColumns, cellText, columnKeys, columnsFor, itemLink, layoutOptions, stockColumns, stockFilterLabels, itemStatusOptions, statusOptions, trackingOptions,
   type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
@@ -22,11 +22,11 @@ import { reportPath } from '../../reportBrowse'
 import type { Category, ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
-const state = useStockBrowse(() => props.data, projection, rememberPosition)
+const state = useOperatorBrowse(() => props.data, projection, rememberPosition)
 const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
   focusKey, pages, request } = state
 const grain = computed(() => ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
-const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, () => grain.value)
+const { display, layout, widths } = useBrowseDisplay(() => props.session.accountId, 'stock', () => grain.value, columnKeys)
 const visible = computed(() => arrangeColumns(layout.value, appliedCriteria.value, display.value.columns[layout.value] ?? defaultColumns()))
 const availableColumns = computed(() => columnsFor(criteria.value))
 const unitLabels = computed(() => props.stockUi?.unitLabels ?? {})
