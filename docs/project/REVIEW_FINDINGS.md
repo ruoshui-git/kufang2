@@ -677,3 +677,15 @@ Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 a
 | M7IR4-05 | Low | Export previews show a long GMT heading timestamp and a raw wire timestamp in the restrictions. | **Fixed in `e1f1083`.** Use the shared New York cutoff formatter in both locations. |
 | M7IR4-06 | Minor | Export publication takes one advisory lock query per matched lot. | **Fixed in `8c21be5`.** Acquire distinct lot locks in sorted order in one statement. |
 | M7IR4-07 | Minor | The trace-search tests do not cover removal of only the published trace-evidence field. | **Covered in `24831a8`.** Missing trace evidence yields an opaque 404 for detail and download and hides the artifact from the tray. |
+
+## Review M7BL — independent recheck of the M7 backlog fixes (2026-12-10)
+
+**Verified.** The recheck used branch head `94fa521`. The lock regression was verified with separate mutations to the key namespace and acquisition order.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7BL-01 | Medium | Legacy ready exports can contain projected lot or serial detail without evidence of the trace targets they disclosed. | **Fixed in `62b6afc`.** Operator and unmarked exports record projection evidence, including empty lists. Legacy artifacts missing required evidence are unavailable until regenerated. |
+| M7BL-02 | Medium | Removing published search requirements can leave a ready artifact accessible under the older evidence checks. | **Fixed in `53980ef`.** Mark newly tracked searches at admission and publication and require the published requirements list. Existing artifacts use the legacy checks. |
+| M7BL-03 | Low | The activity preview and scope comparison buffer linked history before applying the activity scope and place filters. | **Fixed in `f736733`.** Filter activities first, query bounded batches of eligible IDs, and fetch link rows incrementally. |
+| M7BL-04 | Low | The New York cutoff formatter misses the 3 minute 58 second overlap in 1883. | **Fixed in `c9250cc`.** Resolve the possible instants from offsets on either side of the civil time and display the offset for ambiguous times. |
+| M7BL-05 | Minor | The lot lock query-count test does not verify the lock keys or acquisition order. | **Covered in `ba487e1`.** Compare exact keys with the canonical guard and observe the earlier lock held while publication waits on the later one. |
