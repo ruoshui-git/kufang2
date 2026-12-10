@@ -84,7 +84,8 @@ test('M7IR-S06 first autosave waits to open the saved draft when the phone drawe
   await page.route('**/api/v1/drafts', async route => {
     const response = await route.fetch()
     expect(response.status()).toBe(201)
-    saved(await response.json() as Draft)
+    const { data } = await response.json() as { data: Draft }
+    saved(data)
     await held
     await route.fulfill({ response })
   }, { times: 1 })
