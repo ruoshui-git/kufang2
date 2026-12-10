@@ -138,6 +138,9 @@ final class ExportQuery
         if ($dependencies !== null) {
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
+            if (! $operator && ExportReadDependencies::needsSearchEvidence($input['view'], $result['query'])) {
+                $result['readPlacesTracked'] = true;
+            }
             if (ExportReadDependencies::tracksSearchRequirements($input['view'], $result['query'])) {
                 $result['searchRequirementsTracked'] = true;
                 $result['searchRequirements'] = $dependencies->searchRequirements();

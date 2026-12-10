@@ -69,7 +69,10 @@ final class ExportDependencies
             if (($result['query']['profile'] ?? null) === 'operator') {
                 $resultDependencies['operatorFacts'] = true;
             }
-            if ($result['readPlaceDependencies'] !== []) {
+            if ($result['readPlacesTracked'] ?? false) {
+                $resultDependencies['readPlacesTracked'] = true;
+            }
+            if (($result['readPlacesTracked'] ?? false) || $result['readPlaceDependencies'] !== []) {
                 $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
             }
         }

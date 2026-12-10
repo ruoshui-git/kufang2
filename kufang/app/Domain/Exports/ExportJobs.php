@@ -61,6 +61,9 @@ final class ExportJobs
             || ! ExportReadDependencies::needsTraceEvidence($input['query']), 'NOT_FOUND');
         ApiError::require($row->state !== 'done' || isset($published['traceProjection']['lots'], $published['traceProjection']['units'])
             || ! ExportReadDependencies::needsTraceProjection($input['view'], $input['query']), 'NOT_FOUND');
+        if ($row->state === 'done' && (($admission['readPlacesTracked'] ?? false) || ($published['readPlacesTracked'] ?? false))) {
+            ApiError::require(is_array($published['readPlaces'] ?? null) && array_is_list($published['readPlaces']), 'NOT_FOUND');
+        }
         if ($row->state === 'done' && (($admission['searchRequirementsTracked'] ?? false) || ($published['searchRequirementsTracked'] ?? false))) {
             ApiError::require(is_array($published['searchRequirements'] ?? null) && array_is_list($published['searchRequirements']), 'NOT_FOUND');
         }

@@ -509,6 +509,28 @@ test('M7BL2-01 native :dataset exports retain lot evidence under whole-record vi
     expectMissingOperatorExport($after);
 })->with(['movements', 'loans']);
 
+test('M7BL-02 native location searches require published read places for :dataset', function (string $search, array $places): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [Fixture::WEST_TEMPLE => ['read'], A => ['read'], Fixture::SHELF => ['read', 'report']]);
+    post('/receipts', receipt(Fixture::SHELF), BASELINE);
+    $path = readyExport($fixture, 'locations', ['placeId' => uid(Fixture::SHELF), 'columns' => ['itemCode'], 'q' => $search], Fixture::WEST);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('M2-ITEM-'.ITEM);
+    $saved = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($path)])[0];
+
+    removePublishedExportEvidence($fixture, basename($path), ['readPlaces']);
+    expectMissingOperatorExport($path);
+    $published = json_decode($saved['published_dependencies'], true, flags: JSON_THROW_ON_ERROR);
+    expect($published['readPlaces'])->toBe($places);
+    if ($places === []) {
+        // Legacy direct-code matches used searchFacts with no readPlaces list.
+        removePublishedExportEvidence($fixture, basename($path), ['readPlacesTracked'], legacy: true);
+        expect(privateBytes($path.'/download', Fixture::WEST))->toContain('M2-ITEM-'.ITEM);
+    }
+})->with([
+    'an ancestor path' => ['p210/p211', [uid(Fixture::WEST_TEMPLE), uid(A)]],
+    'a direct leaf code' => ['p212', []],
+]);
+
 test('M7BL-02 a tracked search with no admission matches requires published search requirements', function (): void {
     $fixture = seed();
     post('/lots', lot(804, null, null, 'unknown'), BASELINE);
