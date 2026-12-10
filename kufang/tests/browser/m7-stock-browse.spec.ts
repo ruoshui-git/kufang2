@@ -163,6 +163,31 @@ async function send(route: Route, data: unknown) {
   await route.fulfill({ json: { data } })
 }
 
+test('M7IR4-01 stock cutoff rejects an hour entered before the date and accepts a fully cleared cutoff', async ({ page, baseURL }) => {
+  await openProof(page, fixtureOrigin(baseURL), '')
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  await page.getByLabel('截止方式').click()
+  await page.getByRole('option', { name: '按纽约时间' }).click()
+  const apply = page.getByRole('button', { name: '应用', exact: true })
+  const time = page.getByRole('group', { name: '截止时间（纽约）', exact: true })
+  const hour = time.locator('[data-segment=hour]')
+  await expect(apply).toBeEnabled()
+  await hour.pressSequentially('01')
+  await expect(apply).toBeDisabled()
+  await expect(page.getByText('请输入完整时间。')).toBeVisible()
+  await expect(time).toHaveAttribute('aria-invalid', 'true')
+  await hour.press('Backspace')
+  await expect(apply).toBeEnabled()
+  await expect(time).not.toHaveAttribute('aria-invalid', 'true')
+
+  const day = page.getByRole('textbox', { name: '截止日期（纽约）', exact: true })
+  await day.fill('2026-1')
+  await expect(apply).toBeDisabled()
+  await expect(page.getByText('请输入有效日期（YYYY-MM-DD）。')).toBeVisible()
+  await day.clear()
+  await expect(apply).toBeEnabled()
+})
+
 test('UTable spans both server prefixes, pins identity, resizes and roves with a global cursor', async ({ page, baseURL, isMobile }) => {
   const requests: URLSearchParams[] = []
   let denyCursor = false
