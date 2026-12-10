@@ -250,3 +250,17 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 **Verified.** S11 and S12 use the shared site-time formatter for operator lens chips and banners, legacy report restrictions, the dashboard scope, and cutoff summaries. A whole-minute cutoff shows hours and minutes, while nonzero seconds remain visible. The underlying URL and timestamp attributes retain their wire values. [Formatter](../../../kufang/resources/js/locale.ts) · [Operator banners](../../../kufang/resources/js/components/browse/StockBrowse.vue) · [Legacy restrictions](../../../kufang/resources/js/components/reports/ReportRestrictions.vue)
 
 **Verified.** The added assertions failed on all six baseline viewport cases. All six passed after the fix. `stock stages hierarchy and history, resolves exact scan, switches layouts and clears denied data` checks the chip and banner for localized time without a raw timestamp or GMT. `M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring gaps` verifies an applied cutoff with nonzero seconds. `dashboard, all browse routes, historical filters and saved views work at the configured viewport` checks dashboard and report restrictions. [Stock and legacy cases](../../../kufang/tests/browser/m7-stock-browse.spec.ts) · [Dashboard case](../../../kufang/tests/browser/m4-reports.spec.ts)
+
+### Final fresh-clone gate
+
+**Verified.** `scripts/m-gate.sh milestone` passed in 1,712.86 seconds from a fresh detached clone of `0b16d31993a4f91781ddc1f9b880a4ad87a160ec`. Production refusal, HTTP smoke, role and ingress verification, static checks, dependency audit, and publication checks passed. The gate removed the disposable stacks and their Docker resources. [Gate launcher](../../../scripts/m-gate.sh)
+
+| Suite | Baseline at `56d6cfc` | Final M7 gate |
+| --- | --- | --- |
+| Native Pest | 570 tests, 19,207 assertions | 573 tests, 19,279 assertions. Shards were 187/6,385, 145/5,810, and 241/7,084. |
+| Production Pest | 3 tests, 20 assertions | 3 tests, 20 assertions |
+| Playwright | 204 passed, 4 skipped | 208 passed, the same 4 skipped, zero failures or flakes |
+| Independent runner | 84 passed, 0 failed, 3 deferred | Exact parity. 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries, and 0 reconciliation failures. |
+| SQL probes and shared database | 87/87 and 45/45 | 87/87 and 45/45 |
+
+**Verified.** The lot-code, asset-tag, and loan preview cases added three Pest cases. Restoring the native activity assertions under D-088 and adding the export checks changed the native total by 72 assertions. Playwright added the held autosave response and legacy cutoff tests at both viewports. The existing settlement case retained its operator-search coverage and was renamed to reflect the native attribution checks. S11 and S12 extend existing cases.
