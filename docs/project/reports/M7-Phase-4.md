@@ -212,3 +212,17 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 **Verified.** The external `m7-shots/m7ir2/index.md` indexes the dashboard and movement calendars at 1440×900 and 390×844, on the calendar fix at `890ace4`. Each synthetic page shows the applied 30-day range and an open start-date calendar. The disposable stack was removed.
 
 **CONTRACT ISSUE awaiting disposition.** Older ready unmarked M4 location exports with text search can lack the historical facts required to reauthorize an ancestor-dependent match. The candidate omits those artifacts from the tray and returns opaque 404 until they are regenerated. Fresh exports retain the actual match dependencies. The directory of frozen contracts has no changes. [Ready export authorization](../../../kufang/app/Domain/Exports/ExportJobs.php)
+
+### Recheck fresh-clone gate
+
+**Verified.** `scripts/m-gate.sh milestone` passed in 1,824.96 seconds from a fresh detached clone of `cdc3ed0e7888ddac82d41ba883e40c997c6194c7`. The gate removed its disposable containers, volumes, networks, and image tags. Production refusal, HTTP smoke, role and ingress verification, static checks, dependency audit, and publication checks passed. [Gate launcher](../../../scripts/m-gate.sh)
+
+| Suite | Baseline at `56fd14e` | Recheck gate |
+| --- | --- | --- |
+| Native Pest | 555 tests, 18,795 assertions | 570 tests, 19,207 assertions. Shards were 184/6,311, 145/5,810, and 241/7,086. |
+| Production Pest | 3 tests, 20 assertions | 3 tests, 20 assertions |
+| Playwright | 196 passed, 4 skipped | 204 passed, the same 4 skipped, zero failures or flakes |
+| Independent runner | 84 passed, 0 failed, 3 deferred | Exact parity. 5,146 allowed, 1,073 denied, 39,747 assertions, 14 retries, and 0 reconciliation failures. |
+| SQL probes and shared database | 87/87 and 45/45 | 87/87 and 45/45 |
+
+**Verified.** Eleven export cases, two detail and link cases, and two picker cases added 15 Pest cases and 412 net assertions. Playwright added four test titles across both viewports for the two draft overlays, applied preset labels, and localized calendars. The existing settlement activity case was renamed when coverage expanded to the checkout pages and candidate search. Every baseline browser case was accounted for, including the four skips.
