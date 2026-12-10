@@ -15,6 +15,7 @@ const civilTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone: siteZone, year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
+const siteOffset = new Intl.DateTimeFormat('en-US', { timeZone: siteZone, timeZoneName: 'longOffset' })
 
 export function siteCivil(instant: string) {
   return civilTime.format(new Date(instant)).replace(' ', 'T')
@@ -29,8 +30,13 @@ export function listDate(value: string, showTime: boolean | 'seconds' = false) {
 }
 
 export function siteCutoffTime(value: string) {
-  if (!Number.isFinite(Date.parse(value))) return '—'
-  return `${listDate(value, 'seconds')}（纽约时间）`
+  const instant = Date.parse(value)
+  if (!Number.isFinite(instant)) return '—'
+  const civil = siteCivil(value)
+  const repeated = [instant - 3_600_000, instant + 3_600_000]
+    .some(other => siteCivil(new Date(other).toISOString()) === civil)
+  const offset = repeated ? siteOffset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value : undefined
+  return `${listDate(value, 'seconds')}${offset ? ` ${offset.replace('GMT', 'UTC')}` : ''}（纽约时间）`
 }
 
 export function siteInstant(value: string) {

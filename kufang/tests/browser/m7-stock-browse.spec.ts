@@ -431,8 +431,8 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   const banner = page.getByText(/^截至 /)
   await expect.soft(chip).not.toContainText(/T\d{2}:\d{2}:[\d.]+(?:Z|[+-]\d\d:\d\d)/)
   await expect.soft(banner).not.toContainText(/GMT/)
-  await expect.soft(chip).toContainText('历史截止 · 2026-11-01 01:30（纽约时间）')
-  await expect(banner).toHaveText('截至 2026-11-01 01:30（纽约时间）')
+  await expect.soft(chip).toContainText('历史截止 · 2026-11-01 01:30 UTC-05:00（纽约时间）')
+  await expect(banner).toHaveText('截至 2026-11-01 01:30 UTC-05:00（纽约时间）')
   await page.getByRole('button', { name: '回到现在' }).click()
 
   await page.getByRole('button', { name: '扫码', exact: true }).click()
