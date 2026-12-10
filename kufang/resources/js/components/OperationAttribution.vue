@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, useId, watch } from 'vue'
-import FieldInput from './FieldInput.vue'
+import FieldInput from './editors/EditorText.vue'
+import EditorDisclosure from './editors/EditorDisclosure.vue'
 import { queryPath } from '../admin'
 import { ApiError, api, handleAccessError } from '../api'
 import type { EditorAsync } from '../editorAsync'
@@ -77,8 +78,7 @@ function choose(field: Key, option?: Option) {
 </script>
 
 <template>
-  <details class="panel stack">
-    <summary class="touch cursor-pointer py-3 font-semibold">活动和业务署名</summary>
+  <EditorDisclosure label="活动和业务署名">
     <p v-if="!placeIds.length" class="muted">请先为明细选择库位。</p>
     <div class="fields">
       <div v-for="(label, field) in fields" :key="field" class="field">
@@ -101,5 +101,5 @@ function choose(field: Key, option?: Option) {
           :disabled="disabled || !!searching" @click="search(field, cursors[field])">下一页</UButton>
       </div>
     </div>
-  </details>
+  </EditorDisclosure>
 </template>

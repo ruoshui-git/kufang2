@@ -10,7 +10,27 @@ export default defineConfig({
   plugins: [
     laravel({ input: ['resources/js/app.ts'], refresh: true }),
     vue({ template: { transformAssetUrls: { base: null, includeAbsolute: false } } }),
-    ui({ router: 'inertia', colorMode: false }),
+    ui({
+      router: 'inertia',
+      colorMode: false,
+      ui: {
+        button: {
+          compoundVariants: [{
+            color: 'primary',
+            variant: 'solid',
+            class: { base: [
+              'text-[color:var(--on-brand)] transition-none hover:bg-[var(--brand-hover)] active:bg-[var(--brand-hover)]',
+              'disabled:bg-[var(--brand-tint)] disabled:text-[var(--secondary)] disabled:opacity-100',
+              'aria-disabled:bg-[var(--brand-tint)] aria-disabled:text-[var(--secondary)] aria-disabled:opacity-100',
+            ].join(' ') },
+          }],
+        },
+      },
+      icon: {
+        mode: 'svg',
+        clientBundle: { scan: { globInclude: ['resources/js/**/*.{vue,ts}'] }, sizeLimitKb: 64 },
+      },
+    }),
     {
       // Nuxt UI 4.13's standalone Vue plugin always registers its inline palette.
       // Keep the palette in resources/css/nuxt-palette.css for the enforced CSP.

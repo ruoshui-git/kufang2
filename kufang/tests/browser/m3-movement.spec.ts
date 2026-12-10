@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import { randomUUID } from 'node:crypto'
-import { connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
+import { bowlName, chooseMenuOption, connectFixtureDb, destinationLabel, fixtureOrigin, lampName, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 import type { Draft, HoldingsData, LoginResult, Posted } from '../../resources/js/wire.ts'
 
 test.skip(synthetic, 'Movement workflows exercise the native posting and authorization engine.')
@@ -18,7 +19,7 @@ async function login(page: Page, user: { login: string; password: string }) {
   await page.getByLabel('账号').fill(user.login)
   await page.getByLabel('密码').fill(user.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   return page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf')!) as LoginResult)
 }
 
@@ -47,10 +48,18 @@ async function grant(account: string, temple: string, capabilities: string[], mo
   }
 }
 
-async function chooseStock(page: Page, name: string) {
-  await page.getByRole('button', { name: '查找库存', exact: true }).click()
-  const choice = page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: name })
-  await choice.getByRole('button', { name: '加入明细' }).click()
+async function openStockPicker(page: Page) {
+  await page.getByRole('button', { name: '添加物品', exact: true }).click()
+  return page.getByRole('dialog', { name: '选择来源库存' })
+}
+
+async function chooseStock(page: Page, query: string, match = query) {
+  const picker = await openStockPicker(page)
+  const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  await search.fill(query)
+  await page.getByRole('listbox').getByRole('option', { name: new RegExp(match) }).click()
+  await picker.getByRole('button', { name: '加入明细' }).click()
+  await expect(picker).toHaveCount(0)
 }
 
 async function saveReview(page: Page) {
@@ -100,6 +109,7 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
     ],
   } })
   await page.goto(`/drafts/${draft.id}`)
+  await showSupplementaryRecords(page)
   await expect(page.getByLabel('来源', { exact: true })).toHaveValue('合成捐赠来源')
   await expect(page.getByLabel('用途', { exact: true })).toHaveValue('合成发放用途')
   const receipt = await confirm(page)
@@ -112,15 +122,32 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await capture(page, 'receipt-with-signed-copy')
 
   await page.goto('/movements/new/issue')
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
-  await page.getByLabel('物品名称或编码').fill('合成批次库存')
-  await page.getByRole('button', { name: '查找库存', exact: true }).click()
-  await page.getByRole('button', { name: '查看先到期批次' }).first().click()
-  await expect(page.getByRole('list', { name: '库存选择' })).toContainText('SYN-VALID')
-  await expect(page.getByRole('list', { name: '库存选择' })).not.toContainText('SYN-EXPIRED')
-  await chooseStock(page, 'SYN-EXPIRED')
-  await page.getByLabel('发放用途或备注').fill('合成过期批发放')
-  await saveReview(page)
+  await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
+  const sources = await openStockPicker(page)
+  const lookup = sources.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  await lookup.fill('合成批次库存')
+  await page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ }).click()
+  await sources.getByRole('button', { name: '查看先到期批次' }).click()
+  await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).click()
+  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-VALID/ })).toBeVisible()
+  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ })).toHaveCount(0)
+  await sources.getByRole('button', { name: '取消', exact: true }).click()
+  await chooseStock(page, '合成批次库存', 'SYN-EXPIRED')
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  const issuePath = new URL(page.url()).pathname
+  async function autosaveIssue(edit: () => Promise<void>) {
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${issuePath}`
+      && response.request().method() === 'PUT')
+    await edit()
+    const response = await saved
+    expect(response.status()).toBe(200)
+    await expect(page.getByRole('button', { name: '确认入账', exact: true })).toBeEnabled()
+    return response.request().postDataJSON()
+  }
+  await showSupplementaryRecords(page)
+  const issueNote = '合成过期批发放'
+  expect(await autosaveIssue(() => page.getByLabel('发放用途或备注').fill(issueNote)))
+    .toMatchObject({ input: { note: issueNote } })
   const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
   await page.getByRole('button', { name: '确认入账', exact: true }).click()
   expect(await (await rejection).json()).toEqual({
@@ -129,8 +156,8 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   const acknowledged = page.getByRole('checkbox', { name: '确认发放此明细中的已过期批次' })
   await expect(acknowledged).toBeVisible()
   await capture(page, 'issue-expiry-review')
-  await acknowledged.check()
-  await saveReview(page)
+  expect(await autosaveIssue(() => acknowledged.check()))
+    .toMatchObject({ input: { lines: [{ confirmExpired: true }] } })
   expect((await confirm(page)).kind).toBe('issue')
   const remaining = await wire<HoldingsData>(page.request, `/holdings?placeId=${seed.origin}&itemId=${lotItem}&lotId=${expired}`)
   expect(remaining.rows.map(row => [row.lotId, row.qty])).toEqual([[expired, '2']])
@@ -143,39 +170,112 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await grant(seed.principal.accountId, seed.temple, ['dispose'], 'approval')
   await grant(seed.outsider.accountId, seed.temple, ['read', 'approve'])
   await login(page, seed.principal)
+  await page.clock.install()
   await page.goto('/movements/new/transfer')
-  await page.getByLabel('默认目标库位', { exact: true }).selectOption(seed.destination)
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
-  await chooseStock(page, lampName)
-  await page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: '合成测试碗' })
-    .getByRole('button', { name: '加入明细' }).click()
-  await page.getByLabel('目标库位', { exact: true }).nth(1).selectOption(seed.countPlace)
-  await saveReview(page)
-  await expect(page.getByLabel('目标库位', { exact: true }).first().locator('option:checked')).toContainText(destinationLabel)
-  await expect(page.getByLabel('目标库位', { exact: true }).nth(1).locator('option:checked')).toContainText('合成盘点库位')
+  await chooseMenuOption(page, page.getByRole('button', { name: '默认目标库位', exact: true }), new RegExp(destinationLabel))
+  await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
+  const firstSource = await openStockPicker(page)
+  await firstSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(lampName)
+  await firstSource.getByRole('option', { name: new RegExp(lampName) }).click()
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+
+  const draftsPath = '**/api/v1/drafts'
+  let releaseSave!: () => void
+  const holdSave = new Promise<void>(resolve => { releaseSave = resolve })
+  let saveStarted = false
+  await page.route(draftsPath, async route => {
+    saveStarted = true
+    await holdSave
+    await route.continue()
+  }, { times: 1 })
+  const saveButton = page.getByRole('button', { name: '保存草稿', exact: true })
+  const targets = page.getByRole('button', { name: '目标库位', exact: true })
+  const persisted = page.waitForResponse(response => response.url().endsWith('/api/v1/drafts')
+    && response.request().method() === 'POST')
+  try {
+    await firstSource.getByRole('button', { name: '加入明细' }).click()
+    await expect(firstSource).toHaveCount(0)
+    const effectiveTime = page.getByRole('region', { name: '生效时间', exact: true })
+    await effectiveTime.getByRole('button', { name: '指定时间', exact: true }).click()
+    await effectiveTime.getByRole('button', { name: '选择日期（纽约）', exact: true }).click()
+    const calendar = page.getByRole('dialog', { name: '选择日期（纽约）', exact: true })
+    await expect(calendar).toBeVisible()
+    await page.clock.runFor(1200)
+    expect(saveStarted, 'M7IR-05 defers transfer autosave while the effective date calendar is open').toBe(false)
+    await page.keyboard.press('Escape')
+    await expect(calendar).toBeHidden()
+    await effectiveTime.getByRole('button', { name: '使用自动时间', exact: true }).click()
+
+    const secondSource = await openStockPicker(page)
+    await page.clock.runFor(1200)
+    await expect(page).toHaveURL(/\/movements\/new\/transfer$/)
+    await expect(secondSource).toBeVisible()
+    expect(saveStarted).toBe(false)
+
+    await secondSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlName)
+    await page.clock.runFor(200)
+    await secondSource.getByRole('option', { name: new RegExp(bowlName) }).click()
+    await secondSource.getByRole('button', { name: '加入明细' }).click()
+    await expect(secondSource).toHaveCount(0)
+    await targets.nth(1).click()
+    await page.clock.runFor(1200)
+    expect(saveStarted).toBe(false)
+    await page.getByRole('listbox', { name: '目标库位' }).getByRole('option', { name: /合成盘点库位/ }).click()
+    await expect(saveButton).toBeEnabled()
+
+    await page.clock.resume()
+    await expect.poll(() => saveStarted).toBe(true)
+    await expect(saveButton).toBeDisabled()
+  } finally {
+    releaseSave()
+  }
+  const response = await persisted
+  expect(response.status()).toBe(201)
+  expect(response.request().postDataJSON()).toMatchObject({ input: { lines: [
+    { itemId: seed.lamp, to: seed.destination }, { itemId: seed.bowl, to: seed.countPlace },
+  ] } })
+  await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+  await expect(page.getByRole('button', { name: '确认入账', exact: true })).toBeEnabled()
+  await expect(targets.first()).toContainText(destinationLabel)
+  await expect(targets.nth(1)).toContainText('合成盘点库位')
   expect((await wire<{ place: { id: string } }>(page.request, '/preferences/destinations/transfer')).place.id).toBe(seed.destination)
   await capture(page, 'transfer-with-override')
   expect((await confirm(page)).placeIds).toHaveLength(3)
 
   await page.goto('/movements/new/damage')
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   await chooseStock(page, lampName)
   await expect(page.getByText(sourceLabel, { exact: false }).first()).toBeVisible()
   await page.getByLabel('录入数量').fill('2')
   await saveReview(page)
   await confirm(page)
-  await page.goto('/damage')
-  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
+  const damage = `/browse/damage?profile=operator&locationDetail=true&lotDetail=true&placeId=${seed.origin}&itemId=${seed.lamp}`
+  const pickDamage = async (action: '修复' | '报废') => {
+    await page.goto(damage)
+    await page.getByRole('button', { name: '选择', exact: true }).click()
+    await page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true }).check()
+    const selection = page.locator('.browse-selection')
+    await selection.getByRole('combobox', { name: '选择操作' }).click()
+    await page.getByRole('listbox').getByRole('option', { name: action, exact: true }).click()
+    await selection.getByRole('button', { name: action, exact: true }).click()
+    const review = page.getByRole('dialog', { name: '检查所选项目' })
+    await expect(review).toContainText('已核对 1 项，共 1 条可用明细')
+    return review
+  }
+  const repair = await pickDamage('修复')
+  await expect(repair).toHaveCSS('opacity', '1')
   await capture(page, 'pending-damage')
-  await page.getByRole('link', { name: '修复入库' }).click()
+  await repair.getByRole('button', { name: '继续填写' }).click()
+  await expect(page).toHaveURL(/action=repair/)
   await page.getByLabel('录入数量').fill('1')
   await saveReview(page)
   await confirm(page)
 
-  await page.goto('/damage')
-  await expect(page.getByText('剩余 1 个')).toBeVisible()
-  await page.getByRole('checkbox', { name: /选择损坏批段/ }).check()
-  await page.getByRole('link', { name: '登记处置' }).click()
+  const pending = await wire<{ rows: { remaining: string }[] }>(page.request, `/damage/pending?placeId=${seed.origin}&itemId=${seed.lamp}`)
+  expect(pending.rows.map(row => row.remaining)).toEqual(['1'])
+  const dispose = await pickDamage('报废')
+  await dispose.getByRole('button', { name: '继续填写' }).click()
+  await expect(page).toHaveURL(/action=dispose/)
   await saveReview(page)
   const rejection = page.waitForResponse(response => response.url().endsWith('/confirm') && response.status() === 409)
   await page.getByRole('button', { name: '确认入账', exact: true }).click()
@@ -199,13 +299,15 @@ test('transfer with a destination override, damage stock, repair a portion and r
   } finally {
     await reviewerContext.close()
   }
-  await page.goto('/damage')
-  await expect(page.getByText('没有待处理损坏库存。')).toBeVisible()
+  await page.goto(damage)
+  await expect(page.getByRole('heading', { name: '没有匹配的结果', exact: true })).toBeVisible()
   const balances = `/balances?placeId=${seed.origin}&itemId=${seed.lamp}`
   expect((await wire<{ fit: string }>(page.request, balances)).fit).toBe('6')
+  await page.goto('/operations')
   await page.getByRole('link', { name: '登记盘亏' }).click()
-  await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
+  await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   await chooseStock(page, lampName)
+  await showSupplementaryRecords(page)
   await page.getByLabel('原因或备注').fill('合成盘亏原因')
   await saveReview(page)
   await confirm(page)

@@ -180,6 +180,12 @@ final class InventoryRead
             ->leftJoinLateral($this->store->table('lot_revision as r')->whereColumn('r.lot_id', 'h.lot_id')
                 ->orderByDesc('r.revision')->limit(1), 'r')
             ->select('h.*', 'i.name', 'i.base_unit', 'c.code', 'r.expiry_first', 'r.expiry_last');
+        if ($filter['activeItemsOnly'] ?? false) {
+            $rows->where('i.retired', false);
+        }
+        if ($filter['exactPlace'] ?? false) {
+            $rows->where('h.place_id', $filter['placeId']);
+        }
         if ($filter['q'] !== null) {
             ItemSearch::apply($this->store, $rows, $filter['q']);
         }

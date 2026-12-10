@@ -1,8 +1,8 @@
-import { computed, onMounted, onScopeDispose, ref, shallowRef } from 'vue'
+import { computed, onMounted, onScopeDispose, provide, ref, shallowRef } from 'vue'
 import { ApiError, api } from './api'
 import { csrfToken, requireLogin } from './privacy'
 import { draftRecoveryKey, recoverDraft, storeDraftRecovery } from './draftRecovery'
-import { useEditorAsync, type EditorNavigate } from './editorAsync'
+import { draftEditorKey, useEditorAsync, type EditorNavigate } from './editorAsync'
 import type { ApprovalDraftReview, CountDraftReview, Draft, DraftInitial, DraftInput, NewDraftLot, Posted, Session } from './wire'
 
 type Attempt = { path: string; method: 'POST' | 'PUT'; key: string; body: string }
@@ -31,6 +31,7 @@ export function useDraftEditor(options: {
   const source = 'originalId' in start.input ? start.input.originalId : options.recoverySource
   const openKey = () => draftRecoveryKey(session().accountId, kind, source ? `new.${source}` : 'new')
   const editor = useEditorAsync()
+  provide(draftEditorKey, editor)
   const saved = shallowRef(options.saved)
   const input = shallowRef(copy(start.input))
   const local = shallowRef<unknown>()
@@ -125,7 +126,7 @@ export function useDraftEditor(options: {
     window.clearTimeout(timer)
     if (!ready.value || !valid.value || !dirty.value || conflict.value || recovery.value || unavailable.value || hasSaveToRetry.value) return
     timer = window.setTimeout(() => {
-      if (editor.blocking.value || editor.locked.value) {
+      if (editor.blocking.value || editor.locked.value || editor.hasOpenOverlay()) {
         schedule()
         return
       }

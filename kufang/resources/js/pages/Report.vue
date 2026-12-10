@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
 import Shell from '../OperatorShell.vue'
-import { conditions, expiries, siteTime } from '../locale'
+import { conditions, expiries, siteCutoffTime } from '../locale'
 import { placeName } from '../admin'
 import type { Display, HoldingsFilter, ReportData, Session } from '../wire'
 
@@ -15,7 +15,7 @@ const statuses = { queued: '等待生成', ready: '可下载', failed: '生成�
 function filterValue(name: keyof HoldingsFilter, value: string) {
   if (name === 'condition') return conditions[value as keyof typeof conditions] ?? value
   if (name === 'expiry') return expiries[value as keyof typeof expiries] ?? value
-  if (name === 'asOf') return siteTime(value)
+  if (name === 'asOf') return siteCutoffTime(value)
   if (name === 'placeId') return placeName(display?.places[value])
   if (name === 'itemId') return display?.items[value]?.name ?? '—'
   if (name === 'lotId') return display?.lots[value] ?? '—'
@@ -32,7 +32,7 @@ function filterValue(name: keyof HoldingsFilter, value: string) {
       <dt>报表编号</dt><dd>{{ data.id }}</dd>
       <dt>状态</dt><dd>{{ statuses[data.status] }}</dd>
       <template v-if="data.manifest">
-        <dt>实际截止时间</dt><dd><time :datetime="data.manifest.asOf">{{ siteTime(data.manifest.asOf) }}</time></dd>
+        <dt>实际截止时间</dt><dd><time :datetime="data.manifest.asOf">{{ siteCutoffTime(data.manifest.asOf) }}</time></dd>
         <dt>行数</dt><dd>{{ data.manifest.rowCount }}</dd>
         <dt>校验值（SHA-256）</dt><dd><code>{{ data.manifest.digest }}</code></dd>
         <template v-for="(value, name) in data.manifest.query" :key="name">

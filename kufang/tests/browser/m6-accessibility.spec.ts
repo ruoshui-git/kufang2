@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { destinationLabel, fixtureOrigin, lampName, pdfFixture, seedReport, synthetic, wire } from './fixtures.ts'
+import { expect, type Locator, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
+import { chooseMenuOption, destinationLabel, fixtureOrigin, lampName, pdfFixture, seedReport, synthetic, wire } from './fixtures.ts'
 import { accessibilityFixture, fixturePost, signInForFixture } from './m6-accessibility-fixtures.ts'
 import type { Draft, PlaceSummary } from '../../resources/js/wire.ts'
 
@@ -144,16 +145,16 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['places', '/admin/places'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
     ['people', '/admin/people'], ['activities', '/admin/activities'],
     ['access', '/admin/access'], ['account', `/admin/access/${seed.outsider.accountId}`],
-    ['holdings', '/holdings'], ['operations', '/operations'],
+    ['holdings', '/browse/stock?profile=operator'], ['operations', '/operations'],
     ['receipt', '/movements/new/receipt'], ['transfer', '/movements/new/transfer'],
-    ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/damage'],
+    ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/browse/damage?profile=operator'],
     ['approvals', '/approvals'], ['approval-proposer', `/approvals/${proposal}`],
     ['drafts', '/drafts'], ['receipt-draft', `/drafts/${draft.id}`], ['transfer-draft', `/drafts/${workflows.transfer.id}`],
     ['draft-print', `/drafts/${draft.id}/print`], ['count-start', '/counts/new'],
     ['count-review', `/counts/${workflows.count.id}`], ['count-print', `/counts/${workflows.count.id}/print`],
-    ['loans', '/loans'], ['checkout', '/loans/new'], ['loan', `/loans/${workflows.loan.checkoutId}`],
+    ['loans', '/browse/loans?profile=operator'], ['checkout', '/loans/new'], ['loan', `/loans/${workflows.loan.checkoutId}`],
     ['loan-settle', `/loans/${workflows.loan.checkoutId}/settle`], ['settlement', '/settlements/new'],
-    ['events', '/events'], ['event', `/events/${receipt.eventId}`],
+    ['events', '/browse/movements?profile=operator'], ['event', `/events/${receipt.eventId}`],
     ['correction', `/events/${receipt.eventId}/correct`], ['event-print', `/events/${receipt.eventId}/print`],
   ]
   for (const [label, path] of routes) await visit(page, label, path, 200, label === 'catalog-item')
@@ -273,24 +274,37 @@ test('keyboard login, skip link, stock filters and receipt disclosure', async ({
   await tabTo(page, page.getByLabel('密码'))
   await page.keyboard.insertText(seed.principal.password)
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
+  await page.goto('/browse/stock?profile=operator')
 
-  const search = page.getByLabel('物品名称或编码')
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
+  const searchShell = page.locator('.browse-search').filter({ has: search })
   await tabTo(page, search)
-  await focusedTarget(search)
+  await expect(search).toBeFocused()
+  await expect(searchShell).toHaveCSS('outline-style', 'solid')
+  const searchBox = await search.boundingBox()
+  expect(searchBox?.width).toBeGreaterThanOrEqual(44)
+  expect(searchBox?.height).toBeGreaterThanOrEqual(44)
+  await search.blur()
+  await page.keyboard.press('/')
+  await expect(search).toBeFocused()
   await page.keyboard.press('Tab')
-  await focusedTarget(page.getByLabel('状态', { exact: true }))
+  await focusedTarget(page.getByRole('button', { name: '扫码', exact: true }))
   await page.keyboard.press('Shift+Tab')
-  await focusedTarget(search)
+  await expect(search).toBeFocused()
+  await expect(searchShell).toHaveCSS('outline-style', 'solid')
   const lampCode = `SYN-LAMP-${seed.tag.toUpperCase()}`
   await page.keyboard.insertText(lampCode)
-  await activate(page, page.getByRole('button', { name: '筛选', exact: true }))
+  await page.keyboard.press('Enter')
   await expect(page).toHaveURL(url => url.searchParams.get('q') === lampCode)
-  const lampRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: lampCode, exact: true }) })
-  await expect(lampRow.getByRole('rowheader', { name: lampName, exact: true })).toBeVisible()
+  const filteredRows = page.locator('[data-m7-view-ready] [data-m7-result-row]')
+  await expect(filteredRows).toHaveCount(1)
+  await expect(filteredRows.first()).toContainText(lampName)
 
-  const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '作业', exact: true })
+  const operations = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '更多', exact: true })
   await activate(page, operations)
+  await expect(page).toHaveURL(/\/more$/)
+  await activate(page, page.getByRole('link', { name: '作业', exact: true }))
   await expect(page).toHaveURL(/\/operations$/)
   await activate(page, page.getByRole('link', { name: '入库', exact: true }))
   await expect(page).toHaveURL(/\/movements\/new\/receipt$/)
@@ -320,9 +334,10 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   const otherTemple = randomUUID()
   const type = randomUUID()
   const category = randomUUID()
+  const categoryLabel = `合成无障碍分类 ${seed.tag}`
   const activity = `合成无障碍活动 ${seed.tag}`
   await post('/places', { id: otherTemple, code: `SYN-A11Y-${seed.tag}`, parentId: null, label: '合成另一寺院', kind: 'temple', storable: false })
-  await post('/catalog/categories', { id: category, parentId: null, label: `合成无障碍分类 ${seed.tag}` })
+  await post('/catalog/categories', { id: category, parentId: null, label: categoryLabel })
   await post('/activities/types', { id: type, label: `合成无障碍类型 ${seed.tag}`, position: 0, active: true })
   await post('/activities', {
     id: randomUUID(), label: activity, typeId: type, startsOn: '2026-12-04',
@@ -359,15 +374,15 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await page.goto(`/admin/catalog/items/${seed.lamp}`)
   await dismissConfirm(page, page.getByRole('button', { name: '删除物品' }), /删除物品/)
   await page.goto('/admin/catalog')
-  await activate(page, page.locator('summary').filter({ hasText: '分类和单位' }))
-  await page.getByLabel('记录', { exact: true }).selectOption(category)
+  await activate(page, page.getByRole('button', { name: '分类和单位', exact: true }))
+  await chooseMenuOption(page, page.getByRole('button', { name: '记录', exact: true }), categoryLabel)
   await audit(page, 'catalog-structure-expanded')
   await dismissConfirm(page, page.getByRole('button', { name: '删除分类' }), /删除分类/)
 
   await page.goto(`/admin/activities?q=${encodeURIComponent(activity)}`)
   await activate(page, page.getByRole('button', { name: activity, exact: true }))
   await dismissConfirm(page, page.getByRole('button', { name: '删除活动', exact: true }), /删除活动/)
-  await activate(page, page.locator('summary').filter({ hasText: '活动类型' }))
+  await activate(page, page.getByRole('button', { name: '活动类型', exact: true }))
   await page.getByLabel('维护记录').selectOption(type)
   await audit(page, 'activity-type-expanded')
   const typeForm = page.getByRole('form', { name: '维护活动类型' })
@@ -397,25 +412,47 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await activate(page, page.getByRole('button', { name: '确认入账', exact: true }))
   await expect(page).toHaveURL(/\/events\/\d+(\/print)?$/)
 
+  await page.clock.install()
   for (const operation of ['issue', 'damage']) {
     await page.goto(`/movements/new/${operation}`)
-    await page.getByLabel('来源库位', { exact: true }).selectOption(seed.origin)
-    await activate(page, page.getByRole('button', { name: '查找库存', exact: true }))
-    const stock = page.getByRole('list', { name: '库存选择' }).getByRole('listitem').filter({ hasText: lampName })
-    await activate(page, stock.getByRole('button', { name: '加入明细' }))
-    await activate(page, page.getByRole('button', { name: '保存草稿', exact: true }))
+    await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
+    await activate(page, page.getByRole('button', { name: '添加物品', exact: true }))
+    const picker = page.getByRole('dialog', { name: '选择来源库存' })
+    const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+    await search.fill(lampName)
+    await page.getByRole('option', { name: new RegExp(lampName) }).click()
+    await expect(picker).toHaveCSS('opacity', '1')
+    // The keyboard test owns the save while it tabs through the line controls.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
+    const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/drafts'
+      && response.request().method() === 'POST')
+    try {
+      await activate(page, picker.getByRole('button', { name: '加入明细' }))
+      await expect(picker).toHaveCount(0)
+      await activate(page, page.getByRole('button', { name: '保存草稿', exact: true }))
+    } finally {
+      await page.clock.resume()
+    }
+    const response = await saved
+    expect(response.status()).toBe(201)
+    expect(response.request().postDataJSON()).toMatchObject({ kind: operation, input: { lines: [{ itemId: seed.lamp }] } })
     await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]+$/)
     await activate(page, page.getByRole('button', { name: '确认入账', exact: true }))
     await expect(page).toHaveURL(/\/events\/\d+(\/print)?$/)
   }
 
-  await page.goto(`/damage?placeId=${seed.origin}`)
-  const arrival = page.getByRole('checkbox', { name: /选择损坏批段/ })
+  await page.goto(`/browse/damage?profile=operator&locationDetail=true&lotDetail=true&placeId=${seed.origin}&itemId=${seed.lamp}`)
+  await activate(page, page.getByRole('button', { name: '选择', exact: true }))
+  const arrival = page.getByRole('checkbox', { name: `选择 ${lampName}`, exact: true })
   await tabTo(page, arrival)
   await page.keyboard.press('Space')
   await expect(arrival).toBeChecked()
   await audit(page, 'damage-arrival-selected')
-  await activate(page, page.getByRole('link', { name: '修复入库' }))
+  await activate(page, page.locator('.browse-selection').getByRole('button', { name: '修复', exact: true }))
+  const preflight = page.getByRole('dialog', { name: '检查所选项目' })
+  await expect(preflight).toContainText('已核对 1 项')
+  await expect(preflight).toHaveCSS('opacity', '1')
+  await activate(page, preflight.getByRole('button', { name: '继续填写', exact: true }))
   await expect(page).toHaveURL(url => url.searchParams.get('action') === 'repair')
   await audit(page, 'repair-editor')
 
@@ -445,6 +482,8 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
   await tabTo(page, reason)
   await page.keyboard.insertText('合成键盘更正原因')
   await focusedTarget(reason)
+  // Autosave navigates to the persisted draft before the audit reads the page.
+  await page.waitForURL(/\/drafts\/[0-9a-f-]+$/)
   await audit(page, 'correction-keyboard', true)
 
   await page.goto(`/browse/stock?placeId=${seed.origin}`)

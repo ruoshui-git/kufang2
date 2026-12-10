@@ -141,14 +141,28 @@ final class Drafts
     /** @param array<array-key, mixed> $filter
      * @return array<array-key, mixed>
      */
-    public function page(array $filter): array
+    public function page(array $filter, bool $operator = false): array
     {
-        $resource = 'drafts:latest';
+        $resource = $operator ? 'operator-drafts:latest' : 'drafts:latest';
+        if ($operator) {
+            $filter['_authRevision'] = $this->access->authorizationRevision();
+        }
         $after = PageCursor::position($this->access, $resource, $filter);
         $query = $this->store->table('draft')->where(['owner_id' => $this->access->actor, 'removed' => false]);
+        if ($operator) {
+            if ($filter['kind'] !== null) {
+                $query->where('kind', $filter['kind']);
+            }
+            if ($filter['status'] === 'draft') {
+                $query->whereNull('event_id');
+            } elseif ($filter['status'] === 'posted') {
+                $query->whereNotNull('event_id');
+            }
+        }
         if ($after !== null) {
             $query->whereRaw('(last_saved_at, id) < (?, ?)', $after);
         }
+        $summaries = $operator ? new DraftSummaries($this->store, $this->access) : null;
         $rows = [];
         foreach ($query->orderByDesc('last_saved_at')->orderByDesc('id')->lazy(100) as $entry) {
             try {
@@ -160,16 +174,21 @@ final class Drafts
 
                 continue;
             }
+            $summary = $summaries?->match($entry, $filter['q'] ?? null);
+            if ($operator && $summary === null) {
+                continue;
+            }
             if (count($rows) === $filter['limit']) {
                 $last = end($rows);
 
                 return ['rows' => $rows, 'nextCursor' => PageCursor::token($this->access, $resource, $filter,
                     [$last['lastSavedAt'], $last['id']])];
             }
-            $rows[] = ['id' => $entry->id, 'kind' => $entry->kind, 'version' => $entry->version,
+            $row = ['id' => $entry->id, 'kind' => $entry->kind, 'version' => $entry->version,
                 'status' => $entry->event_id === null ? 'draft' : 'posted',
                 'eventId' => $entry->event_id === null ? null : (string) $entry->event_id,
                 'lastSavedAt' => Wire::instant($entry->last_saved_at)];
+            $rows[] = $summary === null ? $row : $row + ['summary' => $summary];
         }
 
         return ['rows' => $rows, 'nextCursor' => null];

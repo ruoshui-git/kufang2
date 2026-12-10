@@ -65,26 +65,11 @@ final class InventoryQueries
             'GET /losses' => $inventory->losses($filter['placeId'], $filter['asOf']),
             'GET /holdings' => $inventory->browse(array_diff_key($filter, ['limit' => 0, 'cursor' => 0]), $filter['limit'], $filter['cursor'], false),
             'GET /drafts', 'GET /events', 'GET /events/{E}/record', 'GET /print-jobs/{id}',
-            'GET /preferences/display' => M3Records::read($store, $access, $command, $target, $request, $now),
+            'GET /preferences/display', 'GET /operator/preferences/display' => M3Records::read($store, $access, $command, $target, $request, $now),
             'GET /damage/pending', 'GET /approvals', 'GET /rooms/{id}/go-live-status' => MovementQueries::read($store, $access, $command, $target, $request, $now),
             'GET /loans', 'GET /loans/eligible', 'GET /counts/holdings', 'GET /checkout/holdings' => LoanCountQueries::read($store, $access, $command, $target, $request, $now),
             default => throw new ApiError('NOT_FOUND'),
         };
-    }
-
-    /** @return array<array-key, mixed> */
-    public static function pageHoldings(Store $store, Access $access, Request $request, string $now): array
-    {
-        $query = self::query($request);
-        $query['limit'] ??= '50';
-        $query['direction'] ??= 'asc';
-        $input = Wire::normalize((object) $query, Wire::FILTER + [
-            'cursor' => '?text', 'limit' => 'pageLimit', 'sort' => '?itemCode|itemName|qty', 'direction' => 'asc|desc',
-        ]);
-        $filter = array_intersect_key($input, Wire::FILTER);
-        $order = ['sort' => $input['sort'], 'direction' => $input['direction']];
-
-        return (new InventoryRead($store, $access, $now))->browse($filter, $input['limit'], $input['cursor'], false, $order);
     }
 
     /** @return array<array-key, mixed> */

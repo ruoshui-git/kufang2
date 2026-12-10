@@ -8,6 +8,8 @@ final class ReportColumns
 
     public const STOCK = ['stock', 'expiry', 'locations', 'damage', 'reconciliation'];
 
+    public const STOCK_COUNTS = ['locationCount', 'lotCount', 'placeCodePath'];
+
     public const PERIOD = ['loans', 'movements', 'counts', 'activities', 'reconciliation'];
 
     public const LABELS = [
@@ -28,7 +30,12 @@ final class ReportColumns
         'movementCount' => '流动记录数', 'loanCount' => '借用记录数', 'opening' => '期初',
         'incoming' => '入库', 'outgoing' => '出库', 'adjustments' => '调整', 'closing' => '期末',
         'line' => '行号', 'allocation' => '分配号', 'siteDay' => '业务日期', 'dueState' => '到期状态',
-        'note' => '备注',
+        'note' => '备注', 'placeCodePath' => '库位路径', 'placeLabel' => '库位名称',
+        'category' => '类别', 'remainingDays' => '剩余天数', 'expiryMonth' => '效期月份',
+        'sourcePlace' => '来源', 'destinationPlace' => '去向', 'origin' => '借出库位',
+        'itemCount' => '物品种数', 'availableIn' => '可用增加', 'availableOut' => '可用减少',
+        'siteMonth' => '业务月份', 'increase' => '盘盈', 'decrease' => '盘亏',
+        'locationCount' => '库位数', 'lotCount' => '批次数',
     ];
 
     public const VALUES = [
@@ -46,15 +53,15 @@ final class ReportColumns
     public const KINDS = 'receipt|issue|transfer|checkout|settle|damage|repair|opening_declaration|reverse|correction|provenance|custody_recovery';
 
     /** @return list<string> */
-    public static function metrics(string $view): array
+    public static function metrics(string $view, bool $operator = false): array
     {
         return match ($view) {
             'stock', 'locations' => ['available', 'loaned', 'damaged', 'total'],
             'expiry' => ['onHand'],
             'damage' => ['damaged'],
             'loans' => ['lent', 'outstanding'],
-            'movements' => ['touched', 'netAvailable'],
-            'counts' => ['difference'],
+            'movements' => $operator ? ['touched', 'netAvailable', 'availableIn', 'availableOut'] : ['touched', 'netAvailable'],
+            'counts' => $operator ? ['difference', 'increase', 'decrease'] : ['difference'],
             'reconciliation' => ['opening', 'incoming', 'outgoing', 'adjustments', 'closing'],
             default => [],
         };
@@ -90,10 +97,61 @@ final class ReportColumns
     /** @param array<string,mixed> $query
      * @return list<string>
      */
+    public static function operatorDefaults(string $view, array $query): array
+    {
+        $place = $query['locationDetail'] ? ['place'] : [];
+        $lot = $query['lotDetail'] ? ['lot'] : [];
+        $serial = $query['serialDetail'] ? ['serial'] : [];
+
+        return match ($view) {
+            'stock' => ['itemName', 'itemCode', 'available', 'baseUnit', 'category',
+                ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []), ...$lot, ...$serial,
+                ...(self::stockItemGrain($view, $query) ? self::STOCK_COUNTS : [])],
+            'locations' => ['itemName', 'itemCode', 'place', ...$lot, ...$serial, 'total', 'baseUnit'],
+            'expiry' => ['itemName', 'itemCode', 'category', 'lot', ...$serial, 'first', 'last', 'remainingDays', 'onHand', 'baseUnit', ...$place],
+            'damage' => ['itemName', 'itemCode', 'damaged', 'baseUnit', ...$lot, ...$serial, ...$place],
+            default => self::defaults($view, $query),
+        };
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
+    private static function operatorColumns(string $view, array $query): array
+    {
+        if (($query['profile'] ?? null) !== 'operator') {
+            return [];
+        }
+        if (! in_array($view, self::STOCK, true)) {
+            $place = ['placeCodePath', 'placeLabel'];
+
+            return match ($view) {
+                'movements' => ['sourcePlace', 'destinationPlace', 'itemCount', 'availableIn', 'availableOut', 'siteMonth', 'category', ...$place],
+                'loans' => ['origin', 'itemCount', 'activity', 'siteMonth', 'category', ...$place],
+                'counts' => ['increase', 'decrease', 'category', ...$place],
+                default => [],
+            };
+        }
+
+        return [
+            'category',
+            ...($query['locationDetail'] ? ['placeCodePath', 'placeLabel'] : []),
+            ...(self::stockItemGrain($view, $query) ? self::STOCK_COUNTS : []),
+            ...($view === 'expiry' ? ['remainingDays', 'expiryMonth', ...($query['serialDetail'] ? ['serial'] : [])] : []),
+        ];
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<string>
+     */
     public static function groups(string $view, array $query): array
     {
         if (in_array($view, self::STOCK, true)) {
-            return array_values(array_intersect(['place', 'itemCode', 'lot', 'baseUnit', 'expiry'], self::defaults($view, $query)));
+            return [
+                ...array_values(array_intersect(['place', 'itemCode', 'lot', 'baseUnit', 'expiry'], self::defaults($view, $query))),
+                ...array_values(array_diff(self::operatorColumns($view, $query), ['remainingDays', 'serial', 'locationCount', 'lotCount'],
+                    self::stockItemGrain($view, $query) ? ['placeCodePath'] : [])),
+            ];
         }
         $groups = match ($view) {
             'loans' => ['siteDay', 'state', 'dueState'],
@@ -102,6 +160,13 @@ final class ReportColumns
             'activities' => ['type', 'archived'],
             default => throw new \LogicException('Unknown report view'),
         };
+        if (($query['profile'] ?? null) === 'operator') {
+            $groups = [...$groups, ...match ($view) {
+                'movements' => ['siteMonth', ...(($query['layout'] ?? null) === 'lines' ? ['sourcePlace', 'destinationPlace', 'category'] : [])],
+                'loans' => ['member', 'activity', 'siteMonth', ...(($query['layout'] ?? null) === 'lines' ? ['origin', 'category'] : [])],
+                default => [],
+            }];
+        }
 
         return ($query['layout'] ?? null) === 'lines' ? [...$groups, 'itemCode', 'baseUnit'] : $groups;
     }
@@ -118,7 +183,7 @@ final class ReportColumns
             default => [],
         };
 
-        return [...self::defaults($view, $query), ...$optional];
+        return [...self::defaults($view, $query), ...$optional, ...self::operatorColumns($view, $query)];
     }
 
     /** @param array<string,mixed> $query
@@ -130,7 +195,9 @@ final class ReportColumns
             'counts' => ['effectiveAt', 'recordId'],
             'activities' => ['from', 'activity', 'type'],
             default => array_values(array_diff(self::available($view, $query),
-                in_array($view, ['loans', 'movements'], true) && $query['layout'] === 'records' ? self::metrics($view) : [])),
+                in_array($view, ['loans', 'movements'], true) && $query['layout'] === 'records' ? self::metrics($view, true) : [],
+                ['sourcePlace', 'destinationPlace', 'origin', 'locationCount', 'lotCount'],
+                self::stockItemGrain($view, $query) ? ['placeCodePath'] : [])),
         };
     }
 
@@ -144,8 +211,8 @@ final class ReportColumns
             default => self::HEADERS[$key],
         };
         $type = match (true) {
-            in_array($key, self::metrics($view), true) => 'quantity',
-            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount'], true) => 'count',
+            in_array($key, self::metrics($view, true), true) => 'quantity',
+            in_array($key, ['lineCount', 'line', 'allocation', 'movementCount', 'loanCount', 'itemCount', 'locationCount', 'lotCount'], true) => 'count',
             in_array($key, ['first', 'last', 'siteDay', 'dueOn', 'from', 'through'], true) => 'date',
             $key === 'effectiveAt' => 'instant',
             $key === 'archived' => 'boolean',
@@ -153,5 +220,12 @@ final class ReportColumns
         };
 
         return ['key' => $key, 'label' => $label, 'type' => $type];
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function stockItemGrain(string $view, array $query): bool
+    {
+        return $view === 'stock' && ($query['profile'] ?? null) === 'operator'
+            && ! (($query['locationDetail'] ?? false) || ($query['lotDetail'] ?? false) || ($query['serialDetail'] ?? false));
     }
 }

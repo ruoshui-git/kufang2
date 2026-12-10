@@ -29,7 +29,7 @@ final class ReportRestrictions
             $result[] = ['key' => 'asOfDay', 'label' => '截止日期', 'value' => $query['asOfDay']];
         }
         foreach (self::LABELS as $key => $label) {
-            if ($key !== 'placeId' && ! isset($query[$key])) {
+            if (($key !== 'placeId' && ! isset($query[$key])) || ($key === 'placeId' && isset($query['placeIds']))) {
                 continue;
             }
             $value = $query[$key] ?? null;
@@ -45,6 +45,9 @@ final class ReportRestrictions
                 default => is_bool($value) ? ($value ? '是' : '否') : $value,
             };
             $result[] = ['key' => $key, 'label' => $label, 'value' => $display];
+        }
+        if (($query['profile'] ?? null) === 'operator') {
+            $result = [...$result, ...self::operator($store, $access, $query)];
         }
         $intrinsic = match ($view) {
             'expiry' => '有批次的正数在库数量',
@@ -62,6 +65,35 @@ final class ReportRestrictions
         }
         if ($export) {
             $result[] = ['key' => 'exportScope', 'label' => '可导出范围', 'value' => '当前可查看并可导出的选定库位'];
+        }
+
+        return $result;
+    }
+
+    /** @param array<string,mixed> $query
+     * @return list<array{key:string,label:string,value:string}>
+     */
+    private static function operator(Store $store, Access $access, array $query): array
+    {
+        $result = [];
+        foreach ([
+            'placeIds' => '库位范围', 'categoryIds' => '类别', 'baseUnits' => '单位', 'tracking' => '跟踪方式',
+            'kinds' => '业务类型',
+            'uncategorized' => '未分类', 'itemStatus' => '物品状态', 'searchFields' => '搜索字段', 'stockless' => '库存状态',
+        ] as $key => $label) {
+            if (! isset($query[$key]) || $query[$key] === false) {
+                continue;
+            }
+            $value = match ($key) {
+                'placeIds' => implode(' / ', array_map(static fn ($id) => $access->places[$id]->label, $query[$key])),
+                'categoryIds' => implode(' / ', $store->table('category')->whereIn('id', $query[$key])->orderBy('id')->pluck('label')->all()),
+                'kinds' => implode(' / ', array_map(static fn ($kind) => ReportColumns::VALUES[$kind], $query[$key])),
+                'uncategorized' => '是',
+                'stockless' => '所选范围无库存（当前可查看目录，按生效截止查询库存）',
+                'itemStatus' => ['active' => '在用', 'retired' => '停用', 'all' => '全部'][$query[$key]],
+                default => implode(' / ', $query[$key]),
+            };
+            $result[] = ['key' => $key, 'label' => $label, 'value' => $value];
         }
 
         return $result;

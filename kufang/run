@@ -49,9 +49,9 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
     export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
 fi
 case "$KUFANG_STACK" in
-    kufang2-m[123456]-*[!a-z0-9_-]*|kufang2-m[123456]-|kufang2-mscale-*[!a-z0-9_-]*|kufang2-mscale-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[123456]-*|kufang2-mscale-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1-, kufang2-m2-, kufang2-m3-, kufang2-m4-, kufang2-m5-, kufang2-m6- or kufang2-mscale-' >&2; exit 2 ;;
+    kufang2-m[1-7]-*[!a-z0-9_-]*|kufang2-m[1-7]-|kufang2-mscale-*[!a-z0-9_-]*|kufang2-mscale-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m[1-7]-*|kufang2-mscale-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1- through kufang2-m7-, or kufang2-mscale-' >&2; exit 2 ;;
 esac
 if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
@@ -93,6 +93,15 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production && -f $app_dir/tests
     fi
 fi
 compose=(docker compose --project-name "$compose_project" "${compose_files[@]}")
+
+# Disposable CLI jobs reuse the running app's network namespace in the gate.
+# Creating/removing a veth can abort concurrent Chromium requests on WSL.
+if [[ ${KUFANG_GATE_SHARE_JOB_NETWORK:-0} == 1 && $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
+    case "$action" in
+        worker-once|password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status)
+            compose+=(-f "$app_dir/compose.gate-jobs.yml") ;;
+    esac
+fi
 
 load_test_push() {
     if [[ ${test_push:-0} != 1 || ! -s $test_push_file ]]; then return 0; fi
@@ -222,9 +231,16 @@ build_target() {
 }
 
 build() {
+    local runtime_only=0
+    if [[ ${1:-} == --runtime-only ]]; then
+        runtime_only=1
+        shift
+    fi
     build_target "$KUFANG_ARTIFACT" "$KUFANG_STACK-app:$KUFANG_ARTIFACT" "$@"
     # Tag the cached frontend stage for check and audit without building it twice.
-    build_target frontend "$KUFANG_STACK-frontend:local"
+    if ((!runtime_only)); then
+        build_target frontend "$KUFANG_STACK-frontend:local"
+    fi
 }
 
 build_if_missing() {
@@ -244,6 +260,15 @@ migrate() {
 }
 
 start_stack() {
+    if [[ -n ${KUFANG_GATE_MIN_AVAILABLE_MIB:-} ]]; then
+        local available
+        available=$(free -m | awk '$1 == "Mem:" {print $7}')
+        if [[ ! $available =~ ^[0-9]+$ || ! $KUFANG_GATE_MIN_AVAILABLE_MIB =~ ^[1-9][0-9]{0,5}$ ]] \
+            || ((available < KUFANG_GATE_MIN_AVAILABLE_MIB)); then
+            echo "Before starting a gate stack, $KUFANG_GATE_MIN_AVAILABLE_MIB MiB must be available (found ${available:-unknown})." >&2
+            return 1
+        fi
+    fi
     setup_test_push || return
     compose_with_volumes up -d --wait --no-build db
     local name
@@ -287,6 +312,7 @@ verify_database_marker() {
     local diagnostic="$P3B_PROFILE requires a disposable database" status output
     # The probe database is reachable with the same runtime login and has
     # already run the persistent bootstrap.
+    # shellcheck disable=SC2016
     compose_with_volumes run --rm --no-deps -T --entrypoint php -e DB_DATABASE=kufang_probe app -r '
         $db = new PDO("pgsql:host=".getenv("DB_HOST").";dbname=".getenv("DB_DATABASE"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));
         if ($db->query("SELECT to_regnamespace(\x27kufang_disposable\x27) IS NULL")->fetchColumn() !== true) {
@@ -349,7 +375,12 @@ PY
 }
 
 shared() {
-    uv run --locked --project "$repo/prototypes/shared" "$@"
+    local runner=(uv run --locked --project "$repo/prototypes/shared")
+    if [[ ${KUFANG_GATE_RUNNER_CAP:-0} == 1 ]]; then
+        runner=(systemd-run --user --scope --quiet --description="Kufang disposable $action" --unit="$KUFANG_STACK-$action-$$"
+            --property=MemoryMax=512M --property=MemorySwapMax=0 -- "${runner[@]}")
+    fi
+    "${runner[@]}" "$@"
 }
 
 tool() {
@@ -375,8 +406,10 @@ dev_tools() {
     if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-app:dev" >/dev/null 2>&1; then
         build_target dev "$KUFANG_STACK-app:dev"
     fi
-    if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-frontend:local" >/dev/null 2>&1; then
-        build_target frontend "$KUFANG_STACK-frontend:local"
+    if [[ ${1:-} != php ]]; then
+        if [[ ${KUFANG_USE_EXISTING_IMAGE:-0} != 1 ]] || ! docker image inspect "$KUFANG_STACK-frontend:local" >/dev/null 2>&1; then
+            build_target frontend "$KUFANG_STACK-frontend:local"
+        fi
     fi
 }
 
@@ -411,8 +444,15 @@ case "$action" in
         ;;
     test)
         require_disposable
+        for option in "$@"; do
+            case "$option" in
+                -p|--parallel|--processes|--processes=*)
+                    echo 'Use separate disposable stacks for Pest shards; one process may use this stack.' >&2
+                    exit 2 ;;
+            esac
+        done
         load_secrets
-        dev_tools
+        dev_tools php
         if [[ $P3B_PROFILE == production ]]; then
             groups=(--group=production)
         else
@@ -593,9 +633,28 @@ case "$action" in
         ;;
     browser)
         oracle_env
+        lock_dir=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}/kufang-gates-$(id -u)}
+        (umask 077; mkdir -p -- "$lock_dir")
+        exec {browser_lock}>"$lock_dir/kufang-browser.lock"
+        flock "$browser_lock"
         pnpm install --frozen-lockfile
         pnpm exec playwright install chromium
         pnpm test:browser "$@"
+        ;;
+    browser-endpoint)
+        oracle_env
+        python3 - <<'PY'
+import json
+import os
+
+print(json.dumps({
+    "baseURL": os.environ["BASE_URL"],
+    "seedDsn": os.environ["SEED_DSN"],
+    "stack": os.environ["KUFANG_STACK"],
+    "httpPort": os.environ["P3A_HTTP_PORT"],
+    "dbPort": os.environ["P3A_DB_PORT"],
+}))
+PY
         ;;
     password-reset|account-create|account-disable|account-enable|intake-token-create|intake-token-revoke|ops-status)
         load_secrets

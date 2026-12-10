@@ -3,6 +3,9 @@ import { Head } from '@inertiajs/vue3'
 import { nextTick, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, useCommand } from '../api'
+import StockFilters from '../components/browse/StockFilters.vue'
+import { cleanStockQuery } from '../components/browse/stockQuery'
+import { destinations } from '../operatorRoutes'
 import ReportFilters from '../components/reports/ReportFilters.vue'
 import { requireLogin } from '../privacy'
 import { adaptQuery, periodViews, reportPath, views, type BrowseResult, type ReportQuery, type SavedList, type SavedView, type View } from '../reportBrowse'
@@ -15,10 +18,12 @@ const reading = ref(false)
 const edit = ref<SavedView | null>(null)
 const confirmId = ref<string>()
 const filters = ref<ReportQuery>({})
+const filtersValid = ref(true)
 const relative = ref(false)
 const days = ref(30)
 const notice = ref('')
 const error = ref<ApiError>()
+const viewOptions = Object.entries(views).map(([value, label]) => ({ value: value as View, label }))
 let deleteTrigger: HTMLElement | null = null
 
 async function beginDelete(id: string, event: MouseEvent) {
@@ -52,6 +57,9 @@ function viewChanged(view: View) {
   notice.value = adjusted.dropped.length ? `已移除：${adjusted.dropped.join('、')}` : ''
   edit.value.view = view
   if (!periodViews.includes(view)) relative.value = false
+}
+function editOperatorSearch(value: string) {
+  filters.value = { ...filters.value, q: value || null, searchFields: value.trim() ? filters.value.searchFields : null }
 }
 async function list(cursor?: string) {
   const path = reportPath('/saved-views', { cursor: cursor ?? null })
@@ -87,9 +95,10 @@ async function run(row: SavedView) {
   }
 }
 async function save() {
+  if (edit.value?.query.profile !== 'operator' && !filtersValid.value) return
   if (!edit.value) return
   const row = edit.value
-  const query = adaptQuery(row.view, filters.value).query
+  const query = row.query.profile === 'operator' ? { ...filters.value } : adaptQuery(row.view, filters.value).query
   if (relative.value) {
     for (const key of ['asOf', 'asOfDay', 'from', 'through']) query[key] = null
   }
@@ -115,60 +124,65 @@ async function remove(row: SavedView) {
 
 <template>
   <Head title="已保存视图" />
-  <Shell :session="session">
+  <Shell :session="session" title="已保存视图">
     <h1>已保存视图</h1>
     <nav class="actions" aria-label="报表导航">
       <a class="touch text-link" href="/dashboard">总览</a>
-      <a class="touch text-link" href="/browse/stock">查询库存</a>
+      <UButton :to="destinations.stock.href" external variant="ghost" color="neutral">查询库存</UButton>
     </nav>
     <p v-if="reading" role="status">正在加载…</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error || command.error.value" ref="errorSummary" class="error" tabindex="-1" role="alert">
       {{ errorMessage((error ?? command.error.value)!) }}
     </p>
-    <ul v-if="data?.rows.length" class="stack" aria-label="我的视图">
-      <li v-for="row in data.rows" :key="row.id" class="panel stack">
-        <h2>{{ row.name }}</h2>
-        <p>{{ views[row.view] }}<span v-if="row.relativePeriod"> · 最近 {{ row.relativePeriod.days }} 天</span></p>
-        <div class="actions">
-          <UButton class="touch" type="button" :disabled="reading" @click="run(row)">运行视图</UButton>
-          <UButton class="touch" type="button" color="neutral" variant="outline" @click="beginEdit(row)">编辑</UButton>
-          <UButton class="touch" type="button" color="neutral" variant="outline" :aria-expanded="confirmId === row.id"
-            @click="beginDelete(row.id, $event)">删除</UButton>
-        </div>
-        <div v-if="confirmId === row.id" :id="`delete-view-${row.id}`" class="actions" tabindex="-1" role="alert"
-          @keydown.esc.prevent="cancelDelete">
-          <p>删除「{{ row.name }}」？</p>
-          <UButton class="touch" type="button" color="error" :disabled="command.busy.value" @click="remove(row)">确认删除</UButton>
-          <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="command.busy.value" @click="cancelDelete">取消</UButton>
-        </div>
-        <form v-if="edit?.id === row.id" class="stack" aria-label="编辑已保存视图" @submit.prevent="save">
-          <label class="field">
-            <span>视图名称</span>
-            <input v-model="edit.name" maxlength="120" required class="touch">
-          </label>
-          <label class="field">
-            <span>报表视图</span>
-            <select :value="edit.view" class="touch" @change="viewChanged(($event.target as HTMLSelectElement).value as View)">
-              <option v-for="(label, view) in views" :key="view" :value="view">{{ label }}</option>
-            </select>
-          </label>
-          <label v-if="periodViews.includes(edit.view)" class="touch">
-            <input v-model="relative" type="checkbox"> 每次按最近天数运行
-          </label>
-          <label v-if="relative" class="field">
-            <span>最近天数</span>
-            <input v-model.number="days" type="number" min="1" max="366" required class="touch">
-          </label>
-          <ReportFilters :key="`${edit.view}:${relative}`" v-model="filters" :view="edit.view" :relative="relative" />
-          <div class="actions">
-            <UButton class="touch" type="submit" :disabled="command.busy.value">保存更改</UButton>
-            <UButton class="touch" type="button" color="neutral" variant="outline" @click="edit = null">取消</UButton>
+    <ul v-if="data?.rows.length" class="grid gap-2" aria-label="我的视图">
+      <li v-for="row in data.rows" :key="row.id">
+        <UCard :ui="{ body: 'grid gap-2 px-3 py-2 sm:p-3' }">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="grid gap-1">
+              <h2 class="break-anywhere text-base">{{ row.name }}</h2>
+              <p class="text-sm text-muted">{{ views[row.view] }}<span v-if="row.relativePeriod"> · 最近 {{ row.relativePeriod.days }} 天</span></p>
+            </div>
+            <div class="actions">
+              <UButton class="touch" type="button" :disabled="reading" @click="run(row)">运行视图</UButton>
+              <UButton class="touch" type="button" color="neutral" variant="outline" @click="beginEdit(row)">编辑</UButton>
+              <UButton class="touch" type="button" color="neutral" variant="outline" :aria-expanded="confirmId === row.id"
+                @click="beginDelete(row.id, $event)">删除</UButton>
+            </div>
           </div>
-        </form>
+          <div v-if="confirmId === row.id" :id="`delete-view-${row.id}`" class="actions" tabindex="-1" role="alert"
+            @keydown.esc.prevent="cancelDelete">
+            <p>删除「{{ row.name }}」？</p>
+            <UButton class="touch" type="button" color="error" :disabled="command.busy.value" @click="remove(row)">确认删除</UButton>
+            <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="command.busy.value" @click="cancelDelete">取消</UButton>
+          </div>
+          <form v-if="edit?.id === row.id" class="stack" aria-label="编辑已保存视图" @submit.prevent="save">
+            <UFormField label="视图名称" required>
+              <UInput v-model="edit.name" :maxlength="120" required />
+            </UFormField>
+            <UFormField v-if="edit.query.profile !== 'operator'" label="报表视图">
+              <USelect :model-value="edit.view" :items="viewOptions" @update:model-value="viewChanged" />
+            </UFormField>
+            <UCheckbox v-if="periodViews.includes(edit.view)" v-model="relative" label="每次按最近天数运行" />
+            <UFormField v-if="relative" label="最近天数" required>
+              <UInput v-model.number="days" type="number" :min="1" :max="366" required />
+            </UFormField>
+            <template v-if="edit.query.profile === 'operator' && edit.view !== 'activities'">
+              <UFormField :label="edit.view === 'stock' ? '搜索库存' : '搜索'">
+                <UInput :model-value="String(filters.q ?? '')" type="search" :maxlength="120" @update:model-value="editOperatorSearch(String($event ?? ''))" />
+              </UFormField>
+              <StockFilters v-if="edit.view === 'stock'" :query="filters" layout="list" @apply="filters = { ...cleanStockQuery($event), profile: 'operator' }" />
+            </template>
+            <ReportFilters v-else-if="edit.query.profile !== 'operator'" :key="`${edit.view}:${relative}`" v-model="filters" v-model:valid="filtersValid" :view="edit.view" :relative="relative" />
+            <div class="actions">
+              <UButton class="touch" type="submit" :disabled="command.busy.value || edit.query.profile !== 'operator' && !filtersValid">保存更改</UButton>
+              <UButton class="touch" type="button" color="neutral" variant="outline" @click="edit = null">取消</UButton>
+            </div>
+          </form>
+        </UCard>
       </li>
     </ul>
-    <p v-else-if="data">还没有可查看的已保存视图。</p>
+    <UEmpty v-else-if="data" icon="i-lucide-bookmark" title="还没有可查看的已保存视图" />
     <UButton v-if="data?.nextCursor" class="touch w-fit" type="button" color="neutral" variant="outline"
       @click="list(data.nextCursor)">下一页</UButton>
   </Shell>

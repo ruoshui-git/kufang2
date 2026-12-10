@@ -29,7 +29,7 @@ export async function signInForFixture(page: Page, origin: string, actor: { logi
   const login = await wire<LoginResult>(page.request, '/session', {
     method: 'POST', origin, data: { login: actor.login, password: actor.password },
   })
-  await page.goto('/holdings')
+  await page.goto('/browse/stock?profile=operator')
   await page.evaluate(login => sessionStorage.setItem('kufang.csrf', JSON.stringify(login)), login)
   return login
 }

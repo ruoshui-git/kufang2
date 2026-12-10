@@ -1,15 +1,23 @@
 <script setup lang="ts">
+import { usePage } from '@inertiajs/vue3'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
-import FieldInput from './FieldInput.vue'
+import StagePickerReview from './editors/StagePickerReview.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorSelect from './editors/EditorSelect.vue'
+import FieldInput from './editors/EditorText.vue'
 import LoanCountTime from './LoanCountTime.vue'
+import type { StageHandoff } from './browse/stageSelection'
+import { pickerError, readPicker, useStagedOptions } from '../operatorPicker'
 import { placeName, queryPath } from '../admin'
 import { api, ApiError, handleAccessError } from '../api'
-import { unitName } from '../locale'
-import { editorTime, effectiveTime, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
+import { useEditorUnitName } from './editors/editorUnitName'
+import { editorTime, effectiveTime, quantityLessThan, settlementOutcomes, useEditorPage, validQuantity } from '../loanCount'
 import type { LoanAllocationOption, LoanCountOptions, LoanCountWorkflow } from '../loanCount'
 import type { PageRows, SettlementInput } from '../wire'
 
-const { workflow, options } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions }>()
+const unitName = useEditorUnitName()
+
+const { workflow, options, stage } = defineProps<{ workflow: LoanCountWorkflow; options: LoanCountOptions; stage?: StageHandoff | null }>()
 type Line = SettlementInput['lines'][number]
 type Row = { key: string; id: string; line?: Line; option?: LoanAllocationOption; message?: string; loading?: boolean }
 type Recovery = { civil: string; offset: string; selected: { id: string; line?: Line }[] }
@@ -26,11 +34,51 @@ const { locked, blocking } = workflow.editor
 const q = ref('')
 const placeId = ref('')
 const lookups = new Map<string, (message?: string) => void>()
-const { page, busy, message, load } = useEditorPage<LoanAllocationOption>('/loans/eligible', () => ({ q: q.value, placeId: placeId.value }), workflow.editor)
+type Candidate = Pick<LoanAllocationOption, 'id' | 'memberName' | 'itemName' | 'assetTag' | 'lotCode' | 'origin'>
+const inertiaPage = usePage()
+const { page, busy, message, load } = useEditorPage<Candidate>('',
+  () => ({ q: q.value.trim(), placeId: placeId.value }), workflow.editor, {
+    async read(query, signal) {
+      if (!new URLSearchParams(query).has('q')) return api<PageRows<Candidate>>(`/loans/eligible${query}`, { signal })
+
+      const headers = new Headers({
+        Accept: 'application/json',
+        'X-Inertia': 'true',
+        'X-Inertia-Partial-Component': inertiaPage.component,
+        'X-Inertia-Partial-Data': 'settlementCandidates',
+      })
+      if (inertiaPage.version) headers.set('X-Inertia-Version', inertiaPage.version)
+      // Read from the current editor after the first save replaces its URL.
+      const response = await fetch(`${window.location.pathname}${query}`, {
+        headers, signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      })
+      if (response.status === 409) {
+        const location = response.headers.get('X-Inertia-Location')
+        if (location === '/login') throw new ApiError(401, 'UNAUTHENTICATED')
+        if (location && !signal.aborted) window.location.reload()
+      }
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) throw new ApiError(response.status, payload?.error?.code ?? 'REQUEST_FAILED', payload?.error?.field)
+      const candidates: PageRows<Candidate> | undefined = payload?.props?.settlementCandidates
+      if (!candidates) throw new ApiError(502, 'RESPONSE_UNREADABLE')
+      return candidates
+    },
+  })
+const staged = useStagedOptions(stage ?? null, () => true, async (choice, signal) => {
+  if (typeof choice.key !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
+  return readAllocation(choice.key, signal)
+}, allocations => {
+  for (const option of allocations) rows.value.push({
+    id: option.id, key: crypto.randomUUID(), option, line: allocationLine(option, null),
+  })
+  buffer()
+})
+const disabled = computed(() => locked.value || staged.busy.value)
 const lines = computed(() => rows.value.flatMap(row => row.line ? [row.line] : []))
 const valid = computed(() => after.value !== undefined && lines.value.length > 0 && lines.value.length === rows.value.length
     && rows.value.every(row => row.option?.eligible && row.line?.memberId === row.option.memberId
-      && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId)
+      && row.line.lotId === row.option.lotId && row.line.unitId === row.option.unitId
+      && !quantityLessThan(row.option.remaining, row.line.qty))
     && lines.value.every(line => validQuantity(line.qty) && (!line.unitId || Number(line.qty) === 1)
       && (line.outcome === 'lost' || !!line.to)))
 
@@ -46,6 +94,36 @@ function save() {
   return workflow.save()
 }
 
+async function readNativeAllocation(id: string, signal: AbortSignal) {
+  const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: id }), { signal })
+  return response.rows[0]
+}
+
+async function readAllocation(id: string, signal: AbortSignal) {
+  const option = await readNativeAllocation(id, signal)
+  if (!option?.eligible) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+  if (option.activity) {
+    try {
+      const { activity } = await api<{ activity: NonNullable<LoanAllocationOption['activity']> }>(
+        `/operator/activities/${option.activity.id}`, { signal },
+      )
+      return { ...option, activity }
+    } catch (failure) {
+      if (signal.aborted || failure instanceof ApiError && failure.status === 401) throw failure
+      // The activity caption is optional even when the native allocation remains eligible.
+      return { ...option, activity: null }
+    }
+  }
+  return option
+}
+
+function allocationLine(option: LoanAllocationOption, destination: string | null): Line {
+  return {
+    loanAllocationId: option.id, memberId: option.memberId, lotId: option.lotId, unitId: option.unitId,
+    outcome: 'returned', qty: option.remaining, to: destination,
+  }
+}
+
 async function resolve(row: Row, bufferWhenLoaded = true) {
   const controller = new AbortController()
   const binding = workflow.editor.bind(() => rows.value.some(existing => existing.key === row.key)
@@ -55,22 +133,18 @@ async function resolve(row: Row, bufferWhenLoaded = true) {
   row.loading = true
   row.message = undefined
   try {
-    const response = await api<PageRows<LoanAllocationOption>>(queryPath('/loans/eligible', { allocationId: row.id }), { signal: controller.signal })
+    const { signal } = controller
+    const current = await readPicker({ mode: 'settle', allocationId: row.id }, signal)
+    if (!current.rows.length) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    const option = await readAllocation(row.id, signal)
     if (!binding.valid()) return
-    const option = response.rows[0]
     row.option = option
-    if (option?.eligible && !row.line) {
-      row.line = { loanAllocationId: row.id, memberId: option.memberId, lotId: option.lotId, unitId: option.unitId,
-        outcome: 'returned', qty: option.remaining, to: options.places.some(place => place.id === option.origin.id) ? option.origin.id : null }
-    } else if (!option?.eligible) {
-      row.message = '此明细已不能结算，请移除后选择当前借用明细。'
-    }
+    if (!row.line) row.line = allocationLine(option, options.places.some(place => place.id === option.origin.id) ? option.origin.id : null)
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 401 && handleAccessError(failure)) return
     if (!binding.valid()) return
     row.option = undefined
-    row.message = failure instanceof ApiError && failure.status === 404
-      ? '此明细已不可查看，请移除后重新选择。' : '未能载入明细，可以重试。'
+    row.message = pickerError(failure)
   } finally {
     row.loading = false
     lookups.delete(row.key)
@@ -110,18 +184,17 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
 </script>
 
 <template>
-  <fieldset class="stack" :disabled="locked">
+  <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
+        @accept="staged.accept" @cancel="staged.cancel" />
+  <fieldset class="stack" :disabled="disabled">
+    <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" :disabled="disabled" :editor="workflow.editor" />
     <section class="panel stack">
       <h2>查找待结算明细</h2>
       <div class="fields">
         <FieldInput id="settlement-search" v-model="q" label="借用人、活动或物品" type="search" @keydown.enter.prevent="load()" />
-        <div class="field">
-          <label for="settlement-origin">原库位</label>
-          <select id="settlement-origin" v-model="placeId" class="touch" @change="load()">
-            <option value="">所有库位</option>
-            <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
-          </select>
-        </div>
+        <EditorSelect id="settlement-origin" v-model="placeId" label="原库位" :disabled="disabled" :editor="workflow.editor"
+          :items="[{ value: '', label: '所有库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
+          @update:model-value="load()" />
       </div>
       <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="busy" @click="load()">查找借用明细</UButton>
       <p v-if="message" role="status">{{ message }}</p>
@@ -156,19 +229,14 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
           <div v-if="row.line && row.option?.eligible" class="fields">
             <FieldInput :id="`settlement-quantity-${row.key}`" v-model="row.line.qty" :label="`第 ${index + 1} 项结算数量`"
               inputmode="decimal" :disabled="!!row.line.unitId" @update:model-value="buffer" />
-            <div class="field">
-              <label :for="`settlement-outcome-${row.key}`">结算结果</label>
-              <select :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome" class="touch" @change="updateOutcome(row)">
-                <option v-for="(label, value) in settlementOutcomes" :key="value" :value="value">{{ label }}</option>
-              </select>
-            </div>
-            <div v-if="row.line.outcome !== 'lost'" class="field">
-              <label :for="`settlement-to-${row.key}`">归还库位</label>
-              <select :id="`settlement-to-${row.key}`" v-model="row.line.to" class="touch" @change="buffer">
-                <option :value="null">选择库位</option>
-                <option v-for="place in options.places" :key="place.id" :value="place.id">{{ placeName(place) }}</option>
-              </select>
-            </div>
+            <EditorSelect :id="`settlement-outcome-${row.key}`" v-model="row.line.outcome"
+              label="结算结果" :disabled="disabled" :editor="workflow.editor"
+              :items="[{ value: 'returned', label: settlementOutcomes.returned }, { value: 'damaged', label: settlementOutcomes.damaged }, { value: 'lost', label: settlementOutcomes.lost }]"
+              @update:model-value="updateOutcome(row)" />
+            <EditorSelect v-if="row.line.outcome !== 'lost'" :id="`settlement-to-${row.key}`" :model-value="row.line.to ?? ''"
+              label="归还库位" :disabled="disabled" :editor="workflow.editor" placeholder="选择库位"
+              :items="[{ value: '', label: '选择库位' }, ...options.places.map(place => ({ value: place.id, label: placeName(place) }))]"
+              @update:model-value="row.line.to = $event || null; buffer()" />
           </div>
           <div class="actions">
             <UButton v-if="row.message && !row.option" class="touch" type="button" color="neutral" variant="outline" @click="resolve(row)">重试明细</UButton>
@@ -179,10 +247,10 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
         </li>
       </ol>
     </section>
-    <section class="panel stack">
-      <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="结算时间" hint="留空时使用入账时间。" />
-      <UButton class="touch w-fit" type="button" :disabled="!!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value"
-        @click="save">保存结算草稿</UButton>
-    </section>
+    <EditorActions :count="rows.length">
+      <UButton class="touch w-fit" type="button" color="neutral" variant="outline"
+        :disabled="disabled || !!blocking || !valid || !!workflow.saved.value && !workflow.dirty.value" @click="save">保存结算草稿</UButton>
+      <slot name="actions" />
+    </EditorActions>
   </fieldset>
 </template>

@@ -1,0 +1,5 @@
+services:
+  worker:
+    network_mode: service:app
+  operator:
+    network_mode: service:app

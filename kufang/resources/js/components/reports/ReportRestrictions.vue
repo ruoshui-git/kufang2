@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { siteTime } from '../../locale'
+import ListDate from '../ListDate.vue'
 import type { Restriction } from '../../reportBrowse'
 
 defineProps<{ restrictions: Restriction[] }>()
@@ -9,7 +9,7 @@ defineProps<{ restrictions: Restriction[] }>()
   <ul class="restrictions" aria-label="生效筛选条件">
     <li v-for="{ key, label, value } in restrictions" :key="key">
       <span>{{ label }}</span>
-      <time v-if="key === 'asOf'" :datetime="value">{{ siteTime(value) }}（纽约时间）</time>
+      <ListDate v-if="key === 'asOf'" :value="value" cutoff />
       <span v-else>{{ value }}</span>
     </li>
   </ul>

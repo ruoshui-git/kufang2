@@ -3,6 +3,7 @@ export const views = {
   movements: '流动记录', counts: '盘点', activities: '活动', reconciliation: '库存收支',
 }
 export type View = keyof typeof views
+export const operatorTitles = { ...views, movements: '货物流动', counts: '盘点记录' }
 export type QueryValue = string | boolean | number | string[] | null
 export type ReportQuery = Record<string, QueryValue>
 export type Restriction = { key: string; label: string; value: string }
@@ -17,7 +18,7 @@ export interface Totals {
   loanCount?: string
   byUnit: UnitTotals[]
 }
-type GroupKey = (string | boolean | null)[]
+export type GroupKey = (string | boolean | null | GroupKey)[]
 type Quantity = { baseUnit: string; quantity: string }
 export type Cell = string | boolean | Quantity[] | null
 export interface ReportColumn {
@@ -47,6 +48,26 @@ export interface DashboardData {
   restrictions: Restriction[]
   cards: { label: string; destination: string; filters: ReportQuery; totals: Totals }[]
   actions: { label: string; href: string }[]
+  operator?: {
+    restrictions: Restriction[]
+    distribution: { dimension: 'category' | 'place'; buckets: { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }[] }[]
+    emptyPlaces: { count: string; rows: { placeId: string; codePath: string; href: string }[] }
+    kindCounts: { kind: string; count: string; href: string }[]
+    recentEvents: DashboardRow[]
+    expiryPreview: DashboardRow[]
+    outstandingPreview: DashboardRow[]
+  }
+}
+export type DashboardRow = {
+  id: ReportRow['id']; title: string; href: string; effectiveAt: string | null; dueOn: string | null; expiryLast: string | null;
+  byUnit: UnitTotals[]; thumbnail: { state: 'ready' | 'pending' | 'failed'; url: string | null } | null
+}
+export type RecentMovementDisplay = {
+  eventId: string
+  kind: string
+  itemCount: string
+  itemName: string | null
+  thumbnail: DashboardRow['thumbnail']
 }
 export interface SavedView {
   id: string
@@ -67,6 +88,7 @@ export const headers: Record<string, string> = {
   type: '类型', from: '开始日期', through: '结束日期', archived: '归档', movementCount: '流动记录数',
   loanCount: '借用记录数', opening: '期初', incoming: '入库', outgoing: '出库', adjustments: '调整',
   closing: '期末', line: '行号', allocation: '分配号', siteDay: '业务日期', dueState: '到期状态', note: '备注',
+  increase: '盘盈', decrease: '盘亏', availableIn: '可用增加', availableOut: '可用减少',
 }
 export const filterLabels: Record<string, string> = {
   placeId: '库位范围', q: '搜索', itemId: '物品编号标识', lotId: '批次标识', unitId: '序列号标识',
@@ -179,7 +201,7 @@ export function adaptQuery(view: View, source: ReportQuery, priorView = view) {
 export function reportPath(path: string, query: ReportQuery) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {
-    if (value !== null && value !== '' && (!Array.isArray(value) || value.length > 0)) {
+    if (value != null && value !== '' && (!Array.isArray(value) || value.length > 0)) {
       params.set(key, Array.isArray(value) ? value.join(',') : String(value))
     }
   }

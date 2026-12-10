@@ -1,10 +1,11 @@
 import { createHash, randomInt } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page, type Response } from '@playwright/test'
+import { expect, type Page, type Response } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { Draft, Session } from '../../resources/js/wire.ts'
 import {
-  bowlName, boxUnit, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
-  receiptNote, roomLabel, seedReport, seedScenario, synthetic, transferNote, wire,
+  bowlName, boxUnit, chooseMenuOption, connectFixtureDb, countNote, destinationLabel, fixtureOrigin, gateClass, lampName,
+  receiptNote, roomLabel, seedReport, seedScenario, showSupplementaryRecords, synthetic, transferNote, wire,
 } from './fixtures.ts'
 
 function isResponse(response: Response, path: string, method: string) {
@@ -47,7 +48,7 @@ async function signIn(page: Page, credentials: { login: string; password: string
   expect(cookie).toMatch(/;\s*secure(?:;|$)/i)
   expect(cookie).toMatch(/;\s*httponly(?:;|$)/i)
   expect(cookie).toMatch(/;\s*samesite=lax(?:;|$)/i)
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   const current = await wire<Session>(page.request, '/session')
   const csrfToken = await page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null')?.csrfToken)
   expect(csrfToken).toMatch(/^[A-Za-z0-9_-]{43}$/)
@@ -55,8 +56,9 @@ async function signIn(page: Page, credentials: { login: string; password: string
 }
 
 async function filter(page: Page, value: string) {
-  await page.getByLabel('物品名称或编码').fill(value)
-  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: '搜索库存' })
+  await search.fill(value)
+  await search.press('Enter')
 }
 
 async function assertPartial(result: Response, component: string, props: string[]) {
@@ -70,7 +72,7 @@ async function assertPartial(result: Response, component: string, props: string[
   expect(headers['x-inertia-partial-data'].split(',').sort()).toEqual([...props].sort())
 }
 
-test('login, partial stock filters, asset mismatch and ordered keyset pages', async ({ page, baseURL }) => {
+test('login, operator stock filters, Inertia asset mismatch and ordered keyset pages', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
   await page.goto('/holdings')
@@ -89,73 +91,74 @@ test('login, partial stock filters, asset mismatch and ordered keyset pages', as
   await expect(page.getByRole('alert')).toHaveText('账号或密码不正确。')
   await expect(page.getByLabel('密码')).toHaveValue('')
 
-  const initialDocument = page.waitForResponse(result =>
-    isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
   const session = await signIn(page, seed.principal)
   expect(session.accountId).toBe(seed.principal.accountId)
-  const initial = await initialDocument
+  const stock = '/browse/stock?profile=operator&locationDetail=true'
+  const initial = await page.goto(stock)
+  if (!initial) throw new Error('Stock document response missing.')
   await privateResponse(initial, true)
   expect(await initial.headerValue('content-type')).toContain('text/html')
   expect(await initial.text()).toContain(seed.lamp)
   await expect(page.getByRole('heading', { name: '库存', exact: true })).toBeVisible()
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName }).first()).toBeVisible()
   await expect(page.locator('script[type="application/json"][data-page="app"]')).toHaveCount(0)
   expect(await page.locator('#app').getAttribute('data-page')).toBeNull()
   await capture(page, 'holdings')
 
-  const partial = page.waitForResponse(result =>
-    isResponse(result, '/holdings', 'GET') && !result.request().isNavigationRequest())
+  const initialProps = await page.request.get(stock, { headers: { 'X-Inertia': 'true' } })
+  expect(initialProps.ok()).toBe(true)
+  const { version } = await initialProps.json() as { version: string }
+  const queryPath = (q: string) => stock + '&q=' + encodeURIComponent(q)
+  const partial = page.waitForResponse(result => result.url() === origin + queryPath(lampName))
+  const filteredProps = await page.evaluate(async ({ path, version }) => {
+    const response = await fetch(path, { headers: {
+      'X-Inertia': 'true', 'X-Inertia-Version': version,
+      'X-Inertia-Partial-Component': 'OperatorBrowse', 'X-Inertia-Partial-Data': 'session,data',
+    } })
+    return await response.json()
+  }, { path: queryPath(lampName), version })
+  await assertPartial(await partial, 'OperatorBrowse', ['session', 'data'])
+  expect(filteredProps.props.data.rows).toHaveLength(1)
   await filter(page, lampName)
-  const filtered = await partial
-  await assertPartial(filtered, 'Holdings', ['session', 'data'])
-  expect((await filtered.json()).props.data.rows).toHaveLength(1)
-  await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(0)
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  const rows = page.locator('[data-m7-result-row]')
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first()).toContainText(lampName)
   await expect.poll(() => page.evaluate(() => history.state?.page instanceof ArrayBuffer)).toBe(true)
 
-  const mismatch = (url: URL) => url.pathname === '/holdings' && url.searchParams.get('q') === bowlName
-  await page.route(mismatch, route => {
-    const headers = route.request().headers()
-    return route.continue({
-      headers: headers['x-inertia'] ? { ...headers, 'x-inertia-version': 'stale-synthetic-build' } : headers,
-    })
-  })
-  const conflict = page.waitForResponse(result => mismatch(new URL(result.url())) && result.status() === 409)
-  const fresh = page.waitForResponse(result => mismatch(new URL(result.url())) && result.request().isNavigationRequest())
-  await filter(page, bowlName)
-  const mismatched = await conflict
-  await privateResponse(mismatched, true)
-  expect(mismatch(new URL((await mismatched.headerValue('x-inertia-location'))!, page.url()))).toBe(true)
-  await privateResponse(await fresh, true)
-  await expect(page.getByLabel('物品名称或编码')).toHaveValue(bowlName)
-  await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(2)
-  await page.unroute(mismatch)
+  const mismatch = page.waitForResponse(result => result.url() === origin + queryPath(bowlName) && result.status() === 409)
+  await page.evaluate(async path => {
+    await fetch(path, { headers: { 'X-Inertia': 'true', 'X-Inertia-Version': 'stale-synthetic-build' } })
+  }, queryPath(bowlName))
+  const response = await mismatch
+  await privateResponse(response, true)
+  const reload = new URL((await response.headerValue('x-inertia-location'))!, page.url())
+  expect(reload.pathname + reload.search).toBe(queryPath(bowlName))
+  await privateResponse(await page.goto(reload.href), true)
+  await expect(page.getByRole('searchbox', { name: '搜索库存' })).toHaveValue(bowlName)
+  await expect(rows.filter({ hasText: bowlName })).toHaveCount(2)
 
-  await page.goto('/holdings?limit=1&sort=qty')
+  await page.goto(stock + '&limit=1&sort=itemCode')
   const sortedPlaces = [seed.origin, seed.countPlace].sort()
-  const ties = sortedPlaces.map(place => place === seed.origin ? '合成起始库位' : '合成盘点库位')
+  const ties = sortedPlaces.map(placeId => `/items/${seed.bowl}?placeId=${placeId}`)
   await expect(page.locator('main')).not.toContainText(sortedPlaces[0]!)
-  await expect(page.getByRole('cell', { name: new RegExp(ties[0]!) })).toBeVisible()
-  await expect(page.getByRole('columnheader', { name: '数量' })).toHaveAttribute('aria-sort', 'ascending')
-  await page.getByRole('button', { name: '下一页' }).click()
-  await expect(page).toHaveURL(/cursor=/)
-  await expect(page.getByRole('cell', { name: new RegExp(ties[1]!) })).toBeVisible()
-  await page.getByRole('button', { name: '数量', exact: true }).click()
+  await expect(rows.first().getByRole('link', { name: bowlName, exact: true })).toHaveAttribute('href', ties[0]!)
+  await page.getByRole('button', { name: '加载更多', exact: true }).click()
+  await expect(rows.filter({ hasText: bowlName })).toHaveCount(2)
+  await expect(rows.nth(1).getByRole('link', { name: bowlName, exact: true })).toHaveAttribute('href', ties[1]!)
+  const table = page.getByRole('tab', { name: '表格', exact: true })
+  await table.click()
+  await expect(page.getByRole('columnheader', { name: '物品编号' })).toHaveAttribute('aria-sort', 'ascending')
+  await page.getByRole('button', { name: '物品编号', exact: true }).click()
   await expect(page).toHaveURL(url => url.searchParams.get('direction') === 'desc' && !url.searchParams.has('cursor'))
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
-  await page.getByRole('button', { name: '下一页' }).click()
-  await expect(page.getByRole('cell', { name: new RegExp(ties[0]!) })).toBeVisible()
-  await page.getByRole('button', { name: '物品编码', exact: true }).click()
-  await expect(page.getByRole('columnheader', { name: '物品编码' })).toHaveAttribute('aria-sort', 'ascending')
-  await expect(page.getByRole('rowheader', { name: bowlName })).toBeVisible()
+  await expect(rows.first()).toContainText(lampName)
   await page.getByRole('button', { name: '物品名称', exact: true }).click()
   await expect(page).toHaveURL(url => url.searchParams.get('sort') === 'itemName')
   await filter(page, lampName)
-  await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+  await expect(rows.first()).toContainText(lampName)
   await expect(page).toHaveURL(url => !url.searchParams.has('cursor') && url.searchParams.get('sort') === 'itemName')
 })
 
-test('receipt editor, transfer, settlement, count, printable record and report', async ({ page, request, baseURL }) => {
+test('receipt editor, transfer, settlement, count, printable record and report', async ({ page, request, baseURL, isMobile }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed, draft, receipt, workflows } = await seedScenario(origin, true)
   if (!workflows) throw new Error('Workflow fixtures missing.')
@@ -167,24 +170,28 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     const fixtureCode = (item: 'LAMP' | 'BOWL') => `SYN-${item}-${seed.tag.toUpperCase()}`
     await privateResponse(await page.goto(`${view}?itemQ=${fixtureCode('LAMP')}`), true)
     await expect(page.getByRole('heading', { name: '审核入库草稿' })).toBeVisible()
-    await expect(page.getByText(receiptNote)).toBeVisible()
+    await showSupplementaryRecords(page)
+    const note = page.getByLabel('备注', { exact: true })
+    await expect(note).toHaveValue(receiptNote)
     const qty = page.getByLabel('数量', { exact: true })
     await qty.fill('3.')
     await page.getByRole('button', { name: lampName }).click()
-    await page.getByLabel('按名称或编码搜索物品').fill(fixtureCode('BOWL'))
-    const response = page.waitForResponse(result => isResponse(result, view, 'GET'))
-    await page.getByRole('button', { name: '搜索物品' }).click()
-    const lookup = await response
-    await assertPartial(lookup, 'DraftReview', ['session', 'itemOptions', 'placeOptions'])
-    const lookupProps = (await lookup.json()).props
-    expect(lookupProps.data).toBeUndefined()
-    expect(lookupProps.itemOptions).toEqual([expect.objectContaining({ id: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]) })])
-    expect(new URL(lookup.url()).searchParams.get('itemQ')).toBe(fixtureCode('BOWL'))
+    const picker = page.getByRole('dialog', { name: '选择入库物品' })
+    const lookup = page.waitForResponse(result => {
+      const url = new URL(result.url())
+      return url.pathname === '/api/v1/operator/picker' && url.searchParams.get('q') === fixtureCode('BOWL')
+    })
+    await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(fixtureCode('BOWL'))
+    const response = await lookup
+    expect(response.status()).toBe(200)
+    expect((await response.json()).data.rows).toEqual([expect.objectContaining({
+      key: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]),
+    })])
+    await page.getByRole('listbox').getByRole('option', { name: new RegExp(bowlName) }).click()
+    await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
-    await expect(page.getByText(receiptNote)).toBeVisible()
-    await page.getByLabel('搜索结果').selectOption(seed.bowl)
-    await expect(page.getByLabel('录入单位').locator(`option[value="${boxUnit}"]`)).toHaveCount(1)
-    await page.getByLabel('录入单位').selectOption(boxUnit)
+    await expect(note).toHaveValue(receiptNote)
+    await chooseMenuOption(page, page.getByRole('button', { name: /^录入单位/ }), '箱')
     await page.getByRole('button', { name: '入库库位 合成起始库位', exact: true }).click()
     await expect(page.getByText(new RegExp(roomLabel))).toBeVisible()
     await page.getByRole('radio', { name: new RegExp(destinationLabel) }).check()
@@ -234,10 +241,21 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     await expect(page.getByRole('button', { name: '打印凭证' })).toBeVisible()
   })
 
+  async function expectTransferNote(note: string) {
+    const trigger = page.getByTestId('editor-summary-trigger')
+    if (isMobile) await trigger.click()
+    const summary = page.getByRole(isMobile ? 'dialog' : 'complementary', { name: '操作摘要' })
+    await expect(summary.getByText(note, { exact: true })).toBeVisible()
+    if (isMobile) {
+      await summary.getByRole('button', { name: '关闭', exact: true }).last().click()
+      await expect(summary).toHaveCount(0)
+    }
+  }
+
   await privateResponse(await page.goto(`/drafts/${transfer.id}`), true)
   await expect(page.getByRole('heading', { name: '审核调拨草稿' })).toBeVisible()
-  await expect(page.getByText(transferNote)).toBeVisible()
-  await expect(page.getByLabel('目标库位', { exact: true }).locator('option:checked')).toContainText(destinationLabel)
+  await expectTransferNote(transferNote)
+  await expect(page.getByRole('button', { name: '目标库位', exact: true })).toContainText(destinationLabel)
   await expect(page.locator('main')).not.toContainText(seed.destination)
   await capture(page, 'transfer-review')
   const transferPath = `/drafts/${transfer.id}`
@@ -252,7 +270,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   expect(await stale.json()).toEqual({ error: { code: 'STALE_VERSION', field: null } })
   await expect(page.getByRole('alert')).toBeFocused()
   await page.getByRole('link', { name: '重新加载草稿' }).click()
-  await expect(page.getByText('合成调拨更新备注')).toBeVisible()
+  await expectTransferNote('合成调拨更新备注')
   await page.getByRole('button', { name: '确认入账' }).click()
   await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
 
@@ -343,7 +361,8 @@ test('logout revokes a draft write already waiting on account authorization', as
   const view = `/drafts/${draft.id}`
   const path = `/api/v1${view}/confirm`
   await privateResponse(await page.goto(view), true)
-  await expect(page.getByText(receiptNote)).toBeVisible()
+  await showSupplementaryRecords(page)
+  await expect(page.getByLabel('备注', { exact: true })).toHaveValue(receiptNote)
 
   const db = synthetic ? undefined : await connectFixtureDb()
   const gateKey = randomInt(1, 2_147_483_647)
@@ -387,7 +406,7 @@ test('logout revokes a draft write already waiting on account authorization', as
     expect(await page.evaluate(() => sessionStorage.getItem('kufang.csrf'))).toBeNull()
     await capture(page, 'write-revoked')
     const back = page.waitForResponse(result =>
-      isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
+      isResponse(result, '/dashboard', 'GET') && result.request().isNavigationRequest())
     await page.goBack()
     expect([302, 303]).toContain((await back).status())
     await expect(page).toHaveURL(/\/login$/)
@@ -420,9 +439,10 @@ for (const revoke of ['session', 'grant'] as const) {
       window.addEventListener('pageshow', checkExposure)
     }, { name: lampName, itemId: seed.lamp })
     const session = await signIn(page, seed.principal)
-    await expect(page.getByRole('rowheader', { name: lampName })).toBeVisible()
+    await page.goto('/browse/stock?profile=operator')
+    await expect(page.locator('[data-m7-result-row]').filter({ hasText: lampName }).first()).toBeVisible()
     await filter(page, '合成无匹配的物品')
-    await expect(page.getByRole('status')).toHaveText('没有符合条件的库存记录。')
+    await expect(page.getByRole('heading', { name: '没有匹配的库存', exact: true })).toBeVisible()
     await page.evaluate(() => sessionStorage.setItem('kufang.test-stale', 'armed'))
 
     if (revoke === 'session') {
@@ -442,7 +462,7 @@ for (const revoke of ['session', 'grant'] as const) {
     }
 
     const revisited = page.waitForResponse(result =>
-      isResponse(result, '/holdings', 'GET') && result.request().isNavigationRequest())
+      isResponse(result, '/browse/stock', 'GET') && result.request().isNavigationRequest())
     await page.goBack()
     const response = await revisited
     if (revoke === 'session') {
@@ -453,7 +473,7 @@ for (const revoke of ['session', 'grant'] as const) {
       expect(response.status()).toBe(200)
       await privateResponse(response, true)
       expect(await response.text()).not.toContain(seed.lamp)
-      await expect(page.getByRole('rowheader', { name: bowlName })).toHaveCount(1)
+      await expect(page.locator('[data-m7-result-row]').filter({ hasText: bowlName })).toHaveCount(1)
       expect(await wire<Session>(page.request, '/session')).toEqual({ accountId: session.accountId, expiresAt: session.expiresAt })
     }
     await expect(page.locator('body')).not.toContainText(lampName)
@@ -496,7 +516,7 @@ test('installed worker caches only public assets', async ({ page, context, baseU
       const url = '/icons/kufang-192.png'
       return (await fetch(url, { cache: 'no-store' })).ok
     })).toBe(true)
-    for (const path of ['/holdings', '/api/v1/session']) {
+    for (const path of ['/browse/stock?profile=operator', '/api/v1/session']) {
       expect(await page.evaluate(async resource => {
         try { return (await fetch(resource, { cache: 'no-store' })).ok } catch { return false }
       }, path)).toBe(false)

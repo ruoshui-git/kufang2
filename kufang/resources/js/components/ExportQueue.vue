@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
+import type { TableColumn } from '@nuxt/ui'
 import { ApiError, api, handleAccessError, useCommand } from '../api'
 import { exportError, restrictionText, type ExportFormat, type ExportPreview } from '../exportJobs'
 import { siteTime, unitName } from '../locale'
@@ -17,11 +18,33 @@ const paperSize = ref('letter')
 const orientation = ref('portrait')
 const archive = ref(false)
 const includeAttachments = ref(false)
+const placeId = ref('')
+const operator = computed(() => props.query.profile === 'operator')
+const multipleRoots = computed(() => operator.value && Array.isArray(props.query.placeIds) && props.query.placeIds.length > 1)
+const roots = computed(() => Array.isArray(props.query.placeIds) ? props.query.placeIds.map((value: string, index: number) => ({
+  value, label: `已选库位 ${index + 1}`,
+})) : [])
+const formats = [{ value: 'xlsx' as const, label: 'Excel (XLSX)' }, { value: 'csv' as const, label: 'CSV' }, { value: 'pdf' as const, label: '打印 PDF' }]
+const overRows = computed(() => !!preview.value?.formatLimits && BigInt(preview.value.totals.rowCount) > BigInt(preview.value.formatLimits[format.value]))
+const invalidCsv = computed(() => format.value === 'csv' && Array.isArray(props.query.groupBy) && Array.isArray(props.query.columns)
+  && !props.query.groupBy.every(key => (props.query.columns as string[]).includes(key)))
+const previewColumns = computed<TableColumn<ExportPreview['rows'][number]>[]>(() => preview.value?.columns.map(column => ({
+  id: column.key, header: column.label, accessorFn: row => row.cells[column.key],
+  cell: ({ row }) => cellText(column, row.original.cells[column.key]),
+})) ?? [])
 let previewRequest: AbortController | undefined
-const exportQuery = computed(() => Object.fromEntries(Object.entries(props.query)
-  .filter(([key]) => !['cursor', 'limit', 'collapse', 'collapsedGroups'].includes(key))))
+const exportQuery = computed(() => {
+  const query = Object.fromEntries(Object.entries(props.query)
+    .filter(([key]) => !['cursor', 'limit', 'collapse', 'collapsedGroups'].includes(key)))
+  if (multipleRoots.value && placeId.value) {
+    delete query.placeIds
+    query.placeId = placeId.value
+  }
+  return query
+})
 
-watch(() => [props.view, props.query], () => {
+watch(() => [props.view, props.query], () => { placeId.value = '' }, { deep: true })
+watch(exportQuery, () => {
   previewRequest?.abort()
   preview.value = undefined
   previewError.value = ''
@@ -30,6 +53,7 @@ watch(() => [props.view, props.query], () => {
 onBeforeUnmount(() => previewRequest?.abort())
 
 async function showPreview() {
+  if (multipleRoots.value && !placeId.value) return
   previewRequest?.abort()
   const controller = new AbortController()
   previewRequest = controller
@@ -65,9 +89,13 @@ function cellText(column: ExportPreview['columns'][number], value: unknown) {
 }
 
 async function queue() {
+  if (!preview.value || overRows.value || invalidCsv.value) return
+  const query = operator.value
+    ? { ...preview.value.query, asOf: preview.value.asOf, asOfDay: null }
+    : exportQuery.value
   const result = await submit<{ id: string }>('/exports', {
     view: props.view,
-    query: exportQuery.value,
+    query,
     format: format.value,
     paper: format.value === 'pdf' ? { size: paperSize.value, orientation: orientation.value } : null,
     archive: archive.value ? { includeAttachments: includeAttachments.value } : null,
@@ -77,21 +105,29 @@ async function queue() {
 </script>
 
 <template>
-  <section class="panel" aria-label="导出">
-    <button type="button" class="secondary touch" :disabled="loading || busy" @click="showPreview">
+  <section :class="operator ? 'stack' : 'panel'" aria-label="导出">
+    <UFormField v-if="multipleRoots" label="可导出的单一库位" hint="每次导出只能选择一个库位范围。">
+      <USelect v-model="placeId" :items="roots" placeholder="选择一个库位范围" class="w-full" />
+    </UFormField>
+    <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-search"
+      :disabled="loading || busy || (multipleRoots && !placeId)" :loading="loading" @click="showPreview">
       {{ loading ? '正在加载预览' : '预览导出' }}
-    </button>
+    </UButton>
     <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
     <template v-if="preview">
       <h2>导出预览</h2>
       <p>生效截止 <time :datetime="preview.asOf">{{ siteTime(preview.asOf) }}</time></p>
+      <UAlert v-if="preview.scopeNarrower" color="info" variant="soft" title="导出范围小于屏幕查询范围"
+        description="文件仅包含下方列出的可导出库位。" />
       <dl class="details">
         <template v-for="filter in preview.restrictions" :key="filter.key">
           <dt>{{ filter.label }}</dt><dd>{{ restrictionText(filter.value) }}</dd>
         </template>
       </dl>
       <ExportTotals :totals="preview.totals" />
-      <div v-if="preview.rows.length" class="table-scroll" role="region" tabindex="0" aria-label="导出明细预览">
+      <UTable v-if="operator && preview.rows.length" :data="preview.rows" :columns="previewColumns"
+        caption="导出明细首页" sticky="header" class="max-h-64 overflow-auto" />
+      <div v-else-if="preview.rows.length" class="table-scroll" role="region" tabindex="0" aria-label="导出明细预览">
         <table>
           <caption>导出明细首页</caption>
           <thead><tr><th v-for="column in preview.columns" :key="column.key" scope="col">{{ column.label }}</th></tr></thead>
@@ -103,7 +139,10 @@ async function queue() {
         </table>
       </div>
       <form class="fields" @submit.prevent="queue">
-        <label>文件格式
+        <UFormField v-if="operator" label="文件格式" :hint="preview.formatLimits ? `最多 ${preview.formatLimits[format]} 行` : undefined">
+          <USelect v-model="format" :items="formats" class="w-full" />
+        </UFormField>
+        <label v-else>文件格式
           <select v-model="format" class="touch"><option value="xlsx">Excel (XLSX)</option><option value="csv">CSV</option><option value="pdf">打印 PDF</option></select>
         </label>
         <template v-if="format === 'pdf'">
@@ -117,7 +156,11 @@ async function queue() {
         <label class="check touch"><input v-model="archive" type="checkbox"> 打包为 ZIP</label>
         <label v-if="archive" class="check touch"><input v-model="includeAttachments" type="checkbox"> 包含原始附件</label>
         <p v-if="error" ref="errorSummary" class="error" role="alert" tabindex="-1">{{ exportError(error.code) }}</p>
-        <button class="touch" :disabled="busy" type="submit">{{ busy ? '正在提交' : '生成导出文件' }}</button>
+        <UAlert v-if="overRows" color="warning" variant="soft" title="该格式的行数已超出限制" />
+        <UAlert v-if="invalidCsv" color="warning" variant="soft" title="CSV 需要把所有分组字段加入导出列" />
+        <UButton class="touch" :disabled="busy || overRows || invalidCsv" :loading="busy" type="submit">
+          {{ busy ? '正在提交' : '生成导出文件' }}
+        </UButton>
       </form>
     </template>
   </section>

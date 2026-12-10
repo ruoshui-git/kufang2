@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { ApprovalDraftReview, Draft, LoginResult } from '../../resources/js/wire.ts'
-import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
+import { chooseMenuOption, connectFixtureDb, fixtureOrigin, openEditorDisclosure, runFixtureWorker, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M3 draft and history verification uses the native app.')
 
@@ -11,7 +12,7 @@ async function login(page: Page, actor: { login: string; password: string }) {
   await page.getByLabel('账号').fill(actor.login)
   await page.getByLabel('密码').fill(actor.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   return page.evaluate(() => JSON.parse(sessionStorage.getItem('kufang.csrf') ?? 'null') as LoginResult)
 }
 
@@ -38,12 +39,15 @@ test('valid edits autosave across devices and a stale editor offers explicit rec
     await login(otherPage, seed.principal)
     const path = `/drafts/${draft.id}`
     await Promise.all([page.goto(path), otherPage.goto(path)])
+    await Promise.all([showSupplementaryRecords(page), showSupplementaryRecords(otherPage)])
     await page.getByLabel('备注', { exact: true }).fill('同一账号的另一部设备可以看见此版本')
     await expect.poll(async () => (await wire<Draft>(otherPage.request, path)).version).toBe(2)
+    await expect(page.getByRole('button', { name: /^补充记录/ })).toHaveAttribute('aria-expanded', 'true')
     await otherPage.getByLabel('备注', { exact: true }).fill('第二部设备上保留的输入')
     await expect(otherPage.getByRole('region', { name: '草稿恢复' })).toContainText('当前保存版本为 2')
     await expect(otherPage.getByRole('button', { name: '确认入账' })).toHaveCount(0)
     await otherPage.getByRole('button', { name: '取回本机输入' }).click()
+    await showSupplementaryRecords(otherPage)
     await expect(otherPage.getByLabel('备注', { exact: true })).toHaveValue('第二部设备上保留的输入')
     expect((await wire<Draft>(page.request, path)).version).toBe(2)
     await capture(otherPage, 'draft-recovery')
@@ -67,6 +71,7 @@ test('a lost save acknowledgement retries the same payload and idempotency key',
       await route.abort()
     } else await route.continue()
   })
+  await showSupplementaryRecords(page)
   await page.getByLabel('备注', { exact: true }).fill('需要确认的保存')
   await expect(page.getByRole('button', { name: '重试保存' })).toBeVisible()
   await page.getByRole('button', { name: '重试保存' }).click()
@@ -86,7 +91,8 @@ test('incomplete text is offered after refresh and discarded on sign-out', async
   await page.getByRole('button', { name: '取回本机输入' }).click()
   await expect(page.getByLabel('数量', { exact: true })).toHaveValue('.')
   expect((await wire<Draft>(page.request, path)).version).toBe(1)
-  await page.getByRole('button', { name: '退出登录' }).click()
+  await page.getByRole('button', { name: '账户菜单' }).click()
+  await page.getByRole('menuitem', { name: '退出登录' }).click()
   await expect(page).toHaveURL(/\/login$/)
   expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('kufang.draft.')))).toEqual([])
 })
@@ -96,7 +102,8 @@ test('optional attribution can be cancelled when saving and stopped navigation r
   await login(page, seed.principal)
   const path = `/drafts/${draft.id}`
   await page.goto(path)
-  await page.getByText('活动和业务署名', { exact: true }).click()
+  await showSupplementaryRecords(page)
+  await openEditorDisclosure(page, '活动和业务署名')
   const release = hold()
   const seen = hold()
   await page.route('**/api/v1/activities?**', async route => {
@@ -134,7 +141,8 @@ test('superseded attribution cannot set choices and a stale response still handl
   const { seed, draft } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
   await page.goto(`/drafts/${draft.id}`)
-  await page.getByText('活动和业务署名', { exact: true }).click()
+  await showSupplementaryRecords(page)
+  await openEditorDisclosure(page, '活动和业务署名')
   for (const response of [200, 401]) {
     const release = hold()
     const seen = hold()
@@ -239,8 +247,8 @@ test('submitting a catalog creation after its target row was removed retains the
 test('saved event detail and Letter print show stable scope and do not wrap quantities per character', async ({ page, baseURL }) => {
   const { seed, receipt } = await seedScenario(fixtureOrigin(baseURL), false)
   await login(page, seed.principal)
-  await page.goto('/events')
-  await page.getByRole('link', { name: `入库凭证 ${receipt.eventId}` }).click()
+  await page.goto(`/browse/movements?profile=operator&recordId=${receipt.eventId}`)
+  await page.locator(`a[href="/events/${receipt.eventId}"]`).first().click()
   await expect(page.getByRole('heading', { name: '物品明细' })).toBeVisible()
   await capture(page, 'event-detail')
   await page.getByRole('link', { name: '打印凭证' }).click()
@@ -265,9 +273,10 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await login(page, seed.principal)
     const original = `/events/${receipt.eventId}`
     await page.goto(original)
-    const correct = page.getByRole('link', { name: '更正凭证', exact: true })
+    const detailsMenu = page.getByRole('button', { name: '更多操作', exact: true })
+    const correct = page.getByRole('menuitem', { name: '更正凭证', exact: true })
     await expect(page.getByRole('heading', { name: `入库凭证 ${receipt.eventId}` })).toBeVisible()
-    await expect(correct).toHaveCount(0)
+    await expect(detailsMenu).toHaveCount(0)
     await db.query(`INSERT INTO kufang.capability (account_id,name,place_id,mode)
       SELECT $1,name,$2,'direct' FROM unnest(ARRAY['correct', 'adjust']) AS name`,
     [seed.principal.accountId, seed.countPlace])
@@ -275,8 +284,9 @@ test('revise a saved correction across devices, reject the earlier review and pr
       [seed.outsider.accountId, seed.temple])
     await db.query("INSERT INTO kufang.capability VALUES ($1,'catalog_read',NULL,'direct')", [seed.outsider.accountId])
     await page.reload()
+    await detailsMenu.click()
     await correct.click()
-    await page.getByLabel('更正方式').selectOption('reverse')
+    await chooseMenuOption(page, page.getByRole('button', { name: '更正方式' }), '撤销原有库存变动')
     const firstReason = '合成撤销入库凭证'
     await page.getByLabel('更正原因').fill(firstReason)
     await page.getByRole('button', { name: '保存更正草稿' }).click()
@@ -300,7 +310,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
       const device = await other.newPage()
       await login(device, seed.principal)
       await device.goto(draftPath)
-      await expect(device.getByLabel('更正方式')).toHaveValue('reverse')
+      await expect(device.getByRole('button', { name: '更正方式' })).toContainText('撤销原有库存变动')
       await expect(device.getByLabel('更正原因')).toHaveValue(firstReason)
       await device.getByLabel('更正原因').fill(reason)
       const saving = device.waitForResponse(response => new URL(response.url()).pathname === `/api/v1${draftPath}`

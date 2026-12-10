@@ -48,12 +48,17 @@ export function holdingIdentity(key: HoldingKey) {
 }
 
 export function editorTime(instant: string | null) {
-  return { civil: instant ? siteInput(instant) : '', offset: instant ? new Date(instant).toISOString() : '' }
+  const utc = instant ? new Date(instant).toISOString() : ''
+  return { civil: instant ? siteInput(instant) : '', offset: utc ? `${utc.slice(0, 19)}.000Z` : '' }
 }
 
 export function effectiveTime(civil: string, offset: string, original: string | null) {
   if (!civil) return null
-  if (original && civil === siteInput(original) && offset === new Date(original).toISOString()) return original
+  if (original) {
+    const stored = editorTime(original)
+    // The offset choices use whole seconds. Preserve the original wire precision when that choice is retained.
+    if (civil === stored.civil && (offset === stored.offset || offset === new Date(original).toISOString())) return original
+  }
   const matches = localInstants(civil)
   return matches.length === 1 ? matches[0] : matches.find(match => match === offset)
 }
@@ -65,7 +70,7 @@ export function validQuantity(quantity: string, allowZero = false) {
 
 export function useEditorPage<Row>(
   path: string, params: () => Record<string, string | null | undefined>, editor: EditorAsync,
-  options: { cancelOnDispose?: string } = {},
+  options: { cancelOnDispose?: string; read?: (url: string, signal: AbortSignal) => Promise<PageRows<Row>> } = {},
 ) {
   const page = shallowRef<PageRows<Row>>({ rows: [], nextCursor: null })
   const busy = ref(false)
@@ -94,7 +99,8 @@ export function useEditorPage<Row>(
     busy.value = true
     message.value = ''
     try {
-      const result = await api<PageRows<Row>>(queryPath(path, { ...params(), cursor }), { signal: controller.signal })
+      const url = queryPath(path, { ...params(), cursor })
+      const result = options.read ? await options.read(url, controller.signal) : await api<PageRows<Row>>(url, { signal: controller.signal })
       if (!binding.valid()) return
       page.value = result
       if (!result.rows.length) message.value = '没有符合条件的记录。'

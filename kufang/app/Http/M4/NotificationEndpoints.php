@@ -16,7 +16,7 @@ use Illuminate\Http\Request;
 final class NotificationEndpoints
 {
     public const READS = [
-        'GET /inbox', 'GET /inbox/{id}', 'GET /notifications/preferences', 'GET /push/devices', 'GET /push/config',
+        'GET /inbox', 'GET /operator/inbox', 'GET /inbox/{id}', 'GET /notifications/preferences', 'GET /push/devices', 'GET /push/config',
     ];
 
     public const WRITES = [
@@ -24,7 +24,7 @@ final class NotificationEndpoints
         'DELETE /push/devices/{id}', 'POST /push/devices/{id}/test',
     ];
 
-    public const PAGES = ['/inbox' => ['inbox', 'Inbox', 'GET /inbox']];
+    public const PAGES = ['/inbox' => ['inbox', 'Inbox', 'GET /operator/inbox']];
 
     /** @param array<string, string> $target
      * @return array<array-key, mixed>
@@ -33,9 +33,18 @@ final class NotificationEndpoints
     {
         $query = InventoryQueries::query($request);
         $notifications = new Notifications($store, $access);
-        if ($command === 'GET /inbox') {
-            $input = Wire::normalize((object) ($query + ['limit' => '50', 'unreadOnly' => 'false']),
-                ['limit' => 'pageLimit', 'cursor' => '?text', 'unreadOnly' => 'true|false']);
+        if (in_array($command, ['GET /inbox', 'GET /operator/inbox'], true)) {
+            $schema = ['limit' => 'pageLimit', 'cursor' => '?text', 'unreadOnly' => 'true|false'];
+            if ($command === 'GET /operator/inbox') {
+                $schema['kinds'] = ['set', implode('|', Notifications::KINDS), '', true, count(Notifications::KINDS)];
+                if (array_key_exists('kinds', $query)) {
+                    ApiError::require(is_string($query['kinds']), 'INVALID_FIELD', '/kinds');
+                    $query['kinds'] = explode(',', $query['kinds']);
+                } else {
+                    $query['kinds'] = [];
+                }
+            }
+            $input = Wire::normalize((object) ($query + ['limit' => '50', 'unreadOnly' => 'false']), $schema);
             $input['unreadOnly'] = $input['unreadOnly'] === 'true';
 
             return $notifications->page($input);

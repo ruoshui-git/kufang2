@@ -1,20 +1,63 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { usePage } from '@inertiajs/vue3'
+import { useMediaQuery, useResizeObserver } from '@vueuse/core'
 import { ApiError, api } from './api'
+import InboxBell from './components/InboxBell.vue'
+import JobTray from './components/JobTray.vue'
 import { csrfToken, refreshScope, requireLogin, takeAccessDenial } from './privacy'
 import { currentBrowserPushDevice, removeOtherBrowserPush } from './pwa'
-import type { LoginResult, Session } from './wire'
+import { destinations, moreLinks, routeContext, routePathname, stockLinks } from './operatorRoutes'
+import type { DisplayPreference, LoginResult, Session } from './wire'
 
-const { session } = defineProps<{ session: Session | null }>()
+const { session, inboxUnreadCount, title } = defineProps<{ session: Session | null; inboxUnreadCount?: number; title?: string }>()
 const page = usePage<{
-  adminSections?: string[]
-  displayPreferences?: { density: 'comfortable' | 'compact'; textSize: 'normal' | 'large' }
+  displayPreferences?: DisplayPreference
+  accountLabel?: string | null
+  uiEnvironment?: 'development' | 'sample' | 'staging' | null
 }>()
+const context = computed(() => routeContext(page.url))
+const desktop = useMediaQuery('(min-width: 1024px)')
+const header = ref<HTMLElement>()
+const nav = ref<HTMLElement>()
+const environmentLabels = { development: '开发', sample: '演示', staging: '预发布' }
+const environment = computed(() => page.props.uiEnvironment ?? null)
+const parent = computed(() => destinations[context.value.destination])
+const breadcrumbs = computed(() => context.value.destination === 'home' || context.value.pathname.startsWith('/admin') ? []
+  : [
+      { label: '库房', to: destinations.home.href, external: true },
+      ...(title ? [{ label: title }] : [
+        { label: parent.value.label, to: parent.value.href, external: true },
+        ...stockLinks.filter(link => link.to !== parent.value.href && routePathname(link.to) === context.value.pathname),
+      ]),
+    ])
+
+function measureChrome() {
+  const style = document.documentElement.style
+  style.setProperty('--operator-header-height', `${header.value?.getBoundingClientRect().height ?? 0}px`)
+  style.setProperty('--operator-bottom-height', `${desktop.value ? 0 : nav.value?.getBoundingClientRect().height ?? 0}px`)
+}
+
+useResizeObserver([header, nav], measureChrome)
+watchEffect(() => {
+  document.documentElement.dataset.density = page.props.displayPreferences?.displayDensity ?? 'balanced'
+  document.documentElement.dataset.textSize = page.props.displayPreferences?.textSize ?? 'normal'
+  measureChrome()
+}, { flush: 'post' })
+onBeforeUnmount(() => {
+  const style = document.documentElement.style
+  style.removeProperty('--operator-header-height')
+  style.removeProperty('--operator-bottom-height')
+})
+
 const busy = ref(false)
 const logoutError = ref<HTMLElement>()
 const failed = ref(false)
 const accessDenied = takeAccessDenial()
+const accountMenu = computed(() => [
+  [{ label: moreLinks.display.label, to: moreLinks.display.href, external: true, icon: 'i-lucide-settings-2' }],
+  [{ label: '退出登录', icon: 'i-lucide-log-out', disabled: busy.value, onSelect: () => void signOut() }],
+])
 
 onMounted(() => {
   if (session) void removeOtherBrowserPush(session.accountId)
@@ -64,27 +107,50 @@ async function signOut() {
 
 <template>
   <a class="skip" href="#main" @click.prevent="focusContent">跳到主要内容</a>
-  <header v-if="session" class="site-header">
+  <header v-if="session || environment" ref="header" class="site-header">
     <div class="bar">
-      <span class="brand">库房</span>
-      <nav aria-label="主导航" class="flex flex-wrap">
-        <a class="text-link touch px-2" href="/dashboard">首页</a>
-        <a class="text-link touch px-2" href="/holdings">库存</a>
-        <a class="text-link touch px-2" href="/operations">作业</a>
-        <a class="text-link touch px-2" href="/saved-views">保存的视图</a>
-        <a class="text-link touch px-2" href="/inbox">收件箱</a>
-        <a v-if="page.props.adminSections?.length" class="text-link touch px-2" href="/admin">管理</a>
+      <div class="operator-brand">
+        <span class="operator-brand-mark"><UIcon name="i-lucide-package" aria-hidden="true" /></span>
+        <span class="brand">库房</span>
+        <UBadge v-if="environment" class="environment-badge" :data-environment="environment" :label="environmentLabels[environment]" />
+      </div>
+      <nav v-if="session && (desktop || !context.editor)" ref="nav" aria-label="主导航" class="operator-nav">
+        <div v-for="(destination, key) in destinations" :key="key" class="operator-destination" :data-active="key === context.destination">
+          <UButton :to="destination.href" external color="neutral" variant="ghost" :icon="destination.icon"
+            class="operator-link" :aria-current="key === context.destination ? 'page' : undefined">
+            {{ destination.label }}
+          </UButton>
+          <UDropdownMenu v-if="desktop && key === 'stock'" :items="stockLinks" :content="{ align: 'start' }" :external-icon="false" :modal="false"
+            :ui="{ content: 'z-[var(--layer-menu)]' }">
+            <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-down"
+              aria-label="展开库存导航" class="operator-link operator-disclosure" />
+          </UDropdownMenu>
+        </div>
       </nav>
-      <UButton class="touch" color="neutral" variant="outline" type="button" :disabled="busy" @click="signOut">
-        {{ busy ? '正在退出…' : '退出登录' }}
-      </UButton>
+      <div v-if="session" class="operator-shortcuts" role="group" aria-label="快捷入口">
+        <InboxBell :unread-count="inboxUnreadCount" />
+        <JobTray :session="session" />
+        <UDropdownMenu :items="accountMenu" :external-icon="false" :modal="false" :content="{ align: 'end' }" :ui="{ content: 'z-[var(--layer-menu)]' }">
+          <UButton class="touch operator-account" color="neutral" variant="outline" type="button" :loading="busy"
+            :aria-label="page.props.accountLabel ? `账户菜单 · ${page.props.accountLabel}` : '账户菜单'">
+            <UAvatar icon="i-lucide-user-round" size="xs" />
+            <span v-if="page.props.accountLabel" class="operator-account-label" :title="page.props.accountLabel">{{ page.props.accountLabel }}</span>
+            <UIcon name="i-lucide-chevron-down" aria-hidden="true" />
+          </UButton>
+        </UDropdownMenu>
+      </div>
     </div>
     <p v-if="failed" ref="logoutError" class="bar error" tabindex="-1" role="alert">
       无法确认是否已退出，请重试。
     </p>
   </header>
-  <main id="main" class="content" tabindex="-1"
-    :data-density="page.props.displayPreferences?.density" :data-text-size="page.props.displayPreferences?.textSize">
+  <main id="main" class="content operator-fluid" tabindex="-1">
+    <nav v-if="session && !desktop && context.destination === 'stock'" aria-label="库存导航" class="operator-subnav">
+      <UButton v-for="link in stockLinks" :key="link.to" :to="link.to" external class="touch"
+        color="neutral" variant="ghost" :aria-label="link.label"
+        :aria-current="routePathname(link.to) === context.pathname ? 'page' : undefined">{{ link.shortLabel }}</UButton>
+    </nav>
+    <UBreadcrumb v-if="session && breadcrumbs.length && (desktop || context.destination !== 'stock')" aria-label="当前位置" :items="breadcrumbs" />
     <p v-if="accessDenied" class="error" role="alert">当前账号无权执行此操作。</p>
     <slot />
   </main>

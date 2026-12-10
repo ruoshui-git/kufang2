@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import type { TableColumn } from '@nuxt/ui'
+import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
 import AdminPlaceBranch, { type AdminBranch } from '../components/AdminPlaceBranch.vue'
 import BarcodeForm from '../components/BarcodeForm.vue'
@@ -15,6 +17,17 @@ const query = new URLSearchParams(location.search)
 const original = { q: query.get('q'), includeRetired: query.get('includeRetired'), parentId: query.get('parentId') }
 const q = ref(original.q ?? '')
 const inactive = ref(original.includeRetired === 'true')
+const chips = computed(() => [
+  ...(original.includeRetired === 'true' ? [{ key: 'includeRetired', label: '停用库位筛选', text: '包含已停用库位' }] : []),
+  ...(original.parentId ? [{ key: 'parentId', label: '上级库位筛选', text: placeName(options.value.get(original.parentId)) }] : []),
+])
+const layouts = [{ value: 'tree', label: '库位树', slot: 'tree' as const }, { value: 'table', label: '列表', slot: 'table' as const }]
+const columns: TableColumn<AdminPlace>[] = [
+  { id: 'name', header: '库位名称' },
+  { accessorKey: 'codePath', header: '库位路径' },
+  { id: 'kind', header: '类型' },
+  { id: 'state', header: '状态' },
+]
 const options = computed(() => new Map(props.placeOptions.map(place => [place.id, place])))
 const rows = computed(() => new Map(props.data.rows.map(place => [place.id, place])))
 const tree = computed(() => {
@@ -76,8 +89,14 @@ const canMove = computed(() => {
 })
 watch([parentId, code, label, storable], () => { confirmation.value = false })
 
+function search() {
+  location.assign(queryPath(path, { ...original, q: q.value }))
+}
 function filter() {
-  location.assign(queryPath(path, { q: q.value, includeRetired: inactive.value || null }))
+  location.assign(queryPath(path, { q: q.value, parentId: original.parentId, includeRetired: inactive.value || null }))
+}
+function removeFilter(key: string) {
+  location.assign(queryPath(path, { ...original, q: q.value, [key]: null }))
 }
 function open(place: AdminPlace | undefined, parent: string | null = null) {
   editing.value = place
@@ -129,14 +148,14 @@ async function lifecycle(action: 'retire' | 'delete') {
 
 <template>
   <AdminShell title="库位管理" :session="session">
-    <form class="panel stack" aria-label="筛选库位" @submit.prevent="filter">
-      <FieldInput id="place-q" v-model="q" label="库位名称或路径" type="search" />
-      <div class="actions">
-        <label class="place-choice touch"><input v-model="inactive" type="checkbox" /> 包含已停用库位</label>
-        <UButton class="touch" type="submit">搜索库位</UButton>
-        <UButton v-if="createTemple" class="touch" type="button" color="neutral" variant="outline" @click="open(undefined)">新建寺院</UButton>
-      </div>
-    </form>
+    <template #actions>
+      <UButton v-if="createTemple" class="touch" type="button" icon="i-lucide-plus" @click="open(undefined)">新建寺院</UButton>
+    </template>
+    <AdminSearch v-model="q" label="库位名称或路径" submit-label="搜索库位" :chips="chips"
+      @submit="search" @apply="filter" @remove="removeFilter"
+      @open-filters="inactive = original.includeRetired === 'true'">
+      <template #filters><UCheckbox v-model="inactive" label="包含已停用库位" /></template>
+    </AdminSearch>
     <section v-if="editing || creation" class="panel stack" aria-labelledby="edit-place">
       <h2 id="edit-place" ref="heading" tabindex="-1" class="break-anywhere">{{ editing ? editing.label : '新建库位' }}</h2>
       <p v-if="editing" class="muted break-anywhere">{{ editing.codePath }} · {{ kinds[editing.kind] }}<template v-if="!scope?.active"> · 已停用</template></p>
@@ -178,10 +197,31 @@ async function lifecycle(action: 'retire' | 'delete') {
       </template>
       <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error) }}</p>
     </section>
-    <ul v-if="tree.length" class="panel stack" aria-label="库位树">
-      <AdminPlaceBranch v-for="branch in tree" :key="branch.id" :branch="branch" @select="select" @child="open(undefined, $event)" />
-    </ul>
-    <p v-else>没有符合条件的库位。</p>
-    <a v-if="data.nextCursor" class="text-link touch" :href="queryPath(path, { ...original, cursor: data.nextCursor })">下一页</a>
+    <UTabs v-if="data.rows.length" :items="layouts" default-value="tree" variant="link" aria-label="库位布局" :ui="{ trigger: 'touch' }">
+      <template #tree>
+        <UCard>
+          <ul class="stack" aria-label="库位树">
+            <AdminPlaceBranch v-for="branch in tree" :key="branch.id" :branch="branch" @select="select" @child="open(undefined, $event)" />
+          </ul>
+        </UCard>
+      </template>
+      <template #table>
+        <UTable :data="data.rows" :columns="columns" caption="库位" class="table-scroll"
+          :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal' }">
+          <template #name-cell="{ row: { original: place } }">
+            <UButton class="touch break-anywhere" type="button" variant="ghost" color="neutral" @click="open(place)">{{ place.label }}</UButton>
+          </template>
+          <template #kind-cell="{ row: { original: place } }">{{ kinds[place.kind] }}</template>
+          <template #state-cell="{ row: { original: place } }">
+            <UBadge :color="options.get(place.id)?.active ? 'primary' : 'neutral'" variant="soft">
+              {{ options.get(place.id)?.active ? '在用' : '已停用' }}
+            </UBadge>
+          </template>
+        </UTable>
+      </template>
+    </UTabs>
+    <UEmpty v-else icon="i-lucide-warehouse" title="没有符合条件的库位。" />
+    <UButton v-if="data.nextCursor" :to="queryPath(path, { ...original, cursor: data.nextCursor })"
+      external color="neutral" variant="outline" class="touch">下一页</UButton>
   </AdminShell>
 </template>

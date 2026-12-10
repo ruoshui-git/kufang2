@@ -23,8 +23,12 @@ final class Access
 
     private bool $basisPreview = false;
 
-    private function __construct(private readonly Store $store, public readonly string $actor, private readonly string $expiresAt)
-    {
+    private function __construct(
+        private readonly Store $store,
+        public readonly string $actor,
+        private readonly string $expiresAt,
+        public readonly ?string $login = null,
+    ) {
         $this->refreshPlaces();
         foreach ($store->table('capability')->where('account_id', $actor)->get() as $row) {
             $this->grants[$row->name][$row->place_id ?? ''] = $row->mode;
@@ -100,7 +104,7 @@ final class Access
         }
         ApiError::require($account !== null && $account->enabled && $session !== null
             && $session->account_id === $actor, 'UNAUTHENTICATED');
-        $access = new self($store, $actor, Wire::instant($session->expires_at));
+        $access = new self($store, $actor, Wire::instant($session->expires_at), $account->login);
         $access->assertSessionAt($checkedAt ?? $harness->now());
         if ($csrfToken !== null) {
             $csrf = Wire::decode64($csrfToken);
@@ -125,6 +129,11 @@ final class Access
     public function assertSessionAt(string $now, string $error = 'UNAUTHENTICATED'): void
     {
         ApiError::require($this->expiresAt > $now, $error);
+    }
+
+    public function authorizationRevision(): int
+    {
+        return (int) $this->store->table('account')->where('id', $this->actor)->value('auth_rev');
     }
 
     public function mode(string $name, ?string $place = null): string
@@ -221,17 +230,27 @@ final class Access
 
     public function visibleCatalogReference(string $id): void
     {
-        if ($this->mode('catalog_read') === 'direct') {
-            $cacheKey = 'catalog:'.$id;
-            if (! isset($this->itemVisibility[$cacheKey])) {
-                ApiError::require($this->store->table('item')->where('id', $id)->exists(), 'NOT_FOUND');
-                $this->itemVisibility[$cacheKey] = true;
-            }
+        ApiError::require(isset($this->itemVisibility['catalog:'.$id]) || $this->visibleCatalogReferences([$id]) !== [], 'NOT_FOUND');
+    }
 
-            return;
+    /** @param list<string> $ids
+     * @return list<string>
+     */
+    public function visibleCatalogReferences(array $ids): array
+    {
+        $items = $this->store->table('item as media_item')->whereIn('media_item.id', $ids);
+        if ($this->mode('catalog_read') !== 'direct') {
+            $readable = array_keys(array_filter($this->places, fn ($place) => $this->placeVisible($place->id)));
+            // Item-media trace scope includes retained zero holdings, as in visibleTraceItem.
+            $items->whereExists($this->store->table('holding as media_trace')->whereColumn('media_trace.item_id', 'media_item.id')
+                ->whereIn('media_trace.place_id', $readable));
+        }
+        $visible = $items->pluck('media_item.id')->all();
+        foreach ($visible as $id) {
+            $this->itemVisibility['catalog:'.$id] = true;
         }
 
-        $this->visibleTraceItem($id);
+        return $visible;
     }
 
     public function visibleItem(string $id): void

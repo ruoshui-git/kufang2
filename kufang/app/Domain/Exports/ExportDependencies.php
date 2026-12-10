@@ -3,6 +3,8 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
+use App\Domain\Catalog\Identifiers;
+use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Media\Media;
 use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
@@ -38,7 +40,27 @@ final class ExportDependencies
         }
         $attachments = $archive ? self::select($store, $access, $sources['itemIds'], $events, $scope) : [];
 
-        return ['places' => array_keys($places), 'activities' => $activities, 'events' => $events, 'attachments' => $attachments];
+        $resultDependencies = ['places' => array_keys($places), 'activities' => $activities, 'events' => $events, 'attachments' => $attachments];
+        if ($result['catalogDependency'] ?? false) {
+            $resultDependencies['catalogRead'] = true;
+        }
+        if (isset($result['readPlaceDependencies'])) {
+            $resultDependencies['searchFacts'] = true;
+            if (($result['query']['profile'] ?? null) === 'operator') {
+                $resultDependencies['operatorFacts'] = true;
+            }
+            if ($result['readPlaceDependencies'] !== []) {
+                $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
+            }
+        }
+        if (isset($result['barcodeTarget'])) {
+            $resultDependencies['barcodeTarget'] = $result['barcodeTarget'];
+        }
+        if (isset($result['traceTargets'])) {
+            $resultDependencies['traceTargets'] = $result['traceTargets'];
+        }
+
+        return $resultDependencies;
     }
 
     /**
@@ -98,7 +120,7 @@ final class ExportDependencies
     /** @param list<array<string, mixed>> $sets */
     public static function guard(Store $store, array $sets, bool $custody = false): void
     {
-        $events = $activities = $attachments = [];
+        $events = $activities = $attachments = $lots = $units = [];
         foreach ($sets as $set) {
             foreach ($set['events'] ?? [] as $id) {
                 $events[$id] = true;
@@ -109,10 +131,22 @@ final class ExportDependencies
             foreach ($set['attachments'] as $row) {
                 $attachments[$row['id']] = $row;
             }
+            $target = $set['barcodeTarget'] ?? null;
+            if (($target['kind'] ?? null) === 'lot') {
+                $lots[$target['id']] = true;
+            } elseif (($target['kind'] ?? null) === 'unit') {
+                $units[$target['id']] = true;
+            }
+            $lots += array_fill_keys($set['traceTargets']['lots'] ?? [], true);
+            $units += array_fill_keys($set['traceTargets']['units'] ?? [], true);
         }
         if ($custody) {
-            // Ledger writers take tracked-unit guards before activity and blob guards.
-            ReportAccess::guardEventCustody($store, array_keys($events));
+            // Follow the ledger's lock order. Lot stock writers share the lot guard.
+            ksort($lots, SORT_STRING);
+            foreach (array_keys($lots) as $lot) {
+                $store->guard('lot', $lot);
+            }
+            ReportAccess::guardEventCustody($store, array_keys($events), array_keys($units));
         }
         $ids = array_keys($activities);
         sort($ids, SORT_STRING);
@@ -157,11 +191,27 @@ final class ExportDependencies
         $visibility = new ReportAccess($store, $access, Wire::instant($store->db->scalar('SELECT transaction_timestamp()')), $scope);
         $attachments = [];
         foreach ($dependencies as $set) {
+            ApiError::require(! ($set['catalogRead'] ?? false) || $access->mode('catalog_read') === 'direct', 'NOT_FOUND');
             // Pre-release document snapshots without retained event IDs cannot be reauthorized.
             ApiError::require(isset($set['events']) || ! in_array($view, ['activities', 'counts', 'loans', 'movements'], true), 'NOT_FOUND');
             foreach ($set['places'] as $place) {
                 ApiError::require(isset($documentPlaces[$place]) && ExportQuery::canReport($access, $place), 'NOT_FOUND');
             }
+            foreach ($set['readPlaces'] ?? [] as $place) {
+                $access->visiblePlace($place);
+            }
+            if (isset($set['barcodeTarget'])) {
+                ['id' => $id, 'kind' => $kind] = $set['barcodeTarget'];
+                $visible = match ($kind) {
+                    'item' => $access->mode('catalog_read') === 'direct',
+                    'place' => $access->placeVisible($id),
+                    'lot' => (new Identifiers($store, $access))->lotVisible($id),
+                    'unit' => $access->unitVisible($id),
+                    default => false,
+                };
+                ApiError::require($visible, 'NOT_FOUND');
+            }
+            self::checkTraceTargets($store, $access, $set['traceTargets'] ?? ['lots' => [], 'units' => []]);
             foreach ($set['activities'] as $id) {
                 ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');
             }
@@ -182,6 +232,21 @@ final class ExportDependencies
             if ($active->place_id !== null) {
                 ApiError::require(isset($documentPlaces[$active->place_id]) && ExportQuery::canReport($access, $active->place_id), 'NOT_FOUND');
             }
+        }
+    }
+
+    /** @param array{lots:list<string>,units:list<string>} $targets */
+    private static function checkTraceTargets(Store $store, Access $access, array $targets): void
+    {
+        foreach (array_chunk($targets['lots'], 1_000) as $ids) {
+            $lots = $store->table('lot as target')->whereIn('target.id', $ids);
+            (new Identifiers($store, $access))->applyLotVisibility($lots, 'target.id');
+            ApiError::require($lots->count() === count($ids), 'NOT_FOUND');
+        }
+        foreach (array_chunk($targets['units'], 1_000) as $ids) {
+            $units = $store->table('tracked_unit as target')->whereIn('target.id', $ids);
+            (new UnitVisibility($store, $access))->apply($units, 'target.id');
+            ApiError::require($units->count() === count($ids), 'NOT_FOUND');
         }
     }
 

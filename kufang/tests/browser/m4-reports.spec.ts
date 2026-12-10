@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import { fixtureOrigin, lampName, seedScenario, synthetic } from './fixtures.ts'
 
 test.skip(synthetic, 'M4 report acceptance uses the native ledger and HTTP authorization.')
@@ -11,7 +12,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await page.getByLabel('账号').fill(seed.principal.login)
   await page.getByLabel('密码').fill(seed.principal.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
 
   async function evidence(name: string) {
     const result = await new AxeBuilder({ page }).analyze()
@@ -24,11 +25,44 @@ test('dashboard, all browse routes, historical filters and saved views work at t
 
   await page.goto(`/dashboard?placeId=${seed.origin}`)
   await expect(page.getByRole('heading', { name: '库房总览', exact: true })).toBeVisible()
+  for (const name of ['库存概览', '货物流动', '近期货物流动', '借出中', '批次效期', '库存分布']) {
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
+  await expect(page.getByRole('navigation', { name: '快捷作业' }).getByRole('link', { name: '入库', exact: true })).toBeVisible()
+  await expect(page.locator('.dashboard-scope')).toContainText('合成起始库位')
+  await expect.soft(page.locator('.dashboard-scope')).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)
+  await expect.soft(page.locator('.dashboard-scope')).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
+  expect(await page.locator('.dashboard-stats-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(2)
+  const recent = page.locator('[data-dashboard-movement]').first()
+  await expect(recent.getByRole('link')).toHaveText(/^(入库|借出) · \d+$/)
+  await expect(recent).toContainText(/合成|\d+ 种物品/)
+  await expect(recent.locator('[data-dashboard-movement-quantity]')).toHaveText(/^[+−]\d+(\.\d+)? 个 [↑↓]$/)
+  await expect(recent).not.toContainText(/库存操作|可用增加|可用减少/)
+  const scope = page.getByRole('button', { name: '总览范围', exact: true })
+  await scope.click()
+  const scopeDraft = page.getByRole('form', { name: '总览范围' })
+  await expect(scopeDraft.getByRole('tree', { name: '可查看的库位' })).toBeVisible()
+  await scopeDraft.getByRole('button', { name: '所有可查看库位', exact: true }).click()
+  await scopeDraft.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page).toHaveURL(url => url.searchParams.get('placeId') === seed.origin)
+  await scope.click()
+  await expect(scopeDraft.getByRole('button', { name: '所有可查看库位', exact: true })).toBeVisible()
+  await scopeDraft.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: /^流动日期/ }).click()
+  const period = page.getByRole('form', { name: '流动日期' })
+  await expect(period.getByRole('textbox', { name: /^流动起始日期/ })).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
+  await period.getByRole('button', { name: /^日期预设/ }).click()
+  await page.getByRole('menuitem', { name: '本月', exact: true }).click()
+  await period.getByRole('button', { name: '应用日期', exact: true }).click()
+  await expect(page).toHaveURL(url => !!url.searchParams.get('from')?.endsWith('-01') && url.searchParams.get('placeId') === seed.origin)
   await evidence('m4-dashboard')
-  await page.getByRole('heading', { name: '库存', exact: true }).getByRole('link').click()
+  await page.getByRole('link', { name: '查看库存', exact: true }).click()
   await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()
   await expect(page.getByLabel('生效筛选条件')).toContainText('历史查询')
+  const applied = page.getByLabel('生效筛选条件')
+  await expect.soft(applied).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)
+  await expect.soft(applied).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
   await expect(page.getByRole('link', { name: '登记损坏', exact: true })).toHaveCount(0)
 
   await page.getByLabel('搜索', { exact: true }).fill(lampName)
@@ -73,7 +107,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await page.getByRole('link', { name: '已保存视图' }).click()
   await page.getByRole('button', { name: '删除', exact: true }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText('还没有可查看的已保存视图。')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '还没有可查看的已保存视图', exact: true })).toBeVisible()
 })
 
 test('hidden explicit scope clears prior report rows and keeps the failed selection', async ({ page, baseURL }) => {
@@ -82,7 +116,7 @@ test('hidden explicit scope clears prior report rows and keeps the failed select
   await page.getByLabel('账号').fill(seed.principal.login)
   await page.getByLabel('密码').fill(seed.principal.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
   await page.goto('/browse/stock')
   await expect(page.getByRole('region', { name: '查询合计' })).toBeVisible()
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()

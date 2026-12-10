@@ -1,21 +1,35 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
+import { useEditorUnitName } from '../components/editors/editorUnitName'
+import { Head, usePage } from '@inertiajs/vue3'
 import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
 import DestinationDefault from '../components/DestinationDefault.vue'
-import FieldInput from '../components/FieldInput.vue'
+import StagePickerReview from '../components/editors/StagePickerReview.vue'
+import EditorActions from '../components/editors/EditorActions.vue'
+import EditorDisclosure from '../components/editors/EditorDisclosure.vue'
+import EditorEffectiveTime from '../components/editors/EditorEffectiveTime.vue'
+import EditorHeader from '../components/editors/EditorHeader.vue'
+import EditorSelect from '../components/editors/EditorSelect.vue'
+import FieldInput from '../components/editors/EditorText.vue'
+import EditorWorkspace from '../components/editors/EditorWorkspace.vue'
+import { destinations, stockLinks } from '../operatorRoutes'
 import MovementSource from '../components/MovementSource.vue'
 import OperationAttribution from '../components/OperationAttribution.vue'
+import { editorTime, effectiveTime, quantityLessThan } from '../loanCount'
+import { movementPickerSources } from '../movementPicker'
+import { useStagedOptions } from '../operatorPicker'
+import { takeStageHandoff } from '../stageHandoff'
 import { placeName } from '../admin'
 import { errorMessage, useCommand } from '../api'
 import { useDraftEditor } from '../draftEditor'
-import { conditions, siteTime, unitName } from '../locale'
+import { conditions, siteTime } from '../locale'
 import { localInstants, movementTitle, siteInput, traceLabel } from '../movement'
 import type { MovementKind, MovementLine, MovementOptions, MovementSourceRow } from '../movement'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
 import { operationAttribution } from '../trace'
 import type { ApprovalDraftReview, Draft, DraftInitial, DraftInput, HoldingKey, OperationAttribution as Attribution, PlaceSummary, ReceiptItem, Session } from '../wire'
 
+const unitName = useEditorUnitName()
 const props = defineProps<{
   session: Session
   initial?: DraftInitial
@@ -42,17 +56,36 @@ const preference = useCommand(() => props.session)
 const movementErrorSummary = useTemplateRef<HTMLElement>('movementErrorSummary')
 const operation = initialInput.purpose === 'loss' || initialInput.purpose === 'dispose' ? initialInput.purpose : kind
 const title = movementTitle[operation]
+const operationDisplay = {
+  issue: { icon: 'i-lucide-arrow-up-from-line', description: '选择来源库存并记录出库数量。' },
+  transfer: { icon: 'i-lucide-arrow-right-left', description: '选择来源库存并指定目标库位。' },
+  damage: { icon: 'i-lucide-package-x', description: '选择受损物资并记录损坏数量。' },
+  repair: { icon: 'i-lucide-wrench', description: '选择待修物资并记录修复数量。' },
+  loss: { icon: 'i-lucide-package-minus', description: '核对遗失物资的来源及数量。' },
+  dispose: { icon: 'i-lucide-trash-2', description: '选择待处置物资并记录处置原因。' },
+}[operation]
+const back = computed(() => saved.value ? '/drafts' : operation === 'repair' || canPropose ? stockLinks[3].to : destinations.movements.href)
 const isIssue = operation === 'issue'
 const canPropose = operation === 'loss' || operation === 'dispose'
+const seed = !props.data && (operation === 'issue' || operation === 'transfer')
+  ? takeStageHandoff(usePage().url, operation) : null
+const staged = useStagedOptions(seed, () => ready.value, movementPickerSources, groups => {
+  if (saved.value || recovery.value || conflict.value || unavailable.value) return
+  for (const entries of groups) {
+    for (const { source, item, expiry } of entries) add(source, item, expiry, true)
+  }
+})
 const attribution = ref(operationAttribution(initialInput))
 const receiptPlaces = props.movementOptions.places
+const sourcePlace = ref(receiptPlaces.length === 1 ? receiptPlaces[0]!.id : '')
 const condition = ref<HoldingKey['condition']>(kind === 'repair' ? 'damaged' : 'fit')
 const remembered = ref(props.rememberedDestination?.id ?? '')
 const destination = ref(remembered.value)
 const note = ref(initialInput.note ?? '')
 const originalAt = ref(initialInput.effectiveAt)
-const effective = ref(initialInput.effectiveAt ? siteInput(initialInput.effectiveAt) : '')
-const offset = ref('')
+const initialTime = editorTime(initialInput.effectiveAt)
+const effective = ref(initialTime.civil)
+const offset = ref(initialTime.offset)
 const display = reactive({
   items: { ...props.movementOptions.display.items },
   places: { ...props.movementOptions.display.places },
@@ -62,7 +95,7 @@ const display = reactive({
 const conversions = reactive({ ...props.movementOptions.conversions })
 const lotExpiries = reactive({ ...props.movementOptions.lotExpiries })
 const rows = ref(initialInput.lines.map(makeRow))
-const disabled = computed(() => !ready.value || locked.value || !!conflict.value || !!recovery.value || !!saved.value?.eventId)
+const disabled = computed(() => !ready.value || staged.busy.value || locked.value || !!conflict.value || !!recovery.value || !!saved.value?.eventId)
 const instants = computed(() => effective.value ? localInstants(effective.value) : [])
 const timeValid = computed(() => !effective.value || !!wireTime())
 const attached = ref(props.review?.approval)
@@ -83,10 +116,9 @@ function makeRow(line: MovementLine) {
 }
 
 function wireTime() {
-  if (!effective.value) return null
-  const original = originalAt.value
-  if (original && effective.value === siteInput(original) && !offset.value) return original
-  return instants.value.length === 1 ? instants.value[0]! : offset.value || null
+  const stored = editorTime(originalAt.value)
+  const selected = offset.value || (effective.value === stored.civil ? stored.offset : '')
+  return effectiveTime(effective.value, selected, originalAt.value) ?? null
 }
 
 function entryOptions(line: MovementLine) {
@@ -192,8 +224,8 @@ function allDestinations(line: MovementLine) {
   return choices
 }
 
-function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null) {
-  if (disabled.value) return
+function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null, rechecked = false) {
+  if ((!rechecked && disabled.value) || rows.value.length >= 1000) return
   const { itemId, placeId, lotId, unitId, baseUnit: entryUnit, arrivalId } = source
   display.items[itemId] = { name: item.name, code: item.code, baseUnit: entryUnit }
   const place = receiptPlaces.find(option => option.id === placeId)
@@ -204,7 +236,7 @@ function add(source: MovementSourceRow, item: ReceiptItem, expiry: string | null
   }
   if (unitId) display.units[unitId] = source.trace
   conversions[itemId] = item.conversions
-  const qty = '1'
+  const qty = quantityLessThan(source.remaining, '1') ? source.remaining : '1'
   const line: MovementLine = {
     itemId, from: placeId, entryUnit, qty,
     allocations: [{ lotId, unitId, qty, ...(arrivalId ? { damageFrom: [{ deltaId: arrivalId, qty }] } : {}) }],
@@ -256,8 +288,9 @@ function reapply() {
   originalAt.value = input.effectiveAt
   rows.value = input.lines.map(makeRow)
   note.value = input.note ?? ''
-  effective.value = local?.effective ?? (input.effectiveAt ? siteInput(input.effectiveAt) : '')
-  offset.value = local?.offset ?? ''
+  const stored = editorTime(input.effectiveAt)
+  effective.value = local?.effective ?? stored.civil
+  offset.value = local?.offset ?? stored.offset
   destination.value = local?.destination ?? remembered.value
   attribution.value = operationAttribution(input)
   buffer()
@@ -282,61 +315,46 @@ const errorText = computed(() => {
 </script>
 
 <template>
-  <Head :title="`审核${title}草稿`" />
-  <Shell :session="session">
-    <h1>{{ saved ? `审核${title}草稿` : title }}</h1>
-    <p v-if="unavailable" role="alert" class="error">找不到此草稿，或您已失去查看权限。</p>
-    <template v-else>
+  <Head :title="saved ? `审核${title}草稿` : title" />
+  <Shell :session="session" :title="saved ? `审核${title}草稿` : title">
+    <EditorHeader :title="saved ? `审核${title}草稿` : title" :back="back" v-bind="operationDisplay" />
+    <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或您已失去查看权限。" />
+    <EditorWorkspace v-else :count="rows.length">
+      <StagePickerReview :busy="staged.busy.value" :message="staged.message.value" :count="staged.resolved.value.length"
+        @accept="staged.accept" @cancel="staged.cancel" />
       <section v-if="saved?.eventId" class="panel stack">
         <p>此草稿已入账。</p>
         <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印凭证</a>
       </section>
       <template v-else>
         <form class="stack" aria-label="编辑库存草稿" @submit.prevent="save">
-          <fieldset class="panel stack" :disabled="disabled">
-            <legend>作业资料</legend>
-            <div class="fields">
-              <FieldInput id="movement-effective" v-model="effective" type="datetime-local" step="1"
-                label="生效时间（纽约当地时间）" :invalid="!timeValid" @update:model-value="expiryChanged" />
-              <FieldInput id="movement-note" v-model="note" :label="isIssue ? '发放用途或备注' : '原因或备注'" @update:model-value="buffer" />
-            </div>
-            <p v-if="!effective">留空时按入账时间生效。</p>
-            <p v-else-if="!instants.length" role="status">该时刻在纽约当地不存在，请选择其他时间。</p>
-            <div v-else-if="instants.length > 1" class="field">
-              <label for="movement-offset">重复的当地时间，请选择时区偏移</label>
-              <select id="movement-offset" v-model="offset" class="touch" @change="buffer">
-                <option value="">请选择一个时刻</option>
-                <option v-for="instant in instants" :key="instant" :value="instant">{{ siteTime(instant) }}</option>
-              </select>
-            </div>
-            <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled"
-              @update:model-value="changeDestination" />
-          </fieldset>
+          <EditorEffectiveTime id="movement-effective" v-model="effective" :disabled="disabled" :invalid="!timeValid" @update:model-value="expiryChanged">
+            <p v-if="!instants.length" role="status">该时刻在纽约当地不存在，请选择其他时间。</p>
+            <EditorSelect v-else-if="instants.length > 1" id="movement-offset" v-model="offset" :disabled="disabled"
+              label="重复的当地时间，请选择时区偏移" placeholder="请选择一个时刻"
+              :items="instants.map(value => ({ value, label: `${siteTime(value)} · ${value.slice(11, 19)} UTC` }))" @update:model-value="buffer" />
+          </EditorEffectiveTime>
+          <DestinationDefault v-if="kind === 'transfer'" :model-value="destination" :places="receiptPlaces" :disabled="disabled" :editor="editor"
+            @update:model-value="changeDestination" />
+          <MovementSource v-model:place="sourcePlace" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
+            :mode="operation" :fefo="isIssue" :as-of="wireTime()" :editor="editor" :disabled="disabled"
+            @condition="condition = $event" @select="(source, item, expiry) => add(source, item, expiry)" />
           <section v-if="rows.length" class="stack" aria-labelledby="line-title">
             <h2 id="line-title">{{ kind === 'transfer' ? '调拨明细' : '作业明细' }}</h2>
-            <fieldset v-for="(row, index) in rows" :key="row.id" class="panel stack" :disabled="disabled">
-              <legend class="break-anywhere">{{ display.items[row.line.itemId]?.name ?? '物品' }}</legend>
+            <fieldset v-for="(row, index) in rows" :key="row.id" class="panel stack" :disabled="disabled" :aria-label="display.items[row.line.itemId]?.name ?? '物品'">
+              <h3 class="break-anywhere">{{ display.items[row.line.itemId]?.name ?? '物品' }}</h3>
               <p class="break-anywhere">{{ placeName(display.places[row.line.from]) }} · {{ conditions[lineCondition(row.line)] }}</p>
               <div class="fields">
                 <FieldInput :id="`movement-qty-${row.id}`" :model-value="row.line.qty" label="录入数量" inputmode="decimal"
                   @update:model-value="editQty(row.line, $event)" />
-                <div class="field">
-                  <label :for="`movement-unit-${row.id}`">录入单位</label>
-                  <select :id="`movement-unit-${row.id}`" v-model="row.line.entryUnit" class="touch" @change="editQty(row.line, row.line.qty)">
-                    <option v-if="!entryOptions(row.line).some(unit => unit.entryUnit === row.line.entryUnit)" :value="row.line.entryUnit">
-                      {{ unitName(row.line.entryUnit) }}
-                    </option>
-                    <option v-for="unit in entryOptions(row.line)" :key="unit.entryUnit" :value="unit.entryUnit">{{ unitName(unit.entryUnit) }}</option>
-                  </select>
-                </div>
-                <div v-if="kind === 'transfer'" class="field">
-                  <label :for="`transfer-to-${row.id}`">目标库位</label>
-                  <select :id="`transfer-to-${row.id}`" :value="row.followsDefault ? '' : row.line.to" class="touch"
-                    @change="chooseDestination(row, ($event.target as HTMLSelectElement).value)">
-                    <option value="">{{ defaultDestinationLabel(row.line) }}</option>
-                    <option v-for="place in allDestinations(row.line)" :key="place.id" :value="place.id" :disabled="!place.selectable">{{ placeName(place) }}</option>
-                  </select>
-                </div>
+                <EditorSelect :id="`movement-unit-${row.id}`" v-model="row.line.entryUnit" label="录入单位" :disabled="disabled"
+                  :items="[...new Set([row.line.entryUnit, ...entryOptions(row.line).map(unit => unit.entryUnit)])].map(value => ({ value, label: unitName(value) }))"
+                  @update:model-value="editQty(row.line, row.line.qty)" />
+                <EditorSelect v-if="kind === 'transfer'" :id="`transfer-to-${row.id}`" label="目标库位" :disabled="disabled" :editor="editor"
+                  :model-value="row.followsDefault ? '' : row.line.to ?? ''"
+                  :items="[{ value: '', label: defaultDestinationLabel(row.line) },
+                    ...allDestinations(row.line).map(place => ({ value: place.id, label: placeName(place), disabled: !place.selectable }))]"
+                  @update:model-value="chooseDestination(row, $event)" />
               </div>
               <p v-if="row.maximum">查找时可用 {{ row.maximum }} {{ unitName(baseUnit(row.line)) }}</p>
               <p v-if="row.line.to && (kind === 'damage' || kind === 'repair')" class="break-anywhere">
@@ -355,36 +373,31 @@ const errorText = computed(() => {
                   </template>
                 </li>
               </ul>
-              <label v-if="isIssue && (expired(row.line) || row.line.confirmExpired || (error?.code === 'EXPIRED_CONFIRMATION_REQUIRED' && error.field === `/lines/${index}/confirmExpired`))"
-                class="place-choice touch">
-                <input v-model="row.line.confirmExpired" type="checkbox" @change="buffer" /> 确认发放此明细中的已过期批次
-              </label>
+              <UCheckbox v-if="isIssue && (expired(row.line) || row.line.confirmExpired || (error?.code === 'EXPIRED_CONFIRMATION_REQUIRED' && error.field === `/lines/${index}/confirmExpired`))"
+                :model-value="!!row.line.confirmExpired" label="确认发放此明细中的已过期批次" :disabled="disabled"
+                @update:model-value="row.line.confirmExpired = $event === true; buffer()" />
               <UButton class="touch w-fit" type="button" color="neutral" variant="outline" @click="remove(index)">移除此项</UButton>
             </fieldset>
           </section>
-          <OperationAttribution v-if="kind === 'transfer'" :model-value="attribution" operation="transfer" :place-ids="attributionPlaces"
-            :editor="editor" :disabled="disabled" @update:model-value="attribution = $event; buffer()" />
-          <UButton v-if="rows.length || hasSaveToRetry" class="touch w-fit" type="submit"
-            :disabled="disabled || !!blocking || !canSave">保存草稿</UButton>
-        </form>
-        <MovementSource v-if="!disabled" :places="receiptPlaces" :condition="condition" :allow-damaged="kind === 'transfer' || canPropose"
-          :fefo="isIssue" :as-of="wireTime()" :editor="editor" @condition="condition = $event" @select="add" />
-        <section v-if="saved" class="panel stack" aria-labelledby="review-version">
-          <h2 id="review-version">入账审核 · 版本 {{ saved.version }}</h2>
-          <p v-if="(saved.input as Input).note" class="break-anywhere">{{ (saved.input as Input).note }}</p>
-          <p v-if="(saved.input as Input).effectiveAt">生效时间 {{ siteTime((saved.input as Input).effectiveAt!) }}</p>
-          <p v-if="dirty">保存当前修改后再审核入账。</p>
-          <div v-if="!dirty" class="actions">
-            <a v-if="approval" class="text-link touch" :href="`/approvals/${approval.approvalId}`">查看审批</a>
-            <template v-else>
-              <UButton v-if="error?.code !== 'APPROVAL_REQUIRED'" class="touch" type="button" :disabled="!canConfirm || locked || !!blocking"
+          <EditorDisclosure label="补充记录" :description="kind === 'transfer' ? '活动、人员与备注' : undefined">
+            <FieldInput id="movement-note" v-model="note" :label="isIssue ? '发放用途或备注' : '原因或备注'"
+              :disabled="disabled" @update:model-value="buffer" />
+            <OperationAttribution v-if="kind === 'transfer'" :model-value="attribution" operation="transfer" :place-ids="attributionPlaces"
+              :editor="editor" :disabled="disabled" @update:model-value="attribution = $event; buffer()" />
+          </EditorDisclosure>
+          <p v-if="saved && dirty" class="muted">保存当前修改后再审核入账。</p>
+          <EditorActions :count="rows.length">
+            <UButton class="touch" type="submit" color="neutral" variant="outline"
+              :disabled="disabled || !!blocking || !canSave">保存草稿</UButton>
+            <template v-if="!(saved && !dirty && approval)">
+              <UButton v-if="error?.code !== 'APPROVAL_REQUIRED'" class="touch" type="button" :disabled="!canConfirm || locked || !!blocking || dirty"
                 @click="workflow.confirm">确认入账</UButton>
-              <UButton v-if="canPropose" class="touch" type="button" color="neutral" variant="outline" :disabled="!canConfirm || locked || !!blocking"
-                @click="propose">提交审批</UButton>
+              <UButton v-if="canPropose && saved && !dirty" class="touch" type="button" color="neutral" variant="outline"
+                :disabled="!canConfirm || locked || !!blocking" @click="propose">提交审批</UButton>
             </template>
-            <a class="text-link touch" :href="`/drafts/${saved.id}/print`">打印草稿</a>
-          </div>
-        </section>
+            <UButton v-else-if="approval" class="touch" color="neutral" variant="outline" :to="`/approvals/${approval.approvalId}`" external>查看审批</UButton>
+          </EditorActions>
+        </form>
       </template>
       <p v-if="shownError" ref="movementErrorSummary" tabindex="-1" class="error" role="alert">{{ errorText }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
@@ -398,7 +411,20 @@ const errorText = computed(() => {
         </div>
       </div>
       <UButton v-if="navigationRetry" class="touch w-fit" type="button" @click="retryNavigation">继续打开记录</UButton>
-    </template>
-    <a class="text-link touch" href="/operations">返回作业</a>
+      <template #summary>
+        <p v-if="!rows.length" class="muted">尚未添加物品</p>
+        <ul v-else class="stack" aria-label="明细摘要">
+          <li v-for="row in rows" :key="row.id" class="break-anywhere">
+            {{ display.items[row.line.itemId]?.name ?? '物品' }} · {{ row.line.qty }} {{ unitName(row.line.entryUnit) }}
+          </li>
+        </ul>
+        <section v-if="saved" class="stack" aria-labelledby="review-version">
+          <h3 id="review-version">入账审核 · 版本 {{ saved.version }}</h3>
+          <p v-if="(saved.input as Input).note" class="break-anywhere">{{ (saved.input as Input).note }}</p>
+          <p v-if="(saved.input as Input).effectiveAt">生效时间 {{ siteTime((saved.input as Input).effectiveAt!) }}</p>
+          <a v-if="!dirty && !saved.eventId" class="text-link touch" :href="`/drafts/${saved.id}/print`">打印草稿</a>
+        </section>
+      </template>
+    </EditorWorkspace>
   </Shell>
 </template>

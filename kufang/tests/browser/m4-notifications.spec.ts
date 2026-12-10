@@ -1,6 +1,7 @@
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { LoginResult } from '../../resources/js/wire.ts'
 import { connectFixtureDb, fixtureOrigin, runFixtureWorker, seedScenario, synthetic } from './fixtures.ts'
 
@@ -36,7 +37,7 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
       await page.getByLabel('账号').fill(seed.principal.login)
       await page.getByLabel('密码').fill(seed.principal.password)
       await page.getByRole('button', { name: '登录', exact: true }).click()
-      await expect(page).toHaveURL(/\/holdings$/)
+      await expect(page).toHaveURL(/\/dashboard$/)
       if (enrolled) {
         const receiver = createECDH('prime256v1')
         receiver.generateKeys()
@@ -60,11 +61,12 @@ for (const scenario of ['fresh enrolled', 'same tab enrolled', 'fresh without en
       }
 
       const signingOut = freshTab ? await context.newPage() : page
-      if (freshTab) await signingOut.goto('/holdings')
+      if (freshTab) await signingOut.goto('/browse/stock?profile=operator')
       expect(await signingOut.evaluate(() => Boolean(sessionStorage.getItem('kufang.csrf')))).toBe(!freshTab)
       const oldCookie = (await context.cookies()).find(cookie => cookie.name === 'kufang_session')
       expect(oldCookie?.value).toBeTruthy()
-      await signingOut.getByRole('button', { name: '退出登录' }).click()
+      await signingOut.getByRole('button', { name: '账户菜单' }).click()
+      await signingOut.getByRole('menuitem', { name: '退出登录' }).click()
       await expect(signingOut).toHaveURL(/\/login$/)
       const stale = await signingOut.request.get('/api/v1/push/devices', {
         headers: { Cookie: `kufang_session=${oldCookie?.value}` },
@@ -125,8 +127,12 @@ test('another reader can manage an inbox and loses the notice when its source is
     await page.getByLabel('账号').fill(seed.outsider.login)
     await page.getByLabel('密码').fill(seed.outsider.password)
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page).toHaveURL(/\/holdings$/)
-    await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '收件箱' }).click()
+    await expect(page).toHaveURL(/\/dashboard$/)
+    await expect(page.getByRole('button', { name: '账户菜单' })).toContainText(seed.outsider.login)
+    await page.getByRole('group', { name: '快捷入口' }).getByRole('button', { name: '收件箱' }).click()
+    const recent = page.getByRole('region', { name: '最近通知' })
+    await expect(recent.getByText('未读通知 1 条')).toBeVisible()
+    await recent.getByRole('link', { name: '查看全部' }).click()
     await expect(page.getByRole('heading', { name: '收件箱' })).toBeVisible()
     const notice = page.getByRole('link', { name: '库存流动已过账' })
     await expect(notice).toBeVisible()
@@ -172,6 +178,7 @@ test('another reader can manage an inbox and loses the notice when its source is
     await expect(page).toHaveURL(new RegExp(`/events/${receipt.eventId}$`))
     await db.query("DELETE FROM kufang.capability WHERE account_id = $1 AND name = 'read'", [seed.outsider.accountId])
     await page.goBack()
+    await expect(page).toHaveURL(/\/inbox$/)
     await expect(page.getByText('暂无通知。')).toBeVisible()
     await expect(notice).toHaveCount(0)
     await expect(page.getByText('未读通知 0 条')).toBeVisible()

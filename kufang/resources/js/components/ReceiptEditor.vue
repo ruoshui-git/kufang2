@@ -1,9 +1,21 @@
 <script setup lang="ts">
+import { useEditorUnitName } from './editors/editorUnitName'
 import { router, usePage } from '@inertiajs/vue3'
+import UDrawer from '@nuxt/ui/components/Drawer.vue'
+import UModal from '@nuxt/ui/components/Modal.vue'
+import { useMediaQuery } from '@vueuse/core'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import FieldInput from './FieldInput.vue'
+import StagePickerReview from './editors/StagePickerReview.vue'
+import EditorActions from './editors/EditorActions.vue'
+import EditorDisclosure from './editors/EditorDisclosure.vue'
+import LoanCountTime from './LoanCountTime.vue'
+import EditorSelect from './editors/EditorSelect.vue'
+import FieldInput from './editors/EditorText.vue'
 import PlacePicker from './PlacePicker.vue'
 import DestinationDefault from './DestinationDefault.vue'
+import OperatorPickerMenu from './editors/OperatorPickerMenu.vue'
+import type { StageHandoff } from './browse/stageSelection'
+import { pickerError, readPicker, useStagedOptions, type PickerRow } from '../operatorPicker'
 import ItemForm from './ItemForm.vue'
 import OperationAttribution from './OperationAttribution.vue'
 import LotDates from './LotDates.vue'
@@ -11,7 +23,8 @@ import ScanLookup from './ScanLookup.vue'
 import type { EditorAsync, EditorNavigate, ScanSession } from '../editorAsync'
 import { emptyLotEvidence, lotEvidence, operationAttribution } from '../trace'
 import { ApiError, api, handleAccessError } from '../api'
-import { siteCivil, siteInstant, unitName } from '../locale'
+import { siteInstant } from '../locale'
+import { editorTime, effectiveTime } from '../loanCount'
 import { stagedImage } from '../recordEvidence'
 import { addQuantity, baseQuantity } from '../receiptQuantity'
 import type {
@@ -19,8 +32,11 @@ import type {
   PlaceOption, PlaceSummary, ReceiptInput, ReceiptItem, ReceiptLine, ScanMatch, Session,
 } from '../wire'
 
+const unitName = useEditorUnitName()
+
 const props = defineProps<{
   id: string
+  stage?: StageHandoff | null
   input: ReceiptInput
   session: Session
   display?: Display
@@ -34,12 +50,12 @@ const props = defineProps<{
   error?: ApiError
   savedVersion?: number
   conflicted?: boolean
-  recovered?: { destination: string; clock: string; newLots: NewDraftLot[] }
+  recovered?: { destination: string; clock: string; clockOffset?: string; newLots: NewDraftLot[] }
   saveDraft: (navigate: EditorNavigate, input: ReceiptInput, newLots: NewDraftLot[], preference?: string | null) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   validation: [error: ApiError]
-  buffer: [input: ReceiptInput, valid: boolean, local: {destination: string; clock: string; newLots: NewDraftLot[]}]
+  buffer: [input: ReceiptInput, valid: boolean, local: { destination: string; clock: string; clockOffset: string; newLots: NewDraftLot[] }]
 }>()
 
 type Allocation = ReceiptLine['allocations'][number] & {
@@ -87,22 +103,23 @@ const source = ref(props.input.source ?? '')
 const receiptPurpose = ref(props.input.receiptPurpose ?? '')
 const note = ref(props.input.note ?? '')
 const donorId = ref(props.input.donorId ?? '')
-const savedClock = props.input.effectiveAt ? siteCivil(props.input.effectiveAt) : ''
-const clock = ref(props.recovered?.clock ?? savedClock)
+const savedTime = editorTime(props.input.effectiveAt)
+const clock = ref(props.recovered?.clock ?? savedTime.civil)
+const clockOffset = ref(props.recovered?.clockOffset ?? (clock.value === savedTime.civil ? savedTime.offset : siteInstant(clock.value) ?? ''))
+const effectiveAt = computed(() => effectiveTime(clock.value, clockOffset.value, props.input.effectiveAt))
 let originalClock = clock.value
 const amount = ref(props.input.declared?.amount ?? '')
 const currency = ref(props.input.declared?.currency ?? '')
 const evidence = ref([...(props.input.evidence ?? [])])
 const upload = ref<File>()
-const evidencePicker = ref<HTMLInputElement>()
 const uploading = ref(false)
 let evidenceBinding: ReturnType<EditorAsync['bind']>
 let uploadKey = crypto.randomUUID()
 const metadata = () => ({ source: source.value || null, receiptPurpose: receiptPurpose.value || null,
   note: note.value || null, donorId: donorId.value || null, evidence: evidence.value,
-  effectiveAt: clock.value === savedClock ? props.input.effectiveAt : clock.value ? siteInstant(clock.value) : null,
+  effectiveAt: effectiveAt.value ?? null,
   declared: amount.value || currency.value ? { amount: amount.value, currency: currency.value } : null })
-const validMetadata = () => (!clock.value || siteInstant(clock.value) !== null)
+const validMetadata = () => effectiveAt.value !== undefined
   && (!donorId.value || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(donorId.value))
   && (!(amount.value || currency.value) || /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(amount.value) && /^[A-Z]{3}$/.test(currency.value))
 let originalMetadata = JSON.stringify(metadata())
@@ -117,12 +134,21 @@ let initialLines = editableLines()
 const dirty = defineModel<boolean>('dirty', { required: true })
 const selectedRow = ref<number>()
 const page = usePage()
-const itemQ = ref(new URL(page.url, window.location.origin).searchParams.get('itemQ') ?? '')
+const itemQ = new URL(page.url, window.location.origin).searchParams.get('itemQ') ?? ''
+const phone = useMediaQuery('(max-width: 599px)')
+const lookup = ref<AbortController>()
+const stage = useStagedOptions(props.stage ?? null, () => true, async (choice, signal) => {
+  const item = await api<ReceiptItem>(`/items/${choice.item.id}`, { signal })
+  if (item.retired || item.baseUnit !== choice.baseUnit) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+  return item
+}, items => {
+  for (const item of items) selectItem(addRow(), item)
+})
 const searching = ref(false)
 const preparing = ref(false)
 const lookupError = ref('')
 const { locked: busy, blocking, notice: scanStatus } = props.editor
-const disabled = computed(() => busy.value || searching.value || preparing.value)
+const disabled = computed(() => busy.value || searching.value || preparing.value || stage.busy.value)
 const makingItemFor = ref<number>()
 const creatingItem = ref(false)
 const createdItems = ref<ItemOption[]>([])
@@ -138,7 +164,7 @@ const places = computed(() => props.placeOptions ?? [])
 onMounted(() => {
   if (props.itemOptions === undefined || props.placeOptions === undefined) search()
 })
-onBeforeUnmount(() => evidenceBinding?.finish())
+onBeforeUnmount(() => { evidenceBinding?.finish(); lookup.value?.abort() })
 
 function recoveredDates(lineIndex: number, allocationIndex: number) {
   const date = props.recovered?.newLots.find(lot => lot.lineIndex === lineIndex && lot.allocationIndex === allocationIndex)
@@ -176,14 +202,14 @@ function updateDirty() {
     return { itemId, qty, entryUnit, to, allocations }
   })
   emit('buffer', { ...props.input, ...metadata(), ...attribution.value, lines }, valid,
-    { destination: destination.value, clock: clock.value, newLots })
+    { destination: destination.value, clock: clock.value, clockOffset: clockOffset.value, newLots })
 }
 
 function positiveQuantity(qty: string) {
   return /^(?:0|[1-9]\d{0,14})(?:\.\d{1,6})?$/.test(qty) && /[1-9]/.test(qty)
 }
 
-watch([source, receiptPurpose, note, donorId, clock, amount, currency, evidence], updateDirty, { deep: true })
+watch([source, receiptPurpose, note, donorId, clock, clockOffset, amount, currency, evidence], updateDirty, { deep: true })
 watch(() => props.savedVersion, () => {
   initialLines = editableLines()
   originalAttribution = JSON.stringify(attribution.value)
@@ -222,14 +248,13 @@ function tracking(row: Row) {
   return 'none'
 }
 
-function search(row?: Row) {
-  if (disabled.value) return
+function search() {
+  if (busy.value) return
   const lookup = props.editor.bind()
   if (!lookup) return
-  if (row) selectedRow.value = row.key
   lookupError.value = ''
   const params = new URLSearchParams()
-  if (itemQ.value !== '') params.set('itemQ', itemQ.value)
+  if (itemQ !== '') params.set('itemQ', itemQ)
   const url = props.savedVersion === undefined ? '/movements/new/receipt' : `/drafts/${props.id}`
   router.get(`${url}${params.size ? `?${params}` : ''}`, {}, {
     only: ['session', 'itemOptions', 'placeOptions'],
@@ -251,9 +276,9 @@ function search(row?: Row) {
   })
 }
 
-function pickEvidence(event: Event) {
+function pickEvidence(file: File | null | undefined) {
   evidenceBinding?.finish()
-  upload.value = (event.target as HTMLInputElement).files?.[0]
+  upload.value = file ?? undefined
   evidenceBinding = upload.value ? props.editor.bind() : undefined
   uploadKey = crypto.randomUUID()
 }
@@ -262,7 +287,6 @@ function cancelEvidence() {
   upload.value = undefined
   evidenceBinding?.finish()
   evidenceBinding = undefined
-  if (evidencePicker.value) evidencePicker.value.value = ''
 }
 
 async function uploadEvidence() {
@@ -297,23 +321,39 @@ async function getItem(id: string, signal?: AbortSignal) {
   }
 }
 
-async function chooseItem(row: Row, event: Event) {
-  if (disabled.value) return
-  const picker = event.target as HTMLSelectElement
-  const option = items.value.find(item => item.id === picker.value)
-  if (!option || option.id === row.line.itemId) return
+function openPicker(row: Row, open: boolean) {
+  if (open) {
+    activeRow.value = row.key
+    selectedRow.value = row.key
+    lookupError.value = ''
+  } else if (selectedRow.value === row.key) {
+    selectedRow.value = undefined
+    lookup.value?.abort()
+  }
+}
 
+async function chooseItem(row: Row, option: PickerRow) {
+  if (disabled.value || option.item.id === row.line.itemId) return
   const binding = bindTarget(row)
   if (!binding) return
+  const controller = new AbortController()
+  lookup.value = controller
   preparing.value = true
+  lookupError.value = ''
   try {
-    const item = await getItem(option.id)
-    if (!binding.valid() || !item) {
-      picker.value = row.line.itemId
-      return
+    const { signal } = controller
+    const current = await readPicker({ mode: 'receipt', itemId: option.item.id, placeId: destinationFor(row) }, signal)
+    if (!current.rows.length) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    const item = await api<ReceiptItem>(`/items/${option.item.id}`, { signal })
+    if (item.retired) throw new ApiError(409, 'PICKER_UNAVAILABLE')
+    if (!signal.aborted && binding.valid()) {
+      selectItem(row, item)
+      openPicker(row, false)
     }
-    selectItem(row, item, option)
+  } catch (failure) {
+    if (!controller.signal.aborted && binding.valid()) lookupError.value = pickerError(failure)
   } finally {
+    lookup.value = undefined
     preparing.value = false
     binding.finish()
   }
@@ -339,7 +379,6 @@ function addRow() {
     line: { itemId: '', entryUnit: '', to: '', qty: '1', allocations: [newAllocation()] },
   }
   rows.value.push(row)
-  selectedRow.value = row.key
   activeRow.value = row.key
   updateDirty()
   return rows.value[rows.value.length - 1]!
@@ -690,76 +729,57 @@ function save() {
 
 <template>
   <div class="stack">
-  <h2>入库明细</h2>
-  <details class="panel stack">
-    <summary class="touch cursor-pointer py-3 font-semibold">扫描入库明细</summary>
-    <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
-    <UButton v-if="staged !== undefined" class="touch" type="button" color="neutral" variant="outline" :disabled="disabled" @click="undo">撤销暂存</UButton>
-  </details>
-  <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
-  <div v-if="catalogOptions" class="stack">
-    <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || creatingItem" :aria-expanded="makingItemFor !== undefined"
-      @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
-    <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
-  </div>
-  <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
-    <fieldset class="fields panel" :disabled="disabled">
-      <legend>入库信息</legend>
-      <FieldInput id="receipt-source" v-model="source" label="来源" />
-      <FieldInput id="receipt-purpose" v-model="receiptPurpose" label="用途" />
-      <FieldInput id="receipt-donor" v-model="donorId" label="捐赠人编号" />
-      <FieldInput id="receipt-note" v-model="note" label="备注" />
-      <FieldInput id="receipt-clock" v-model="clock" type="datetime-local" label="生效时间（库房当地时间）" />
-      <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" />
-      <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" />
-    </fieldset>
-    <fieldset class="panel stack" :disabled="disabled || uploading">
-      <legend>入库凭证</legend>
-      <label for="receipt-evidence">选择图片（JPEG 或 PNG）</label>
-      <input id="receipt-evidence" ref="evidencePicker" class="touch" type="file" accept="image/jpeg,image/png" @change="pickEvidence" />
+    <StagePickerReview :busy="stage.busy.value" :message="stage.message.value" :count="stage.resolved.value.length"
+      @accept="stage.accept" @cancel="stage.cancel" />
+    <div class="stack">
+      <LoanCountTime id="receipt-clock" v-model:civil="clock" v-model:offset="clockOffset" label="生效时间" :disabled="disabled" />
+      <h2>操作物资</h2>
+      <p class="muted">登记每项物资的数量、批次与存放位置。</p>
+      <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
       <div class="actions">
-        <UButton class="touch w-fit" type="button" :disabled="!upload" @click="uploadEvidence">暂存凭证</UButton>
-        <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" @click="cancelEvidence">取消所选图片</UButton>
+        <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-package-plus"
+          :disabled="disabled || rows.length >= 1000" @click="addRow">添加物品</UButton>
       </div>
-      <div v-for="(item, index) in evidence" :key="item.uploadId" class="actions">
-        <span>{{ item.filename }}</span>
-        <label class="touch actions"><input v-model="item.required" type="checkbox" />必需</label>
-        <UButton class="touch" type="button" color="neutral" variant="outline" @click="evidence.splice(index, 1)">移除凭证</UButton>
-      </div>
-    </fieldset>
-    <DestinationDefault v-model="destination" :places="places" :disabled="disabled" @update:model-value="defaultChanged" />
-    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" @focusin="activeRow = row.key">
-      <legend>第 {{ index + 1 }} 项</legend>
+    </div>
+    <EditorDisclosure label="扫描入库明细" description="扫码添加">
+      <ScanLookup :disabled="disabled" :begin="beginScan" :context="activeRow" />
+      <UButton v-if="staged !== undefined" class="touch w-fit" type="button" color="neutral" variant="outline"
+        :disabled="disabled" @click="undo">撤销暂存</UButton>
+    </EditorDisclosure>
+    <p v-if="scanStatus" class="muted" role="status">{{ scanStatus }}</p>
+    <div v-if="catalogOptions" class="stack">
+      <UButton class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || creatingItem" :aria-expanded="makingItemFor !== undefined"
+        @click="toggleItemForm">{{ makingItemFor !== undefined ? '关闭新建物品' : '在入库草稿中创建物品' }}</UButton>
+      <ItemForm v-if="makingItemFor !== undefined" :session="session" :options="catalogOptions" :disabled="disabled" :begin-create="beginCreate" />
+    </div>
+    <form class="stack" aria-label="编辑入库草稿" @submit.prevent="save">
+    <fieldset v-for="(row, index) in rows" :key="row.key" class="panel stack" :disabled="disabled" :aria-label="`第 ${index + 1} 项`" @focusin="activeRow = row.key">
+      <h3>第 {{ index + 1 }} 项</h3>
 
-      <div class="field">
-        <span class="font-semibold">物品</span>
-        <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere"
-          :aria-expanded="selectedRow === row.key" :aria-controls="`item-lookup-${row.key}`"
-          @click="activeRow = row.key; selectedRow = selectedRow === row.key ? undefined : row.key">
-          {{ findOption(row)?.name || display?.items[row.line.itemId]?.name || '选择物品' }}
-        </UButton>
-        <div v-show="selectedRow === row.key" :id="`item-lookup-${row.key}`" class="stack">
-          <FieldInput :id="`item-query-${row.key}`" v-model="itemQ" type="search" label="按名称或编码搜索物品"
-            :disabled="disabled" @keydown.enter.prevent="search(row)" />
-          <div class="actions">
-            <UButton class="touch" type="button" :disabled="disabled" @click="search(row)">搜索物品</UButton>
-          </div>
-          <p v-if="lookupError" class="error" role="alert">{{ lookupError }}</p>
-          <p v-else class="muted" role="status">
-            {{ searching ? '正在搜索…' : items.length ? `找到 ${items.length} 个可选物品` : '没有符合条件的物品。' }}
-          </p>
-          <label :for="`item-${row.key}`">搜索结果</label>
-          <select :id="`item-${row.key}`" class="touch" :value="row.line.itemId"
-            :aria-invalid="invalid(index, 'itemId') || undefined"
-            :aria-describedby="invalid(index, 'itemId') ? 'draft-error' : undefined" @change="chooseItem(row, $event)">
-            <option v-if="!row.line.itemId" value="" disabled>选择物品</option>
-            <option v-else-if="!items.some(item => item.id === row.line.itemId)" :value="row.line.itemId">
-              {{ row.option?.name ?? display?.items[row.line.itemId]?.name ?? '已选物品' }}
-            </option>
-            <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }} · {{ item.code }}</option>
-          </select>
-        </div>
-      </div>
+      <UFormField label="物品" :error="invalid(index, 'itemId') ? '请选择物品。' : undefined">
+        <component :is="phone ? UDrawer : UModal" :open="selectedRow === row.key" title="选择入库物品"
+          description="可按物品名称或编码查找。" :ui="{
+            overlay: 'z-[var(--layer-overlay)]',
+            ...(phone ? {
+              content: 'z-[var(--layer-overlay)] w-dvw max-w-full h-[calc(100dvh-env(safe-area-inset-top))]',
+              container: 'min-h-0 min-w-0 flex-1 overflow-hidden', body: 'min-h-0 overflow-auto',
+              footer: 'relative z-10 shrink-0 bg-default pb-[env(safe-area-inset-bottom)]',
+            } : { content: 'z-[var(--layer-overlay)]', body: 'stack' }),
+          }"
+          @update:open="openPicker(row, $event)">
+          <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere">
+            {{ findOption(row)?.name || display?.items[row.line.itemId]?.name || '选择物品' }}
+          </UButton>
+          <template #body>
+            <OperatorPickerMenu v-if="selectedRow === row.key" mode="receipt" :place-id="destinationFor(row)"
+              :initial-query="itemQ" :disabled="preparing" @select="chooseItem(row, $event)" />
+            <UAlert v-if="lookupError" color="warning" :title="lookupError" />
+          </template>
+          <template #footer>
+            <UButton type="button" color="neutral" variant="outline" class="touch" @click="openPicker(row, false)">取消</UButton>
+          </template>
+        </component>
+      </UFormField>
 
       <PlacePicker :model-value="destinationFor(row)" :field-name="`place-${row.key}`" :places="places"
         :fallback="display?.places[destinationFor(row)]?.label"
@@ -768,16 +788,10 @@ function save() {
         @click="placePicked(row, '')">此项使用默认库位</UButton>
 
       <div class="fields">
-        <div class="field">
-          <label :for="`entry-unit-${row.key}`">录入单位</label>
-          <select :id="`entry-unit-${row.key}`" v-model="row.line.entryUnit" class="touch" required
-            :aria-invalid="invalid(index, 'entryUnit') || undefined"
-            :aria-describedby="invalid(index, 'entryUnit') ? 'draft-error' : undefined" @change="changed(row)">
-            <option v-if="!row.line.entryUnit" value="" disabled>请先选择物品</option>
-            <option v-for="unit in new Set([row.line.entryUnit, ...(findOption(row)?.entryUnits ?? [])].filter(Boolean))"
-              :key="unit" :value="unit">{{ unitName(unit) }}</option>
-          </select>
-        </div>
+        <EditorSelect :id="`entry-unit-${row.key}`" v-model="row.line.entryUnit" label="录入单位"
+          :items="[...new Set([row.line.entryUnit, ...(findOption(row)?.entryUnits ?? [])].filter(Boolean))].map(value => ({ value, label: unitName(value) }))"
+          placeholder="请先选择物品" :disabled="disabled" :required="!!row.line.itemId"
+          :error="invalid(index, 'entryUnit') ? '请选择录入单位。' : undefined" @update:model-value="changed(row)" />
         <FieldInput :id="`qty-${row.key}`" v-model="row.line.qty" label="数量" inputmode="decimal" required
           :invalid="invalid(index, 'qty')" :aria-describedby="invalid(index, 'qty') ? 'draft-error' : undefined"
           @update:model-value="changed(row)" />
@@ -797,7 +811,7 @@ function save() {
           </div>
           <ScanLookup v-if="allocationPicker === allocation.key" browse :item-id="row.line.itemId"
             :types="[tracking(row) === 'lot' ? 'lot' : 'unit']" :disabled="disabled" :begin="() => beginAllocationLookup(row, allocation)" />
-          <LotDates v-if="allocation.dates" v-model="allocation.dates" @input="changed(row)" @change="changed(row)" />
+          <LotDates v-if="allocation.dates" v-model="allocation.dates" :disabled="disabled" @update:model-value="changed(row)" />
           <FieldInput v-if="tracking(row) === 'lot'" :id="`allocation-qty-${allocation.key}`"
             v-model="allocation.qty" label="分配数量（基本单位）" inputmode="decimal" required
             :invalid="invalid(index, `allocations/${number}/qty`)" @update:model-value="changed(row)" />
@@ -812,15 +826,39 @@ function save() {
         @click="removeRow(row)">移除此项</UButton>
     </fieldset>
 
-    <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
-      :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
-    <div class="actions">
-      <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || rows.length >= 1000"
-        @click="addRow">添加物品</UButton>
-      <UButton class="touch" type="submit" :disabled="disabled || !dirty || blocking > 0 || conflicted">
+    <EditorDisclosure label="补充记录" description="活动、人员、备注与附件">
+      <div class="fields">
+        <FieldInput id="receipt-source" v-model="source" label="来源" :disabled="disabled" />
+        <FieldInput id="receipt-purpose" v-model="receiptPurpose" label="用途" :disabled="disabled" />
+        <FieldInput id="receipt-donor" v-model="donorId" label="捐赠人编号" :disabled="disabled" />
+        <FieldInput id="receipt-note" v-model="note" label="备注" :disabled="disabled" />
+        <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" :disabled="disabled" />
+        <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" :disabled="disabled" />
+      </div>
+      <UFormField label="入库凭证">
+        <UFileUpload id="receipt-evidence" :model-value="upload" accept="image/jpeg,image/png" label="选择图片（JPEG 或 PNG）"
+          :description="upload?.name" layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
+      </UFormField>
+      <div class="actions">
+        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存凭证</UButton>
+        <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
+          @click="cancelEvidence">取消所选图片</UButton>
+      </div>
+      <div v-for="(item, index) in evidence" :key="item.uploadId" class="actions">
+        <span>{{ item.filename }}</span>
+        <UCheckbox v-model="item.required" label="必需" :disabled="disabled || uploading" />
+        <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
+          @click="evidence.splice(index, 1)">移除凭证</UButton>
+      </div>
+      <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
+        :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
+    </EditorDisclosure>
+    <EditorActions :count="rows.length">
+      <UButton class="touch" type="submit" color="neutral" variant="outline" :disabled="disabled || !dirty || blocking > 0 || conflicted">
         {{ busy ? '正在保存…' : '保存草稿' }}
       </UButton>
-    </div>
-  </form>
+      <slot name="actions" />
+    </EditorActions>
+    </form>
   </div>
 </template>

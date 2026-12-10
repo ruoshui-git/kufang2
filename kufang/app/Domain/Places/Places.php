@@ -51,6 +51,13 @@ final class Places
         return $path;
     }
 
+    public function visibleRoom(string $id): ?string
+    {
+        $room = $this->access->places[$id]->room_id;
+
+        return $room !== null && in_array($room, $this->visiblePath($id), true) ? $room : null;
+    }
+
     /** @return array<array-key, mixed> */
     public function summary(string $id): array
     {

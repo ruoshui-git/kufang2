@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3'
+import { useEditorUnitName } from '../components/editors/editorUnitName'
+import { Head, usePage } from '@inertiajs/vue3'
+import { createReusableTemplate } from '@vueuse/core'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import Shell from '../OperatorShell.vue'
+import EditorActions from '../components/editors/EditorActions.vue'
+import EditorHeader from '../components/editors/EditorHeader.vue'
+import EditorWorkspace from '../components/editors/EditorWorkspace.vue'
+import { destinations } from '../operatorRoutes'
 import CorrectionEditor from '../components/CorrectionEditor.vue'
 import LoanCountEditor from '../components/LoanCountEditor.vue'
 import NavigationRetry from '../components/NavigationRetry.vue'
@@ -9,14 +15,17 @@ import ReceiptEditor from '../components/ReceiptEditor.vue'
 import TransferEditor from '../components/TransferEditor.vue'
 import { placeName } from '../admin'
 import { api, ApiError, errorMessage, handleAccessError, useCommand } from '../api'
+import { takeStageHandoff } from '../stageHandoff'
 import { useDraftEditor } from '../draftEditor'
 import type { EditorNavigate } from '../editorAsync'
-import { conditions, kindName, siteTime, unitName } from '../locale'
+import { conditions, kindName, siteTime } from '../locale'
 import type { LoanCountOptions } from '../loanCount'
 import type {
   ApprovalDraftReview, CatalogOptions, CountDraftReview, Display, Draft, DraftInitial, EventRecord, GeneratedLotGroup, ItemOption,
   NewDraftLot, PlaceOption, PlaceSummary, ReceiptInput, Session, TransferInput,
 } from '../wire'
+
+const unitName = useEditorUnitName()
 
 const props = defineProps<{
   data?: Draft
@@ -31,6 +40,7 @@ const props = defineProps<{
   catalogOptions?: CatalogOptions
   loanCountOptions?: LoanCountOptions
   recoverySource?: string
+  back?: string
   originalRecord?: EventRecord
   review?: { version: number; count: CountDraftReview | null; approval: ApprovalDraftReview | null }
 }>()
@@ -40,6 +50,9 @@ const { error: extraError, showError, submit } = useCommand(() => props.session)
 const { editor, saved, id, input, conflict, recovery, unavailable, ready, local, hasSaveToRetry } = workflow
 const { locked: busy, blocking, notice } = editor
 const kind = workflow.kind
+const stageAction = kind === 'receipt' ? 'receipt' : kind === 'checkout' ? 'lend' : kind === 'settlement' ? 'settle' : null
+const stage = !props.data && stageAction ? takeStageHandoff(usePage().url, stageAction) : null
+const staged = computed(() => !saved.value && !local.value && !recovery.value && !conflict.value ? stage : null)
 const countEditor = computed(() => kind === 'count' && !!props.loanCountOptions)
 const currentDraft = computed(() => saved.value)
 const editorInput = ref(input.value)
@@ -53,7 +66,21 @@ watch(error, async problem => {
   draftError.value?.focus()
 })
 const title = computed(() => `${currentDraft.value ? '审核' : '新建'}${kindName(kind)}草稿`)
+const editorContext: Record<string, { icon: string; description: string; back: string }> = {
+  receipt: { icon: 'i-lucide-arrow-down-to-line', description: '登记新到物资及其存放位置。', back: destinations.movements.href },
+  checkout: { icon: 'i-lucide-handshake', description: '选择借用人、借出物资和应还日期。', back: destinations.loans.href },
+  settlement: { icon: 'i-lucide-undo-2', description: '登记借出物资的归还、损坏或遗失。', back: destinations.loans.href },
+  count: { icon: 'i-lucide-clipboard-check', description: '记录实盘数量并复核库存差异。', back: '/browse/counts?profile=operator' },
+  correction: { icon: 'i-lucide-file-pen-line', description: '按原始凭证选择更正方式并填写原因。', back: destinations.movements.href },
+}
+const heading = computed(() => ({
+  ...(editorContext[kind] ?? { icon: 'i-lucide-arrow-right-left', back: destinations.movements.href }),
+  ...(currentDraft.value ? { back: '/drafts' } : props.back ? { back: props.back } : {}),
+}))
+const [DefineActions, ReviewActions] = createReusableTemplate()
 const lines = computed(() => 'lines' in input.value ? input.value.lines : [])
+const rowCount = computed(() => 'observations' in input.value ? input.value.observations.length
+  : 'correction' in input.value ? input.value.correction.adjustments?.length ?? 0 : lines.value.length)
 const correction = computed(() => 'correction' in input.value ? input.value : undefined)
 const correctionRecord = shallowRef<EventRecord>()
 const correctionError = shallowRef<ApiError>()
@@ -89,6 +116,10 @@ const needsProposal = computed(() => !!correction.value && correction.value.corr
   || (kind === 'issue' && 'purpose' in input.value && input.value.purpose !== 'distribution'))
 const canProceed = computed(() => workflow.canConfirm.value && !dirty.value && !busy.value && !blocking.value && !pendingPreference.value
   && (!correction.value || correctionRecord.value?.eligibleActions.includes(correction.value.correction.mode)))
+const editorReady = computed(() => ready.value && (!recovery.value && !conflict.value || kind === 'receipt' && conflict.value?.status === 'draft')
+  && !hasSaveToRetry.value && !pendingPreference.value)
+const inlineActions = computed(() => editorReady.value && currentDraft.value?.status !== 'posted'
+  && (kind === 'receipt' || kind === 'transfer' || !!props.loanCountOptions || !!correctionRecord.value?.eligibleActions.length))
 const fields = computed(() => {
   const match = error.value?.field?.match(/^\/input\/lines\/(\d+)\/(itemId|to|entryUnit|qty|allocations)(?:\/|$)/)
   const names = { itemId: '物品', to: '入库库位', entryUnit: '录入单位', qty: '数量', allocations: '分配明细' }
@@ -96,7 +127,7 @@ const fields = computed(() => {
   return { [error.value.field]: `第 ${Number(match[1]) + 1} 项 · ${names[match[2] as keyof typeof names]}` }
 })
 
-function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; newLots: NewDraftLot[] }) {
+function bufferReceipt(next: ReceiptInput, valid: boolean, localInput: { destination: string; clock: string; clockOffset: string; newLots: NewDraftLot[] }) {
   extraError.value = undefined
   const destination = localInput.destination || null
   requestedPreference = destination === remembered.value ? undefined : { placeId: destination }
@@ -169,31 +200,23 @@ async function propose() {
 </script>
 
 <template>
-  <Head title="审核草稿" />
-  <Shell :session="session">
-    <h1>{{ title }}</h1>
-    <p v-if="unavailable" class="error" role="alert">此草稿不可用，或当前账号的访问权限已变更。</p>
-    <template v-else>
-      <slot name="context" />
-      <section v-if="currentDraft" class="panel stack" aria-label="草稿信息">
-        <dl class="details">
-          <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
-          <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
-          <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
-          <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
-          <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
-          <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
-          <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
-            <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
-          </template>
-        </dl>
-        <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
-          <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
-            {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
-          </li>
-        </ul>
-      </section>
-
+  <Head :title="title" />
+  <DefineActions>
+        <UButton v-if="!countEditor && !conflict && !recovery" class="touch" type="button" :disabled="!currentDraft || !canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
+          @click="workflow.confirm">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
+        <UButton v-if="currentDraft && !countEditor && !conflict && !recovery && needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
+          color="neutral" variant="outline" :disabled="!canProceed || kind === 'count' && !countReview" @click="propose">提交审批</UButton>
+        <a v-if="currentDraft && countEditor && countReview && reviewVersion === currentDraft.version" class="touch text-link"
+          :href="`/counts/${countReview.countId}`">查看盘点审核</a>
+        <a v-if="currentDraft && approvalReview && reviewVersion === currentDraft.version" class="touch text-link" :href="`/approvals/${approvalReview.approvalId}`">查看审批</a>
+        <a v-if="canProceed" class="text-link touch" :href="`/drafts/${id}/print`">打印已保存版本</a>
+        <small v-if="blocking" class="muted">请先完成当前操作。</small>
+        <small v-else-if="dirty || workflow.dirty.value" class="muted">请先保存更改。</small>
+  </DefineActions>
+  <Shell :session="session" :title="title">
+    <EditorHeader :title="title" v-bind="heading" />
+    <UEmpty v-if="unavailable" title="草稿不可用" description="找不到此草稿，或当前账号的访问权限已变更。" />
+    <EditorWorkspace v-else :count="rowCount">
       <p v-if="error" id="draft-error" ref="draftError" tabindex="-1" class="error" role="alert">{{ errorMessage(error, fields) }}</p>
       <NavigationRetry :editor="editor" />
       <section v-if="recovery || conflict" class="panel stack" aria-label="草稿恢复">
@@ -215,24 +238,33 @@ async function propose() {
           <a class="touch text-link" :href="`/drafts/${id}`">返回已保存的草稿</a>
         </div>
       </div>
-      <template v-if="ready && (!recovery && !conflict || kind === 'receipt' && conflict?.status === 'draft') && !hasSaveToRetry && !pendingPreference">
+      <template v-if="editorReady">
         <slot v-if="$slots.editor" name="editor" :draft="workflow" />
         <ReceiptEditor v-else-if="kind === 'receipt' && currentDraft?.status !== 'posted'" :id="id" :key="editorRevision"
           v-model:dirty="dirty" :input="editorInput as ReceiptInput" :item-options="itemOptions" :place-options="placeOptions"
-          :session="session" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
+          :session="session" :stage="staged" :display="display" :remembered="rememberedDestination" :catalog-options="catalogOptions"
           :generated-lot-groups="generatedLotGroups" :can-generate-lots="canGenerateLots" :editor="editor" :error="error"
-          :saved-version="saved?.version" :conflicted="!!conflict" :recovered="(local as {destination: string; clock: string; newLots: NewDraftLot[]} | undefined)"
-          :save-draft="save" @validation="showError" @buffer="bufferReceipt" />
+          :saved-version="saved?.version" :conflicted="!!conflict"
+          :recovered="(local as { destination: string; clock: string; clockOffset?: string; newLots: NewDraftLot[] } | undefined)"
+          :save-draft="save" @validation="showError" @buffer="bufferReceipt">
+          <template #actions><ReviewActions /></template>
+        </ReceiptEditor>
         <TransferEditor v-else-if="currentDraft?.kind === 'transfer' && currentDraft.status === 'draft'" :key="editorRevision" v-model:dirty="dirty"
           :input="editorInput as TransferInput" :places="placeOptions ?? []" :display="display"
           :remembered="rememberedDestination" :editor="editor" :saved-version="saved?.version" @save="saveTransfer"
-          @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })" />
+          @buffer="workflow.update($event, { valid: $event.lines.every(line => line.to !== line.from) })">
+          <template #actions><ReviewActions /></template>
+        </TransferEditor>
         <LoanCountEditor v-else-if="loanCountOptions && currentDraft?.status !== 'posted'" :key="editorRevision"
-          :workflow="workflow" :options="loanCountOptions" :display="display" />
+          :workflow="workflow" :options="loanCountOptions" :display="display" :stage="staged">
+          <template #actions><ReviewActions /></template>
+        </LoanCountEditor>
         <template v-else-if="originalId">
           <template v-if="correctionRecord">
             <a class="touch text-link" :href="`/events/${originalId}`">查看原始凭证</a>
-            <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow" />
+            <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow">
+              <template #actions><ReviewActions /></template>
+            </CorrectionEditor>
           </template>
           <div v-else-if="correctionError" class="panel actions">
             <p class="error" role="alert">{{ errorMessage(correctionError) }}</p>
@@ -280,18 +312,38 @@ async function propose() {
       <div v-if="currentDraft?.eventId" class="actions">
         <a class="text-link touch" :href="`/events/${currentDraft.eventId}/print`">查看打印凭证</a>
       </div>
-      <div v-else-if="currentDraft && !recovery && !conflict && !hasSaveToRetry" class="actions">
-        <UButton v-if="!countEditor" class="touch" type="button" :disabled="!canProceed || kind === 'count' && (!countReview || reviewVersion !== currentDraft.version)"
-          @click="workflow.confirm">{{ busy ? '正在处理…' : '确认入账' }}</UButton>
-        <UButton v-if="!countEditor && needsProposal && (!approvalReview || reviewVersion !== currentDraft.version)" class="touch" type="button"
-          color="neutral" variant="outline" :disabled="!canProceed || kind === 'count' && !countReview" @click="propose">提交审批</UButton>
-        <a v-if="countEditor && countReview && reviewVersion === currentDraft.version" class="touch text-link"
-          :href="`/counts/${countReview.countId}`">查看盘点审核</a>
-        <a v-if="approvalReview && reviewVersion === currentDraft.version" class="touch text-link" :href="`/approvals/${approvalReview.approvalId}`">查看审批</a>
-        <a v-if="canProceed" class="text-link touch" :href="`/drafts/${id}/print`">打印已保存版本</a>
-        <small v-if="blocking" class="muted">请先完成当前操作。</small>
-        <small v-else-if="dirty || workflow.dirty.value" class="muted">请先保存更改。</small>
-      </div>
-    </template>
+      <EditorActions v-else-if="currentDraft && !inlineActions && !recovery && !conflict && !hasSaveToRetry" :count="rowCount">
+        <ReviewActions />
+      </EditorActions>
+      <template #summary>
+        <slot name="summary-context" />
+        <p v-if="!rowCount" class="muted">尚未添加物品</p>
+        <ul v-else-if="lines.length" class="stack" aria-label="明细摘要">
+          <li v-for="(line, index) in lines" :key="index" class="break-anywhere">
+            <template v-if="'itemId' in line">{{ display?.items[line.itemId]?.name ?? `第 ${index + 1} 项` }} · {{ line.qty }} {{ unitName(line.entryUnit) }}</template>
+            <template v-else>第 {{ index + 1 }} 项 · {{ line.qty }}</template>
+          </li>
+        </ul>
+        <p v-else class="muted">{{ rowCount }} 行</p>
+        <section v-if="currentDraft" class="stack" aria-label="草稿信息">
+          <dl class="details">
+            <dt>草稿编号</dt><dd>{{ currentDraft.id }}</dd>
+            <dt>版本</dt><dd>{{ currentDraft.version }}</dd>
+            <dt>状态</dt><dd>{{ currentDraft.status === 'draft' ? '待入账' : '已入账' }}</dd>
+            <dt>生效时间</dt><dd>{{ effectiveAt ? siteTime(effectiveAt) : '入账时生效' }}</dd>
+            <template v-if="'note' in currentDraft.input && currentDraft.input.note"><dt>备注</dt><dd class="verbatim">{{ currentDraft.input.note }}</dd></template>
+            <template v-if="currentDraft.kind === 'issue'"><dt>用途</dt><dd>{{ kindName(currentDraft.input.purpose) }}</dd></template>
+            <template v-if="currentDraft.kind === 'receipt' && currentDraft.input.declared">
+              <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
+            </template>
+          </dl>
+          <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
+            <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
+              {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
+            </li>
+          </ul>
+        </section>
+      </template>
+    </EditorWorkspace>
   </Shell>
 </template>

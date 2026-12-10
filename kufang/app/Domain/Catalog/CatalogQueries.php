@@ -205,8 +205,14 @@ final class CatalogQueries
 
         return $query->get()->map(static fn (stdClass $row) => match ($kind) {
             'categories' => ['id' => $row->id, 'parentId' => $row->parent_id, 'label' => $row->label, 'version' => $row->version],
-            'units' => ['code' => $row->code, 'label' => $row->label, 'categoryCode' => $row->category_code, 'scale' => $row->quantity_scale],
+            'units' => self::unitOption($row),
             default => ['code' => $row->code, 'label' => $row->label],
         })->all();
+    }
+
+    /** @return array{code:string,label:string,categoryCode:string,scale:int} */
+    public static function unitOption(stdClass $row): array
+    {
+        return ['code' => $row->code, 'label' => $row->label, 'categoryCode' => $row->category_code, 'scale' => $row->quantity_scale];
     }
 }

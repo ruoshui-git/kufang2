@@ -188,6 +188,7 @@ final class Wire
             'PUT /identifiers/{kind}/{id}/barcodes' => ['barcodes' => ['set', 'nonempty', '', false, 1000]],
             'PUT /preferences/destinations/{kind}' => ['placeId' => '?uuid'],
             'PUT /preferences/display' => ['density' => 'comfortable|compact', 'textSize' => 'normal|large'],
+            'PUT /operator/preferences/display' => ['displayDensity' => 'xcompact|compact|balanced|spacious', 'textSize' => 'normal|large'],
             'POST /events/{E}/signed-evidence' => ['uploadId' => 'uuid', 'filename' => 'text'],
             'POST /drafts/{id}/review' => $version + ['approvalId' => ['optional', 'uuid']],
             'POST /print-jobs' => ['kind' => 'event|draft|count', 'id' => 'body',

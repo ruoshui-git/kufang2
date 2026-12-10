@@ -1,75 +1,188 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { ref, shallowRef } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
-import { ApiError, api, errorMessage } from '../api'
-import PlaceFilter from '../components/reports/ReportPlaceFilter.vue'
-import Restrictions from '../components/reports/ReportRestrictions.vue'
-import Totals from '../components/reports/ReportTotals.vue'
-import { requireLogin } from '../privacy'
-import { reportPath, views, type DashboardData } from '../reportBrowse'
+import BrowsePlaceTree from '../components/browse/BrowsePlaceTree.vue'
+import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
+import ExportQueue from '../components/ExportQueue.vue'
+import ListDate from '../components/ListDate.vue'
+import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
+import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
+import { listDate } from '../locale'
+import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
+import { defaultPeriod, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
 import type { Session } from '../wire'
 
-const props = defineProps<{ session: Session; data: DashboardData }>()
-const data = shallowRef<DashboardData | null>(props.data)
-const placeId = ref(new URLSearchParams(window.location.search).get('placeId'))
-const failure = ref<ApiError>()
-const busy = ref(false)
-const placeFilterKey = ref(0)
-async function apply() {
-  if (busy.value) return
-  busy.value = true
-  data.value = null
-  failure.value = undefined
-  const path = reportPath('/dashboard', { placeId: placeId.value })
-  window.history.replaceState(window.history.state, '', path)
-  try {
-    data.value = await api<DashboardData>(path)
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) requireLogin()
-    else {
-      failure.value = error instanceof ApiError ? error : new ApiError(0, 'NETWORK')
-      if (failure.value.status === 403 || failure.value.status === 404) placeFilterKey.value++
-    }
-  } finally {
-    busy.value = false
+const props = defineProps<{
+  session: Session
+  data: DashboardData
+  dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }
+}>()
+const initial = new URLSearchParams(location.search)
+const appliedPlace = initial.get('placeId')
+const appliedCategories = (initial.get('categoryIds') ?? '').split(',').filter(Boolean)
+const appliedUncategorized = initial.get('uncategorized') === 'true'
+const placeId = ref(appliedPlace)
+const selectedPlace = computed({
+  get: () => placeId.value ? [placeId.value] : [],
+  set: ids => { placeId.value = ids.at(-1) ?? null },
+})
+const categories = ref([...appliedCategories])
+const uncategorized = ref(appliedUncategorized)
+const period = ref<ReportQuery>({})
+const periodPreset = ref<PeriodPreset | null>(null)
+const nowDay = computed(() => listDate(props.data.asOf))
+const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
+const movementBounds = computed(() => {
+  const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
+  return { from, through }
+})
+const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
+const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
+const scope = computed(() => [
+  placeName.value,
+  [categoryName.value, appliedUncategorized ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
+].join(' · '))
+const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
+const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters }))
+
+const quick = [
+  { path: '/movements/new/receipt', label: '入库', icon: 'i-lucide-package-plus' },
+  { path: '/movements/new/issue', label: '出库', icon: 'i-lucide-package-minus' },
+  { path: '/loans/new', label: '借出', icon: 'i-lucide-redo-2' },
+  { path: '/movements/new/transfer', label: '调拨', icon: 'i-lucide-arrow-right-left' },
+].filter(action => props.data.actions.some(granted => granted.href === action.path))
+const more = [
+  ...props.data.actions.filter(action => !quick.some(entry => entry.path === action.href))
+    .map(action => ({ label: action.label, to: action.href, external: true })),
+  ...Object.entries(views).map(([view, label]) => ({
+    label, to: reportPath(`/browse/${view}`, { profile: 'operator', placeId: appliedPlace }), external: true,
+  })),
+  { label: '已保存视图', to: '/saved-views', external: true },
+]
+
+function dashboardPath(overrides: ReportQuery) {
+  return reportPath('/dashboard', {
+    profile: 'operator', placeId: appliedPlace,
+    categoryIds: appliedCategories,
+    uncategorized: appliedUncategorized || null,
+    from: initial.get('from'), through: initial.get('through'), ...overrides,
+  })
+}
+
+function apply(overrides: ReportQuery = {}) {
+  location.assign(dashboardPath(overrides))
+}
+
+onMounted(() => {
+  const bounds = defaultPeriod(initial, props.session.accountId, 'dashboard', nowDay.value)
+  if (bounds && (bounds.from !== movementBounds.value.from || bounds.through !== movementBounds.value.through)) {
+    location.replace(dashboardPath(bounds))
   }
+})
+
+function resetScope(open: boolean) {
+  if (!open) return
+  placeId.value = appliedPlace
+  categories.value = [...appliedCategories]
+  uncategorized.value = appliedUncategorized
+}
+
+function resetPeriod(open: boolean) {
+  if (!open) return
+  period.value = movementBounds.value
+  periodPreset.value = null
+}
+
+function applyPeriod() {
+  savePeriodPreset(props.session.accountId, 'dashboard', periodPreset.value)
+  apply(period.value)
 }
 </script>
 
 <template>
   <Head title="库房总览" />
   <Shell :session="session">
-    <h1>库房总览</h1>
-    <nav class="actions" aria-label="报表导航">
-      <a v-for="(label, view) in views" :key="view" class="touch text-link"
-        :href="reportPath(`/browse/${view}`, { placeId: data?.cards[0]?.filters.placeId ?? null })">{{ label }}</a>
-      <a class="touch text-link" href="/saved-views">已保存视图</a>
-    </nav>
-    <form class="panel stack" aria-label="总览范围" @submit.prevent="apply">
-      <PlaceFilter :key="placeFilterKey" v-model="placeId" />
-      <UButton class="touch w-fit" type="submit" :disabled="busy">查看范围</UButton>
-    </form>
-    <p v-if="busy" role="status">正在查询…</p>
-    <p v-if="failure" class="error" role="alert">{{ errorMessage(failure) }}</p>
-    <template v-if="data">
-      <Restrictions :restrictions="data.restrictions" />
-      <section v-if="data.actions.length" class="stack" aria-label="快捷作业">
-        <h2>快捷作业</h2>
-        <div class="actions">
-          <a v-for="action in data.actions" :key="action.href" class="touch text-link" :href="action.href">{{ action.label }}</a>
-        </div>
-      </section>
-      <div class="report-cards">
-        <article v-for="card in data.cards" :key="card.label" class="panel stack">
-          <h2><a class="touch text-link" :href="reportPath(card.destination, card.filters)">{{ card.label }}</a></h2>
-          <Totals :totals="card.totals" />
-        </article>
+    <header class="dashboard-header">
+      <h1>库房总览</h1>
+      <div class="dashboard-controls">
+        <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-refresh-cw"
+          @click="apply()">刷新</UButton>
+        <UModal v-if="dashboardUi?.export && stock" title="导出库存概览" description="使用当前总览库位和截止时间预览库存导出。">
+          <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-down">导出</UButton>
+          <template #body><ExportQueue :session="session" view="stock" :query="exportQuery" /></template>
+        </UModal>
       </div>
-    </template>
+      <div class="dashboard-scope-picker">
+        <UPopover :content="{ align: 'end' }" @update:open="resetScope">
+          <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">总览范围</UButton>
+          <template #content="{ close }">
+            <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, categoryIds: categories, uncategorized: uncategorized || null })">
+              <h2>总览范围</h2>
+              <BrowsePlaceTree v-model="selectedPlace" />
+              <UButton v-if="placeId" type="button" color="neutral" variant="ghost" @click="placeId = null">所有可查看库位</UButton>
+              <template v-if="dashboardUi?.catalog">
+                <StockCategoryRail :selected="categories" @change="categories = $event" />
+                <UCheckbox v-model="uncategorized" label="包含未分类物品" />
+              </template>
+              <div class="actions">
+                <UButton type="submit">应用范围</UButton>
+                <UButton type="button" color="neutral" variant="ghost" @click="close">取消</UButton>
+              </div>
+            </form>
+          </template>
+        </UPopover>
+      </div>
+      <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
+      <nav class="dashboard-quick" aria-label="快捷作业">
+        <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
+          color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>
+        <UDropdownMenu :items="more" :modal="false" :content="{ align: 'start' }">
+          <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">更多</UButton>
+        </UDropdownMenu>
+      </nav>
+    </header>
+
+    <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
+      <template #period>
+        <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
+          <UButton class="touch" color="neutral" variant="outline" type="button"
+            trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementPeriod }}</UButton>
+          <template #content>
+            <form class="dashboard-popover stack" aria-label="流动日期" @submit.prevent="applyPeriod">
+              <ReportPeriodFields v-model="period" v-model:preset="periodPreset" :today="nowDay" dashboard />
+              <UButton type="submit">应用日期</UButton>
+            </form>
+          </template>
+        </UPopover>
+        <p class="mt-1 text-xs text-muted">日期仅影响货物流动</p>
+      </template>
+    </OperatorDashboardPanels>
   </Shell>
 </template>
 
 <style scoped>
-.report-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 1rem; }
+.dashboard-header {
+  display: grid; align-items: center; gap: .5rem;
+  grid-template-columns: minmax(9rem, 1fr) auto auto minmax(0, max-content);
+  grid-template-areas: "title controls scope range" "quick quick quick quick";
+}
+.dashboard-header h1 { grid-area: title; margin: 0; }
+.dashboard-controls, .dashboard-quick { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.dashboard-controls { grid-area: controls; }
+.dashboard-quick { grid-area: quick; }
+.dashboard-scope-picker { grid-area: scope; }
+.dashboard-scope { grid-area: range; color: var(--secondary); font-size: var(--text-label); max-width: 38vw; overflow-wrap: anywhere; }
+.dashboard-popover { width: min(22rem, calc(100vw - 2rem)); max-height: min(70vh, 40rem); overflow: auto; padding: .9rem; }
+@media (max-width: 800px) {
+  .dashboard-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title scope" "range range" "quick quick" "controls controls";
+  }
+  .dashboard-scope { text-align: end; max-width: none; }
+  .dashboard-controls { justify-content: flex-end; }
+}
+@media (max-width: 599px) {
+  .dashboard-quick :deep(.quick-action) { flex: 1; min-width: 3.6rem; flex-direction: column; gap: .25rem; min-height: 3.75rem; justify-content: center; }
+}
 </style>

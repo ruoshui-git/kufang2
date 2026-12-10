@@ -16,6 +16,10 @@ final class Notifications
 {
     public const EVENTS = ['movement', 'correction', 'count'];
 
+    public const KINDS = [...self::EVENTS, 'export', 'digest'];
+
+    private const PAGE_BATCH = 200;
+
     public function __construct(private readonly Store $store, private readonly Access $access) {}
 
     public static function event(Store $store, string $id, string $kind, string $actor, string $now): void
@@ -63,42 +67,84 @@ final class Notifications
         return $input;
     }
 
-    /** @param array{cursor: ?string, limit: int, unreadOnly: bool} $filter
-     * @return array{rows: list<array<string, mixed>>, unreadCount: int, nextCursor: ?string}
+    /** @param array{cursor: ?string, limit: int, unreadOnly: bool, kinds?:list<string>} $filter
+     * @return array{rows: list<array<string, mixed>>, unreadCount: int, nextCursor: ?string, kindCounts?:list<array{kind:string,count:int}>}
      */
     public function page(array $filter): array
     {
         $query = $this->store->table('inbox_notice')->where('account_id', $this->access->actor);
-        $resource = 'inbox:created-desc';
+        $operator = isset($filter['kinds']);
+        $resource = $operator ? 'operator-inbox:created-desc' : 'inbox:created-desc';
+        if ($operator) {
+            $filter['_authRevision'] = $this->access->authorizationRevision();
+        }
         $cursor = PageCursor::position($this->access, $resource, $filter);
-        $unreadCount = 0;
-        foreach ((clone $query)->whereNull('read_at')->lazyById(100) as $notice) {
-            if ($this->visible($notice) !== null) {
-                $unreadCount++;
+        $before = '(created_at, id) < (CAST(? AS timestamptz), CAST(? AS uuid))';
+        if ($cursor !== null) {
+            $query->select('inbox_notice.*')->selectRaw($before.' AS after_cursor', $cursor);
+            if (! $operator) {
+                $query->where(fn ($candidate) => $candidate->whereNull('read_at')->orWhereRaw($before, $cursor));
             }
         }
         if ($filter['unreadOnly']) {
             $query->whereNull('read_at');
         }
-        if ($cursor !== null) {
-            $query->whereRaw('(created_at, id) < (CAST(? AS timestamptz), CAST(? AS uuid))', $cursor);
-        }
+        $query->orderByDesc('created_at')->orderByDesc('id')->limit(self::PAGE_BATCH);
+
+        $unreadCount = 0;
+        $kindCounts = array_fill_keys(self::KINDS, 0);
         $rows = [];
+        $kinds = $filter['kinds'] ?? [];
+        $hasNext = false;
+        $lastScanned = null;
+        $digestEnabled = null;
+        $events = new InboxEventVisibility($this->store, $this->access);
+        // Each batch supplies both the page and its counts from the same authorized notices.
+        do {
+            $batch = clone $query;
+            if ($lastScanned !== null) {
+                $batch->whereRaw($before, [$lastScanned->created_at, $lastScanned->id]);
+            }
+            if (! $operator && $hasNext) {
+                // The legacy view needs only its unread total after the next page is established.
+                $batch->whereNull('read_at');
+            }
+            $notices = $batch->get();
+            $sources = $this->visibleSources($notices->all(), $events, $digestEnabled);
+            foreach ($notices as $notice) {
+                $source = $sources[$notice->kind][$notice->source_key] ?? null;
+                if ($source === null) {
+                    continue;
+                }
+                if ($notice->read_at === null) {
+                    $unreadCount++;
+                }
+                $kindCounts[$notice->kind]++;
+                if ($hasNext || ! ($notice->after_cursor ?? true) || ($kinds !== [] && ! in_array($notice->kind, $kinds, true))) {
+                    continue;
+                }
+                if (count($rows) === $filter['limit']) {
+                    $hasNext = true;
+                } else {
+                    $rows[] = self::entry($notice, $source);
+                }
+            }
+            $lastScanned = $notices->last();
+        } while ($notices->count() === self::PAGE_BATCH);
+
         $next = null;
-        foreach ($query->orderByDesc('created_at')->orderByDesc('id')->lazy(100) as $notice) {
-            $source = $this->visible($notice);
-            if ($source === null) {
-                continue;
-            }
-            if (count($rows) === $filter['limit']) {
-                $last = $rows[array_key_last($rows)];
-                $next = PageCursor::token($this->access, $resource, $filter, [$last['createdAt'], $last['id']]);
-                break;
-            }
-            $rows[] = self::entry($notice, $source);
+        if ($hasNext) {
+            $last = $rows[array_key_last($rows)];
+            $next = PageCursor::token($this->access, $resource, $filter, [$last['createdAt'], $last['id']]);
         }
 
-        return ['rows' => $rows, 'unreadCount' => $unreadCount, 'nextCursor' => $next];
+        $result = ['rows' => $rows, 'unreadCount' => $unreadCount, 'nextCursor' => $next];
+        if ($operator) {
+            $result['kindCounts'] = array_map(static fn (string $kind, int $count): array => ['kind' => $kind, 'count' => $count],
+                array_keys($kindCounts), array_values($kindCounts));
+        }
+
+        return $result;
     }
 
     public function notice(string $id): stdClass
@@ -128,18 +174,64 @@ final class Notifications
         return self::entry($row, $source);
     }
 
-    /** @return array<string, mixed>|null */
-    private function visible(stdClass $notice): ?array
+    /** @param list<stdClass> $notices
+     * @return array<string, array<array-key, array<string, mixed>>>
+     */
+    private function visibleSources(array $notices, InboxEventVisibility $events, ?bool &$digestEnabled): array
     {
-        try {
-            return $this->source($notice->kind, $notice->source_key);
-        } catch (ApiError $error) {
-            if ($error->error !== 'NOT_FOUND') {
-                throw $error;
+        $sources = [];
+        $eventIds = [];
+        $days = [];
+        foreach ($notices as $notice) {
+            if ($notice->kind === 'digest') {
+                $days[] = $notice->source_key;
+            } elseif ($notice->kind === 'export') {
+                try {
+                    $sources['export'][$notice->source_key] = ExportWork::notification($this->store, $this->access, $notice->source_key);
+                } catch (ApiError $error) {
+                    if ($error->error !== 'NOT_FOUND') {
+                        throw $error;
+                    }
+                }
+            } else {
+                $eventIds[] = $notice->source_key;
             }
+        }
+        if ($eventIds !== []) {
+            $visible = array_fill_keys($events->visible(array_values(array_unique($eventIds))), true);
+            foreach ($notices as $notice) {
+                if (in_array($notice->kind, self::EVENTS, true) && isset($visible[$notice->source_key])) {
+                    $sources[$notice->kind][$notice->source_key] = ['href' => '/events/'.$notice->source_key];
+                }
+            }
+        }
+        if ($days !== [] && ($digestEnabled ??= $this->preferences()['dailyExpiryDigest'])) {
+            $digests = $this->store->table('expiry_digest')->where('account_id', $this->access->actor)->whereIn('site_day', $days)->get();
+            foreach ($digests as $row) {
+                if (($digest = $this->digestSource($row->site_day, $row)) !== null) {
+                    $sources['digest'][$row->site_day] = $digest;
+                }
+            }
+        }
 
+        return $sources;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function digestSource(string $day, stdClass $row): ?array
+    {
+        if ($row->required_places === '{}') {
             return null;
         }
+        $places = explode(',', trim($row->required_places, '{}'));
+        if (! array_all($places, $this->access->placeVisible(...))) {
+            return null;
+        }
+
+        return [
+            'href' => '/browse/expiry?'.http_build_query(['asOfDay' => $day] + (count($places) === 1 ? ['placeId' => $places[0]] : [])),
+            'day' => $day, 'expired' => (int) $row->expired_rows, 'soon' => (int) $row->soon_rows,
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -150,16 +242,10 @@ final class Notifications
         }
         if ($kind === 'digest') {
             $row = $this->store->table('expiry_digest')->where(['account_id' => $this->access->actor, 'site_day' => $source])->first();
-            ApiError::require($row !== null && $row->required_places !== '{}' && $this->preferences()['dailyExpiryDigest'], 'NOT_FOUND');
-            $places = explode(',', trim($row->required_places, '{}'));
-            foreach ($places as $place) {
-                $this->access->visiblePlace($place);
-            }
+            $digest = $row === null ? null : $this->digestSource($source, $row);
+            ApiError::require($digest !== null && $this->preferences()['dailyExpiryDigest'], 'NOT_FOUND');
 
-            return [
-                'href' => '/browse/expiry?'.http_build_query(['asOfDay' => $source] + (count($places) === 1 ? ['placeId' => $places[0]] : [])),
-                'day' => $source, 'expired' => (int) $row->expired_rows, 'soon' => (int) $row->soon_rows,
-            ];
+            return $digest;
         }
 
         $scope = new WriteScope($this->store, $this->access);

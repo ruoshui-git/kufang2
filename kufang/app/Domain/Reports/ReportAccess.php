@@ -5,7 +5,11 @@ namespace App\Domain\Reports;
 use App\Domain\Access\Access;
 use App\Domain\Audit\EventRecords;
 use App\Domain\Catalog\Identifiers;
+use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Commissioning\GoLiveQueries;
+use App\Domain\Counts\Counts;
 use App\Domain\People\People;
+use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 
@@ -21,6 +25,9 @@ final class ReportAccess
     /** @var array<string, list<string>|null> */
     private array $activityScopes = [];
 
+    /** @var array<string,bool> */
+    private array $openingLinks = [];
+
     /** @var array<string, true>|null */
     private readonly ?array $documentPlaces;
 
@@ -28,7 +35,7 @@ final class ReportAccess
     public function __construct(
         private readonly Store $store,
         private readonly Access $access,
-        string $now,
+        private readonly string $now,
         private readonly ?array $export = null,
     ) {
         $this->events = new EventRecords($store, $access, $now);
@@ -48,7 +55,17 @@ final class ReportAccess
             return array_values($leaves);
         }
 
-        return array_values(array_intersect($this->access->readableStorablePlaces(), $this->access->descendants($query['placeId'] ?? null)));
+        $readable = $this->access->readableStorablePlaces();
+        if (isset($query['placeIds'])) {
+            $selected = [];
+            foreach ($query['placeIds'] as $root) {
+                $selected += array_fill_keys($this->access->descendants($root), true);
+            }
+
+            return array_values(array_intersect($readable, array_keys($selected)));
+        }
+
+        return array_values(array_intersect($readable, $this->access->descendants($query['placeId'] ?? null)));
     }
 
     /** @return list<string> */
@@ -57,11 +74,88 @@ final class ReportAccess
         return array_values(array_filter($this->access->descendants($root, false), $this->access->placeVisible(...)));
     }
 
+    /** @param list<string> $scope
+     * @param  array<string,mixed>  $query
+     */
+    public function activityInPlaces(array $scope, array $query): bool
+    {
+        $roots = $query['placeIds'] ?? (isset($query['placeId']) ? [$query['placeId']] : []);
+
+        return $roots === [] || array_any($roots, fn ($root) => array_intersect($scope, $this->eligiblePlaces($root)) !== []);
+    }
+
+    /** @param list<string> $places
+     * @return list<array{label:string,href:string}>
+     */
+    public function countLinks(string $id, string $owner, array $places, string $cutoff): array
+    {
+        $links = [];
+        if ($owner === $this->access->actor) {
+            try {
+                (new Counts($this->store, $this->access, [], $this->now))->review($id);
+                $links[] = ['label' => '查看盘点观察', 'href' => '/counts/'.$id];
+            } catch (ApiError $error) {
+                if ($error->error !== 'NOT_FOUND') {
+                    throw $error;
+                }
+            }
+        }
+        $rooms = [];
+        $topology = new Places($this->store, $this->access);
+        foreach ($places as $place) {
+            $room = $topology->visibleRoom($place);
+            if ($room !== null) {
+                $rooms[$room] = true;
+            }
+        }
+        ksort($rooms, SORT_STRING);
+        foreach (array_keys($rooms) as $room) {
+            if ($this->openingLinks[$room] ??= $this->openingVisible($room, $cutoff)) {
+                $links[] = ['label' => '查看期初状态', 'href' => '/admin/places/rooms/'.$room.'/go-live'];
+            }
+        }
+
+        return $links;
+    }
+
+    private function openingVisible(string $room, string $cutoff): bool
+    {
+        $opening = $this->store->table('opening_revision as r')->join('event as e', 'e.id', '=', 'r.event_id')
+            ->where('r.room_id', $room)->where('e.effective_at', '<=', $cutoff)
+            ->orderByDesc('e.effective_at')->orderByDesc('e.id')->value('r.event_id');
+        if ($opening === null || $this->event((string) $opening) === null) {
+            return false;
+        }
+        try {
+            (new GoLiveQueries($this->store, $this->access))->status($room);
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
     /** @param array<string,mixed> $query */
     public function authorize(string $view, array $query): void
     {
         if (isset($query['placeId'])) {
             $this->access->visiblePlace($query['placeId']);
+        }
+        foreach ($query['placeIds'] ?? [] as $root) {
+            $this->access->visiblePlace($root);
+        }
+        if (isset($query['categoryIds'])) {
+            ApiError::require($this->access->mode('catalog_read') === 'direct'
+                && $this->store->table('category')->whereIn('id', $query['categoryIds'])->count() === count($query['categoryIds']), 'NOT_FOUND');
+        }
+        if (isset($query['baseUnits'])) {
+            // Scoped report metrics expose base-unit codes independently of catalog labels.
+            ApiError::require($this->store->table('unit')->whereIn('code', $query['baseUnits'])->count()
+                === count($query['baseUnits']), 'NOT_FOUND');
         }
         if (isset($query['itemId'])) {
             $this->access->visibleItem($query['itemId']);
@@ -166,10 +260,62 @@ final class ReportAccess
         return $this->eventScopes[$id] = $places;
     }
 
-    /** @param list<int|string> $events */
-    public static function guardEventCustody(Store $store, array $events): void
+    /** @param list<string> $ids IDs from the current event snapshot.
+     * @return array<array-key,list<string>>
+     */
+    public function documentScopes(array $ids): array
     {
-        $units = [];
+        $scopes = [];
+        if ($this->export !== null) {
+            foreach ($ids as $id) {
+                if (($scope = $this->event($id)) !== null) {
+                    $scopes[$id] = $scope;
+                }
+            }
+
+            return $scopes;
+        }
+
+        // Retained count observations and opening evidence use their native
+        // whole-event walk, including the pre-D-032 room fallback.
+        $retained = $this->store->table('count_session')->whereIn('event_id', $ids)->select('event_id')
+            ->union($this->store->table('opening_revision')->whereIn('event_id', $ids)->select('event_id'));
+        $special = array_fill_keys($retained->pluck('event_id')->all(), true);
+        $places = $this->store->table('event_place')->whereIn('event_id', $ids)->select('event_id', 'place_id')
+            ->union($this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
+                ->whereIn('d.event_id', $ids)->select('d.event_id', 'la.source_place_id'));
+        $byEvent = $places->get()->groupBy('event_id');
+
+        // Allocation foreign keys already prove item and lot existence. Test
+        // current tagged custody using the same authorizer as visibleUnit().
+        $visibleUnits = $this->store->table('tracked_unit as unit')->select('unit.id');
+        (new UnitVisibility($this->store, $this->access))->apply($visibleUnits, 'unit.id');
+        $hiddenTrace = $this->store->table('allocation')->whereIn('event_id', $ids)->whereNotNull('tracked_unit_id')
+            ->whereNotIn('tracked_unit_id', $visibleUnits)->distinct()->pluck('event_id')->all();
+        $hidden = array_fill_keys($hiddenTrace, true);
+        foreach ($ids as $id) {
+            if (isset($special[$id])) {
+                $scope = $this->event($id);
+            } else {
+                $scope = ($byEvent[$id] ?? collect())->pluck('place_id')->sort(SORT_STRING)->values()->all();
+                if (isset($hidden[$id]) || ! array_all($scope, $this->access->placeVisible(...))) {
+                    continue;
+                }
+            }
+            if ($scope !== null) {
+                $scopes[$id] = $scope;
+            }
+        }
+
+        return $scopes;
+    }
+
+    /** @param list<int|string> $events
+     * @param  list<string>  $additionalUnits
+     */
+    public static function guardEventCustody(Store $store, array $events, array $additionalUnits = []): void
+    {
+        $units = array_fill_keys($additionalUnits, true);
         foreach (array_chunk($events, 1_000) as $ids) {
             // These are the immutable unit references checked by WriteScope::wholeEvent.
             $allocations = $store->table('allocation')->whereIn('event_id', $ids)

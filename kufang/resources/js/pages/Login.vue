@@ -5,6 +5,7 @@ import Shell from '../OperatorShell.vue'
 import FieldInput from '../components/FieldInput.vue'
 import { ApiError, api, errorMessage } from '../api'
 import { csrfToken, forgetLogin, rememberLogin } from '../privacy'
+import { destinations } from '../operatorRoutes'
 import type { LoginResult, Session } from '../wire'
 
 const { session } = defineProps<{ session: Session | null; data: null }>()
@@ -26,7 +27,7 @@ async function signIn() {
       body: JSON.stringify({ login: login.value, password: password.value }),
     })
     rememberLogin(data)
-    window.location.replace('/holdings')
+    window.location.replace(destinations.home.href)
   } catch (failure) {
     error.value = failure instanceof ApiError ? failure : new ApiError(0, 'NETWORK')
     await nextTick()
@@ -43,7 +44,7 @@ async function signIn() {
   <Shell :session="canContinue ? session : null">
     <section class="login-panel panel stack">
       <h1>登录库房</h1>
-      <UButton v-if="canContinue" class="touch justify-center" to="/holdings">进入库存</UButton>
+      <UButton v-if="canContinue" class="touch justify-center" :to="destinations.home.href" external>进入库房</UButton>
       <form v-else class="stack" aria-label="登录" @submit.prevent="signIn">
         <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">
           {{ errorMessage(error, { '/login': '账号', '/password': '密码' }) }}

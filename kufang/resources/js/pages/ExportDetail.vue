@@ -5,7 +5,7 @@ import Shell from '../OperatorShell.vue'
 import { ApiError, api, handleAccessError, useCommand } from '../api'
 import ExportTotals from '../components/ExportTotals.vue'
 import { exportError, exportStatuses, exportViews, pendingExport, type ExportJob } from '../exportJobs'
-import { siteTime } from '../locale'
+import ListDate from '../components/ListDate.vue'
 import type { Session } from '../wire'
 
 const props = defineProps<{ data: ExportJob; session: Session }>()
@@ -61,7 +61,7 @@ async function retry() {
 
 <template>
   <Head title="导出详情" />
-  <Shell :session="session">
+  <Shell :session="session" title="导出详情">
     <Link href="/exports" class="text-link touch">返回导出任务</Link>
     <h1>导出详情</h1>
     <template v-if="job">
@@ -75,7 +75,7 @@ async function retry() {
         </template>
         <template v-if="job.manifest">
           <dt>报表</dt><dd>{{ exportViews[job.manifest.query.view] }}</dd>
-          <dt>生效截止</dt><dd><time :datetime="job.manifest.asOf">{{ siteTime(job.manifest.asOf) }}</time></dd>
+          <dt>生效截止</dt><dd><ListDate :value="job.manifest.asOf" cutoff /></dd>
           <dt>校验值（SHA-256）</dt><dd class="long"><code>{{ job.manifest.digest }}</code></dd>
         </template>
       </dl>

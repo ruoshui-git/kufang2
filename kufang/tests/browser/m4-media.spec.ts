@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { crc32, deflateSync } from 'node:zlib'
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { test } from './worker-fixture.ts'
 import type { ItemMediaData } from '../../resources/js/media.ts'
 import { connectFixtureDb, fixtureOrigin, pdfFixture, runFixtureWorker, seedScenario, synthetic, wire } from './fixtures.ts'
 
@@ -32,7 +33,7 @@ async function login(page: Page, actor: { login: string; password: string }) {
   await page.getByLabel('账号').fill(actor.login)
   await page.getByLabel('密码').fill(actor.password)
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/holdings$/)
+  await expect(page).toHaveURL(/\/dashboard$/)
 }
 
 async function capture(page: Page, name: string) {
@@ -107,7 +108,7 @@ test('choose and reorder gallery images, retain a cover, then reauthorize browse
   const images = [png(41), png(142)]
   await add(page, '添加图片或附件', '合成一.png', 'image/png', images[0])
   await add(page, '添加图片或附件', '合成二.png', 'image/png', images[1])
-  const gallery = page.locator('ol').getByRole('listitem')
+  const gallery = page.getByRole('list', { name: '图片库' }).getByRole('listitem')
   await gallery.nth(1).getByRole('button', { name: '上移' }).click()
   await expect(gallery.first()).toContainText('合成二.png')
   await gallery.first().getByRole('button', { name: '设为封面' }).click()
@@ -130,7 +131,7 @@ test('choose and reorder gallery images, retain a cover, then reauthorize browse
   const retained = await wire<ItemMediaData>(page.request, scoped)
   expect(retained.scopes[0].retained[0].id).toBe(scope.cover?.id)
   expect(await (await page.request.get(retained.scopes[0].retained[0].originalUrl)).body()).toEqual(images[1])
-  await page.goto('/holdings')
+  await page.goto('/browse/stock?profile=operator')
   const db = await connectFixtureDb()
   try {
     await db.query("INSERT INTO kufang.capability (account_id,name,place_id,mode) VALUES ($1,'read',$2,'deny')", [seed.principal.accountId, seed.origin])

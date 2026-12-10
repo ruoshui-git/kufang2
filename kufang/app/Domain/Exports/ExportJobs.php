@@ -3,6 +3,8 @@
 namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
+use App\Domain\Places\Places;
+use App\Domain\Reports\ReportQuery;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -45,16 +47,28 @@ final class ExportJobs
     private function authorize(stdClass $row, bool $guard = false): void
     {
         $sets = [self::decode($row->admission)];
-        if ($row->published_dependencies !== null) {
-            $sets[] = self::decode($row->published_dependencies);
+        $published = $row->published_dependencies === null ? null : self::decode($row->published_dependencies);
+        if ($published !== null) {
+            $sets[] = $published;
         }
-        ExportDependencies::check($this->store, $this->access, self::decode($row->scope), self::decode($row->request)['view'], $sets, $guard);
+        $input = self::decode($row->request);
+        ExportDependencies::check($this->store, $this->access, self::decode($row->scope), $input['view'], $sets, $guard);
+        // A ready artifact must prove which readable search facts were used.
+        ApiError::require($row->state !== 'done' || ($published['searchFacts'] ?? false)
+            || ! ExportReadDependencies::needsSearchEvidence($input['view'], $input['query']), 'NOT_FOUND');
+        ApiError::require($row->state !== 'done' || isset($published['traceTargets'])
+            || ! ExportReadDependencies::needsTraceEvidence($input['query']), 'NOT_FOUND');
+        if (($input['query']['profile'] ?? null) === 'operator') {
+            ApiError::require($row->state !== 'done' || ($published['operatorFacts'] ?? false)
+                || ! ExportReadDependencies::needsProjectionEvidence($input['query']), 'NOT_FOUND');
+            ExportQuery::authorize($this->store, $this->access, $input);
+        }
     }
 
     /** @param array<string, mixed> $query
      * @return array<string, mixed>
      */
-    public function listing(array $query): array
+    public function listing(array $query, bool $forPage = false): array
     {
         foreach (array_keys($query) as $key) {
             ApiError::require(in_array($key, ['cursor', 'limit'], true), 'INVALID_FIELD', '/'.$key);
@@ -89,11 +103,33 @@ final class ExportJobs
                     return ['rows' => $rows, 'nextCursor' => PageCursor::token($this->access, 'm4_exports', $filter, $next)];
                 }
                 $next = $position;
-                $rows[] = self::present($row);
+                $data = self::present($row);
+                if ($forPage) {
+                    $data['presentation'] = $this->pagePresentation($row);
+                }
+                $rows[] = $data;
             }
         } while ($batch->count() === 100);
 
         return ['rows' => $rows, 'nextCursor' => null];
+    }
+
+    /** @return array{createdAt: string, view: string, scopeLabel: string, format: string} */
+    private function pagePresentation(stdClass $row): array
+    {
+        $input = self::decode($row->request);
+        $root = $input['query']['placeId'] ?? null;
+        $scope = '可导出库位';
+        if ($root !== null) {
+            $scope = '指定库位';
+            if ($this->access->placeVisible($root)) {
+                $place = (new Places($this->store, $this->access))->summary($root);
+                $scope = $place['label'].' · '.$place['codePath'];
+            }
+        }
+
+        return ['createdAt' => Wire::instant($row->requested_at), 'view' => $input['view'],
+            'scopeLabel' => $scope, 'format' => $input['format']];
     }
 
     /** @return array<string, mixed> */
@@ -145,6 +181,12 @@ final class ExportJobs
     public function queue(array $input, string $now, string $session): CommandResult
     {
         $scope = ExportQuery::scope($this->access, $input['query']['placeId'] ?? null);
+        if (($input['query']['profile'] ?? null) === 'operator') {
+            $cutoff = ReportQuery::cutoff($input['query'], $now, '/query');
+            $pinned = array_replace($input['query'], ['asOf' => $cutoff, 'asOfDay' => null]);
+            $input['query'] = ReportQuery::period($input['view'], $pinned, $cutoff, '/query');
+            $input['projectionVersion'] = ExportQuery::OPERATOR_PROJECTION;
+        }
         // The command owns the current account and topology guards. A sibling
         // connection can read one consistent relation without changing the
         // receipt transaction's READ COMMITTED write and lock semantics.
@@ -195,7 +237,11 @@ final class ExportJobs
     {
         ExportDependencies::check($this->store, $this->access, $scope, $input['view'], [$admission], guard: true);
         $id = (string) Str::uuid();
-        $outbox = $this->store->enqueue('m4_export', $id, $this->access->actor, $now, ['exportId' => $id, 'sessionDigest' => $session]);
+        $payload = ['exportId' => $id, 'sessionDigest' => $session];
+        if (isset($input['projectionVersion'])) {
+            $payload['projectionVersion'] = $input['projectionVersion'];
+        }
+        $outbox = $this->store->enqueue('m4_export', $id, $this->access->actor, $now, $payload);
         $input['query'] = (object) $input['query'];
         $this->store->table('m4_export_job')->insert([
             'id' => $id, 'owner_id' => $this->access->actor, 'requested_at' => $now, 'request' => Wire::canonical($input),

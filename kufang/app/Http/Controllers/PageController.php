@@ -4,12 +4,20 @@ namespace App\Http\Controllers;
 
 use App\Domain\Access\Access;
 use App\Domain\Access\AccountQueries;
+use App\Domain\Catalog\Identifiers;
 use App\Domain\Catalog\ReceiptOptions;
 use App\Domain\Catalog\UnitVisibility;
+use App\Domain\Commissioning\GoLiveQueries;
+use App\Domain\Counts\CountBrowse;
 use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
+use App\Domain\Exports\ExportJobs;
+use App\Domain\Media\ItemCoverBatch;
+use App\Domain\Operator\OperatorPicker;
+use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
+use App\Domain\Reports\OperatorDashboard;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\ExecutionContext;
 use App\Domain\Shared\Store;
@@ -19,6 +27,7 @@ use App\Http\InventoryQueries;
 use App\Http\LoanCountQueries;
 use App\Http\M4\Endpoints;
 use App\Http\M4\MediaEndpoints;
+use App\Http\M4\ReportEndpoints;
 use App\Http\MovementQueries;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -43,27 +52,101 @@ final class PageController
                     }
                     $access = null;
                 }
+                $environment = match (config('kufang.ui_environment')) {
+                    'development' => 'development',
+                    'sample' => 'sample',
+                    'staging' => 'staging',
+                    default => null,
+                };
+                $shell = ['session' => $access?->session(), 'uiEnvironment' => $environment, 'accountLabel' => $access?->login];
                 if ($access === null || $query === null) {
-                    return ['session' => $access?->session(), 'data' => null];
+                    return $shell + ['data' => null];
                 }
 
                 $target = [];
                 foreach ($request->route()?->parameters() ?? [] as $key => $value) {
                     $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
                 }
-                $sections = $this->sections($access);
                 $now = $context->now();
-                $props = [
-                    'session' => $access->session(),
+                if (in_array($component, ['DraftReview', 'LoanSettlement'], true) && $request->header('X-Inertia') === 'true'
+                    && $request->header('X-Inertia-Partial-Component') === $component
+                    && $request->header('X-Inertia-Partial-Data') === 'settlementCandidates') {
+                    if ($component === 'LoanSettlement') {
+                        InventoryQueries::read($store, $access, $query, $target, $request, $now);
+                    } elseif ($query === 'GET /drafts/{id}') {
+                        $draft = (new Drafts($store, $access))->read($target['id']);
+                        ApiError::require($draft['kind'] === 'settlement' && $draft['status'] === 'draft', 'NOT_FOUND');
+                    } else {
+                        ApiError::require($request->routeIs('settlements.create'), 'NOT_FOUND');
+                    }
+
+                    return ['settlementCandidates' => (new OperatorPicker($store, $access, $now))
+                        ->read(InventoryQueries::query($request), settlementEditor: true)];
+                }
+                $sections = $this->sections($access);
+                $props = $shell + [
                     'adminSections' => $sections,
-                    'displayPreferences' => InventoryQueries::read(
-                        $store, $access, 'GET /preferences/display', [], Request::create('/'), $now,
-                    ),
+                    'displayPreferences' => (new DisplayPreferences($store, $access))->operator(),
                 ];
+                if (in_array($component, ['DraftReview', 'MovementDraft', 'LoanSettlement', 'CountReview', 'ApprovalReview'], true)) {
+                    $props['editorUnitLabels'] = Inertia::always((object) ($access->mode('catalog_read') === 'direct'
+                        ? $store->table('unit')->pluck('label', 'code')->all() : []));
+                }
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
                     try {
-                        return $props + ['data' => $endpoint::read($store, $access, $query, $target, $request, $now)];
+                        $data = match ($component) {
+                            'Dashboard' => (new OperatorDashboard($store, $access, $now))
+                                ->page(InventoryQueries::query($request) + ['profile' => 'operator']),
+                            'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
+                            'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true),
+                            default => $endpoint::read($store, $access, $query, $target, $request, $now),
+                        };
+                        if ($component === 'OperatorItem') {
+                            $props['canEditItem'] = $access->mode('catalog_read') === 'direct'
+                                && $access->mode('catalog_write') === 'direct';
+                        }
+                        if ($component === 'Dashboard') {
+                            $recentMovementDisplay = $data['recentMovementDisplay'];
+                            $data = $data['data'];
+                            $catalog = $access->mode('catalog_read') === 'direct';
+                            $scope = $access->descendants($data['cards'][0]['filters']['placeId']);
+                            $props['dashboardUi'] = [
+                                'catalog' => $catalog,
+                                'export' => array_any(array_intersect($scope, $access->readableStorablePlaces()),
+                                    fn ($place) => $access->mode('report', $place) === 'direct'),
+                                'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
+                                'recentMovementDisplay' => $recentMovementDisplay,
+                            ];
+                        }
+                        if (str_starts_with($query, 'GET /browse/') && isset($data['operator'])) {
+                            $catalog = $access->mode('catalog_read') === 'direct';
+                            $places = $access->readableStorablePlaces();
+                            $selection = match ($data['view']) {
+                                'stock', 'expiry' => ['receipt', 'issue', 'transfer', 'lend'],
+                                'loans' => ['settle'],
+                                'damage' => ['repair', 'dispose'],
+                                default => [],
+                            };
+                            $create = match ($data['view']) {
+                                'movements' => ['receipt', 'issue', 'transfer', 'damage'],
+                                'loans' => ['lend', 'settle'],
+                                default => [],
+                            };
+                            $operations = new CountBrowse($store, $access, $now);
+                            $props['stockUi'] = [
+                                'catalog' => $catalog,
+                                'createItem' => $query === 'GET /browse/stock' && $catalog && $access->mode('catalog_write') === 'direct',
+                                'createOperations' => array_values(array_filter($create, fn ($action) => $operations->operationPlaces($action) !== [])),
+                                'export' => array_any($places, fn ($place) => $access->mode('report', $place) === 'direct'),
+                                'selection' => array_values(array_filter($selection, fn ($action) => array_any($places,
+                                    fn ($place) => $access->mode($action, $place) === 'direct'
+                                        || ($action === 'dispose' && $access->mode($action, $place) === 'approval')))),
+                                'unitLabels' => (object) ($catalog ? $store->table('unit')->pluck('label', 'code')->all() : []),
+                            ];
+                        }
+
+                        return $props + ['data' => $data];
                     } catch (ApiError $error) {
                         if ($error->error === 'UNAUTHENTICATED') {
                             throw $error;
@@ -71,6 +154,9 @@ final class PageController
 
                         return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
                     }
+                }
+                if ($component === 'More') {
+                    return $props;
                 }
                 if ($component === 'Operations') {
                     return $props + ['data' => $this->operations($store, $access)];
@@ -102,18 +188,24 @@ final class PageController
                 }
 
                 $data = match (true) {
-                    $component === 'Holdings' => InventoryQueries::pageHoldings($store, $access, $request, $now),
                     $component === 'PrintableRecord' && $query === 'GET /events/{E}' => InventoryQueries::read(
                         $store, $access, 'GET /events/{E}/record', $target, $request, $now,
                     )['posted'],
                     default => InventoryQueries::read($store, $access, $query, $target, $request, $now),
                 };
-                $display = $this->display($component, $data, $store, $access);
-                if ($component === 'Holdings') {
-                    // Stock sort, filter and pagination already reload this prop together.
-                    return $props + ['data' => $data + ['display' => $display]];
+                if ($component === 'OperatorPlace') {
+                    $data['roomId'] = (new Places($store, $access))->visibleRoom($data['id']);
                 }
+                $display = $this->display($component, $data, $store, $access);
                 $props += ['data' => $data, 'display' => $display];
+                if ($component === 'OperatorTrace') {
+                    $props['canViewItem'] = $this->detailItemVisible($access, $data['itemId']);
+                }
+                if ($component === 'OperatorPlace') {
+                    $props['canManagePlace'] = in_array('places', $sections, true)
+                        && $access->mode('manage_places', $data['id']) === 'direct';
+                    $props['roomStatusHref'] = $this->roomStatusHref($store, $access, $data['roomId']);
+                }
                 if ($component === 'DraftReview') {
                     $props += $this->draftEditor($store, $access, $request, $data, $now);
                     $props['review'] = (new DraftReviews($store, $access))->status($data['id']);
@@ -121,22 +213,39 @@ final class PageController
                 if ($component === 'ApprovalReview') {
                     $props['review'] = MovementQueries::approvalReview($store, $access, $target['id']);
                 }
-                if ($component === 'DamageQueue') {
-                    $props['damageOptions'] = MovementQueries::damageOptions($store, $access, $data['rows']);
-                }
                 if ($component === 'LoanSettlement') {
                     $props['placeOptions'] = $this->operationPlaces($store, $access, 'settle');
                 }
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
                 }
-                if ($component === 'LoanList') {
-                    $props['loanFilters'] = LoanCountQueries::loanFilters($store, $access, $now);
+                if ($component === 'LoanDetail') {
+                    $places = (new CountBrowse($store, $access, $now))->operationPlaces('settle');
+                    $props['canSettle'] = array_any($data['allocations'], static fn ($row) => $row['remaining'] !== '0'
+                        && in_array($row['origin'], $places, true)
+                        && ($row['unitId'] === null || isset($display['units']->{$row['unitId']})));
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, array_column((array) $display['items'], 'baseUnit'));
+                    $props['visibleItems'] = array_values(array_filter(array_keys((array) $display['items']),
+                        fn ($id) => $this->detailItemVisible($access, $id)));
+                    $identifiers = new Identifiers($store, $access);
+                    $props['visibleLots'] = array_values(array_filter(array_keys((array) $display['lots']), $identifiers->lotVisible(...)));
                 }
                 if ($component === 'CountReview') {
                     $props['countContext'] = LoanCountQueries::countContext($store, $access, $target['id']);
                 }
                 if ($component === 'EventDetail') {
+                    if ($props['data']['opening'] !== null) {
+                        $props['data']['opening']['source'] = null;
+                        $keys = array_column([...$data['opening']['before'], ...$data['opening']['target']], 'key');
+                        $props['openingUnitLabels'] = (object) ($access->mode('catalog_read') === 'direct'
+                            ? $store->table('item as i')->join('unit as u', 'u.code', '=', 'i.base_unit')
+                                ->whereIn('i.id', array_unique(array_column($keys, 'itemId')))->pluck('u.label', 'i.id')->all()
+                            : []);
+                    }
+                    $props['unitLabels'] = $this->detailUnitLabels($store, $access, [
+                        ...array_column($data['lines'], 'entryUnit'), ...array_column($data['lines'], 'baseUnit'),
+                        ...array_column($data['count']['rows'] ?? [], 'baseUnit'),
+                    ]);
                     $props['media'] = MediaEndpoints::eventPage($store, $access, $target['E']);
                 }
                 if ($component === 'PrintableRecord') {
@@ -168,6 +277,9 @@ final class PageController
         Inertia::encryptHistory();
         if (isset($props['status'])) {
             return Inertia::render('M4ReadError', $props)->toResponse($request)->setStatusCode($props['status']);
+        }
+        if ($component === 'ReportBrowse' && isset($props['data']['operator'])) {
+            $component = 'OperatorBrowse';
         }
         if ($component === 'DraftReview' && isset($props['movementOptions'])) {
             $component = 'MovementDraft';
@@ -248,6 +360,47 @@ final class PageController
         return ['actions' => array_keys($capabilities), 'rooms' => $rooms];
     }
 
+    /** @param list<string> $codes */
+    private function detailUnitLabels(Store $store, Access $access, array $codes): object
+    {
+        return (object) ($access->mode('catalog_read') === 'direct'
+            ? $store->table('unit')->whereIn('code', array_unique($codes))->pluck('label', 'code')->all()
+            : []);
+    }
+
+    private function detailItemVisible(Access $access, string $id): bool
+    {
+        try {
+            $access->visibleItem($id);
+
+            return true;
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return false;
+        }
+    }
+
+    private function roomStatusHref(Store $store, Access $access, ?string $room): ?string
+    {
+        if ($room === null) {
+            return null;
+        }
+        try {
+            (new GoLiveQueries($store, $access))->status($room);
+
+            return '/admin/places/rooms/'.$room.'/go-live';
+        } catch (ApiError $error) {
+            if ($error->error !== 'NOT_FOUND') {
+                throw $error;
+            }
+
+            return null;
+        }
+    }
+
     /**
      * @param  array<string, string>  $target
      * @param  list<string>  $sections
@@ -304,9 +457,17 @@ final class PageController
 
         $data = InventoryQueries::read($store, $access, $query, $target, $request, $now);
 
+        if ($component === 'AdminCatalog') {
+            $ids = array_column($data['rows'], 'id');
+            $covers = ItemCoverBatch::project($store, $access, array_map(
+                static fn (string $id): array => ['itemId' => $id, 'placeId' => null], $ids,
+            ));
+            $thumbnails = ['thumbnails' => (object) array_combine($ids, $covers)];
+        }
+
         return match ($section) {
             'catalog' => ['data' => $data, 'catalogOptions' => $this->catalogOptions($store, $access, $now),
-                'writable' => $access->mode('catalog_write') === 'direct'],
+                'writable' => $access->mode('catalog_write') === 'direct'] + ($thumbnails ?? []),
             'places' => ['data' => $data, 'placeOptions' => $this->visiblePlaces($store, $access),
                 'createTemple' => $access->mode('manage_places') === 'direct',
                 'goLiveRoomIds' => MovementQueries::goLiveRoomIds($store, $access)],
@@ -448,7 +609,6 @@ final class PageController
     {
         // These references come from the authorized document or result, never arbitrary request parameters.
         $rows = match ($component) {
-            'Holdings' => $data['rows'],
             'DraftReview' => $data['input']['lines'] ?? array_column($data['input']['observations'] ?? [], 'key'),
             'CountReview' => array_column($data['rows'], 'key'),
             'LoanDetail', 'LoanSettlement' => $data['allocations'],

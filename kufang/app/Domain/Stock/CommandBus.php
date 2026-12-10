@@ -286,6 +286,7 @@ final class CommandBus
             'POST /activities', 'PUT /activities/{id}', 'DELETE /activities/{id}' => (new People($store, $access))->write($command, $id, $input, $now),
             'PUT /preferences/destinations/{kind}' => (new Destinations($store, $access))->save($target['kind'], $input['placeId'], $locks, $now),
             'PUT /preferences/display' => (new DisplayPreferences($store, $access))->save($input, $now),
+            'PUT /operator/preferences/display' => (new DisplayPreferences($store, $access))->saveOperator($input, $now),
             'POST /openings/declare' => $inventory->posted($posting->declareOpening($input)),
             'POST /places/{id}/retire' => (new Places($store, $access))->retire($target['id'], $places, $locks, $input['expectedRevision'], $now),
             'POST /rooms/{id}/go-live' => (new Commissioning($store, $access, $locks, $now))->goLive($target['id'], $input['expectedRevision'], $places),

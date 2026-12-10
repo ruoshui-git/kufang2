@@ -241,7 +241,9 @@ final class ExportWork
         try {
             $input = ExportJobs::decode($row->request);
             ExportDependencies::check($store, $access, ExportJobs::decode($row->scope), $input['view'], $dependencies);
-            if (! $guard) {
+            $version = $payload['projectionVersion'] ?? 1;
+            ApiError::require($version === ($input['projectionVersion'] ?? 1) && in_array($version, [1, ExportQuery::OPERATOR_PROJECTION], true), 'STALE_VERSION');
+            if (! $guard || $version === ExportQuery::OPERATOR_PROJECTION) {
                 ExportQuery::authorize($store, $access, $input);
             }
         } catch (ApiError $error) {

@@ -25,8 +25,17 @@ final class M3Records
             'GET /events/{E}/record' => (new EventRecords($store, $access, $now))->read($target['E']),
             'GET /print-jobs/{id}' => (new PrintJobs($store, $access, $now))->status($target['id']),
             'GET /preferences/display' => (new DisplayPreferences($store, $access))->read(),
+            'GET /operator/preferences/display' => self::operatorPreferences($store, $access, $request),
             default => throw new ApiError('NOT_FOUND'),
         };
+    }
+
+    /** @return array{displayDensity:string,textSize:string} */
+    private static function operatorPreferences(Store $store, Access $access, Request $request): array
+    {
+        Wire::normalize((object) InventoryQueries::query($request), []);
+
+        return (new DisplayPreferences($store, $access))->operator();
     }
 
     /** @return array<array-key, mixed> */

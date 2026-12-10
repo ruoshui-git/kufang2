@@ -8,10 +8,12 @@ use Tests\Feature\M5Blackbox\Http;
 use Tests\Feature\M5Blackbox\Intake;
 
 use function Tests\Feature\M2Blackbox\allocation;
+use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\lot;
 use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M5Blackbox\accept;
 use function Tests\Feature\M5Blackbox\attested;
 use function Tests\Feature\M5Blackbox\change;
@@ -25,6 +27,7 @@ use function Tests\Feature\M5Blackbox\statusPath;
 use function Tests\Feature\M5Blackbox\target;
 
 require_once __DIR__.'/Support.php';
+require_once __DIR__.'/../M4Blackbox/Support.php';
 
 /** @param list<int> $rooms
  * @param  list<int>  $places
@@ -98,6 +101,40 @@ function syntheticAttestation(array $plan): array
     // For a denied request before the approval stage, use syntactically valid digest placeholders.
     return attested($plan, BAD_DIGEST);
 }
+
+test('M7 operator operation lineage matches the committed event and disappears with a hidden endpoint', function (): void {
+    $fixture = new Intake;
+    ok(request('POST', '/receipts', receipt(Fixture::ROOM, qty: '3')));
+    $basis = transactionBasis($fixture, [Fixture::ROOM], [Fixture::ROOM, Fixture::SHELF]);
+    $plan = transactionPlan(420, $basis, [
+        operation(421, 'transfer', transfer(Fixture::ROOM, Fixture::SHELF, '1')),
+    ], [change(Fixture::PLAIN)]);
+    $place = uid(Fixture::SHELF);
+    $item = uid(Fixture::PLAIN);
+    $plan['collections'] = [[
+        'id' => uid(422), 'sourceRef' => 'synthetic operation collection', 'name' => 'Synthetic operation collection',
+        'placeId' => $place, 'sourceRevision' => 'first', 'expectedRevision' => null, 'deferredReason' => null,
+    ]];
+    $plan['observations'] = [[
+        'id' => uid(423), 'collectionId' => uid(422), 'sourceRef' => 'synthetic operation observation',
+        'sourceRevision' => 'first', 'expectedRevision' => null, 'observedAt' => null, 'status' => 'imported',
+        'reason' => null, 'followUp' => null, 'itemId' => $item, 'placeId' => $place,
+        'sourceText' => ['title' => 'Synthetic operation observation'], 'reviewedTargets' => [target(Fixture::SHELF, '1')['key']],
+    ]];
+    [, $approved] = reviewTransaction($fixture, $plan);
+    $posted = accept($fixture->call('POST', '/apply', $approved, 8420))['operations'][0];
+    $event = '/events/'.$posted['eventId'];
+    $path = '/operator/intake-evidence/event/'.$posted['eventId'];
+    expect(get($path, actor: Fixture::WEST)['rows'])->toBe([[
+        'observationId' => uid(423), 'revision' => 1, 'sourceClass' => 'operation',
+        'effectiveAt' => $posted['effectiveAt'], 'eventHref' => $event,
+    ]]);
+    expect(array_column(get('/operator/items/'.$item, actor: Fixture::WEST)['links'], 'href'))->toContain($event);
+    $fixture->sql("INSERT INTO capability (account_id, name, place_id, mode) VALUES (?, 'read', ?, 'deny')",
+        [uid(Fixture::WEST), uid(Fixture::SHELF)]);
+    error(request('GET', $path, actor: Fixture::WEST), 404, 'NOT_FOUND');
+    expect(in_array($event, array_column(get('/operator/items/'.$item, actor: Fixture::WEST)['links'], 'href'), true))->toBeFalse();
+})->group(INTAKE_V2);
 
 test('M3 §H plans transfer lot issue and recount in submitted order and atomically publishes one v2 result', function (): void {
     $f = new Intake;
