@@ -17,10 +17,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from media import canonical
-from settings import LABEL, BackupError
+from settings import LABEL, BackupError, repository_id
 
 STATUS = Path("/var/lib/kufang-backup-status/status.json")
 STATE = Path("/run/kufang-backup-db")
+CONTROL = Path("/run/kufang-backup-control")
 PG = "/opt/kufang-backup/pgbackup"
 PSQL = ["psql", "-XwqAt", "-v", "ON_ERROR_STOP=1", "-U", "kufang_physical", "-d", "kufang"]
 LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('recovery:admission', 0));"
@@ -31,6 +32,12 @@ STATUS_FIELDS = (
 UTC_SQL = "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
 TS_FORMAT = "YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\""
 WAL_NAME = re.compile(r"[0-9A-F]{24}\Z")
+WAL_DEADLINE = 240
+WAL_MAX_SEGMENTS = 4096
+
+
+class WalDeadline(BackupError):
+    pass
 
 
 def now():
@@ -56,8 +63,10 @@ def db(sql, output=subprocess.PIPE, **variables):
     return run(PSQL + options, sql=sql, output=output, timeout=35)
 
 
-def pg(action, *args):
-    return run([PG, action, *args], timeout=900 if action == "backup" else 120)
+def pg(action, *args, timeout=None):
+    if timeout is None:
+        timeout = 900 if action == "backup" else 120
+    return run([PG, action, *args], timeout=timeout)
 
 
 def read_status():
@@ -109,7 +118,7 @@ def base_for(stanza, system, wal):
     raise BackupError("no compatible preceding physical backup on checkpoint timeline")
 
 
-def wal_range(first, last, segment_size):
+def wal_bounds(first, last, segment_size):
     if not WAL_NAME.fullmatch(first) or not WAL_NAME.fullmatch(last) or first[:8] != last[:8]:
         raise BackupError("invalid or unsupported WAL timeline range")
     if segment_size < 1024 * 1024 or segment_size > 1024 ** 3 or segment_size & (segment_size - 1):
@@ -123,26 +132,73 @@ def wal_range(first, last, segment_size):
         return int(segment[8:16], 16) * segments_per_log + sequence
 
     begin, end = ordinal(first), ordinal(last)
-    if begin > end or end - begin >= 4096:
+    if begin > end:
+        raise BackupError("invalid WAL segment order")
+    return begin, end, segments_per_log
+
+
+def wal_range(first, last, segment_size):
+    begin, end, segments_per_log = wal_bounds(first, last, segment_size)
+    if end - begin >= WAL_MAX_SEGMENTS:
         raise BackupError("WAL proof range exceeds configured bound")
     for position in range(begin, end + 1):
         yield f"{first[:8]}{position // segments_per_log:08X}{position % segments_per_log:08X}"
 
 
-def verify_wal(first, last, segment_size, spool, command=pg):
-    segments = 0
+def verify_wal(first, last, segment_size, spool, command=pg, *, previous_end=None):
+    begin, end, _ = wal_bounds(first, last, segment_size)
     started = time.monotonic()
     output = spool / "archive-segment"
-    for segment in wal_range(first, last, segment_size):
-        if time.monotonic() - started > 240:
-            raise BackupError("WAL proof exceeded its deadline")
+    checked = 0
+
+    def read_segment(segment):
+        nonlocal checked
+        if checked >= WAL_MAX_SEGMENTS:
+            raise BackupError("WAL proof range exceeds configured bound")
+        checked += 1
+        remaining = WAL_DEADLINE - (time.monotonic() - started)
+        if remaining <= 0:
+            raise WalDeadline("WAL proof exceeded its deadline")
         output.unlink(missing_ok=True)
-        command("archive-get", segment, str(output))
+        try:
+            command("archive-get", segment, str(output), timeout=min(120, remaining))
+        except subprocess.TimeoutExpired as exc:
+            raise WalDeadline("WAL proof exceeded its deadline") from exc
         if not output.is_file() or output.stat().st_size != segment_size:
             raise BackupError(f"missing or invalid required WAL segment {segment}")
-        segments += 1
-    output.unlink()
-    return {"start": first, "end": last, "segmentBytes": segment_size, "segments": segments}
+
+    anchor = None
+    try:
+        if previous_end is not None and first <= previous_end <= last:
+            try:
+                wal_bounds(first, previous_end, segment_size)
+                read_segment(previous_end)
+            except WalDeadline:
+                raise
+            except BackupError:
+                # An unreadable endpoint cannot extend the old proof.
+                pass
+            else:
+                anchor = previous_end
+        checked_from = anchor or first
+        for segment in wal_range(checked_from, last, segment_size):
+            if segment != anchor:
+                read_segment(segment)
+        elapsed = time.monotonic() - started
+        if elapsed >= WAL_DEADLINE:
+            raise WalDeadline("WAL proof exceeded its deadline")
+    finally:
+        output.unlink(missing_ok=True)
+    return {"start": first, "end": last, "segmentBytes": segment_size, "segments": end - begin + 1,
+            "checkedFrom": checked_from, "checkedSegments": checked, "seconds": round(elapsed, 3)}
+
+
+def previous_wal_end(identity, label):
+    return db("""
+        SELECT wal_end FROM kufang.m6_recovery_point
+        WHERE repository_id = :'repository_id'::uuid AND base_label = :'base_label' AND wal_end IS NOT NULL
+        ORDER BY cutoff_at DESC LIMIT 1;
+        """, repository_id=identity, base_label=label) or None
 
 
 def acquire_hold(hold, kind, point=""):
@@ -241,14 +297,16 @@ def capture(spool, proof, checkpoint_id, hold):
     # A commit after the UTC cutoff lets time-target recovery prove it reached
     # the target, even on an otherwise idle database.
     db("UPDATE kufang.m6_recovery_hold SET created_at = created_at WHERE id = :'id';", id=hold)
-    db("SELECT pg_switch_wal();")
-    return inventory, before, marker, segment, system, int(segment_size)
+    end_segment = db("SELECT pg_walfile_name(pg_switch_wal());")
+    if segment[:8] != end_segment[:8] or segment > end_segment:
+        raise BackupError("WAL cutoff and time fence are on different archive ranges")
+    return inventory, before, marker, segment, end_segment, system, int(segment_size)
 
 
 def publish_media(metadata, inventory):
     with socket.socket(socket.AF_UNIX) as sock, inventory.open("rb") as source:
         sock.settimeout(250)
-        sock.connect("/run/kufang-backup-control/media.sock")
+        sock.connect(str(CONTROL / "media.sock"))
         sock.sendall(canonical(metadata))
         while block := source.read(1024 * 1024):
             sock.sendall(block)
@@ -273,8 +331,9 @@ def publish_catalog(metadata, inventory, before, manifest, hold):
             for entry in csv.reader(rows):
                 sql.write(entry[1] + "\n")
         sql.write(r"""\.
-            INSERT INTO kufang.m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
-            VALUES (:'id', :'cutoff', :'before', :'repository_id', :'base_label', :'digest', :'bytes');
+            INSERT INTO kufang.m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label,
+                                                 manifest_digest, manifest_bytes, wal_end)
+            VALUES (:'id', :'cutoff', :'before', :'repository_id', :'base_label', :'digest', :'bytes', :'wal_end');
             INSERT INTO kufang.m6_recovery_root
             SELECT :'id'::uuid, digest::kufang.sha256 FROM checkpoint_roots GROUP BY digest;
             INSERT INTO kufang.m6_recovery_catalog (verified_at, oldest_at)
@@ -287,7 +346,8 @@ def publish_catalog(metadata, inventory, before, manifest, hold):
     # Stream the potentially large catalog transaction into psql, with no
     # application password or data rows in the process arguments.
     values = {"id": metadata["id"], "cutoff": metadata["cutoffAt"], "before": before,
-              "base_label": metadata["baseLabel"], "repository_id": manifest["repositoryId"], "digest": manifest["digest"], "bytes": manifest["bytes"], "hold": hold}
+              "base_label": metadata["baseLabel"], "repository_id": manifest["repositoryId"], "digest": manifest["digest"],
+              "bytes": manifest["bytes"], "wal_end": metadata["wal"]["end"], "hold": hold}
     options = [part for key, value in values.items() for part in ("-v", f"{key}={value}")]
     with open(path) as source:
         result = subprocess.run(PSQL + ["-v", "VERBOSITY=sqlstate"] + options, stdin=source,
@@ -346,12 +406,14 @@ def backup_and_checkpoint(backup_type, bootstrap=False):
             checkpoint = proof["checkpoint"]
             with tempfile.TemporaryDirectory(prefix="checkpoint-") as directory:
                 spool = Path(directory)
-                inventory, before, marker, segment, system, segment_size = capture(spool, checkpoint, point_id, hold)
+                inventory, before, marker, segment, end_segment, system, segment_size = capture(spool, checkpoint, point_id, hold)
                 stage = "archive"
                 base = base_for(physical_status(), system, segment)
-                wal = verify_wal(base["archive"]["start"], segment, segment_size, spool)
+                identity = repository_id({"repositoryId": (CONTROL / "repository-id").read_text().strip()})
+                previous_end = previous_wal_end(identity, base["label"])
+                wal = verify_wal(base["archive"]["start"], end_segment, segment_size, spool, previous_end=previous_end)
                 status["walVerifiedAt"] = now()
-                proof["archive"].update({"status": "verified", "verifiedAt": status["walVerifiedAt"], **wal})
+                proof["archive"].update(status="verified", verifiedAt=status["walVerifiedAt"], baseLabel=base["label"], **wal)
                 stage = "media"
                 metadata = {
                     "version": 1, "id": point_id, "build": os.environ["KUFANG_BACKUP_BUILD"],
@@ -360,6 +422,8 @@ def backup_and_checkpoint(backup_type, bootstrap=False):
                     "marker": marker, "wal": wal,
                 }
                 manifest = publish_media(metadata, inventory)
+                if manifest["repositoryId"] != identity:
+                    raise BackupError("repository identity changed during checkpoint")
                 status["mediaVerifiedAt"] = now()
                 proof["media"].update(manifest, verifiedAt=status["mediaVerifiedAt"])
                 stage = "checkpoint"

@@ -12,6 +12,7 @@ services:
     entrypoint: [/opt/kufang-backup/db-start]
     environment:
       KUFANG_BACKUP_BUILD: ${KUFANG_BACKUP_BUILD:-local}
+      KUFANG_BACKUP_ARCHIVE_TIMEOUT: ${KUFANG_BACKUP_ARCHIVE_TIMEOUT:-60s}
     depends_on:
       backup-repository:
         condition: service_healthy

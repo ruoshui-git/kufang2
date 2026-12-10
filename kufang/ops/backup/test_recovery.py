@@ -17,7 +17,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
-from backup import scheduled_backup, wal_range
+from backup import scheduled_backup, verify_wal, wal_range
 from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
@@ -85,6 +85,103 @@ class RecoveryTests(unittest.TestCase):
                            ("000000010000000100000000", 17 * MB)):
             with self.assertRaises(BackupError):
                 list(wal_range("000000010000000000000001", last, size))
+
+    def test_wal_proof_extends_an_old_verified_prefix(self):
+        start = "000000010000000000000001"
+        anchor = "000000010000000200000000"
+        end = "000000010000000200000002"
+        seen = []
+
+        def read_segment(action, segment, output, *, timeout):
+            self.assertEqual(action, "archive-get")
+            self.assertGreater(timeout, 0)
+            seen.append(segment)
+            with open(output, "wb") as wal:
+                wal.truncate(MB)
+
+        with tempfile.TemporaryDirectory() as directory:
+            proof = verify_wal(start, end, MB, Path(directory), read_segment, previous_end=anchor)
+        self.assertEqual(seen, [anchor, "000000010000000200000001", end])
+        self.assertEqual(proof["start"], start)
+        self.assertEqual(proof["end"], end)
+        self.assertEqual(proof["segments"], 8194)
+        self.assertEqual(proof["checkedSegments"], 3)
+
+    def test_wal_proof_falls_back_when_the_endpoint_cannot_be_revalidated(self):
+        start = "000000010000000000000001"
+        anchor = "000000010000000000000002"
+        end = "000000010000000000000003"
+        seen = []
+
+        def read_segment(_action, segment, output, *, timeout):
+            seen.append(segment)
+            if segment != anchor:
+                with open(output, "wb") as wal:
+                    wal.truncate(MB)
+
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(BackupError, "missing or invalid"):
+            verify_wal(start, end, MB, Path(directory), read_segment, previous_end=anchor)
+        self.assertEqual(seen, [anchor, start, anchor])
+
+    def test_wal_proof_rejects_a_gap_after_the_endpoint(self):
+        start = "000000010000000000000001"
+        anchor = "000000010000000000000002"
+        end = "000000010000000000000004"
+        missing = "000000010000000000000003"
+        seen = []
+
+        def read_segment(_action, segment, output, *, timeout):
+            seen.append(segment)
+            if segment == anchor:
+                with open(output, "wb") as wal:
+                    wal.truncate(MB)
+
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(BackupError, missing):
+            verify_wal(start, end, MB, Path(directory), read_segment, previous_end=anchor)
+        self.assertEqual(seen, [anchor, missing])
+
+    def test_wal_proof_ignores_an_endpoint_on_an_old_timeline(self):
+        start = "000000020000000000000001"
+        end = "000000020000000000000002"
+        seen = []
+
+        def read_segment(_action, segment, output, *, timeout):
+            seen.append(segment)
+            with open(output, "wb") as wal:
+                wal.truncate(MB)
+
+        with tempfile.TemporaryDirectory() as directory:
+            proof = verify_wal(start, end, MB, Path(directory), read_segment,
+                               previous_end="000000010000000000000002")
+        self.assertEqual(seen, [start, end])
+        self.assertEqual(proof["checkedSegments"], 2)
+
+    def test_wal_proof_keeps_the_segment_bound_without_an_endpoint(self):
+        command = Mock()
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(BackupError, "WAL proof range"):
+            verify_wal("000000010000000000000000", "000000010000000100000000", MB, Path(directory), command,
+                       previous_end=None)
+        command.assert_not_called()
+
+    def test_wal_proof_caps_each_read_by_the_remaining_deadline(self):
+        segment = "000000010000000000000001"
+        command = Mock(side_effect=subprocess.TimeoutExpired("archive-get", 1))
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("backup.time.monotonic", side_effect=[0, 239]),
+              self.assertRaisesRegex(BackupError, "WAL proof exceeded its deadline")):
+            verify_wal(segment, segment, MB, Path(directory), command)
+        self.assertEqual(command.call_args.kwargs["timeout"], 1)
+
+    def test_physical_retention_days_are_configurable(self):
+        config = {"type": "posix", "dbCipherPass": "fixture"}
+        self.assertIn("repo1-retention-full=35\n", pg_config(config))
+        self.assertIn("repo1-retention-full=14\n", pg_config(config | {"retentionFullDays": 14}))
+
+    def test_physical_retention_days_reject_invalid_settings(self):
+        config = {"type": "posix", "dbCipherPass": "fixture"}
+        for invalid in (0, -1, 366, True, "14", 14.0, None):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(BackupError, "retentionFullDays"):
+                pg_config(config | {"retentionFullDays": invalid})
 
     MISSING = ((3, b""), (4, b""), (0, b"null"), (0, b""), (0, b"null\n"))
 

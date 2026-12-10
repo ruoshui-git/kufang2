@@ -119,12 +119,16 @@ def main():
     directory(REPOSITORY / "media", MEDIA_UID, MEDIA_UID, 0o700)
     protected_config(PG_CONFIG, pg_config(config), REPO_UID)
     protected_config(RCLONE_CONFIG, media_config(config), MEDIA_UID)
+    identity = repository_id(config)
+    identity_file = CONTROL / ".repository-id"
+    protected_config(identity_file, identity + "\n", POSTGRES_UID)
+    identity_file.replace(CONTROL / "repository-id")
     for name, uid in (("pg", REPO_UID), ("media", MEDIA_UID)):
         path = CONTROL / f"{name}.sock"
         path.unlink(missing_ok=True)
         server = Broker(str(path), Request)
         server.media = name == "media"
-        server.repository_id = repository_id(config)
+        server.repository_id = identity
         os.chown(path, 0, POSTGRES_UID)
         os.chmod(path, 0o660)
         if name == "pg" and os.fork():

@@ -41,13 +41,16 @@ def pg_config(data):
     kind = value(data, "type")
     if kind not in ("posix", "s3"):
         raise BackupError("invalid repository type")
+    retention_days = data.get("retentionFullDays", 35)
+    if type(retention_days) is not int or not 1 <= retention_days <= 365:
+        raise BackupError("retentionFullDays must be an integer from 1 to 365")
     lines = {
         "repo1-path": str(REPOSITORY / "db"),
         "repo1-type": kind,
         "repo1-cipher-type": "aes-256-cbc",
         "repo1-cipher-pass": value(data, "dbCipherPass"),
         "repo1-retention-full-type": "time",
-        "repo1-retention-full": "35",
+        "repo1-retention-full": retention_days,
         "repo1-retention-archive-type": "full",
         "archive-async": "n",
         "expire-auto": "n",
