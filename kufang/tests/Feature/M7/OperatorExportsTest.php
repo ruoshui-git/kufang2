@@ -423,17 +423,21 @@ function expectMissingOperatorExport(string $path): void
     expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain(basename($path));
 }
 
-test('M7BL-01 legacy ready exports with projected trace require projection evidence in the :dataset profile', function (array $profile): void {
+test('M7BL-01 projected lots gated by current visibility require projection evidence in :dataset', function (string $view): void {
     $fixture = seed();
     $lot = lot(803, null, null, 'unknown');
     post('/lots', $lot, BASELINE);
     $trace = [allocation('1', 803)];
     $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
     $untracked = post('/receipts', receipt(A), BASELINE)['eventId'];
-    $query = $profile + ['placeId' => uid(A), 'layout' => 'lines', 'columns' => ['recordId', 'lot']];
-    $legacy = readyExport($fixture, 'movements', $query + ['recordId' => $event], Fixture::WEST);
-    $fresh = readyExport($fixture, 'movements', $query + ['recordId' => $event], Fixture::WEST);
-    $empty = readyExport($fixture, 'movements', $query + ['recordId' => $untracked], Fixture::WEST);
+    $query = ['placeId' => uid(A)] + ($view === 'movements'
+        ? ['profile' => 'operator', 'layout' => 'lines', 'columns' => ['recordId', 'lot']]
+        : ['asOf' => BASELINE, 'lotDetail' => true, 'columns' => ['itemCode', 'lot']]);
+    $tracked = $view === 'movements' ? ['recordId' => $event] : ['itemId' => uid(LOT_ITEM)];
+    $plain = $view === 'movements' ? ['recordId' => $untracked] : ['itemId' => uid(ITEM)];
+    $legacy = readyExport($fixture, $view, $query + $tracked, Fixture::WEST);
+    $fresh = readyExport($fixture, $view, $query + $tracked, Fixture::WEST);
+    $empty = readyExport($fixture, $view, $query + $plain, Fixture::WEST);
     expect(privateBytes($legacy.'/download', Fixture::WEST))->toContain($lot['code']);
     expect(privateBytes($fresh.'/download', Fixture::WEST))->toContain($lot['code']);
     removePublishedExportEvidence($fixture, basename($legacy), ['traceProjection', 'traceTargets'], legacy: true);
@@ -442,11 +446,68 @@ test('M7BL-01 legacy ready exports with projected trace require projection evide
     post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
     expectMissingOperatorExport($legacy);
     expectMissingOperatorExport($fresh);
-    expect(privateBytes($empty.'/download', Fixture::WEST))->toContain('"'.$untracked.'"');
+    expect(privateBytes($empty.'/download', Fixture::WEST))->toContain($view === 'movements' ? '"'.$untracked.'"' : 'M2-ITEM-'.ITEM);
     $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($empty)])[0];
     expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['traceProjection'])
         ->toBe(['lots' => [], 'units' => []]);
-})->with(['operator' => [['profile' => 'operator']], 'unmarked' => [[]]]);
+})->with(['operator movement lines' => 'movements', 'native lot stock' => 'stock']);
+
+test('M7BL2-01 native :dataset exports retain lot evidence under whole-record visibility', function (string $view): void {
+    $fixture = seed();
+    $lot = lot(805, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $trace = [allocation('1', 805)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    if ($view === 'loans') {
+        $event = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
+            line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'loanAllocationIds' => [uid(806)]],
+        ]], BASELINE)['eventId'];
+        post('/settlements', ['lines' => [[
+            'loanAllocationId' => uid(806), 'memberId' => uid(Fixture::MEMBER), 'lotId' => uid(805), 'unitId' => null,
+            'qty' => '1', 'outcome' => 'returned', 'to' => uid(A),
+        ]]], BASELINE);
+    }
+    $query = ['placeId' => uid(A), 'recordId' => $event, 'layout' => 'lines', 'columns' => ['recordId', 'lot']]
+        + ($view === 'loans' ? ['state' => 'all'] : []);
+    $before = readyExport($fixture, $view, $query, Fixture::WEST);
+    $bytes = privateBytes($before.'/download', Fixture::WEST);
+    expect($bytes)->toContain($lot['code']);
+    // Recreate the overly broad projection evidence from the previous implementation.
+    $traceEvidence = json_encode(['traceProjection' => ['lots' => [uid(805)], 'units' => []]], JSON_THROW_ON_ERROR);
+    $fixture->sql(<<<'SQL'
+        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
+        INSERT INTO m4_export_job
+        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
+            'published_dependencies', published_dependencies || ?::jsonb,
+            'admission', admission || ?::jsonb
+        ))).* FROM prior
+        SQL, [basename($before), $traceEvidence, $traceEvidence]);
+    $job = post('/exports', ['view' => $view, 'format' => 'csv', 'query' => (object) $query,
+        'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
+    $queued = '/exports/'.$job['id'];
+    $outbox = $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$job['id']])[0]['outbox_id'];
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    $previewQuery = ['view' => $view, 'columns' => 'recordId,lot'] + $query;
+    expect(get('/exports/preview', $previewQuery, Fixture::WEST)['rows'][0]['cells']['lot'])->toBe($lot['code']);
+    expect(get('/exports/preview', ['profile' => 'operator'] + $previewQuery, Fixture::WEST)['rows'][0]['cells']['lot'])->toBeNull();
+    [$worker, $log] = startWorker(Fixture::NOW, jobId: (string) $outbox);
+    finishWorker($worker, $log);
+    expect(get($queued, actor: Fixture::WEST)['status'])->toBe('ready');
+    expect(privateBytes($queued.'/download', Fixture::WEST))->toBe($bytes);
+    $after = readyExport($fixture, $view, $query, Fixture::WEST);
+    expect(privateBytes($after.'/download', Fixture::WEST))->toBe($bytes);
+    expect(privateBytes($before.'/download', Fixture::WEST))->toBe($bytes);
+    $saved = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($after)])[0];
+    $published = json_decode($saved['published_dependencies'], true, flags: JSON_THROW_ON_ERROR);
+    expect($published['events'])->toBe([$event]);
+    expect($published)->not->toHaveKey('traceProjection');
+
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    expectMissingOperatorExport($after);
+})->with(['movements', 'loans']);
 
 test('M7BL-02 a tracked search with no admission matches requires published search requirements', function (): void {
     $fixture = seed();

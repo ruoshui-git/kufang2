@@ -19,6 +19,26 @@ final class ExportDependencies
     ];
 
     /**
+     * @param  array<string,mixed>  $input
+     * @param  array<string,mixed>  $set
+     * @return array<string,mixed>
+     */
+    public static function filterTraceProjection(array $input, array $set): array
+    {
+        if (! isset($set['traceProjection'])) {
+            return $set;
+        }
+        // Whole-event authorization also covers trace retained by earlier jobs.
+        foreach (ExportReadDependencies::currentTraceFields($input['view'], $input['query']) as $kind => $required) {
+            if (! $required && isset($set['traceProjection'][$kind])) {
+                $set['traceProjection'][$kind] = [];
+            }
+        }
+
+        return $set;
+    }
+
+    /**
      * @param  array<string, mixed>  $result
      * @param  array<string, mixed>  $scope
      * @return array<string, mixed>

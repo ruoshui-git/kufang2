@@ -129,8 +129,8 @@ final class ExportQuery
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
             if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])
-                || ExportReadDependencies::needsTraceProjection($input['query'])) {
-                $dependencies = new ExportReadDependencies($store, $access, $input['query']);
+                || ExportReadDependencies::needsTraceProjection($input['view'], $input['query'])) {
+                $dependencies = new ExportReadDependencies($store, $access, $input['view'], $input['query']);
                 $scope['observeRow'] = $dependencies->observe(...);
             }
         }
@@ -142,7 +142,7 @@ final class ExportQuery
                 $result['searchRequirementsTracked'] = true;
                 $result['searchRequirements'] = $dependencies->searchRequirements();
             }
-            if (ExportReadDependencies::needsTraceProjection($result['query'])) {
+            if (ExportReadDependencies::needsTraceProjection($input['view'], $result['query'])) {
                 $result['traceProjection'] = $dependencies->traceProjection();
             }
             if (ExportReadDependencies::needsTraceEvidence($result['query'])) {

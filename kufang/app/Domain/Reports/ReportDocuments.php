@@ -851,9 +851,8 @@ final class ReportDocuments
         $base['byUnit'] = [$entry->base_unit => $quantities];
         $base['lineIds'] = [$id.':'.$entry->line_no => true];
         $base['itemIds'] = [$entry->item_id => true];
-        if ($this->budget !== null && $this->query['layout'] === 'lines') {
-            $base['_projectedTrace'] = ['lot' => $entry->lot_code === null ? null : $entry->lot_id,
-                'unit' => $entry->asset_tag === null ? null : $entry->tracked_unit_id];
+        if ($this->budget !== null && $this->operator && $this->query['layout'] === 'lines' && $entry->lot_code !== null) {
+            $base['_projectedTrace'] = ['lot' => $entry->lot_id];
         }
         $this->facts?->retainSearch($base, $entry);
         if ($this->operator) {

@@ -4,6 +4,7 @@ namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
 use App\Domain\Places\Places;
+use App\Domain\Reports\ReportColumns;
 use App\Domain\Shared\Store;
 
 final class ExportReadDependencies
@@ -39,14 +40,15 @@ final class ExportReadDependencies
     private array $projectedUnits = [];
 
     /** @param array<string,mixed> $query */
-    public function __construct(Store $store, Access $access, array $query)
+    public function __construct(Store $store, Access $access, string $view, array $query)
     {
         $this->places = new Places($store, $access);
         $fields = self::projectionFields($query);
         $this->endpointColumns = array_values(array_intersect(self::ENDPOINT_COLUMNS, $fields));
         $this->placeCodePath = in_array('placeCodePath', $fields, true);
-        $this->projectsLots = self::projectsTrace($query, 'lot', 'lotDetail');
-        $this->projectsUnits = self::projectsTrace($query, 'serial', 'serialDetail');
+        $trace = self::currentTraceFields($view, $query);
+        $this->projectsLots = $trace['lots'];
+        $this->projectsUnits = $trace['units'];
         $this->catalogRead = $access->mode('catalog_read') === 'direct' && (isset($query['categoryIds']) || ($query['stockless'] ?? false)
             || ($query['uncategorized'] ?? false) || in_array('category', $fields, true));
     }
@@ -58,9 +60,25 @@ final class ExportReadDependencies
     }
 
     /** @param array<string,mixed> $query */
-    public static function needsTraceProjection(array $query): bool
+    public static function needsTraceProjection(string $view, array $query): bool
     {
-        return self::projectsTrace($query, 'lot', 'lotDetail') || self::projectsTrace($query, 'serial', 'serialDetail');
+        return in_array(true, self::currentTraceFields($view, $query), true);
+    }
+
+    /**
+     * @param  array<string,mixed>  $query
+     * @return array{lots:bool,units:bool}
+     */
+    public static function currentTraceFields(string $view, array $query): array
+    {
+        $stock = in_array($view, ReportColumns::STOCK, true);
+        $operatorLines = ($query['profile'] ?? null) === 'operator' && in_array($view, ['movements', 'loans'], true);
+
+        // Whole-event authorization covers native document lots and document serials.
+        return [
+            'lots' => ($stock || $operatorLines) && self::projectsTrace($query, 'lot', 'lotDetail'),
+            'units' => $stock && self::projectsTrace($query, 'serial', 'serialDetail'),
+        ];
     }
 
     /** @param array<string,mixed> $query */

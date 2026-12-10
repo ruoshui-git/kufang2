@@ -228,9 +228,10 @@ final class ExportWork
         $captured = $session->first(['account_id', 'expires_at']);
         $expiresAt = $captured === null ? '' : Wire::instant($captured->expires_at);
         $access = Access::principal($store, $row->owner_id);
-        $dependencies = [ExportJobs::decode($row->admission)];
+        $input = ExportJobs::decode($row->request);
+        $dependencies = [ExportDependencies::filterTraceProjection($input, ExportJobs::decode($row->admission))];
         if ($included !== null) {
-            $dependencies[] = $included;
+            $dependencies[] = ExportDependencies::filterTraceProjection($input, $included);
         }
         if ($guard) {
             $access->lockTopology();
@@ -239,7 +240,6 @@ final class ExportWork
         ExportDependencies::requireSources($store, $dependencies);
         ApiError::require($enabled && $captured?->account_id === $row->owner_id && $expiresAt > $now, 'UNAUTHENTICATED');
         try {
-            $input = ExportJobs::decode($row->request);
             ExportDependencies::check($store, $access, ExportJobs::decode($row->scope), $input['view'], $dependencies);
             $version = $payload['projectionVersion'] ?? 1;
             ApiError::require($version === ($input['projectionVersion'] ?? 1) && in_array($version, [1, ExportQuery::OPERATOR_PROJECTION], true), 'STALE_VERSION');
