@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+archive_timeout=${KUFANG_BACKUP_ARCHIVE_TIMEOUT-60}
+case "$archive_timeout" in
+    [6-9][0-9]|[12][0-9][0-9]|300) ;;
+    *)
+        printf '%s\n' 'KUFANG_BACKUP_ARCHIVE_TIMEOUT must be an integer number of seconds from 60 to 300' >&2
+        exit 2
+        ;;
+esac
+
 install -d -m 2750 -o postgres -g www-data /var/lib/kufang-backup-status
 install -d -m 0700 -o postgres -g postgres /run/kufang-backup-db
 printf '%s\n' 'kufang_physical postgres kufang_physical' >/run/kufang-backup-db/pg_ident.conf
@@ -9,5 +18,5 @@ export KUFANG_BACKUP_PEER=1
 
 exec /kufang-db/start \
     -c ident_file=/run/kufang-backup-db/pg_ident.conf \
-    -c wal_level=replica -c archive_mode=on -c "archive_timeout=${KUFANG_BACKUP_ARCHIVE_TIMEOUT:-60s}" \
+    -c wal_level=replica -c archive_mode=on -c "archive_timeout=$archive_timeout" \
     -c 'archive_command=ionice -c 3 nice -n 19 pgbackrest --config=/opt/kufang-backup/pgbackrest-client.conf --stanza=kufang archive-push "%p"'

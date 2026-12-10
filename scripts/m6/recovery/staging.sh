@@ -31,16 +31,18 @@ try:
             raw = stream.read(4097)
         data = json.loads(raw)
         values = tuple(data[field] for field in fields)
+        retention = data.get("retentionFullDays", 35)
         if (len(raw) > 4096 or data["type"] != "posix"
                 or not all(isinstance(v, str) and v and not any(c in v for c in "\r\n\0") for v in values)
+                or type(retention) is not int or not 1 <= retention <= 365
                 or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", values[0])):
             raise ValueError
-        settings.append(values)
+        settings.append((*values, retention))
     if len(identities) != len(files) or any(values != settings[0] for values in settings):
         raise ValueError
     print(settings[0][0])
 except (OSError, ValueError, KeyError, TypeError):
-    sys.exit("POSIX role files must be distinct and contain matching repository and encryption settings")
+    sys.exit("POSIX role files must be distinct and contain matching repository, encryption and retentionFullDays settings")
 PY
 }
 

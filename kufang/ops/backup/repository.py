@@ -1,6 +1,7 @@
 """Serve only the backup writer protocol over the isolated socket volume."""
 
 import os
+import re
 import shlex
 import socket
 import socketserver
@@ -33,6 +34,10 @@ SERVER_OPTIONS = {
 
 def pg_arguments(line):
     argv = shlex.split(line)
+    if len(argv) == 2 and argv[0] == "repo-ls" and re.fullmatch(r"archive/kufang/18-[1-9][0-9]*/[0-9A-F]{16}", argv[1]):
+        # Allow metadata for one WAL directory, with fixed local configuration.
+        return ["/usr/bin/pgbackrest", f"--config={PG_CONFIG}", "--stanza=kufang",
+                "repo-ls", "--output=json", argv[1]]
     if len(argv) < 2 or argv[0] not in ("pgbackrest", "/usr/bin/pgbackrest") or argv[-1] not in PG_WRITER_COMMANDS:
         raise BackupError("command outside backup writer permissions")
     for argument in argv[1:-1]:

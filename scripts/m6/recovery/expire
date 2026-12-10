@@ -41,6 +41,9 @@ else
     [[ -n $db && $db != *$'\n'* ]] || recovery_fail 'Expiry requires the exact source Compose project'
     docker volume inspect "$volume" >/dev/null
     image=$(docker inspect --format '{{.Image}}' "$db")
+    broker=$(staging_service "$project" backup-repository)
+    writer=$(docker inspect --type container --format '{{range .Mounts}}{{if and (eq .Destination "/run/secrets/kufang-backup-writer.json") (eq .Type "bind") (not .RW)}}{{.Source}}{{end}}{{end}}' "$broker")
+    repository_id=$(staging_settings "$writer" "$key" "$reader")
     backup=("$root/scripts/m6/recovery/backup" --project "$project")
     scratch_prefix=$project
 fi
@@ -69,10 +72,8 @@ trap clean EXIT
 hold=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["hold"])' <"$private/hold.json")
 [[ $hold =~ $recovery_uuid ]] || recovery_fail 'Expiry requires a valid live retention hold'
 printf 'Expiry holds destructive admission until completion. Hold %s\n' "$hold" >&2
-if [[ $staging == true ]]; then
-    held_repository=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["repositoryId"])' <"$private/hold.json")
-    [[ $held_repository == "$repository_id" ]] || recovery_fail 'The retention hold refers to a different repository'
-fi
+held_repository=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["repositoryId"])' <"$private/hold.json")
+[[ $held_repository == "$repository_id" ]] || recovery_fail 'The retention hold refers to a different repository'
 run=(docker run --rm --pull=never --name "$project-expire" --network none --cpus .5 --memory 256m --memory-swap 256m
     --mount "type=volume,source=$volume,target=/var/lib/kufang-backup-repository,volume-nocopy"
     --mount "type=bind,source=$key,target=/run/secrets/kufang-backup-retention.json,readonly"
