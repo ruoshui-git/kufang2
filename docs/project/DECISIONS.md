@@ -852,3 +852,14 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
      - The three M7UX2 recheck nits go into the Phase 4 polish.
   3. **The D-085.4 review needs an account that wrote no M7 code.** ws3, ws4, ws5 and personal have all authored M7 code. The owner is asked to refill ws1 or ws2. Phase 4 polish and the matrix may run meanwhile. The fresh-clone milestone gate runs only after that review's findings are fixed.
 - **Approved by:** root under D-046.
+
+## D-087 — Ready exports that can't be reauthorized fail closed (2026-12-10, root)
+**Context.** The M7IR/M7IR2 fixes retain the actual match dependencies of an export: ancestor places for code-path `q` matches, catalog read for item barcodes, and lot/unit targets for lot/unit barcodes. Older ready exports, both M7 marked ones and unmarked M4 `locations` exports with a text search, lack those facts, so download can't recheck them.
+**Decision.** Those artifacts are hidden from the tray and return the opaque 404 until regenerated from their original query. Fresh exports retain the dependencies and recheck them at download. This applies the existing M4 rule (authorization is rechecked at download) and changes no frozen contract.
+**Why acceptable.** kufang2 hasn't cut over to production (PROJECT_STATE: pre-cutover items open), so no real user artifacts are affected. Serving an artifact whose authorization can't be rechecked would be a leak.
+
+## D-088 — Checkout activity attribution: native reads keep it, operator reads guard it (2026-12-10, root)
+**Context.** The M7IR rounds asked whether a checkout's activity caption may reach a settler after the activity's scope moves away. Two frozen rules apply. M2 PEO-02: "the same activity associated at checkout remains visible through authorized settlement and loan reads" (event attribution rows carry label snapshots). M3: LoanDetail keeps the native `GET /loans/{E}` DTO, and the event record shows attribution (AUD-04). The M7 contract (R04, the movement and loan rows of the fact table) separately guards activity facts in **operator** reads with `ReportAccess::activity`: browse, search, grouping, filters, picker matching, dashboard and exports.
+**Decision.** Native reads and native pages keep the attributed activity snapshot: the allocation endpoint, the event record, print, and the LoanDetail and LoanSettlement page DTOs. Operator-profile reads apply current activity visibility, so the M7IR-03 picker-search guard stays. M7IR-S03 and S04 are therefore not leaks. M7IR-S10 restores the native DTO on LoanDetail and LoanSettlement.
+**Why.** It follows both frozen contracts as written. Hiding the caption on one native page while the event page shows it would protect nothing.
+

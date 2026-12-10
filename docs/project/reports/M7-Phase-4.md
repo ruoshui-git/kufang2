@@ -211,7 +211,7 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 
 **Verified.** The external `m7-shots/m7ir2/index.md` indexes the dashboard and movement calendars at 1440×900 and 390×844, on the calendar fix at `890ace4`. Each synthetic page shows the applied 30-day range and an open start-date calendar. The disposable stack was removed.
 
-**CONTRACT ISSUE awaiting disposition.** Older ready unmarked M4 location exports with text search can lack the historical facts required to reauthorize an ancestor-dependent match. The candidate omits those artifacts from the tray and returns opaque 404 until they are regenerated. Fresh exports retain the actual match dependencies. The directory of frozen contracts has no changes. [Ready export authorization](../../../kufang/app/Domain/Exports/ExportJobs.php)
+**Verified · D-087.** Older ready unmarked M4 location exports with text search can lack the historical facts required to reauthorize an ancestor-dependent match. The application omits those artifacts from the tray and returns opaque 404 until they are regenerated. Fresh exports retain the actual match dependencies. [D-087](../DECISIONS.md#d-087--ready-exports-that-cant-be-reauthorized-fail-closed-2026-12-10-root) · [Ready export authorization](../../../kufang/app/Domain/Exports/ExportJobs.php)
 
 ### Recheck fresh-clone gate
 
