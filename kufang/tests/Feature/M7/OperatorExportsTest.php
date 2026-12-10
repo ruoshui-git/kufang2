@@ -8,7 +8,10 @@ use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 
+use App\Domain\Exports\ExportDependencies;
+use App\Domain\Shared\Store;
 use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
 
 use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
@@ -30,6 +33,8 @@ use function Tests\Feature\M4Blackbox\seed;
 use function Tests\Feature\M4Blackbox\startWorker;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
+
+uses(ProjectionTestCase::class);
 
 test('M7 operator export preview and render share one root and the frozen cutoff', function (): void {
     $fixture = seed();
@@ -389,6 +394,32 @@ test('M7IR4-07 ready trace-search exports fail closed when only trace evidence i
     error(request('GET', $path, actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
     error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
     expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain($id);
+});
+
+test('M7IR4-06 export publication batches advisory locks for lot search targets', function (): void {
+    $store = new Store;
+    $queries = [];
+    foreach ([1, 32] as $size) {
+        $queries[] = $store->db->transaction(static function () use ($store, $size): int {
+            $store->db->enableQueryLog();
+            try {
+                $lots = array_map(uid(...), range(900, 899 + $size));
+                ExportDependencies::guard($store, [
+                    ['activities' => [], 'attachments' => [], 'traceTargets' => ['lots' => array_reverse($lots), 'units' => []]],
+                    ['activities' => [], 'attachments' => [], 'barcodeTarget' => ['kind' => 'lot', 'id' => $lots[0]]],
+                ], custody: true);
+                $count = count($store->db->getQueryLog());
+                expect($store->db->scalar("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
+                    AND pid = pg_backend_pid() AND mode = 'ExclusiveLock' AND granted"))->toBe($size);
+
+                return $count;
+            } finally {
+                $store->db->disableQueryLog();
+                $store->db->flushQueryLog();
+            }
+        });
+    }
+    expect($queries)->toBe([1, 1]);
 });
 
 test('M7IR-R03 and S01 historical stock :dataset matches require current custody visibility', function (array $filter): void {

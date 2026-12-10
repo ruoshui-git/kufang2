@@ -142,9 +142,13 @@ final class ExportDependencies
         }
         if ($custody) {
             // Follow the ledger's lock order. Lot stock writers share the lot guard.
-            ksort($lots, SORT_STRING);
-            foreach (array_keys($lots) as $lot) {
-                $store->guard('lot', $lot);
+            if ($lots !== []) {
+                $ids = array_keys($lots);
+                sort($ids, SORT_STRING);
+                // The volatile lock expression runs after sorting by input order.
+                $store->db->select("SELECT pg_advisory_xact_lock(hashtextextended('lot:' || lot.id, 0))
+                    FROM jsonb_array_elements_text(?::jsonb) WITH ORDINALITY AS lot(id, ordinal)
+                    ORDER BY lot.ordinal", [json_encode($ids, JSON_THROW_ON_ERROR)]);
             }
             ReportAccess::guardEventCustody($store, array_keys($events), array_keys($units));
         }
