@@ -84,7 +84,7 @@ test('detail pages attach readable unit labels only to authorized browser record
         ->and($props['data']['allocations'][0]['remaining'])->toBe('2');
 });
 
-test('M7IR-R04 checkout detail and settlement pages omit an activity after its scope moves out of view', function (): void {
+test('M7IR-S10 native checkout detail and settlement retain the activity snapshot after rescoping', function (): void {
     $fixture = seed();
     $fixture->grant(Fixture::ADMIN, ['manage_people']);
     $actor = Fixture::GRANTEE;
@@ -112,15 +112,13 @@ test('M7IR-R04 checkout detail and settlement pages omit an activity after its s
     }
 
     $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(A)]);
-    $pageData = $native;
-    unset($pageData['activity']);
+    $fixture->sql('UPDATE activity SET label = ? WHERE id = ?', ['Renamed synthetic activity', $activity]);
     foreach ($pages as $path => $component) {
         [$status, $body] = \sendRaw('GET', $path, actor: $actor, headers: $headers);
         $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
         expect($status)->toBe(200)->and($page['component'])->toBe($component)
-            ->and($page['props']['loanContext']['activity'])->toBeNull()
-            ->and($body)->not->toContain($activity, $label)
-            ->and($page['props']['data'])->toBe($pageData);
+            ->and($page['props']['loanContext']['activity'])->toBe(['id' => $activity, 'label' => $label])
+            ->and($page['props']['data'])->toBe($native);
     }
     expect(get($loan, actor: $actor))->toBe($native)
         ->and(get('/loans/eligible', ['allocationId' => $allocation], $actor)['rows'][0]['eligible'])->toBeTrue();

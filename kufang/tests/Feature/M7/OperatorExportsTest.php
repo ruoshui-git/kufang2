@@ -348,13 +348,13 @@ test('M7IR-R02 a group-only :dataset heading retains its ancestor read dependenc
     error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
 })->with(['xlsx', 'pdf']);
 
-test('M7IR-R03 movement lot barcode matches require current lot visibility', function (): void {
+test('M7IR-R03 and S01 movement :dataset matches require current lot visibility', function (array $filter): void {
     $fixture = seed();
     post('/lots', lot(782, null, null, 'unknown'), BASELINE);
     $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7-IR-LOT','lot',?,'barcode',true)", [uid(782)]);
     $event = post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', 782)]), BASELINE)['eventId'];
     $query = ['placeId' => uid(A), 'recordId' => $event, 'columns' => ['recordId']];
-    $path = readyOperatorCsv($fixture, 'movements', $query + ['q' => 'M7-IR-LOT', 'searchFields' => ['barcode']], Fixture::WEST);
+    $path = readyOperatorCsv($fixture, 'movements', $query + $filter, Fixture::WEST);
     $plain = readyOperatorCsv($fixture, 'movements', $query, Fixture::WEST);
     $before = privateBytes($path.'/download', Fixture::WEST);
     expect($before)->toContain('"'.$event.'"');
@@ -364,16 +364,19 @@ test('M7IR-R03 movement lot barcode matches require current lot visibility', fun
     post('/transfers', ['lines' => [line(LOT_ITEM, '1', [allocation('1', 782)]) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
     expect(privateBytes($plain.'/download', Fixture::WEST))->toBe($before);
     error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
-});
+})->with([
+    'lot barcode' => [['q' => 'M7-IR-LOT', 'searchFields' => ['barcode']]],
+    'lot code' => [['q' => lot(782, null, null, 'unknown')['code'], 'searchFields' => ['lot']]],
+]);
 
-test('M7IR-R03 historical stock unit barcode matches require current custody visibility', function (): void {
+test('M7IR-R03 and S01 historical stock :dataset matches require current custody visibility', function (array $filter): void {
     $fixture = seed();
     post('/units/tracked', ['id' => uid(783), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'M7-IR-TAG', 'manufacturerSerial' => null], BASELINE);
     $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7-IR-UNIT','unit',?,'barcode',true)", [uid(783)]);
     $trace = [allocation('1', unit: 783)];
     post('/receipts', receipt(A, Fixture::SERIAL, '1', $trace), BASELINE);
     $query = ['placeId' => uid(A), 'asOf' => BASELINE, 'itemId' => uid(Fixture::SERIAL), 'columns' => ['itemCode']];
-    $path = readyOperatorCsv($fixture, 'stock', $query + ['q' => 'M7-IR-UNIT', 'searchFields' => ['barcode']], Fixture::WEST);
+    $path = readyOperatorCsv($fixture, 'stock', $query + $filter, Fixture::WEST);
     $plain = readyOperatorCsv($fixture, 'stock', $query, Fixture::WEST);
     $before = privateBytes($path.'/download', Fixture::WEST);
     expect($before)->toContain('M2-ITEM-'.Fixture::SERIAL);
@@ -381,6 +384,27 @@ test('M7IR-R03 historical stock unit barcode matches require current custody vis
     post('/transfers', ['lines' => [line(Fixture::SERIAL, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
     expect(privateBytes($plain.'/download', Fixture::WEST))->toBe($before);
     error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+})->with([
+    'unit barcode' => [['q' => 'M7-IR-UNIT', 'searchFields' => ['barcode']]],
+    'asset tag' => [['q' => 'M7-IR-TAG', 'searchFields' => ['serial']]],
+]);
+
+test('M7IR-S07 loan preview detects suppressed activity cells without losing a checkout row', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    $activity = exportActivity($fixture, 795, A, B);
+    post('/receipts', receipt(A, qty: '3'), BASELINE);
+    $event = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+        line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(797)]],
+    ]])['eventId'];
+    $query = ['profile' => 'operator', 'placeId' => uid(A), 'recordId' => $event, 'columns' => 'recordId,activity'];
+    $screen = get('/browse/loans', $query, Fixture::WEST);
+    $preview = get('/exports/preview', ['view' => 'loans'] + $query, Fixture::WEST);
+    expect($screen['totals']['rowCount'])->toBe('1')->and($preview['totals']['rowCount'])->toBe('1')
+        ->and($screen['rows'][0]['cells']['activity'])->toBe('Synthetic export activity 795')
+        ->and($preview['rows'][0]['cells']['activity'])->toBeNull()
+        ->and(get('/exports/preview', ['view' => 'loans', 'columns' => 'recordId'] + $query, Fixture::WEST)['scopeNarrower'])->toBeFalse()
+        ->and($preview['scopeNarrower'])->toBeTrue();
 });
 
 test('M7IR-R08 activity preview detects fenced linked events with the same activity and leaf counts', function (): void {
