@@ -426,19 +426,28 @@ test('M7IR4-07 ready trace-search exports fail closed when only trace evidence i
 
 test('M7IR4-06 export publication batches advisory locks for lot search targets', function (): void {
     $store = new Store;
+    $locks = static fn (): array => $store->db->select("SELECT classid, objid, objsubid FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND mode = 'ExclusiveLock' AND granted
+        ORDER BY classid, objid, objsubid");
     $queries = [];
     foreach ([1, 32] as $size) {
-        $queries[] = $store->db->transaction(static function () use ($store, $size): int {
+        $lots = array_map(uid(...), range(900, 899 + $size));
+        $expected = $store->db->transaction(static function () use ($store, $lots, $locks): array {
+            foreach ($lots as $id) {
+                $store->guard('lot', $id);
+            }
+
+            return $locks();
+        });
+        $queries[] = $store->db->transaction(static function () use ($store, $lots, $locks, $expected): int {
             $store->db->enableQueryLog();
             try {
-                $lots = array_map(uid(...), range(900, 899 + $size));
                 ExportDependencies::guard($store, [
                     ['activities' => [], 'attachments' => [], 'traceTargets' => ['lots' => array_reverse($lots), 'units' => []]],
                     ['activities' => [], 'attachments' => [], 'barcodeTarget' => ['kind' => 'lot', 'id' => $lots[0]]],
                 ], custody: true);
                 $count = count($store->db->getQueryLog());
-                expect($store->db->scalar("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
-                    AND pid = pg_backend_pid() AND mode = 'ExclusiveLock' AND granted"))->toBe($size);
+                expect($locks())->toEqual($expected)->toHaveCount(count($lots));
 
                 return $count;
             } finally {
@@ -448,6 +457,48 @@ test('M7IR4-06 export publication batches advisory locks for lot search targets'
         });
     }
     expect($queries)->toBe([1, 1]);
+});
+
+test('M7BL-05 publication holds the earlier lot lock while waiting for the later lot', function (): void {
+    $fixture = seed();
+    $earlier = 950;
+    $later = 951;
+    foreach ([$earlier, $later] as $id) {
+        post('/lots', lot($id, null, null, 'unknown'), BASELINE);
+        post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', $id)]), BASELINE);
+    }
+    $queued = post('/exports', ['view' => 'movements', 'format' => 'csv', 'query' => (object) [
+        'profile' => 'operator', 'placeId' => uid(A), 'q' => 'M2-LOT-95', 'searchFields' => ['lot'], 'columns' => ['recordId'],
+    ], 'paper' => null, 'archive' => null], status: 202);
+    $job = $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$queued['id']])[0];
+
+    $blocker = \fixtureDb();
+    $blocker->beginTransaction();
+    $blockerPid = $blocker->query('SELECT pg_backend_pid()')->fetchColumn();
+    $blocker->prepare("SELECT pg_advisory_xact_lock(hashtextextended('lot:' || ?, 0))")->execute([uid($later)]);
+    [$process, $log] = startWorker(Fixture::NOW, jobId: (string) $job['outbox_id']);
+    try {
+        do {
+            $locks = $fixture->sql(<<<'SQL'
+                SELECT expected.position, locks.granted
+                FROM (VALUES (1, hashtextextended('lot:' || ?, 0)), (2, hashtextextended('lot:' || ?, 0))) AS expected(position, key)
+                JOIN pg_locks AS locks ON locks.classid::bigint = ((expected.key >> 32) & 4294967295)
+                    AND locks.objid::bigint = (expected.key & 4294967295)
+                    AND locks.locktype = 'advisory' AND locks.mode = 'ExclusiveLock' AND locks.objsubid = 1
+                WHERE ?::integer = ANY(pg_blocking_pids(locks.pid))
+                ORDER BY expected.position
+                SQL, [uid($earlier), uid($later), $blockerPid]);
+            if ($locks !== []) {
+                break;
+            }
+            usleep(10000);
+        } while (proc_get_status($process)['running']);
+    } finally {
+        $blocker->rollBack();
+        finishWorker($process, $log);
+    }
+    expect($locks)->toBe([['position' => 1, 'granted' => true], ['position' => 2, 'granted' => false]]);
+    expect(get('/exports/'.$queued['id'])['status'])->toBe('ready');
 });
 
 test('M7IR-R03 and S01 historical stock :dataset matches require current custody visibility', function (array $filter): void {
