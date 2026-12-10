@@ -14,6 +14,7 @@ use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use stdClass;
 
 final class LoanBrowse
@@ -132,6 +133,42 @@ final class LoanBrowse
      */
     public function eligible(array $filter, bool $operatorActivitySearch = false): array
     {
+        $page = $this->allocationPage($filter, $operatorActivitySearch);
+        $placeLabels = new Places($this->store, $this->access);
+
+        return ['rows' => $page['rows']->map(function (stdClass $row) use ($placeLabels): array {
+            $checkout = (string) $row->checkout_id;
+
+            return [
+                'id' => $row->id, 'checkoutId' => $this->records->readable($checkout) ? $checkout : null,
+                'memberId' => $row->member_id, 'memberName' => $row->display_name, 'activity' => self::activity($row),
+                'itemId' => $row->item_id, 'itemName' => $row->item_name, 'itemCode' => $row->item_code, 'baseUnit' => $row->base_unit,
+                'origin' => $placeLabels->summary($row->source_place_id), 'lotId' => $row->lot_id, 'lotCode' => $row->lot_code,
+                'unitId' => $row->tracked_unit_id, 'assetTag' => $row->asset_tag, 'remaining' => Wire::decimal($row->remaining_at_cutoff),
+                'eligible' => $row->remaining_at_cutoff > 0 && $row->remaining > 0 && $this->canSettle($row->source_place_id),
+            ];
+        })->all(), 'nextCursor' => $page['nextCursor']];
+    }
+
+    /** @param array<string, mixed> $filter
+     * @return array{rows: list<array<string, mixed>>, nextCursor: ?string}
+     */
+    public function settlementCandidates(array $filter): array
+    {
+        $page = $this->allocationPage($filter, operatorActivitySearch: true);
+        $places = new Places($this->store, $this->access);
+
+        return ['rows' => $page['rows']->map(static fn (stdClass $row): array => [
+            'id' => $row->id, 'memberName' => $row->display_name, 'itemName' => $row->item_name,
+            'origin' => $places->summary($row->source_place_id), 'lotCode' => $row->lot_code, 'assetTag' => $row->asset_tag,
+        ])->all(), 'nextCursor' => $page['nextCursor']];
+    }
+
+    /** @param array<string, mixed> $filter
+     * @return array{rows: Collection<int, stdClass>, nextCursor: ?string}
+     */
+    private function allocationPage(array $filter, bool $operatorActivitySearch): array
+    {
         $places = $this->originFilter($filter['placeId']) ?? $this->access->readableStorablePlaces();
         $remaining = $this->outstanding('la.id');
         $query = $this->store->loan()->join('member as m', 'm.id', '=', 'l.member_id')
@@ -156,20 +193,15 @@ final class LoanBrowse
         }
         if ($filter['q'] !== null) {
             $needle = $filter['q'];
-            $activityMatch = 'strpos(lower(activity.label), ?) > 0';
-            $visibleActivities = null;
-            if ($operatorActivitySearch) {
-                // Resolve current activity visibility independently of the search text.
-                $visibility = new ReportAccess($this->store, $this->access, $this->now);
-                $visibleActivities = (clone $query)->whereNotNull('activity.activity_id')
-                    ->select('activity.activity_id')->distinct()->pluck('activity_id')
-                    ->filter(static fn (string $id) => $visibility->activity($id) !== null)->all();
-            }
-            $query->where(function (Builder $where) use ($needle, $activityMatch, $visibleActivities): void {
+            $query->where(function (Builder $where) use ($needle, $operatorActivitySearch): void {
                 ItemSearch::apply($this->store, $where, $needle);
                 $where->orWhereRaw('strpos(lower(m.display_name), ?) > 0', [$needle])
-                    ->orWhere(fn (Builder $activity) => $activity->whereRaw($activityMatch, [$needle])
-                        ->when($visibleActivities !== null, fn (Builder $scoped) => $scoped->whereIn('activity.activity_id', $visibleActivities)))
+                    ->orWhere(function (Builder $activity) use ($needle, $operatorActivitySearch): void {
+                        $activity->whereRaw('strpos(lower(activity.label), ?) > 0', [$needle]);
+                        if ($operatorActivitySearch) {
+                            $this->applyActivityVisibility($activity);
+                        }
+                    })
                     ->orWhereRaw('strpos(lower(lot.code), ?) > 0', [$needle])
                     ->orWhereRaw('strpos(lower(unit.asset_tag), ?) > 0', [$needle]);
             });
@@ -187,20 +219,23 @@ final class LoanBrowse
             $cursor = PageCursor::token($this->access, 'loan-allocations:id-desc', $filter,
                 [$last->id]);
         }
-        $placeLabels = new Places($this->store, $this->access);
 
-        return ['rows' => $rows->map(function (stdClass $row) use ($placeLabels): array {
-            $checkout = (string) $row->checkout_id;
+        return ['rows' => $rows, 'nextCursor' => $cursor];
+    }
 
-            return [
-                'id' => $row->id, 'checkoutId' => $this->records->readable($checkout) ? $checkout : null,
-                'memberId' => $row->member_id, 'memberName' => $row->display_name, 'activity' => self::activity($row),
-                'itemId' => $row->item_id, 'itemName' => $row->item_name, 'itemCode' => $row->item_code, 'baseUnit' => $row->base_unit,
-                'origin' => $placeLabels->summary($row->source_place_id), 'lotId' => $row->lot_id, 'lotCode' => $row->lot_code,
-                'unitId' => $row->tracked_unit_id, 'assetTag' => $row->asset_tag, 'remaining' => Wire::decimal($row->remaining_at_cutoff),
-                'eligible' => $row->remaining_at_cutoff > 0 && $row->remaining > 0 && $this->canSettle($row->source_place_id),
-            ];
-        })->all(), 'nextCursor' => $cursor];
+    private function applyActivityVisibility(Builder $query): void
+    {
+        $scope = $this->store->table('activity_place as scope')->selectRaw('1')
+            ->whereColumn('scope.activity_id', 'activity.activity_id');
+        $readable = array_values(array_filter(array_keys($this->access->places), $this->access->placeVisible(...)));
+        $query->where(function (Builder $visibility) use ($scope, $readable): void {
+            $visibility->whereExists((clone $scope)->whereIn('scope.place_id', $readable));
+            // ReportAccess::activity also allows managers to read an unscoped activity.
+            // The event attribution references an existing activity by foreign key.
+            if ($this->access->mode('manage_people') === 'direct') {
+                $visibility->orWhereNotExists($scope);
+            }
+        });
     }
 
     private function canSettle(string $place): bool
@@ -217,6 +252,10 @@ final class LoanBrowse
         ApiError::require($this->records->readable($id), 'NOT_FOUND');
         $row = $this->checkouts()->where('l.checkout_id', $id)->first();
         ApiError::require($row !== null, 'NOT_FOUND');
+        $activity = self::activity($row);
+        if ($activity !== null && (new ReportAccess($this->store, $this->access, $this->now))->activity($activity['id']) === null) {
+            $activity = null;
+        }
         $links = $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
             ->join('event as e', 'e.id', '=', 'd.event_id')->where('la.checkout_id', $id)
             ->where('e.kind', 'settle')->where('e.effective_at', '<=', $this->now)
@@ -225,7 +264,7 @@ final class LoanBrowse
             ->map(static fn ($event) => ['eventId' => (string) $event->id, 'effectiveAt' => Wire::instant($event->effective_at)])
             ->values()->all();
 
-        return ['memberName' => $row->display_name, 'activity' => self::activity($row),
+        return ['memberName' => $row->display_name, 'activity' => $activity,
             'effectiveAt' => Wire::instant($row->effective_at), 'settlements' => $links];
     }
 

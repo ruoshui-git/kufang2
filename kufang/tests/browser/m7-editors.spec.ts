@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { bowlName, chooseMenuOption, connectFixtureDb, fixtureOrigin, lampName, seedScenario, showSupplementaryRecords, synthetic, wire } from './fixtures.ts'
 import { test } from './worker-fixture.ts'
-import type { Draft, LoginResult, LotEvidence } from '../../resources/js/wire.ts'
+import type { Draft, LoginResult, LotEvidence, Posted } from '../../resources/js/wire.ts'
 
 test.skip(synthetic, 'Uses the native PostgreSQL editor fixtures.')
 
@@ -266,7 +266,7 @@ for (const field of ['outcome', 'destination'] as const) {
   })
 }
 
-test('M7IR-03 settlement editor hides a newly inaccessible activity while leaving its allocation usable', async ({ page, baseURL }) => {
+test('M7IR-03/R04/R05 settlement search and checkout pages hide inaccessible activity captions', async ({ page, baseURL, isMobile }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
   const label = `合成结算活动 ${seed.tag}`
@@ -283,7 +283,7 @@ test('M7IR-03 settlement editor hides a newly inaccessible activity while leavin
     await db.query('INSERT INTO kufang.activity (id,type_id,label,archived) VALUES ($1,$2,$3,false)', [activity, type, label])
     await db.query('INSERT INTO kufang.activity_place VALUES ($1,$2)', [activity, seed.origin])
     const { csrfToken } = await login(page, seed.principal)
-    await wire(page.request, '/loans', {
+    const { eventId } = await wire<Posted>(page.request, '/loans', {
       method: 'POST', origin, csrf: csrfToken, status: 201,
       data: { memberId: seed.memberId, activityId: activity, lines: [{
         itemId: seed.lamp, from: seed.origin, entryUnit: 'ea', qty: '2', loanAllocationIds: [allocation],
@@ -299,9 +299,16 @@ test('M7IR-03 settlement editor hides a newly inaccessible activity while leavin
     const search = page.getByLabel('借用人、活动或物品')
     const searchButton = page.getByRole('button', { name: '查找借用明细', exact: true })
     const candidate = page.getByRole('button', { name: new RegExp(`选择 合成借用人 · ${lampName} · .*合成起始库位`) })
+    const requests: string[] = []
+    page.on('request', request => {
+      const { pathname } = new URL(request.url())
+      if (['/api/v1/operator/picker', '/api/v1/loans/eligible'].includes(pathname)
+        || request.headers()['x-inertia-partial-data'] === 'settlementCandidates') requests.push(pathname)
+    })
     await search.fill(label)
     await searchButton.click()
     await expect(candidate).toBeVisible()
+    expect.soft(requests).toEqual(['/settlements/new'])
     await db.query('UPDATE kufang.activity_place SET place_id = $1 WHERE activity_id = $2', [seed.destination, activity])
     await page.reload()
     await page.getByRole('button', { name: '取回本机输入' }).click()
@@ -315,6 +322,27 @@ test('M7IR-03 settlement editor hides a newly inaccessible activity while leavin
     await search.fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
     await searchButton.click()
     await expect(candidate).toBeVisible()
+    await page.getByRole('button', { name: '保存结算草稿' }).click()
+    await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
+    await expect(selected.getByLabel('第 1 项结算数量')).toHaveValue('2')
+    await search.fill(label)
+    await searchButton.click()
+    await expect(page.getByText('没有符合条件的记录。', { exact: true })).toBeVisible()
+    requests.length = 0
+    await search.fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
+    await searchButton.click()
+    await expect(candidate).toBeVisible()
+    expect(requests).toEqual([new URL(page.url()).pathname])
+
+    const checkout = `/loans/${eventId}`
+    await page.goto(checkout)
+    await expect(page.getByRole('heading', { name: `借出记录 ${eventId}` })).toBeVisible()
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+    await page.goto(`${checkout}/settle`)
+    if (isMobile) await page.getByTestId('editor-summary-trigger').click()
+    await expect(page.getByRole('link', { name: '查看借出记录', exact: true })).toBeVisible()
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(currentLabel, { exact: true })).toHaveCount(0)
   } finally {
     await db.end()
   }

@@ -7,6 +7,7 @@ use const Tests\Feature\M4Blackbox\B;
 use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 
+use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
 
 use function Tests\Feature\M2Blackbox\error;
@@ -16,6 +17,7 @@ use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\countAt;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\grants;
 use function Tests\Feature\M4Blackbox\observation;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
@@ -80,6 +82,48 @@ test('detail pages attach readable unit labels only to authorized browser record
         ->and($props['unitLabels'])->toBe([])
         ->and($props['canSettle'])->toBeFalse()
         ->and($props['data']['allocations'][0]['remaining'])->toBe('2');
+});
+
+test('M7IR-R04 checkout detail and settlement pages omit an activity after its scope moves out of view', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    $actor = Fixture::GRANTEE;
+    grants($actor, [A => ['read', 'settle']]);
+    $activity = (string) Str::uuid();
+    $type = (string) Str::uuid();
+    $label = 'Synthetic checkout activity';
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic type', 'position' => 0, 'active' => true]);
+    post('/activities', ['id' => $activity, 'label' => $label, 'typeId' => $type, 'startsOn' => null,
+        'endsOn' => null, 'archived' => false, 'placeIds' => [uid(A), uid(B)]]);
+    post('/receipts', receipt(A, qty: '3'), BASELINE);
+    $allocation = uid(1913);
+    $loan = '/loans/'.post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+        line(ITEM, '2') + ['from' => uid(A), 'loanAllocationIds' => [$allocation]],
+    ]], BASELINE)['eventId'];
+    $native = get($loan, actor: $actor);
+    $headers = clock() + ['X-Inertia' => 'true'];
+    $pages = [$loan => 'LoanDetail', $loan.'/settle' => 'LoanSettlement'];
+    foreach ($pages as $path => $component) {
+        [$status, $body] = \sendRaw('GET', $path, actor: $actor, headers: $headers);
+        $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+        expect($status)->toBe(200)->and($page['component'])->toBe($component)
+            ->and($page['props']['loanContext']['activity'])->toBe(['id' => $activity, 'label' => $label])
+            ->and($page['props']['data'])->toBe($native);
+    }
+
+    $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(A)]);
+    $pageData = $native;
+    unset($pageData['activity']);
+    foreach ($pages as $path => $component) {
+        [$status, $body] = \sendRaw('GET', $path, actor: $actor, headers: $headers);
+        $page = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
+        expect($status)->toBe(200)->and($page['component'])->toBe($component)
+            ->and($page['props']['loanContext']['activity'])->toBeNull()
+            ->and($body)->not->toContain($activity, $label)
+            ->and($page['props']['data'])->toBe($pageData);
+    }
+    expect(get($loan, actor: $actor))->toBe($native)
+        ->and(get('/loans/eligible', ['allocationId' => $allocation], $actor)['rows'][0]['eligible'])->toBeTrue();
 });
 
 test('item detail table queries preserve the item cut-off and readable place and record scope', function (): void {

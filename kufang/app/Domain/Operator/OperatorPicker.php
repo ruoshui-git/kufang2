@@ -29,9 +29,9 @@ final class OperatorPicker
      * @param  array<array-key, mixed>  $raw
      * @return array<array-key, mixed>
      */
-    public function read(array $raw): array
+    public function read(array $raw, bool $settlementEditor = false): array
     {
-        $filter = self::filter($raw);
+        $filter = self::filter($raw, $settlementEditor);
         $mode = $filter['mode'];
         $resourceFilter = $filter + ['authRev' => $this->access->authorizationRevision()];
         $inventory = new InventoryRead($this->store, $this->access, $this->now);
@@ -71,7 +71,9 @@ final class OperatorPicker
         $page = match ($mode) {
             'receipt' => $this->receipt($filter, $places, $position),
             'repair', 'dispose' => $this->arrivals($filter, $resourceFilter, $arrival),
-            'settle' => $this->loans($filter),
+            'settle' => $settlementEditor
+                ? (new LoanBrowse($this->store, $this->access, $this->now))->settlementCandidates($filter)
+                : $this->loans($filter),
             'count' => $scope->holdings($filter),
             default => $this->holdings($inventory, $filter, $stockFilter, $scope, $places, $exactPlace),
         };
@@ -79,7 +81,9 @@ final class OperatorPicker
             $page['nextCursor'] = PageCursor::token($this->access, self::RESOURCE, $resourceFilter, [$page['nextCursor']]);
         }
 
-        $page['rows'] = $this->project($mode, $page['rows'], $mode === 'receipt' && $exactPlace ? $filter['placeId'] : null);
+        if (! $settlementEditor) {
+            $page['rows'] = $this->project($mode, $page['rows'], $mode === 'receipt' && $exactPlace ? $filter['placeId'] : null);
+        }
 
         return $page;
     }
@@ -87,10 +91,13 @@ final class OperatorPicker
     /** @param array<array-key, mixed> $raw
      * @return array<string, mixed>
      */
-    private static function filter(array $raw): array
+    private static function filter(array $raw, bool $settlementEditor): array
     {
-        $mode = Wire::normalize($raw['mode'] ?? null, self::MODES, '/mode');
-        $shape = ['mode' => self::MODES, 'placeId' => '?uuid', 'q' => '?query', 'limit' => 'pageLimit', 'cursor' => '?nonempty'];
+        $mode = $settlementEditor ? 'settle' : Wire::normalize($raw['mode'] ?? null, self::MODES, '/mode');
+        $shape = ['placeId' => '?uuid', 'q' => '?query', 'limit' => 'pageLimit', 'cursor' => '?nonempty'];
+        if (! $settlementEditor) {
+            $shape = ['mode' => self::MODES] + $shape;
+        }
         if ($mode !== 'settle') {
             $shape['itemId'] = '?uuid';
         }
@@ -99,7 +106,7 @@ final class OperatorPicker
         }
         $shape += match ($mode) {
             'repair', 'dispose' => ['damageDeltaId' => '?event'],
-            'settle' => ['allocationId' => '?uuid'],
+            'settle' => $settlementEditor ? [] : ['allocationId' => '?uuid'],
             'count' => ['placeIds' => ['set', 'uuid', '', false, 1000], 'observedAt' => '?instant'],
             default => [],
         };
@@ -112,7 +119,7 @@ final class OperatorPicker
             ApiError::require(in_array($filter['placeId'], $filter['placeIds'], true), 'INVALID_FIELD', '/placeId');
         }
 
-        return $filter;
+        return $settlementEditor ? ['mode' => $mode] + $filter + ['allocationId' => null] : $filter;
     }
 
     /** @param array<string, mixed> $filter

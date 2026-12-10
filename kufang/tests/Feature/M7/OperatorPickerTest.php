@@ -9,11 +9,17 @@ use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 use const Tests\Feature\M4Blackbox\NOW;
 
+use App\Domain\Access\Access;
+use App\Domain\Operator\OperatorPicker;
+use App\Domain\Shared\Store;
 use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
 
+use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
+use function Tests\Feature\M2Blackbox\lot;
 use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
@@ -25,6 +31,8 @@ use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\seed;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
+
+uses(ProjectionTestCase::class);
 
 const PICKER = '/operator/picker';
 
@@ -145,6 +153,99 @@ test('M7IR-03 settlement picker cannot match a newly hidden activity on an eligi
         'qty' => '3', 'outcome' => 'returned', 'to' => uid(A),
     ]]], actor: $actor);
     expect(get(PICKER, $picker + ['allocationId' => $allocation], $actor)['rows'])->toBe([]);
+});
+
+test('M7IR-R05 settlement picker bounds activity visibility queries across eligible checkouts', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    $actor = Fixture::GRANTEE;
+    grants($actor, [A => ['read', 'settle']]);
+    $type = (string) Str::uuid();
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic type', 'position' => 0, 'active' => true]);
+    post('/receipts', receipt(A, qty: '20'), BASELINE);
+    foreach (range(0, 19) as $index) {
+        $activity = (string) Str::uuid();
+        $label = $index <= 1 ? 'Synthetic shared activity match' : 'Synthetic other activity '.$index;
+        post('/activities', ['id' => $activity, 'label' => $label, 'typeId' => $type, 'startsOn' => null,
+            'endsOn' => null, 'archived' => false, 'placeIds' => [uid(A), uid(B)]]);
+        post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+            line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(1930 + $index)]],
+        ]], BASELINE);
+        if ($index === 1) {
+            $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(A)]);
+        }
+    }
+
+    $store = new Store;
+    $store->db->transaction(function () use ($store, $actor): void {
+        $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $picker = new OperatorPicker($store, Access::principal($store, uid($actor)), NOW);
+        $store->db->enableQueryLog();
+        try {
+            foreach (['synthetic no match anywhere' => [], 'synthetic shared activity match' => [uid(1930)]] as $q => $ids) {
+                $store->db->flushQueryLog();
+                $page = $picker->read(['mode' => 'settle', 'q' => $q, 'limit' => '1']);
+                $activityQueries = array_filter($store->db->getQueryLog(), static fn ($entry) => str_contains($entry['query'], 'activity_place'));
+                expect(array_column($page['rows'], 'key'))->toBe($ids)
+                    ->and($page['nextCursor'])->toBeNull()
+                    ->and(count($activityQueries))->toBeLessThanOrEqual(1);
+            }
+        } finally {
+            $store->db->disableQueryLog();
+            $store->db->flushQueryLog();
+        }
+    });
+});
+
+test('M7IR-R05 settlement editor partial pages retain native borrower and lot captions with scoped cursors', function (): void {
+    seed();
+    $actor = Fixture::GRANTEE;
+    grants($actor, [A => ['read', 'settle']]);
+    post('/lots', lot(1950, null, null, 'unknown'));
+    post('/receipts', receipt(A, LOT_ITEM, '4', [allocation('4', 1950)]), BASELINE);
+    $member = uid(Fixture::MEMBER);
+    $checkout = post('/loans', ['memberId' => $member, 'lines' => [
+        line(LOT_ITEM, '2', [allocation('2', 1950)]) + ['from' => uid(A), 'loanAllocationIds' => [uid(1951)]],
+        line(LOT_ITEM, '2', [allocation('2', 1950)]) + ['from' => uid(A), 'loanAllocationIds' => [uid(1952)]],
+    ]], BASELINE)['eventId'];
+    $draft = post('/drafts', ['id' => uid(1953), 'kind' => 'settlement', 'input' => ['lines' => [[
+        'loanAllocationId' => uid(1951), 'memberId' => $member, 'lotId' => uid(1950), 'unitId' => null,
+        'qty' => '1', 'outcome' => 'returned', 'to' => uid(A),
+    ]]]], actor: $actor);
+    $native = get('/loans/eligible', ['allocationId' => uid(1952)], $actor)['rows'][0];
+    $picker = get(PICKER, ['mode' => 'settle', 'allocationId' => uid(1952)], $actor)['rows'][0];
+    expect(array_keys($picker))->toBe(['key', 'item', 'place', 'baseUnit', 'entryUnits', 'remaining', 'thumbnail', 'eligibility', 'checkoutId']);
+    $headers = clock() + ['X-Inertia' => 'true', 'X-Inertia-Partial-Data' => 'settlementCandidates'];
+    $filter = ['q' => $native['lotCode'], 'placeId' => uid(A), 'limit' => '1'];
+    foreach (['/settlements/new' => 'DraftReview', '/drafts/'.$draft['id'] => 'DraftReview', '/loans/'.$checkout.'/settle' => 'LoanSettlement'] as $url => $component) {
+        $partial = $headers + ['X-Inertia-Partial-Component' => $component];
+        [$status, $body, $responseHeaders] = \sendRaw('GET', path($url, $filter), actor: $actor, headers: $partial);
+        $props = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+        expect($status)->toBe(200)->and($props)->toHaveKey('settlementCandidates')
+            ->and(strtolower(implode("\n", $responseHeaders)))->toMatch('/^cache-control: [^\n]*\bprivate\b/m')
+            ->toMatch('/^cache-control: [^\n]*\bno-store\b/m')->toContain('vary: x-inertia');
+        $page = $props['settlementCandidates'];
+        expect($page['rows'])->toBe([array_intersect_key($native, array_flip(['id', 'memberName', 'itemName', 'origin', 'lotCode', 'assetTag']))])
+            ->and($page['nextCursor'])->toBeString();
+        [$status, $body] = \sendRaw('GET', path($url, $filter + ['cursor' => $page['nextCursor']]), actor: $actor, headers: $partial);
+        $next = json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props']['settlementCandidates'];
+        expect($status)->toBe(200)->and(array_column($next['rows'], 'id'))->toBe([uid(1951)])
+            ->and($next['nextCursor'])->toBeNull();
+    }
+    [$status, $body] = \sendRaw('GET', path('/drafts/'.$draft['id'], $filter), actor: Fixture::WEST,
+        headers: $headers + ['X-Inertia-Partial-Component' => 'DraftReview']);
+    expect($status)->toBe(404)->and(json_decode($body, true, flags: JSON_THROW_ON_ERROR)['error']['code'])->toBe('NOT_FOUND');
+
+    $partial = $headers + ['X-Inertia-Partial-Component' => 'DraftReview'];
+    [$status, $body] = \sendRaw('GET', '/settlements/new?q=first&q=second', actor: $actor, headers: $partial);
+    expect($status)->toBe(422)->and(json_decode($body, true, flags: JSON_THROW_ON_ERROR)['error'])
+        ->toBe(['code' => 'INVALID_FIELD', 'field' => '/q']);
+    [$status, , $responseHeaders] = \sendRaw('GET', '/settlements/new', actor: $actor, headers: $partial + ['Cookie' => '']);
+    expect($status)->toBe(409)->and(strtolower(implode("\n", $responseHeaders)))->toContain('x-inertia-location: /login');
+    [$status, , $responseHeaders] = \sendRaw('GET', '/settlements/new', actor: $actor,
+        headers: $partial + ['X-Inertia-Version' => 'old-assets']);
+    expect($status)->toBe(409)->and(strtolower(implode("\n", $responseHeaders)))->toContain('x-inertia-location: /settlements/new');
 });
 
 test('R13 pins count baseline and full scope while display selectors only narrow rows', function (): void {

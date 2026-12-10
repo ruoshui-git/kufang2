@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePage } from '@inertiajs/vue3'
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue'
 import StagePickerReview from './editors/StagePickerReview.vue'
 import EditorActions from './editors/EditorActions.vue'
@@ -34,31 +35,33 @@ const q = ref('')
 const placeId = ref('')
 const lookups = new Map<string, (message?: string) => void>()
 type Candidate = Pick<LoanAllocationOption, 'id' | 'memberName' | 'itemName' | 'assetTag' | 'lotCode' | 'origin'>
-const { page, busy, message, load } = useEditorPage<Candidate>('/loans/eligible',
+const inertiaPage = usePage()
+const { page, busy, message, load } = useEditorPage<Candidate>('',
   () => ({ q: q.value.trim(), placeId: placeId.value }), workflow.editor, {
-    async read(url, signal) {
-      const query = new URL(url, window.location.origin).searchParams
-      const search = query.get('q')
-      if (!search) return api<PageRows<Candidate>>(url, { signal })
+    async read(query, signal) {
+      if (!new URLSearchParams(query).has('q')) return api<PageRows<Candidate>>(`/loans/eligible${query}`, { signal })
 
-      const { rows, nextCursor } = await readPicker({
-        mode: 'settle', q: search, placeId: query.get('placeId'), cursor: query.get('cursor'),
-      }, signal)
-      const candidates: Candidate[] = []
-      for (let index = 0; index < rows.length; index += 8) {
-        const batch = await Promise.all(rows.slice(index, index + 8).map(async ({ key }) => {
-          if (typeof key !== 'string') throw new ApiError(502, 'RESPONSE_UNREADABLE')
-          try {
-            const option = await readNativeAllocation(key, signal)
-            return option?.eligible ? option : null
-          } catch (failure) {
-            if (failure instanceof ApiError && failure.status === 404) return null
-            throw failure
-          }
-        }))
-        for (const option of batch) if (option) candidates.push(option)
+      const headers = new Headers({
+        Accept: 'application/json',
+        'X-Inertia': 'true',
+        'X-Inertia-Partial-Component': inertiaPage.component,
+        'X-Inertia-Partial-Data': 'settlementCandidates',
+      })
+      if (inertiaPage.version) headers.set('X-Inertia-Version', inertiaPage.version)
+      // Read from the current editor after the first save replaces its URL.
+      const response = await fetch(`${window.location.pathname}${query}`, {
+        headers, signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+      })
+      if (response.status === 409) {
+        const location = response.headers.get('X-Inertia-Location')
+        if (location === '/login') throw new ApiError(401, 'UNAUTHENTICATED')
+        if (location && !signal.aborted) window.location.reload()
       }
-      return { rows: candidates, nextCursor }
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) throw new ApiError(response.status, payload?.error?.code ?? 'REQUEST_FAILED', payload?.error?.field)
+      const candidates: PageRows<Candidate> | undefined = payload?.props?.settlementCandidates
+      if (!candidates) throw new ApiError(502, 'RESPONSE_UNREADABLE')
+      return candidates
     },
   })
 const staged = useStagedOptions(stage ?? null, () => true, async (choice, signal) => {

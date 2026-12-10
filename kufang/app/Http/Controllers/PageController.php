@@ -13,6 +13,7 @@ use App\Domain\Drafts\DraftReviews;
 use App\Domain\Drafts\Drafts;
 use App\Domain\Exports\ExportJobs;
 use App\Domain\Media\ItemCoverBatch;
+use App\Domain\Operator\OperatorPicker;
 use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
 use App\Domain\Print\PrintRecords;
@@ -66,8 +67,23 @@ final class PageController
                 foreach ($request->route()?->parameters() ?? [] as $key => $value) {
                     $target[$key] = Wire::normalize($value, $key === 'E' ? 'event' : 'uuid', '/'.$key);
                 }
-                $sections = $this->sections($access);
                 $now = $context->now();
+                if (in_array($component, ['DraftReview', 'LoanSettlement'], true) && $request->header('X-Inertia') === 'true'
+                    && $request->header('X-Inertia-Partial-Component') === $component
+                    && $request->header('X-Inertia-Partial-Data') === 'settlementCandidates') {
+                    if ($component === 'LoanSettlement') {
+                        InventoryQueries::read($store, $access, $query, $target, $request, $now);
+                    } elseif ($query === 'GET /drafts/{id}') {
+                        $draft = (new Drafts($store, $access))->read($target['id']);
+                        ApiError::require($draft['kind'] === 'settlement' && $draft['status'] === 'draft', 'NOT_FOUND');
+                    } else {
+                        ApiError::require($request->routeIs('settlements.create'), 'NOT_FOUND');
+                    }
+
+                    return ['settlementCandidates' => (new OperatorPicker($store, $access, $now))
+                        ->read(InventoryQueries::query($request), settlementEditor: true)];
+                }
+                $sections = $this->sections($access);
                 $props = $shell + [
                     'adminSections' => $sections,
                     'displayPreferences' => (new DisplayPreferences($store, $access))->operator(),
@@ -202,6 +218,9 @@ final class PageController
                 }
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
+                    if ($props['loanContext']['activity'] === null) {
+                        unset($props['data']['activity']);
+                    }
                 }
                 if ($component === 'LoanDetail') {
                     $places = (new CountBrowse($store, $access, $now))->operationPlaces('settle');
