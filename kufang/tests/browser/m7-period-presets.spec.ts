@@ -254,6 +254,10 @@ test('M7IR-V1 uses Chinese calendars for dashboard and browse dates and submits 
   const calendarLabel = '选择流动起始日期'
   await form.getByRole('button', { name: calendarLabel }).click()
   const calendar = page.getByRole('dialog', { name: calendarLabel })
+  await expect.poll(async () => {
+    const bounds = await calendar.boundingBox()
+    return Boolean(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize()!.width)
+  }).toBe(true)
   await calendar.getByRole('button', { name: /2024年2月28日/ }).click()
   await expect(calendar).toBeHidden()
   await expect(first).toHaveValue('2024-02-28')

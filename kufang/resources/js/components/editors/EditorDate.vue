@@ -68,6 +68,7 @@ function select(date: unknown) {
           <template #content>
             <UCalendar locale="zh-CN" year-controls initial-focus prevent-deselect class="p-2"
               :placeholder="calendarAnchor" :model-value="calendarDay" :is-date-unavailable="unavailable"
+              :ui="{ headCell: 'h-auto! p-1! text-center! border-0!', cell: 'h-auto! p-0! border-0!' }"
               @update:model-value="select" />
           </template>
         </UPopover>
