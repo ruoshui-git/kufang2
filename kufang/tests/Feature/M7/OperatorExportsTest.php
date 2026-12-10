@@ -202,8 +202,8 @@ test('M7IR-01 and M7IR-02 hide pre-release ready artifacts without evidence for 
         WITH prior AS (DELETE FROM m4_export_job WHERE id IN (?, ?) RETURNING *)
         INSERT INTO m4_export_job
         SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
-            'admission', admission - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[],
-            'published_dependencies', published_dependencies - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[]
+            'admission', admission - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces', 'searchRequirements'] - ?::text[],
+            'published_dependencies', published_dependencies - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces', 'searchRequirements'] - ?::text[]
         ))).* FROM prior
         SQL, [basename($affected), basename($plain), $use === 'path projection' ? '{operatorFacts}' : '{}',
         $use === 'path projection' ? '{operatorFacts}' : '{}']);
@@ -373,6 +373,31 @@ test('M7IR-R03 and S01 movement :dataset matches require current lot visibility'
     'lot barcode' => [['q' => 'M7-IR-LOT', 'searchFields' => ['barcode']]],
     'lot code' => [['q' => lot(782, null, null, 'unknown')['code'], 'searchFields' => ['lot']]],
 ]);
+
+test('M7IR-S02 and M7IR4-02 an item match preserves a record export when its matching :dataset becomes hidden', function (string $field): void {
+    $fixture = seed();
+    $lot = lot(800, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $code = $field === 'barcode' ? 'M7-IR-DUAL-MATCH' : $lot['code'];
+    $fixture->sql('UPDATE item SET name = ? WHERE id = ?', ['Synthetic '.$code, uid(LOT_ITEM)]);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES (?,'lot',?,'barcode',true)", [$code, uid(800)]);
+    $trace = [allocation('1', 800)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    $query = ['placeId' => uid(A), 'recordId' => $event, 'q' => $code, 'searchFields' => ['item', $field]];
+    $record = readyOperatorCsv($fixture, 'movements', $query + ['columns' => ['recordId']], Fixture::WEST);
+    $lotDetail = readyOperatorCsv($fixture, 'movements', $query + ['layout' => 'lines', 'columns' => ['recordId', 'lot']], Fixture::WEST);
+    $before = privateBytes($record.'/download', Fixture::WEST);
+    expect($before)->toContain('"'.$event.'"');
+    expect(privateBytes($lotDetail.'/download', Fixture::WEST))->toContain($lot['code']);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expect(privateBytes($record.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $lotDetail.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    error(request('GET', $record.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+})->with(['barcode', 'lot']);
 
 test('M7IR4-07 ready trace-search exports fail closed when only trace evidence is missing', function (): void {
     $fixture = seed();

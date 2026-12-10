@@ -53,8 +53,8 @@ final class ExportDependencies
                 $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
             }
         }
-        if (isset($result['barcodeTarget'])) {
-            $resultDependencies['barcodeTarget'] = $result['barcodeTarget'];
+        if (($result['searchRequirements'] ?? []) !== []) {
+            $resultDependencies['searchRequirements'] = $result['searchRequirements'];
         }
         if (isset($result['traceTargets'])) {
             $resultDependencies['traceTargets'] = $result['traceTargets'];
@@ -131,14 +131,9 @@ final class ExportDependencies
             foreach ($set['attachments'] as $row) {
                 $attachments[$row['id']] = $row;
             }
-            $target = $set['barcodeTarget'] ?? null;
-            if (($target['kind'] ?? null) === 'lot') {
-                $lots[$target['id']] = true;
-            } elseif (($target['kind'] ?? null) === 'unit') {
-                $units[$target['id']] = true;
-            }
-            $lots += array_fill_keys($set['traceTargets']['lots'] ?? [], true);
-            $units += array_fill_keys($set['traceTargets']['units'] ?? [], true);
+            $targets = self::traceTargets($set);
+            $lots += $targets['lots'];
+            $units += $targets['units'];
         }
         if ($custody) {
             // Follow the ledger's lock order. Lot stock writers share the lot guard.
@@ -204,18 +199,7 @@ final class ExportDependencies
             foreach ($set['readPlaces'] ?? [] as $place) {
                 $access->visiblePlace($place);
             }
-            if (isset($set['barcodeTarget'])) {
-                ['id' => $id, 'kind' => $kind] = $set['barcodeTarget'];
-                $visible = match ($kind) {
-                    'item' => $access->mode('catalog_read') === 'direct',
-                    'place' => $access->placeVisible($id),
-                    'lot' => (new Identifiers($store, $access))->lotVisible($id),
-                    'unit' => $access->unitVisible($id),
-                    default => false,
-                };
-                ApiError::require($visible, 'NOT_FOUND');
-            }
-            self::checkTraceTargets($store, $access, $set['traceTargets'] ?? ['lots' => [], 'units' => []]);
+            self::checkSearchAndTrace($store, $access, $set);
             foreach ($set['activities'] as $id) {
                 ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');
             }
@@ -239,19 +223,77 @@ final class ExportDependencies
         }
     }
 
-    /** @param array{lots:list<string>,units:list<string>} $targets */
-    private static function checkTraceTargets(Store $store, Access $access, array $targets): void
+    /** @param array<string, mixed> $set
+     * @return array{lots:array<string,true>,units:array<string,true>}
+     */
+    private static function traceTargets(array $set): array
     {
-        foreach (array_chunk($targets['lots'], 1_000) as $ids) {
-            $lots = $store->table('lot as target')->whereIn('target.id', $ids);
-            (new Identifiers($store, $access))->applyLotVisibility($lots, 'target.id');
-            ApiError::require($lots->count() === count($ids), 'NOT_FOUND');
+        $lots = array_fill_keys($set['traceTargets']['lots'] ?? [], true);
+        $units = array_fill_keys($set['traceTargets']['units'] ?? [], true);
+        foreach (self::searchRequirements($set) as $alternatives) {
+            foreach ($alternatives as $target) {
+                if ($target['kind'] === 'lot') {
+                    $lots[$target['id']] = true;
+                } elseif ($target['kind'] === 'unit') {
+                    $units[$target['id']] = true;
+                }
+            }
         }
-        foreach (array_chunk($targets['units'], 1_000) as $ids) {
-            $units = $store->table('tracked_unit as target')->whereIn('target.id', $ids);
-            (new UnitVisibility($store, $access))->apply($units, 'target.id');
-            ApiError::require($units->count() === count($ids), 'NOT_FOUND');
+
+        return ['lots' => $lots, 'units' => $units];
+    }
+
+    /** @param array<string, mixed> $set
+     * @return list<list<array{kind:string,id:string,ancestors?:list<string>}>>
+     */
+    private static function searchRequirements(array $set): array
+    {
+        $requirements = $set['searchRequirements'] ?? [];
+        // Older ready artifacts carry their mandatory barcode separately.
+        if (isset($set['barcodeTarget'])) {
+            $requirements[] = [$set['barcodeTarget']];
         }
+
+        return $requirements;
+    }
+
+    /** @param array<string, mixed> $set */
+    private static function checkSearchAndTrace(Store $store, Access $access, array $set): void
+    {
+        $targets = self::traceTargets($set);
+        $lots = self::visibleTraceTargets($store, $access, 'lot', array_keys($targets['lots']));
+        $units = self::visibleTraceTargets($store, $access, 'tracked_unit', array_keys($targets['units']));
+        ApiError::require(array_all($set['traceTargets']['lots'] ?? [], static fn (string $id): bool => isset($lots[$id]))
+            && array_all($set['traceTargets']['units'] ?? [], static fn (string $id): bool => isset($units[$id])), 'NOT_FOUND');
+        foreach (self::searchRequirements($set) as $alternatives) {
+            $visible = array_any($alternatives, static fn (array $target): bool => match ($target['kind']) {
+                'item' => $access->mode('catalog_read') === 'direct',
+                'place' => $access->placeVisible($target['id']) && array_all($target['ancestors'] ?? [], $access->placeVisible(...)),
+                'lot' => isset($lots[$target['id']]),
+                'unit' => isset($units[$target['id']]),
+                default => false,
+            });
+            ApiError::require($visible, 'NOT_FOUND');
+        }
+    }
+
+    /** @param list<string> $ids
+     * @return array<string,true>
+     */
+    private static function visibleTraceTargets(Store $store, Access $access, string $table, array $ids): array
+    {
+        $visible = [];
+        foreach (array_chunk($ids, 1_000) as $chunk) {
+            $query = $store->table($table.' as target')->whereIn('target.id', $chunk);
+            if ($table === 'lot') {
+                (new Identifiers($store, $access))->applyLotVisibility($query, 'target.id');
+            } else {
+                (new UnitVisibility($store, $access))->apply($query, 'target.id');
+            }
+            $visible += array_fill_keys($query->pluck('target.id')->all(), true);
+        }
+
+        return $visible;
     }
 
     /** @param array<array-key, array<string, mixed>> $attachments

@@ -40,7 +40,7 @@ final class ReportDocuments
         $this->placeSet = array_fill_keys($places, true);
         $this->operator = ($query['profile'] ?? null) === 'operator';
         $this->facts = $this->operator && $view !== 'activities'
-            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, $budget) : null;
         $this->endpoints = $this->operator ? new ReportEndpointsProjection($store, $access) : null;
     }
 
@@ -918,13 +918,10 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
-        foreach (['_searchReadPlaces', '_searchLots', '_searchUnits'] as $dependency) {
+        foreach (['_searchRequirements', '_projectedLots', '_projectedUnits'] as $dependency) {
             if (isset($detail[$dependency])) {
                 $base[$dependency] = ($base[$dependency] ?? []) + $detail[$dependency];
             }
-        }
-        if (isset($detail['_barcodeTarget'])) {
-            $base['_barcodeTarget'] = $detail['_barcodeTarget'];
         }
         if (array_key_exists('category', $detail['cells'])) {
             $base['cells']['category'] = $detail['cells']['category'];

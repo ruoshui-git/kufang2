@@ -137,9 +137,10 @@ final class ExportQuery
         if ($dependencies !== null) {
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
-            $result['barcodeTarget'] = $dependencies->barcodeTarget();
-            if (ExportReadDependencies::needsTraceEvidence($result['query'])) {
-                $result['traceTargets'] = $dependencies->traceTargets();
+            $result['searchRequirements'] = $dependencies->searchRequirements();
+            $trace = $dependencies->traceTargets();
+            if ($trace['lots'] !== [] || $trace['units'] !== [] || ExportReadDependencies::needsTraceEvidence($result['query'])) {
+                $result['traceTargets'] = $trace;
             }
         }
         if ($admission) {

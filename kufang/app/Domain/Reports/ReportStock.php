@@ -38,7 +38,7 @@ final class ReportStock
         private readonly array $locationMatches = [],
     ) {
         $this->operator = ($query['profile'] ?? null) === 'operator'
-            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, $budget) : null;
         $this->projectCounts = ReportColumns::stockItemGrain($view, $query)
             && array_intersect([...$query['columns'], ...$query['groupBy'], $query['sort']], ReportColumns::STOCK_COUNTS) !== [];
     }

@@ -19,8 +19,8 @@ final class ExportReadDependencies
 
     private readonly bool $catalogRead;
 
-    /** @var array{kind:string,id:string}|null */
-    private ?array $barcodeTarget = null;
+    /** @var array<string,list<array{kind:string,id:string,ancestors?:list<string>}>> */
+    private array $searchRequirements = [];
 
     /** @var array<string,true> */
     private array $readPlaces = [];
@@ -29,10 +29,10 @@ final class ExportReadDependencies
     private array $recordedPaths = [];
 
     /** @var array<string,true> */
-    private array $searchLots = [];
+    private array $projectedLots = [];
 
     /** @var array<string,true> */
-    private array $searchUnits = [];
+    private array $projectedUnits = [];
 
     /** @param array<string,mixed> $query */
     public function __construct(Store $store, Access $access, array $query)
@@ -77,10 +77,10 @@ final class ExportReadDependencies
     /** @param array<string,mixed> $row */
     public function observe(array $row): void
     {
-        $this->barcodeTarget ??= $row['_barcodeTarget'] ?? null;
+        $this->searchRequirements += $row['_searchRequirements'] ?? [];
         $this->readPlaces += $row['_searchReadPlaces'] ?? [];
-        $this->searchLots += $row['_searchLots'] ?? [];
-        $this->searchUnits += $row['_searchUnits'] ?? [];
+        $this->projectedLots += $row['_projectedLots'] ?? [];
+        $this->projectedUnits += $row['_projectedUnits'] ?? [];
         foreach ($this->endpointColumns as $column) {
             foreach ($row['cells'][$column] ?? [] as $endpoint) {
                 if ($endpoint['placeId'] !== null) {
@@ -113,10 +113,10 @@ final class ExportReadDependencies
         return $this->catalogRead;
     }
 
-    /** @return array{kind:string,id:string}|null */
-    public function barcodeTarget(): ?array
+    /** @return list<list<array{kind:string,id:string,ancestors?:list<string>}>> */
+    public function searchRequirements(): array
     {
-        return $this->barcodeTarget;
+        return array_values($this->searchRequirements);
     }
 
     /** @return list<string> */
@@ -131,6 +131,6 @@ final class ExportReadDependencies
     /** @return array{lots:list<string>,units:list<string>} */
     public function traceTargets(): array
     {
-        return ['lots' => array_keys($this->searchLots), 'units' => array_keys($this->searchUnits)];
+        return ['lots' => array_keys($this->projectedLots), 'units' => array_keys($this->projectedUnits)];
     }
 }
