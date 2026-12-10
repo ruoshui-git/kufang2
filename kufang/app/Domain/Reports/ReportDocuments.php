@@ -8,6 +8,7 @@ use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
+use IteratorIterator;
 use stdClass;
 
 final class ReportDocuments
@@ -112,7 +113,8 @@ final class ReportDocuments
     {
         if ($this->view === 'movements') {
             $events = array_filter($events, fn (stdClass $event): bool => $this->matchesKind($event)
-                && (! $this->groupsByActivity() || $event->activity_id === null || $this->visibility->activity($event->activity_id) !== null));
+                && (! $this->groupsByActivity() || $event->activity_id === null
+                    || $this->visibility->activity($event->activity_id, $event->activity_scope) !== null));
         }
         if ($events === []) {
             return [0, false];
@@ -130,8 +132,10 @@ final class ReportDocuments
             $fenced = [];
             if (in_array('activity', [...$this->query['columns'], ...$this->query['groupBy'], $this->query['sort']], true)) {
                 foreach ($ids as $id) {
-                    $activity = $events[$id]->activity_id;
-                    if ($activity !== null && $this->visibility->activity($activity) !== null && $export->activity($activity) === null) {
+                    $event = $events[$id];
+                    if ($event->activity_id !== null
+                        && $this->visibility->activity($event->activity_id, $event->activity_scope) !== null
+                        && $export->activity($event->activity_id, $event->activity_scope) === null) {
                         $fenced[] = $id;
                     }
                 }
@@ -230,6 +234,7 @@ final class ReportDocuments
     {
         $query->leftJoin('event_attribution as a', static fn ($join) => $join
             ->on('a.event_id', '=', 'e.id')->where('a.role', 'activity'))->addSelect('a.activity_id');
+        $this->visibility->selectActivityScope($query, 'a.activity_id');
         if ($this->view === 'movements' || ($this->operator && $this->view === 'loans')) {
             $this->text($query, 'a.label', 'activity_label');
         }
@@ -607,15 +612,26 @@ final class ReportDocuments
     private function activities(): iterable
     {
         $activities = $this->activityQuery();
-        foreach ($this->budget === null ? $activities->lazyById(100, 'a.id', 'id')
-            : $this->read($activities->orderBy('a.id')) as $activity) {
-            $places = $this->visibility->activity($activity->id);
+        $links = $this->budget === null
+            ? new IteratorIterator($this->activityEventQuery((clone $activities)->select('a.id'))
+                ->select('e.id', 'e.kind', 'a.activity_id')->orderBy('a.activity_id')->cursor()->getIterator())
+            : null;
+        $links?->rewind();
+        $this->visibility->selectActivityScope($activities, 'a.id');
+        foreach ($this->read($activities->orderBy('a.id')) as $activity) {
+            $places = $this->visibility->activity($activity->id, $activity->activity_scope);
             if ($places === null || ! $this->visibility->activityInPlaces($places, $this->query)) {
                 continue;
             }
             $scope = array_fill_keys($places, true);
             $events = $movements = $loans = [];
-            foreach ($this->activityEvents([$activity->id]) as [$event, $endpoints]) {
+            $linked = $links === null ? $this->read($this->activityEventQuery([$activity->id])->select('e.id', 'e.kind'))
+                : self::linksForActivity($links, $activity->id);
+            foreach ($linked as $event) {
+                $endpoints = $this->visibility->event((string) $event->id);
+                if ($endpoints === null || ! $this->activityEventInPlaces($endpoints)) {
+                    continue;
+                }
                 $id = (string) $event->id;
                 $this->budget?->charge(192);
                 $scope += array_fill_keys($endpoints, true);
@@ -639,21 +655,23 @@ final class ReportDocuments
         }
     }
 
-    /** @param list<string> $ids
-     * @return iterable<array{stdClass,list<string>}>
+    /**
+     * @param  IteratorIterator<int,stdClass,\Traversable<int,stdClass>>  $links
+     * @return iterable<stdClass>
      */
-    private function activityEvents(array $ids): iterable
+    private static function linksForActivity(IteratorIterator $links, string $activity): iterable
     {
-        foreach ($this->read($this->activityEventQuery($ids)->select('e.id', 'e.kind')) as $event) {
-            $scope = $this->visibility->event((string) $event->id);
-            if ($scope !== null && $this->activityEventInPlaces($scope)) {
-                yield [$event, $scope];
-            }
+        while ($links->valid() && strcmp($links->current()->activity_id, $activity) < 0) {
+            $links->next();
+        }
+        while ($links->valid() && $links->current()->activity_id === $activity) {
+            yield $links->current();
+            $links->next();
         }
     }
 
-    /** @param list<string> $ids */
-    private function activityEventQuery(array $ids): Builder
+    /** @param list<string>|Builder $ids */
+    private function activityEventQuery(array|Builder $ids): Builder
     {
         return $this->period($this->store->table('event_attribution as a')->join('event as e', 'e.id', '=', 'a.event_id')
             ->where('a.role', 'activity')->whereIn('a.activity_id', $ids)->whereIn('e.kind', explode('|', ReportColumns::KINDS)));
@@ -668,30 +686,30 @@ final class ReportDocuments
 
     private function activitiesExceed(int $rowLimit, int $linkLimit): bool
     {
-        $rows = $links = 0;
-        foreach ($this->activityQuery()->select('a.id')->lazyById(100, 'a.id', 'id')->chunk(100) as $batch) {
-            $activityIds = [];
-            foreach ($batch as $activity) {
-                $scope = $this->visibility->activity($activity->id);
-                if ($scope !== null && $this->visibility->activityInPlaces($scope, $this->query)) {
-                    $activityIds[] = $activity->id;
-                }
-            }
-            $rows += count($activityIds);
-            if ($rows > $rowLimit) {
-                return true;
-            }
-            if ($activityIds === []) {
-                continue;
-            }
-            // Checkout links are included in movementCount. Any lost link decreases it.
-            $events = $this->activityEventQuery($activityIds)->select('e.id')->lazyById(100, 'e.id', 'id');
-            foreach ($events->chunk(100) as $eventBatch) {
-                $scopes = $this->visibility->documentScopes(array_map(strval(...), $eventBatch->pluck('id')->all()));
-                $links += count(array_filter($scopes, $this->activityEventInPlaces(...)));
-                if ($links > $linkLimit) {
+        $activityIds = [];
+        $activities = $this->activityQuery()->select('a.id');
+        $this->visibility->selectActivityScope($activities, 'a.id');
+        foreach ($activities->cursor() as $activity) {
+            $scope = $this->visibility->activity($activity->id, $activity->activity_scope);
+            if ($scope !== null && $this->visibility->activityInPlaces($scope, $this->query)) {
+                $activityIds[$activity->id] = true;
+                if (count($activityIds) > $rowLimit) {
                     return true;
                 }
+            }
+        }
+        if ($activityIds === []) {
+            return false;
+        }
+        // Checkout links are included in movementCount. Any lost link decreases it.
+        $links = 0;
+        $events = $this->activityEventQuery($activities->select('a.id'))->select('e.id', 'a.activity_id')->cursor()
+            ->filter(static fn (stdClass $event): bool => isset($activityIds[$event->activity_id]));
+        foreach ($events->chunk(100) as $eventBatch) {
+            $scopes = $this->visibility->documentScopes(array_map(strval(...), $eventBatch->pluck('id')->all()));
+            $links += count(array_filter($scopes, $this->activityEventInPlaces(...)));
+            if ($links > $linkLimit) {
+                return true;
             }
         }
 
@@ -819,7 +837,7 @@ final class ReportDocuments
     /** @param array<string,mixed> $row */
     private function activityFact(array &$row, stdClass $event): bool
     {
-        $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id);
+        $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id, $event->activity_scope);
         if ($event->activity_id !== null && $scope === null && $this->groupsByActivity()) {
             if ($this->view === 'movements') {
                 return false;

@@ -12,6 +12,7 @@ use App\Domain\People\People;
 use App\Domain\Places\Places;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
+use Illuminate\Database\Query\Builder;
 
 final class ReportAccess
 {
@@ -210,8 +211,10 @@ final class ReportAccess
 
     private function activityTypeVisible(string $id): bool
     {
-        foreach ($this->store->table('activity')->where('type_id', $id)->select('id')->cursor() as $row) {
-            if ($this->activity($row->id) !== null) {
+        $activities = $this->store->table('activity')->where('type_id', $id)->select('id');
+        $this->selectActivityScope($activities, 'activity.id');
+        foreach ($activities->cursor() as $row) {
+            if ($this->activity($row->id, $row->activity_scope) !== null) {
                 return true;
             }
         }
@@ -219,16 +222,24 @@ final class ReportAccess
         return false;
     }
 
+    public function selectActivityScope(Builder $query, string $activityColumn): void
+    {
+        $scope = $this->store->table('activity_place as scope')->whereColumn('scope.activity_id', $activityColumn)
+            ->select('scope.place_id');
+        $query->selectRaw('array_to_json(ARRAY('.$scope->toSql().')) AS activity_scope', $scope->getBindings());
+    }
+
     /** @return list<string>|null */
-    public function activity(string $id): ?array
+    public function activity(string $id, ?string $scopeJson = null): ?array
     {
         if (array_key_exists($id, $this->activityScopes)) {
             return $this->activityScopes[$id];
         }
-        $scope = $this->people->scope('activity', $id);
+        // Scope supplied by a report row already references an existing activity.
+        $scope = $scopeJson === null ? $this->people->scope('activity', $id) : json_decode($scopeJson, true, flags: JSON_THROW_ON_ERROR);
         if ($scope === []) {
             $visible = $this->access->mode('manage_people') === 'direct'
-                && $this->store->table('activity')->where('id', $id)->exists()
+                && ($scopeJson !== null || $this->store->table('activity')->where('id', $id)->exists())
                 && ($this->export === null || ($this->access->mode('report') === 'direct' && ($this->export['globalReport'] ?? true)));
         } else {
             $visible = array_any($scope, $this->access->placeVisible(...))

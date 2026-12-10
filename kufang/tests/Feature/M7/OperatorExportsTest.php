@@ -8,8 +8,11 @@ use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 
+use App\Domain\Access\Access;
 use App\Domain\Exports\ExportDependencies;
+use App\Domain\Exports\ExportQuery;
 use App\Domain\Shared\Store;
+use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
 use Tests\Feature\M4Reports\ProjectionTestCase;
 
@@ -504,6 +507,83 @@ test('M7IR-R08 activity preview detects fenced linked events with the same activ
     expect($preview['rows'][0]['cells'])->toMatchArray(['movementCount' => '1', 'loanCount' => '0']);
     expect(get('/exports/preview', ['view' => 'activities'] + $query)['scopeNarrower'])->toBeFalse();
     expect($preview['scopeNarrower'])->toBeTrue();
+});
+
+/**
+ * @param  array<string, mixed>  $query
+ * @return array{array<string, mixed>, int, int}
+ */
+function measuredOperatorPreview(string $view, array $query): array
+{
+    $store = new Store;
+
+    return $store->db->transaction(static function () use ($store, $view, $query): array {
+        $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $access = Access::principal($store, uid(Fixture::WEST));
+        $scope = ExportQuery::scope($access, uid(A));
+        $store->db->enableQueryLog();
+        try {
+            $result = ExportQuery::result($store, $access, ['view' => $view, 'query' => ['profile' => 'operator', 'placeId' => uid(A)] + $query],
+                $scope, Fixture::NOW, false);
+            $queries = array_column($store->db->getQueryLog(), 'query');
+            $activityQueries = array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'activity_place'));
+
+            return [$result, count($queries), count($activityQueries)];
+        } finally {
+            $store->db->disableQueryLog();
+            $store->db->flushQueryLog();
+        }
+    });
+}
+
+test('M7IR-S08 activity preview scope queries stay constant across more than one batch of activities', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    $activity = exportActivity($fixture, 810, A);
+    post('/receipts', receipt(A) + ['activityId' => $activity], BASELINE);
+    $query = ['columns' => ['activity', 'movementCount', 'loanCount']];
+    [$single, $singleCount] = measuredOperatorPreview('activities', $query);
+    expect($single['scopeNarrower'])->toBeFalse()
+        ->and($single['totals']['rowCount'])->toBe('1')
+        ->and($single['rows'][0]['cells'])->toBe([
+            'activity' => 'Synthetic export activity 810', 'movementCount' => '1', 'loanCount' => '0',
+        ]);
+    $fixture->sql("WITH added AS (INSERT INTO activity (id, type_id, label, archived)
+        SELECT gen_random_uuid(), ?, 'Synthetic unrelated activity ' || n, false FROM generate_series(1, 104) n RETURNING id)
+        INSERT INTO activity_place (activity_id, place_id) SELECT id, ? FROM added", [uid(810), uid(B)]);
+
+    [$many, $manyCount] = measuredOperatorPreview('activities', $query);
+    expect(json_encode($many, JSON_THROW_ON_ERROR))->toBe(json_encode($single, JSON_THROW_ON_ERROR))
+        ->and($manyCount)->toBe($singleCount);
+});
+
+test('M7IR4-03 loan preview compares activity scopes without a query per distinct checkout activity', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    post('/receipts', receipt(A, qty: '8'), BASELINE);
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    $type = (string) Str::uuid();
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic loan activity type', 'position' => 0, 'active' => true]);
+    $checkouts = [];
+    foreach (range(0, 7) as $index) {
+        $activity = (string) Str::uuid();
+        post('/activities', ['id' => $activity, 'label' => 'Synthetic checkout activity '.$index, 'typeId' => $type,
+            'startsOn' => null, 'endsOn' => null, 'archived' => false, 'placeIds' => [uid(A), uid(B)]]);
+        $checkouts[] = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+            line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(840 + $index)]],
+        ]])['eventId'];
+    }
+    $query = ['columns' => ['recordId', 'activity']];
+    [$single, , $singleCount] = measuredOperatorPreview('loans', ['recordId' => $checkouts[0]] + $query);
+    [$many, , $manyCount] = measuredOperatorPreview('loans', $query);
+    expect($single['scopeNarrower'])->toBeTrue()
+        ->and($single['rows'][0]['cells'])->toBe(['recordId' => $checkouts[0], 'activity' => null])
+        ->and($many['scopeNarrower'])->toBeTrue()
+        ->and($many['totals']['rowCount'])->toBe('8')
+        ->and(array_column(array_column($many['rows'], 'cells'), 'recordId'))->toBe($checkouts)
+        ->and(array_column(array_column($many['rows'], 'cells'), 'activity'))->toBe(array_fill(0, 8, null))
+        ->and($manyCount)->toBe($singleCount);
 });
 
 test('M7IR-R08 preview counts only matching :dataset behind the document fence', function (string $view, array $filters): void {
