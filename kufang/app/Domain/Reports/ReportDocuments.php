@@ -826,6 +826,10 @@ final class ReportDocuments
         $base['byUnit'] = [$entry->base_unit => $quantities];
         $base['lineIds'] = [$id.':'.$entry->line_no => true];
         $base['itemIds'] = [$entry->item_id => true];
+        if ($this->budget !== null && $this->query['layout'] === 'lines') {
+            $base['_projectedTrace'] = ['lot' => $entry->lot_code === null ? null : $entry->lot_id,
+                'unit' => $entry->asset_tag === null ? null : $entry->tracked_unit_id];
+        }
         $this->facts?->retainSearch($base, $entry);
         if ($this->operator) {
             $this->categoryFact($base, $entry);
@@ -936,10 +940,8 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
-        foreach (['_searchRequirements', '_projectedLots', '_projectedUnits'] as $dependency) {
-            if (isset($detail[$dependency])) {
-                $base[$dependency] = ($base[$dependency] ?? []) + $detail[$dependency];
-            }
+        if (isset($detail['_searchRequirements'])) {
+            $base['_searchRequirements'] = ($base['_searchRequirements'] ?? []) + $detail['_searchRequirements'];
         }
         if (array_key_exists('category', $detail['cells'])) {
             $base['cells']['category'] = $detail['cells']['category'];

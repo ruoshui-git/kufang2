@@ -59,6 +59,9 @@ final class ExportDependencies
         if (isset($result['traceTargets'])) {
             $resultDependencies['traceTargets'] = $result['traceTargets'];
         }
+        if (isset($result['traceProjection'])) {
+            $resultDependencies['traceProjection'] = $result['traceProjection'];
+        }
 
         return $resultDependencies;
     }
@@ -228,8 +231,8 @@ final class ExportDependencies
      */
     private static function traceTargets(array $set): array
     {
-        $lots = array_fill_keys($set['traceTargets']['lots'] ?? [], true);
-        $units = array_fill_keys($set['traceTargets']['units'] ?? [], true);
+        $lots = array_fill_keys(self::requiredTrace($set, 'lots'), true);
+        $units = array_fill_keys(self::requiredTrace($set, 'units'), true);
         foreach (self::searchRequirements($set) as $alternatives) {
             foreach ($alternatives as $target) {
                 if ($target['kind'] === 'lot') {
@@ -241,6 +244,15 @@ final class ExportDependencies
         }
 
         return ['lots' => $lots, 'units' => $units];
+    }
+
+    /**
+     * @param  array<string,mixed>  $set
+     * @return list<string>
+     */
+    private static function requiredTrace(array $set, string $kind): array
+    {
+        return [...($set['traceTargets'][$kind] ?? []), ...($set['traceProjection'][$kind] ?? [])];
     }
 
     /** @param array<string, mixed> $set
@@ -263,8 +275,8 @@ final class ExportDependencies
         $targets = self::traceTargets($set);
         $lots = self::visibleTraceTargets($store, $access, 'lot', array_keys($targets['lots']));
         $units = self::visibleTraceTargets($store, $access, 'tracked_unit', array_keys($targets['units']));
-        ApiError::require(array_all($set['traceTargets']['lots'] ?? [], static fn (string $id): bool => isset($lots[$id]))
-            && array_all($set['traceTargets']['units'] ?? [], static fn (string $id): bool => isset($units[$id])), 'NOT_FOUND');
+        ApiError::require(array_all(self::requiredTrace($set, 'lots'), static fn (string $id): bool => isset($lots[$id]))
+            && array_all(self::requiredTrace($set, 'units'), static fn (string $id): bool => isset($units[$id])), 'NOT_FOUND');
         foreach (self::searchRequirements($set) as $alternatives) {
             $visible = array_any($alternatives, static fn (array $target): bool => match ($target['kind']) {
                 'item' => $access->mode('catalog_read') === 'direct',

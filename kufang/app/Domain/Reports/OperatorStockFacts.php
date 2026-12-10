@@ -264,17 +264,7 @@ final class OperatorStockFacts
     /** @param array<string,mixed> $row */
     public function retainSearch(array &$row, stdClass $entry): void
     {
-        if ($this->budget === null) {
-            return;
-        }
-        if (isset($entry->lot_code) && (($this->query['lotDetail'] ?? false)
-            || in_array('lot', [...$this->query['columns'], ...$this->query['groupBy'], $this->query['sort']], true))) {
-            $row['_projectedLots'][$entry->lot_id] = true;
-        }
-        if (($this->query['serialDetail'] ?? false) && isset($entry->tracked_unit_id)) {
-            $row['_projectedUnits'][$entry->tracked_unit_id] = true;
-        }
-        if (! $this->tracksSearch || $entry->_matched_direct) {
+        if ($this->budget === null || ! $this->tracksSearch || $entry->_matched_direct) {
             return;
         }
         // Every contribution to the exported row needs one visible admitting target.

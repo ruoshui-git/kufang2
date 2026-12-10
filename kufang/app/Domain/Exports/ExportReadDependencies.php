@@ -19,6 +19,10 @@ final class ExportReadDependencies
 
     private readonly bool $catalogRead;
 
+    private readonly bool $projectsLots;
+
+    private readonly bool $projectsUnits;
+
     /** @var array<string,list<array{kind:string,id:string,ancestors?:list<string>}>> */
     private array $searchRequirements = [];
 
@@ -41,6 +45,8 @@ final class ExportReadDependencies
         $fields = self::projectionFields($query);
         $this->endpointColumns = array_values(array_intersect(self::ENDPOINT_COLUMNS, $fields));
         $this->placeCodePath = in_array('placeCodePath', $fields, true);
+        $this->projectsLots = self::projectsTrace($query, 'lot', 'lotDetail');
+        $this->projectsUnits = self::projectsTrace($query, 'serial', 'serialDetail');
         $this->catalogRead = $access->mode('catalog_read') === 'direct' && (isset($query['categoryIds']) || ($query['stockless'] ?? false)
             || ($query['uncategorized'] ?? false) || in_array('category', $fields, true));
     }
@@ -49,6 +55,18 @@ final class ExportReadDependencies
     public static function needsProjectionEvidence(array $query): bool
     {
         return array_intersect([...self::ENDPOINT_COLUMNS, 'placeCodePath'], self::projectionFields($query)) !== [];
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function needsTraceProjection(array $query): bool
+    {
+        return self::projectsTrace($query, 'lot', 'lotDetail') || self::projectsTrace($query, 'serial', 'serialDetail');
+    }
+
+    /** @param array<string,mixed> $query */
+    private static function projectsTrace(array $query, string $column, string $dimension): bool
+    {
+        return ($query[$dimension] ?? false) || in_array($column, self::projectionFields($query), true);
     }
 
     /** @param array<string,mixed> $query */
@@ -79,8 +97,12 @@ final class ExportReadDependencies
     {
         $this->searchRequirements += $row['_searchRequirements'] ?? [];
         $this->readPlaces += $row['_searchReadPlaces'] ?? [];
-        $this->projectedLots += $row['_projectedLots'] ?? [];
-        $this->projectedUnits += $row['_projectedUnits'] ?? [];
+        if ($this->projectsLots && isset($row['_projectedTrace']['lot'])) {
+            $this->projectedLots[$row['_projectedTrace']['lot']] = true;
+        }
+        if ($this->projectsUnits && isset($row['_projectedTrace']['unit'])) {
+            $this->projectedUnits[$row['_projectedTrace']['unit']] = true;
+        }
         foreach ($this->endpointColumns as $column) {
             foreach ($row['cells'][$column] ?? [] as $endpoint) {
                 if ($endpoint['placeId'] !== null) {
@@ -129,7 +151,7 @@ final class ExportReadDependencies
     }
 
     /** @return array{lots:list<string>,units:list<string>} */
-    public function traceTargets(): array
+    public function traceProjection(): array
     {
         return ['lots' => array_keys($this->projectedLots), 'units' => array_keys($this->projectedUnits)];
     }

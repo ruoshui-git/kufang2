@@ -128,7 +128,8 @@ final class ExportQuery
             $scope['rowMode'] = $admission ? 'sources' : 'export';
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
-            if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])) {
+            if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])
+                || ExportReadDependencies::needsTraceProjection($input['query'])) {
                 $dependencies = new ExportReadDependencies($store, $access, $input['query']);
                 $scope['observeRow'] = $dependencies->observe(...);
             }
@@ -138,9 +139,12 @@ final class ExportQuery
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
             $result['searchRequirements'] = $dependencies->searchRequirements();
-            $trace = $dependencies->traceTargets();
-            if ($trace['lots'] !== [] || $trace['units'] !== [] || ExportReadDependencies::needsTraceEvidence($result['query'])) {
-                $result['traceTargets'] = $trace;
+            if (ExportReadDependencies::needsTraceProjection($result['query'])) {
+                $result['traceProjection'] = $dependencies->traceProjection();
+            }
+            if (ExportReadDependencies::needsTraceEvidence($result['query'])) {
+                // Keep the D-087 presence check for text trace searches.
+                $result['traceTargets'] = ['lots' => [], 'units' => []];
             }
         }
         if ($admission) {

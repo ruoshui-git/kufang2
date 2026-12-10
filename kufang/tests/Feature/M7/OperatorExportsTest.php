@@ -402,6 +402,52 @@ test('M7IR-S02 and M7IR4-02 an item match preserves a record export when its mat
     error(request('GET', $record.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
 })->with(['barcode', 'lot']);
 
+/** @param list<string> $fields */
+function removePublishedExportEvidence(Fixture $fixture, string $id, array $fields, bool $legacy = false): void
+{
+    $keys = '{'.implode(',', $fields).'}';
+    $fixture->sql(<<<'SQL'
+        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
+        INSERT INTO m4_export_job
+        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
+            'published_dependencies', published_dependencies - ?::text[],
+            'admission', admission - ?::text[]
+        ))).* FROM prior
+        SQL, [$id, $keys, $legacy ? $keys : '{}']);
+}
+
+function expectMissingOperatorExport(string $path): void
+{
+    error(request('GET', $path, actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain(basename($path));
+}
+
+test('M7BL-01 legacy ready exports with projected trace require projection evidence in the :dataset profile', function (array $profile): void {
+    $fixture = seed();
+    $lot = lot(803, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $trace = [allocation('1', 803)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    $untracked = post('/receipts', receipt(A), BASELINE)['eventId'];
+    $query = $profile + ['placeId' => uid(A), 'layout' => 'lines', 'columns' => ['recordId', 'lot']];
+    $legacy = readyExport($fixture, 'movements', $query + ['recordId' => $event], Fixture::WEST);
+    $fresh = readyExport($fixture, 'movements', $query + ['recordId' => $event], Fixture::WEST);
+    $empty = readyExport($fixture, 'movements', $query + ['recordId' => $untracked], Fixture::WEST);
+    expect(privateBytes($legacy.'/download', Fixture::WEST))->toContain($lot['code']);
+    expect(privateBytes($fresh.'/download', Fixture::WEST))->toContain($lot['code']);
+    removePublishedExportEvidence($fixture, basename($legacy), ['traceProjection', 'traceTargets'], legacy: true);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expectMissingOperatorExport($legacy);
+    expectMissingOperatorExport($fresh);
+    expect(privateBytes($empty.'/download', Fixture::WEST))->toContain('"'.$untracked.'"');
+    $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($empty)])[0];
+    expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['traceProjection'])
+        ->toBe(['lots' => [], 'units' => []]);
+})->with(['operator' => [['profile' => 'operator']], 'unmarked' => [[]]]);
+
 test('M7IR4-07 ready trace-search exports fail closed when only trace evidence is missing', function (): void {
     $fixture = seed();
     $lot = lot(802, null, null, 'unknown');
@@ -410,18 +456,8 @@ test('M7IR4-07 ready trace-search exports fail closed when only trace evidence i
     $path = readyOperatorCsv($fixture, 'movements', ['placeId' => uid(A), 'recordId' => $event,
         'q' => $lot['code'], 'searchFields' => ['lot'], 'columns' => ['recordId']], Fixture::WEST);
     expect(privateBytes($path.'/download', Fixture::WEST))->toContain('"'.$event.'"');
-    $id = basename($path);
-    $fixture->sql(<<<'SQL'
-        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
-        INSERT INTO m4_export_job
-        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
-            'published_dependencies', published_dependencies - 'traceTargets'
-        ))).* FROM prior
-        SQL, [$id]);
-
-    error(request('GET', $path, actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
-    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
-    expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain($id);
+    removePublishedExportEvidence($fixture, basename($path), ['traceTargets']);
+    expectMissingOperatorExport($path);
 });
 
 test('M7IR4-06 export publication batches advisory locks for lot search targets', function (): void {
