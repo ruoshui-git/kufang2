@@ -32,9 +32,7 @@ export function listDate(value: string, showTime: boolean | 'seconds' = false) {
 export function siteCutoffTime(value: string) {
   const instant = Date.parse(value)
   if (!Number.isFinite(instant)) return '—'
-  const civil = siteCivil(value)
-  const repeated = [instant - 3_600_000, instant + 3_600_000]
-    .some(other => siteCivil(new Date(other).toISOString()) === civil)
+  const repeated = siteCivilCandidates(siteCivil(value)).length > 1
   const offset = repeated ? siteOffset.formatToParts(instant).find(part => part.type === 'timeZoneName')?.value : undefined
   return `${listDate(value, 'seconds')}${offset ? ` ${offset.replace('GMT', 'UTC')}` : ''}（纽约时间）`
 }
@@ -42,15 +40,21 @@ export function siteCutoffTime(value: string) {
 export function siteInstant(value: string) {
   const full = value.length === 16 ? `${value}:00` : value
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(full)) return null
+
+  return siteCivilCandidates(full)[0] ?? null
+}
+
+function siteCivilCandidates(full: string) {
   const target = Date.parse(`${full}Z`)
-  if (!Number.isFinite(target)) return null
+  if (!Number.isFinite(target)) return []
+  const matches = new Set<string>()
   for (const days of [-1, 1]) {
     const sample = target + days * 86_400_000
     const offset = Date.parse(`${siteCivil(new Date(sample).toISOString())}Z`) - sample
     const result = new Date(target - offset).toISOString()
-    if (siteCivil(result) === full) return result
+    if (siteCivil(result) === full) matches.add(result)
   }
-  return null
+  return [...matches]
 }
 
 export const units: Record<string, string> = { ea: '个' }
