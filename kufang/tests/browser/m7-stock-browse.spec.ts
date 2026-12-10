@@ -10,11 +10,12 @@ test.skip(synthetic, 'The proof mounts OperatorBrowse in the authenticated Larav
 test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring gaps', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
-  const session = await wire<LoginResult>(page.request, '/session', {
-    method: 'POST', origin, data: { login: seed.principal.login, password: seed.principal.password },
-  })
-  await page.addInitScript(login => sessionStorage.setItem('kufang.csrf', JSON.stringify(login)), session)
   await page.setExtraHTTPHeaders({ 'X-P3A-Clock': '2026-12-01T17:00:00.000000Z' })
+  await page.goto('/login')
+  await page.getByLabel('账号').fill(seed.principal.login)
+  await page.getByLabel('密码').fill(seed.principal.password)
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page).toHaveURL(/\/dashboard$/)
   await page.goto('/browse/stock?asOf=2026-11-01T06%3A30%3A00.123456Z')
   const form = page.getByRole('form', { name: '报表筛选' })
   await expect(form).toBeVisible()
