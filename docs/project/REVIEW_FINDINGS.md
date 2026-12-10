@@ -689,3 +689,13 @@ Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 a
 | M7BL-03 | Low | The activity preview and scope comparison buffer linked history before applying the activity scope and place filters. | **Fixed in `f736733`.** Filter activities first, query bounded batches of eligible IDs, and fetch link rows incrementally. |
 | M7BL-04 | Low | The New York cutoff formatter misses the 3 minute 58 second overlap in 1883. | **Fixed in `c9250cc`.** Resolve the possible instants from offsets on either side of the civil time and display the offset for ambiguous times. |
 | M7BL-05 | Minor | The lot lock query-count test does not verify the lock keys or acquisition order. | **Covered in `ba487e1`.** Compare exact keys with the canonical guard and observe the earlier lock held while publication waits on the later one. |
+
+## Review M7BL2 — export authorization recheck (2026-12-10)
+
+**Verified.** The regressions were reproduced on branch head `e6b39e9`.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7BL2-01 | Medium | Native receipt and loan line exports deny historical lot cells after the lot moves outside the requester's visible stock, although the requester can still read the whole record. | **Fixed in `be76a5f`.** Reauthorize native document lots and document serials through the retained event. Stock-family trace and operator document lots retain their current-visibility checks and require projection evidence. |
+| M7BL-02 (remaining gap) | Low | Native location search exports can be read without their published place-search evidence. | **Fixed in `910365b`.** Newly tracked native location searches publish a read-place list, including an empty list, and require it for ready artifacts. Older artifacts retain their legacy checks. |
+| M7BL2-02 | Low | Compatibility with the intermediate `traceTargets` shape would matter if that shape had been deployed. | **Not applicable.** `94fa521` was never merged or deployed, so no artifact carries its legacy `traceTargets` shape. |
