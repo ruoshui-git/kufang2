@@ -28,6 +28,12 @@ final class ExportReadDependencies
     /** @var array<string,true> */
     private array $recordedPaths = [];
 
+    /** @var array<string,true> */
+    private array $searchLots = [];
+
+    /** @var array<string,true> */
+    private array $searchUnits = [];
+
     /** @param array<string,mixed> $query */
     public function __construct(Store $store, Access $access, array $query)
     {
@@ -53,6 +59,13 @@ final class ExportReadDependencies
             : $view === 'locations');
     }
 
+    /** @param array<string,mixed> $query */
+    public static function needsTraceEvidence(array $query): bool
+    {
+        return ($query['profile'] ?? null) === 'operator' && isset($query['q'])
+            && array_intersect(['lot', 'serial'], $query['searchFields'] ?? []) !== [];
+    }
+
     /** @param array<string,mixed> $query
      * @return list<string>
      */
@@ -66,6 +79,8 @@ final class ExportReadDependencies
     {
         $this->barcodeTarget ??= $row['_barcodeTarget'] ?? null;
         $this->readPlaces += $row['_searchReadPlaces'] ?? [];
+        $this->searchLots += $row['_searchLots'] ?? [];
+        $this->searchUnits += $row['_searchUnits'] ?? [];
         foreach ($this->endpointColumns as $column) {
             foreach ($row['cells'][$column] ?? [] as $endpoint) {
                 if ($endpoint['placeId'] !== null) {
@@ -111,5 +126,11 @@ final class ExportReadDependencies
         sort($places, SORT_STRING);
 
         return $places;
+    }
+
+    /** @return array{lots:list<string>,units:list<string>} */
+    public function traceTargets(): array
+    {
+        return ['lots' => array_keys($this->searchLots), 'units' => array_keys($this->searchUnits)];
     }
 }

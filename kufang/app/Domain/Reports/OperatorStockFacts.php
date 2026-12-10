@@ -40,7 +40,7 @@ final class OperatorStockFacts
         private readonly string $view,
         private readonly array $query,
         array $places,
-        bool $retainSearch = false,
+        private readonly bool $retainSearch = false,
     ) {
         $this->catalog = $access->mode('catalog_read') === 'direct';
         $this->places = new OperatorPlaces($store, $access);
@@ -138,6 +138,14 @@ final class OperatorStockFacts
             $predicate = $this->store->db->query()->selectRaw('1')->whereRaw('false');
             $this->barcodes($predicate, $needle, $stockless);
             $query->selectRaw('EXISTS ('.$predicate->toSql().') AS _matched_barcode', $predicate->getBindings());
+        }
+        if ($this->retainSearch && ! $stockless) {
+            if (in_array('lot', $this->fields(), true)) {
+                $query->selectSub($this->lot($needle)->select('matched_lot.id'), '_matched_lot');
+            }
+            if (in_array('serial', $this->fields(), true)) {
+                $query->selectSub($this->serial($needle)->select('matched_unit.id'), '_matched_unit');
+            }
         }
     }
 
@@ -251,6 +259,12 @@ final class OperatorStockFacts
         }
         if ($entry->_matched_barcode ?? false) {
             $row['_barcodeTarget'] = $this->barcodeTarget;
+        }
+        if (isset($entry->_matched_lot)) {
+            $row['_searchLots'][$entry->_matched_lot] = true;
+        }
+        if (isset($entry->_matched_unit)) {
+            $row['_searchUnits'][$entry->_matched_unit] = true;
         }
     }
 

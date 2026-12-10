@@ -266,7 +266,7 @@ for (const field of ['outcome', 'destination'] as const) {
   })
 }
 
-test('M7IR-03/R04/R05 settlement search and checkout pages hide inaccessible activity captions', async ({ page, baseURL, isMobile }) => {
+test('M7IR-03 and S10 operator search guards activity while native checkout pages show attribution', async ({ page, baseURL, isMobile }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed } = await seedScenario(origin, false)
   const label = `合成结算活动 ${seed.tag}`
@@ -337,11 +337,11 @@ test('M7IR-03/R04/R05 settlement search and checkout pages hide inaccessible act
     const checkout = `/loans/${eventId}`
     await page.goto(checkout)
     await expect(page.getByRole('heading', { name: `借出记录 ${eventId}` })).toBeVisible()
-    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
     await page.goto(`${checkout}/settle`)
     if (isMobile) await page.getByTestId('editor-summary-trigger').click()
     await expect(page.getByRole('link', { name: '查看借出记录', exact: true })).toBeVisible()
-    await expect(page.getByText(label, { exact: true })).toHaveCount(0)
+    await expect(page.getByText(label, { exact: true })).toBeVisible()
     await expect(page.getByText(currentLabel, { exact: true })).toHaveCount(0)
   } finally {
     await db.end()

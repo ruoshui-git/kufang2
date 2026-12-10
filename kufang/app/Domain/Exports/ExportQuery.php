@@ -138,6 +138,9 @@ final class ExportQuery
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
             $result['barcodeTarget'] = $dependencies->barcodeTarget();
+            if (ExportReadDependencies::needsTraceEvidence($result['query'])) {
+                $result['traceTargets'] = $dependencies->traceTargets();
+            }
         }
         if ($admission) {
             return $result;
@@ -183,7 +186,9 @@ final class ExportQuery
             return false;
         }
 
-        return ReportBrowse::exceedsExportScope($store, $access, $readable, $view, $query, $result['asOf'], $result['totals']);
+        $export = new ReportAccess($store, $access, $now, $scope);
+
+        return ReportBrowse::exceedsExportScope($store, $access, $readable, $export, $view, $query, $result['asOf'], $result['totals']);
     }
 
     public static function maxRows(string $format): int

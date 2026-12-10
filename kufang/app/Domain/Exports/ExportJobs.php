@@ -56,6 +56,8 @@ final class ExportJobs
         // A ready artifact must prove which readable search facts were used.
         ApiError::require($row->state !== 'done' || ($published['searchFacts'] ?? false)
             || ! ExportReadDependencies::needsSearchEvidence($input['view'], $input['query']), 'NOT_FOUND');
+        ApiError::require($row->state !== 'done' || isset($published['traceTargets'])
+            || ! ExportReadDependencies::needsTraceEvidence($input['query']), 'NOT_FOUND');
         if (($input['query']['profile'] ?? null) === 'operator') {
             ApiError::require($row->state !== 'done' || ($published['operatorFacts'] ?? false)
                 || ! ExportReadDependencies::needsProjectionEvidence($input['query']), 'NOT_FOUND');

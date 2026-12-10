@@ -218,9 +218,6 @@ final class PageController
                 }
                 if ($component === 'LoanDetail' || $component === 'LoanSettlement') {
                     $props['loanContext'] = LoanCountQueries::loanContext($store, $access, $target['E'], $now);
-                    if ($props['loanContext']['activity'] === null) {
-                        unset($props['data']['activity']);
-                    }
                 }
                 if ($component === 'LoanDetail') {
                     $places = (new CountBrowse($store, $access, $now))->operationPlaces('settle');

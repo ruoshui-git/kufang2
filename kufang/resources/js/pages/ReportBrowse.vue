@@ -21,6 +21,7 @@ const busy = ref(false)
 const failAlert = useTemplateRef('reportFailure')
 const resultHeading = useTemplateRef('resultHeading')
 const formKey = ref(0)
+const filtersValid = ref(true)
 const limit = new URLSearchParams(window.location.search).get('limit')
 const command = useCommand(() => props.session)
 const saveOpen = ref(false)
@@ -61,6 +62,7 @@ async function load(nextView: View, query: ReportQuery, cursor?: string) {
 }
 
 function apply(nextView = view.value) {
+  if (nextView === view.value && !filtersValid.value) return
   const input = { ...filters.value }
   if (nextView === view.value && data.value && Array.isArray(input.columns)
     && JSON.stringify(input.columns) === JSON.stringify(presentation(view.value, data.value.query).defaults)) {
@@ -113,9 +115,9 @@ async function save() {
     <form class="panel stack" aria-label="报表筛选" @submit.prevent="apply()">
       <fieldset :disabled="busy" class="stack">
         <legend>筛选条件</legend>
-        <ReportFilters :key="formKey" v-model="filters" :view="view" />
+        <ReportFilters :key="formKey" v-model="filters" v-model:valid="filtersValid" :view="view" />
         <div class="actions">
-          <UButton class="touch" type="submit">应用筛选</UButton>
+          <UButton class="touch" type="submit" :disabled="!filtersValid">应用筛选</UButton>
           <UButton class="touch" color="neutral" variant="outline" type="button" @click="clear">恢复默认</UButton>
         </div>
       </fieldset>

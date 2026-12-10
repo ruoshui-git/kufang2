@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 import { kinds } from '../../locale'
 import { filterLabels, headers, presentation, type ReportQuery, type View } from '../../reportBrowse'
 import EditorDate from '../editors/EditorDate.vue'
@@ -8,6 +8,9 @@ import ReportPlaceFilter from './ReportPlaceFilter.vue'
 
 const { view, relative = false } = defineProps<{ view: View; relative?: boolean }>()
 const query = defineModel<ReportQuery>({ required: true })
+const valid = defineModel<boolean>('valid', { default: true })
+const cutoffValid = ref(true)
+watchEffect(() => { valid.value = relative || cutoffValid.value })
 const setup = computed(() => presentation(view, query.value))
 const selections: Record<string, Record<string, string>> = {
   stockStatus: { all: '全部状态', available: '有可用库存', loaned: '有借出数量', damaged: '有损坏库存' },
@@ -54,7 +57,7 @@ function groupAt(index: number, key: string) {
       <span>{{ filterLabels.q }}</span>
       <input :value="query.q ?? ''" type="search" class="touch" @input="set('q', ($event.target as HTMLInputElement).value || null)">
     </label>
-    <ReportCutoff v-if="!relative" v-model="query" />
+    <ReportCutoff v-if="!relative" v-model="query" v-model:valid="cutoffValid" />
     <template v-if="!relative">
       <EditorDate v-for="key in ['from', 'through'].filter(key => Object.hasOwn(query, key))" :key="key"
         :label="filterLabels[key]" :model-value="String(query[key] ?? '')" @update:model-value="set(key, $event || null)" />

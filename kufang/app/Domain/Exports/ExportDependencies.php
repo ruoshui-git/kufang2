@@ -4,6 +4,7 @@ namespace App\Domain\Exports;
 
 use App\Domain\Access\Access;
 use App\Domain\Catalog\Identifiers;
+use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Media\Media;
 use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
@@ -54,6 +55,9 @@ final class ExportDependencies
         }
         if (isset($result['barcodeTarget'])) {
             $resultDependencies['barcodeTarget'] = $result['barcodeTarget'];
+        }
+        if (isset($result['traceTargets'])) {
+            $resultDependencies['traceTargets'] = $result['traceTargets'];
         }
 
         return $resultDependencies;
@@ -133,6 +137,8 @@ final class ExportDependencies
             } elseif (($target['kind'] ?? null) === 'unit') {
                 $units[$target['id']] = true;
             }
+            $lots += array_fill_keys($set['traceTargets']['lots'] ?? [], true);
+            $units += array_fill_keys($set['traceTargets']['units'] ?? [], true);
         }
         if ($custody) {
             // Follow the ledger's lock order. Lot stock writers share the lot guard.
@@ -205,6 +211,7 @@ final class ExportDependencies
                 };
                 ApiError::require($visible, 'NOT_FOUND');
             }
+            self::checkTraceTargets($store, $access, $set['traceTargets'] ?? ['lots' => [], 'units' => []]);
             foreach ($set['activities'] as $id) {
                 ApiError::require($visibility->activity($id) !== null, 'NOT_FOUND');
             }
@@ -225,6 +232,21 @@ final class ExportDependencies
             if ($active->place_id !== null) {
                 ApiError::require(isset($documentPlaces[$active->place_id]) && ExportQuery::canReport($access, $active->place_id), 'NOT_FOUND');
             }
+        }
+    }
+
+    /** @param array{lots:list<string>,units:list<string>} $targets */
+    private static function checkTraceTargets(Store $store, Access $access, array $targets): void
+    {
+        foreach (array_chunk($targets['lots'], 1_000) as $ids) {
+            $lots = $store->table('lot as target')->whereIn('target.id', $ids);
+            (new Identifiers($store, $access))->applyLotVisibility($lots, 'target.id');
+            ApiError::require($lots->count() === count($ids), 'NOT_FOUND');
+        }
+        foreach (array_chunk($targets['units'], 1_000) as $ids) {
+            $units = $store->table('tracked_unit as target')->whereIn('target.id', $ids);
+            (new UnitVisibility($store, $access))->apply($units, 'target.id');
+            ApiError::require($units->count() === count($ids), 'NOT_FOUND');
         }
     }
 

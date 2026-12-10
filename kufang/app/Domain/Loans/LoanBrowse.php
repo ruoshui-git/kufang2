@@ -8,7 +8,6 @@ use App\Domain\Catalog\ItemSearch;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\People\People;
 use App\Domain\Places\Places;
-use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -252,10 +251,6 @@ final class LoanBrowse
         ApiError::require($this->records->readable($id), 'NOT_FOUND');
         $row = $this->checkouts()->where('l.checkout_id', $id)->first();
         ApiError::require($row !== null, 'NOT_FOUND');
-        $activity = self::activity($row);
-        if ($activity !== null && (new ReportAccess($this->store, $this->access, $this->now))->activity($activity['id']) === null) {
-            $activity = null;
-        }
         $links = $this->store->table('loan_delta as d')->join('loan_allocation as la', 'la.id', '=', 'd.loan_allocation_id')
             ->join('event as e', 'e.id', '=', 'd.event_id')->where('la.checkout_id', $id)
             ->where('e.kind', 'settle')->where('e.effective_at', '<=', $this->now)
@@ -264,7 +259,7 @@ final class LoanBrowse
             ->map(static fn ($event) => ['eventId' => (string) $event->id, 'effectiveAt' => Wire::instant($event->effective_at)])
             ->values()->all();
 
-        return ['memberName' => $row->display_name, 'activity' => $activity,
+        return ['memberName' => $row->display_name, 'activity' => self::activity($row),
             'effectiveAt' => Wire::instant($row->effective_at), 'settlements' => $links];
     }
 

@@ -18,6 +18,7 @@ const reading = ref(false)
 const edit = ref<SavedView | null>(null)
 const confirmId = ref<string>()
 const filters = ref<ReportQuery>({})
+const filtersValid = ref(true)
 const relative = ref(false)
 const days = ref(30)
 const notice = ref('')
@@ -94,6 +95,7 @@ async function run(row: SavedView) {
   }
 }
 async function save() {
+  if (edit.value?.query.profile !== 'operator' && !filtersValid.value) return
   if (!edit.value) return
   const row = edit.value
   const query = row.query.profile === 'operator' ? { ...filters.value } : adaptQuery(row.view, filters.value).query
@@ -171,9 +173,9 @@ async function remove(row: SavedView) {
               </UFormField>
               <StockFilters v-if="edit.view === 'stock'" :query="filters" layout="list" @apply="filters = { ...cleanStockQuery($event), profile: 'operator' }" />
             </template>
-            <ReportFilters v-else-if="edit.query.profile !== 'operator'" :key="`${edit.view}:${relative}`" v-model="filters" :view="edit.view" :relative="relative" />
+            <ReportFilters v-else-if="edit.query.profile !== 'operator'" :key="`${edit.view}:${relative}`" v-model="filters" v-model:valid="filtersValid" :view="edit.view" :relative="relative" />
             <div class="actions">
-              <UButton class="touch" type="submit" :disabled="command.busy.value">保存更改</UButton>
+              <UButton class="touch" type="submit" :disabled="command.busy.value || edit.query.profile !== 'operator' && !filtersValid">保存更改</UButton>
               <UButton class="touch" type="button" color="neutral" variant="outline" @click="edit = null">取消</UButton>
             </div>
           </form>

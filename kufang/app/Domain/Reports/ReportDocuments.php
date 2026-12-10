@@ -80,7 +80,7 @@ final class ReportDocuments
     }
 
     /** @param array<string,mixed> $exportTotals */
-    public function exceeds(array $exportTotals): bool
+    public function exceeds(array $exportTotals, ReportAccess $export): bool
     {
         $limit = (int) $exportTotals['rowCount'];
         if ($this->view === 'activities') {
@@ -93,8 +93,9 @@ final class ReportDocuments
         foreach ($this->events()->lazyById(100, 'e.id', 'id')->chunk(100) as $batch) {
             $events = $batch->keyBy('id')->all();
             $scopes = $this->visibility->documentScopes(array_map(strval(...), array_keys($events)));
-            $rows += $this->countDocuments(array_intersect_key($events, $scopes), $scopes);
-            if ($rows > $limit) {
+            [$count, $activityFenced] = $this->countDocuments(array_intersect_key($events, $scopes), $scopes, $export);
+            $rows += $count;
+            if ($rows > $limit || $activityFenced) {
                 return true;
             }
         }
@@ -105,15 +106,16 @@ final class ReportDocuments
     /**
      * @param  array<array-key,stdClass>  $events
      * @param  array<array-key,list<string>>  $scopes
+     * @return array{int,bool}
      */
-    private function countDocuments(array $events, array $scopes): int
+    private function countDocuments(array $events, array $scopes, ReportAccess $export): array
     {
         if ($this->view === 'movements') {
             $events = array_filter($events, fn (stdClass $event): bool => $this->matchesKind($event)
                 && (! $this->groupsByActivity() || $event->activity_id === null || $this->visibility->activity($event->activity_id) !== null));
         }
         if ($events === []) {
-            return 0;
+            return [0, false];
         }
         $ids = array_map(strval(...), array_keys($events));
         if ($this->view === 'loans') {
@@ -125,8 +127,19 @@ final class ReportDocuments
                 return ($this->query['state'] === 'all' || $this->query['state'] === $state) && $this->matchesDue($events[$id], $due);
             }));
             $allocations = $this->loanAllocations($balances)->whereIn('k.event_id', $ids);
+            $fenced = [];
+            if (in_array('activity', [...$this->query['columns'], ...$this->query['groupBy'], $this->query['sort']], true)) {
+                foreach ($ids as $id) {
+                    $activity = $events[$id]->activity_id;
+                    if ($activity !== null && $this->visibility->activity($activity) !== null && $export->activity($activity) === null) {
+                        $fenced[] = $id;
+                    }
+                }
+            }
+            $activityFenced = $fenced !== [] && (clone $allocations)->whereIn('k.event_id', $fenced)->exists();
+            $count = $this->query['layout'] === 'lines' ? $allocations->count() : $allocations->distinct()->count('k.event_id');
 
-            return $this->query['layout'] === 'lines' ? $allocations->count() : $allocations->distinct()->count('k.event_id');
+            return [$count, $activityFenced];
         }
         if ($this->view === 'counts') {
             $matched = $this->countObservations(array_column($events, 'count_id'))
@@ -145,7 +158,7 @@ final class ReportDocuments
             }
         }
 
-        return $rows;
+        return [$rows, false];
     }
 
     /**
@@ -905,8 +918,10 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
-        if (isset($detail['_searchReadPlaces'])) {
-            $base['_searchReadPlaces'] = ($base['_searchReadPlaces'] ?? []) + $detail['_searchReadPlaces'];
+        foreach (['_searchReadPlaces', '_searchLots', '_searchUnits'] as $dependency) {
+            if (isset($detail[$dependency])) {
+                $base[$dependency] = ($base[$dependency] ?? []) + $detail[$dependency];
+            }
         }
         if (isset($detail['_barcodeTarget'])) {
             $base['_barcodeTarget'] = $detail['_barcodeTarget'];

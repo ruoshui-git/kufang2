@@ -271,12 +271,12 @@ final class ReportBrowse
      * @param  array<string,mixed>  $query
      * @param  array<string,mixed>  $exportTotals
      */
-    public static function exceedsExportScope(Store $store, Access $access, ReportAccess $visibility, string $view, array $query, string $cutoff, array $exportTotals): bool
+    public static function exceedsExportScope(Store $store, Access $access, ReportAccess $visibility, ReportAccess $export, string $view, array $query, string $cutoff, array $exportTotals): bool
     {
         $documents = new ReportDocuments($store, $access, $visibility, $view, $query, $cutoff, $visibility->places($query),
             historical: false, countOnly: true);
 
-        return $documents->exceeds($exportTotals);
+        return $documents->exceeds($exportTotals, $export);
     }
 
     /** @param list<int|string|bool|null> $a

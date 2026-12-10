@@ -21,6 +21,11 @@ export function useEditorAsync() {
   const navigationRetry = ref(false)
   const optional = new Set<() => void>()
   let navigationTimer: number | undefined
+  let overlayObserver: MutationObserver | undefined
+
+  function hasOpenOverlay() {
+    return Boolean(overlayTarget.value?.querySelector('[data-slot="content"][data-state="open"]'))
+  }
 
   function bind(check: () => string | undefined = () => undefined, options: {
     abort?: () => void; cancelOnWrite?: string
@@ -58,6 +63,16 @@ export function useEditorAsync() {
   function navigate() {
     const target = navigation.value
     if (!target) return
+    const portal = overlayTarget.value
+    if (target.replace && portal && hasOpenOverlay()) {
+      if (!overlayObserver) {
+        overlayObserver = new MutationObserver(navigate)
+        overlayObserver.observe(portal, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-state'] })
+      }
+      return
+    }
+    overlayObserver?.disconnect()
+    overlayObserver = undefined
     navigationRetry.value = false
     window.clearTimeout(navigationTimer)
     navigationTimer = window.setTimeout(() => { navigationRetry.value = true }, 1200)
@@ -79,9 +94,12 @@ export function useEditorAsync() {
     }
   }
 
-  onScopeDispose(() => window.clearTimeout(navigationTimer))
+  onScopeDispose(() => {
+    overlayObserver?.disconnect()
+    window.clearTimeout(navigationTimer)
+  })
   return { locked: readonly(locked), pending: readonly(pending), blocking: readonly(blocking), overlayTarget, notice,
-    navigationRetry: readonly(navigationRetry), retryNavigation: navigate, bind, run }
+    navigationRetry: readonly(navigationRetry), retryNavigation: navigate, hasOpenOverlay, bind, run }
 }
 
 export type EditorAsync = ReturnType<typeof useEditorAsync>
