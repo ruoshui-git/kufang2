@@ -641,3 +641,21 @@ Fully closed: M7IR-06, 07, 09, 10, 12, 13, 14 and 15. Partially closed: M7IR-01,
 | M7IR-V1 | Minor | The browse filter period fields (`ReportPeriodFields.vue`, the 截至 field) and the dashboard 流动日期 form use native `<input type="date">`. The captures show "12/01/2026" in US format. This is the same class as M7UX-19, which the editors fixed. | Use the shared `EditorDate` control (UInput + UCalendar, YYYY-MM-DD, zh-CN) for every date field outside editors too. |
 
 **Disposition (root, 2026-12-09):** fix all of the above on `integration/m7`, test first, as before. Then the orchestrator's full fresh-clone gate, a root diff review, the root gate, recaptures of the presets and date fields, and one more fresh-thread recheck limited to R01, R03, R04 and R07.
+
+## Review M7IR3 — fresh-thread recheck of the M7IR2 fixes (codex_ws4, `integration/m7` 56d6cfc, 2026-12-10)
+Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 and V1.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7IR-S01 | Major | (R03) The `lot` and `serial` **text** search branches check visibility at match time but retain no target. A historical stock export searched by asset tag with `searchFields:['serial']`, or a receipt selected by lot code, stays downloadable after the target becomes hidden. | **Fix now**, as for barcodes: retain the matched lot/unit target and recheck it at download. Test both. |
+| M7IR-S02 | Minor | When the item name and its lot barcode both match, the export requires the barcode target even though the item match alone admits the row. Moving the lot out of view hides a still-valid `recordId` CSV. | **Backlog.** It fails closed (over-hides) and never leaks. |
+| M7IR-S03 | Major (as reported) | The settlement editor's blank-search and exact-allocation calls to the native allocation endpoint bring a since-rescoped checkout activity's ID and caption into the browser. | **No change (D-088).** M2 PEO-02: the activity attributed at checkout remains visible through authorized settlement and loan reads. The native endpoint is frozen. |
+| M7IR-S04 | Major (as reported) | The event record (`lines[].allocations[].loan.activity`) and the checkout print page show the checkout's activity caption after a rescope. | **No change (D-088)**, same rule. M3 AUD-04 shows attribution on the event record. |
+| M7IR-S05 | Minor | The editor's default native allocation request and the operator picker's per-row projection walk `wholeEvent` per returned allocation (bounded by the page limit). | **Backlog** (native endpoint performance; bounded). |
+| M7IR-S06 | Major | On phone: the first autosave POST is in flight, the user opens the summary drawer, the POST resolves, and the page replaces itself with the drawer open. The guard runs only before the POST. | **Fix now:** after a successful first save, defer the page replacement until no overlay in the workspace portal is open, keeping the saved draft ID. Browser test with the response held. |
+| M7IR-S07 | Minor | `scopeNarrower` compares only loan row counts. A loans preview can blank the selected activity column (A+B activity, report only on A) and still report `false`. | **Fix now:** include the activity cell fence in the loans comparison. |
+| M7IR-S08 | Minor | The activity comparison queries scope once per scanned activity. | **Backlog** (performance). |
+| M7IR-S09 | Minor | The `按纽约时间` cutoff modes (`BrowseCutoff.vue`, `ReportCutoff.vue`) still use the browser-localized native `datetime-local`. | **Fix now:** the shared EditorDate plus a 24-hour time field (library `UInputTime` if it fits). |
+| M7IR-S10 | Minor (root) | The M7IR2 R04 fix stripped `loanContext.activity` and `data.activity` from the LoanDetail and LoanSettlement page props. That deviates from M3 (LoanDetail keeps the native DTO) and M2 PEO-02, and protects nothing because the event page shows the same label. | **Fix now:** restore the native DTO on both pages (D-088). Keep the M7IR-03 operator-search guard. |
+
+**Disposition (root, 2026-12-10):** S01, S06, S07, S09 and S10 are the final M7 batch. S02, S05 and S08 move to the post-M7 backlog under the review-loop bound (as with D-062). After the batch: orchestrator gate, root diff review, root gate, merge. No further fresh review round.
