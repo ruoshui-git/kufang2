@@ -96,7 +96,7 @@ test('M7IR-S06 first autosave waits to open the saved draft when the phone drawe
     await page.getByTestId('editor-summary-trigger').click()
     await expect(drawer).toBeVisible()
     release()
-    await expect(page.getByRole('heading', { name: '审核入库草稿', exact: true, includeHidden: true })).toBeVisible()
+    await expect(drawer.getByRole('region', { name: '草稿信息' })).toContainText(draft.id)
     await page.clock.runFor(500)
     await expect(page).toHaveURL(/\/movements\/new\/receipt$/)
     await expect(drawer).toBeVisible()
