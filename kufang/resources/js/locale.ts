@@ -20,10 +20,17 @@ export function siteCivil(instant: string) {
   return civilTime.format(new Date(instant)).replace(' ', 'T')
 }
 
-export function listDate(value: string, showTime = false) {
+export function listDate(value: string, showTime: boolean | 'seconds' = false) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
   const civil = siteCivil(value)
-  return showTime ? civil.slice(0, 16).replace('T', ' ') : civil.slice(0, 10)
+  if (!showTime) return civil.slice(0, 10)
+  const end = showTime === 'seconds' && !civil.endsWith(':00') ? 19 : 16
+  return civil.slice(0, end).replace('T', ' ')
+}
+
+export function siteCutoffTime(value: string) {
+  if (!Number.isFinite(Date.parse(value))) return '—'
+  return `${listDate(value, 'seconds')}（纽约时间）`
 }
 
 export function siteInstant(value: string) {

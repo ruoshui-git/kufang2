@@ -76,7 +76,7 @@ const actions = computed(() => [
           </div>
           <div v-if="data.item.description" class="col-span-full"><dt>备注</dt><dd class="whitespace-pre-wrap break-anywhere">{{ data.item.description }}</dd></div>
         </dl>
-        <p class="text-muted text-sm">库存截至 <ListDate :value="data.stock.asOf" show-time /></p>
+        <p class="text-muted text-sm">库存截至 <ListDate :value="data.stock.asOf" cutoff /></p>
       </div>
     </ItemDetailMedia>
     <ItemDetailReport view="locations" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />

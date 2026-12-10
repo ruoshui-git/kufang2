@@ -41,7 +41,7 @@ const columns: TableColumn<ExportRow>[] = [
         <div class="grid gap-1">
           <span>{{ exportViews[job.presentation.view] }}</span>
           <span class="text-muted text-sm">
-            {{ job.presentation.scopeLabel }}<template v-if="job.manifest"> · 截至 <ListDate :value="job.manifest.asOf" /></template>
+            {{ job.presentation.scopeLabel }}<template v-if="job.manifest"> · 截至 <ListDate :value="job.manifest.asOf" cutoff /></template>
           </span>
         </div>
       </template>

@@ -75,7 +75,7 @@ async function retry() {
         </template>
         <template v-if="job.manifest">
           <dt>报表</dt><dd>{{ exportViews[job.manifest.query.view] }}</dd>
-          <dt>生效截止</dt><dd><ListDate :value="job.manifest.asOf" show-time /></dd>
+          <dt>生效截止</dt><dd><ListDate :value="job.manifest.asOf" cutoff /></dd>
           <dt>校验值（SHA-256）</dt><dd class="long"><code>{{ job.manifest.digest }}</code></dd>
         </template>
       </dl>

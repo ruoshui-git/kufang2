@@ -133,7 +133,7 @@ function applyPeriod() {
           </template>
         </UPopover>
       </div>
-      <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" show-time /></p>
+      <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
       <nav class="dashboard-quick" aria-label="快捷作业">
         <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
           color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>

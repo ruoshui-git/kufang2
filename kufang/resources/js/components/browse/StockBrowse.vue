@@ -3,6 +3,7 @@ import BrowseLightbox from './BrowseLightbox.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage, handleAccessError, type ApiError } from '../../api'
 import ExportQueue from '../ExportQueue.vue'
+import ListDate from '../ListDate.vue'
 import BrowseItems from './BrowseItems.vue'
 import BrowseSearch from './BrowseSearch.vue'
 import BrowseTable from './BrowseTable.vue'
@@ -23,7 +24,7 @@ import {
   type BrowseColumn, type BrowseLayout, type ColumnKey, type OperatorResult, type OperatorRow, type PrefixGroup, type StockQuery, type StockUi,
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
-import { listDate, siteTime, unitName } from '../../locale'
+import { listDate, siteCutoffTime, unitName } from '../../locale'
 import { filterLabels, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
 import { defaultPeriod } from '../../reportPeriods'
 import type { Category, ScanMatch, Session } from '../../wire'
@@ -317,9 +318,10 @@ const chips = computed(() => {
     if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction'].includes(key) || value === 'all' || value === 'records'
       || (key === 'locationDetail' && ['locations', 'expiry'].includes(view)) || (key === 'lotDetail' && view === 'expiry')) return []
     if (!value || (Array.isArray(value) && !value.length)) return []
+    if (key === 'asOf' && typeof value === 'string') return [{ key, text: `${label} · ${siteCutoffTime(value)}` }]
     const names = Array.isArray(value)
       ? value.map((id, index) => labelFor(key, id) ?? (id.length > 20 ? `已选 ${index + 1}` : id)).join('、')
-      : typeof value === 'boolean' ? '' : labelFor(key, String(value)) ?? (String(value).length > 24 && key !== 'asOf' ? '已选' : String(value))
+      : typeof value === 'boolean' ? '' : labelFor(key, String(value)) ?? (String(value).length > 24 ? '已选' : String(value))
     return [{ key, text: [label, restrictions.get(key) ?? names].filter(Boolean).join(' · ') }]
   })
 })
@@ -524,7 +526,7 @@ onBeforeUnmount(() => {
         <div class="browse-body">
           <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" :title="stock ? '历史库存' : '历史结果'">
             <template #description>
-              <span v-if="result">截至 {{ siteTime(result.asOf) }}（纽约时间）</span>
+              <span v-if="result">截至 <ListDate :value="result.asOf" cutoff /></span>
               <UButton type="button" color="neutral" variant="ghost" @click="applyFilters({ ...criteria, asOf: null, asOfDay: null })">回到现在</UButton>
             </template>
           </UAlert>

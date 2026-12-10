@@ -30,7 +30,7 @@ const labels: Record<string, string> = {
         <UBadge color="neutral" variant="soft">{{ data.activity.typeLabel }}</UBadge>
         <UBadge v-if="data.activity.archived" color="neutral" variant="outline">已归档</UBadge>
       </div>
-      <p class="muted">{{ data.activity.startsOn ?? '—' }} 至 {{ data.activity.endsOn ?? '—' }} · 截至 <ListDate :value="data.asOf" show-time /></p>
+      <p class="muted">{{ data.activity.startsOn ?? '—' }} 至 {{ data.activity.endsOn ?? '—' }} · 截至 <ListDate :value="data.asOf" cutoff /></p>
       <div class="flex flex-wrap gap-2">
         <UButton v-for="link in data.links" :key="link.href" :to="link.href" external variant="outline" color="neutral">{{ link.label }}</UButton>
       </div>
