@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Time } from '@internationalized/date'
+import type { InputTimeProps } from '@nuxt/ui'
 import { computed, ref, watch, watchEffect } from 'vue'
 import { siteCivil } from '../../locale'
 import EditorDate from '../editors/EditorDate.vue'
@@ -53,8 +54,8 @@ function updateDay(value: string) {
   apply()
 }
 
-function updateTime(value: Time | undefined) {
-  time.value = value
+function updateTime(value: InputTimeProps['modelValue']) {
+  time.value = value ? new Time(value.hour, value.minute, value.second) : undefined
   apply()
 }
 </script>
@@ -63,7 +64,7 @@ function updateTime(value: Time | undefined) {
   <EditorDate :model-value="day" v-model:valid="dayValid" label="截止日期（纽约）" :required="required" :max="max"
     :hint="required ? undefined : '留空查看当前库存'" @update:model-value="updateDay" />
   <UFormField label="截止时间（纽约）" :error="explanation" :required="required">
-    <UInputTime :model-value="time" :hour-cycle="24" granularity="second" locale="zh-CN" :required="required"
+    <UInputTime :model-value="time" :range="false" :hour-cycle="24" granularity="second" locale="zh-CN" :required="required"
       aria-label="截止时间（纽约）" class="touch w-full" @update:model-value="updateTime" />
   </UFormField>
   <UFormField v-if="offsets.length === 2" label="纽约时间偏移" required>
