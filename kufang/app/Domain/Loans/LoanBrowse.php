@@ -8,6 +8,7 @@ use App\Domain\Catalog\ItemSearch;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\People\People;
 use App\Domain\Places\Places;
+use App\Domain\Reports\ReportAccess;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
@@ -134,12 +135,14 @@ final class LoanBrowse
     {
         $page = $this->allocationPage($filter, $operatorActivitySearch);
         $placeLabels = new Places($this->store, $this->access);
+        $ids = $page['rows']->pluck('checkout_id')->unique()->map(strval(...))->values()->all();
+        $scopes = $ids === [] ? [] : (new ReportAccess($this->store, $this->access, $this->now))->documentScopes($ids);
 
-        return ['rows' => $page['rows']->map(function (stdClass $row) use ($placeLabels): array {
+        return ['rows' => $page['rows']->map(function (stdClass $row) use ($placeLabels, $scopes): array {
             $checkout = (string) $row->checkout_id;
 
             return [
-                'id' => $row->id, 'checkoutId' => $this->records->readable($checkout) ? $checkout : null,
+                'id' => $row->id, 'checkoutId' => isset($scopes[$checkout]) ? $checkout : null,
                 'memberId' => $row->member_id, 'memberName' => $row->display_name, 'activity' => self::activity($row),
                 'itemId' => $row->item_id, 'itemName' => $row->item_name, 'itemCode' => $row->item_code, 'baseUnit' => $row->base_unit,
                 'origin' => $placeLabels->summary($row->source_place_id), 'lotId' => $row->lot_id, 'lotCode' => $row->lot_code,
