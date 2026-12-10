@@ -657,5 +657,9 @@ Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 a
 | M7IR-S08 | Minor | The activity comparison queries scope once per scanned activity. | **Backlog** (performance). |
 | M7IR-S09 | Minor | The `按纽约时间` cutoff modes (`BrowseCutoff.vue`, `ReportCutoff.vue`) still use the browser-localized native `datetime-local`. | **Fix now:** the shared EditorDate plus a 24-hour time field (library `UInputTime` if it fits). |
 | M7IR-S10 | Minor (root) | The M7IR2 R04 fix stripped `loanContext.activity` and `data.activity` from the LoanDetail and LoanSettlement page props. That deviates from M3 (LoanDetail keeps the native DTO) and M2 PEO-02, and protects nothing because the event page shows the same label. | **Fix now:** restore the native DTO on both pages (D-088). Keep the M7IR-03 operator-search guard. |
+| M7IR-S11 | Minor (root) | The stock filter chip showed the raw wire instant `历史截止 · 2026-11-30T21:45:00.000000Z`. | Fixed: the shared `siteCutoffTime` formatter, giving `2026-11-30 16:45（纽约时间）`. |
+| M7IR-S12 | Minor (root) | The history banner used the long `2026年11月30日 GMT-5 16:45:00（纽约时间）` format. | Fixed with the same formatter across stock, reports, the dashboard and the export, activity and item pages. Browser assertions reject `T…Z` and `GMT`. |
 
 **Disposition (root, 2026-12-10):** S01, S06, S07, S09 and S10 are the final M7 batch. S02, S05 and S08 move to the post-M7 backlog under the review-loop bound (as with D-062). After the batch: orchestrator gate, root diff review, root gate, merge. No further fresh review round.
+
+**M7IR3 result (root, 2026-12-10):** S01, S06, S07, S09, S10, S11 and S12 are fixed at `integration/m7` 0b16d31 and verified by the orchestrator's gate and the root gate at d332efb. S03 and S04 are closed by D-088. S02, S05 and S08 stay in the post-M7 backlog.
