@@ -22,6 +22,7 @@ test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring
   const day = form.getByRole('textbox', { name: /^截止日期（纽约）/ })
   await expect(day).toHaveValue('2026-11-01')
   const time = form.getByRole('group', { name: '截止时间（纽约）', exact: true })
+  await expect(time).not.toHaveAttribute('aria-invalid', 'true')
   for (const [segment, value] of [['hour', '01'], ['minute', '30'], ['second', '00']]) {
     await expect(time.locator(`[data-segment=${segment}]`)).toHaveText(value!)
   }
@@ -37,6 +38,7 @@ test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring
   await day.fill('2026-03-08')
   await time.locator('[data-segment=hour]').pressSequentially('02')
   await expect(form.getByText('该纽约时间不存在。')).toBeVisible()
+  await expect(time).toHaveAttribute('aria-invalid', 'true')
   await expect(submit).toBeDisabled()
   await time.locator('[data-segment=hour]').pressSequentially('03')
   await expect(submit).toBeEnabled()

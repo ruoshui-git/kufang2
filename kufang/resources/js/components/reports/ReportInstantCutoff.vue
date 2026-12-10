@@ -32,7 +32,7 @@ const offsets = computed(() => {
 })
 const selected = computed(() => offsets.value.find(({ value }) =>
   Date.parse(value) === Math.floor(Date.parse(instant.value ?? '') / 1000) * 1000)?.value)
-const explanation = computed(() => civil.value && dayValid.value && !offsets.value.length ? '该纽约时间不存在。' : '')
+const explanation = computed(() => civil.value && dayValid.value && !offsets.value.length ? '该纽约时间不存在。' : undefined)
 
 watch(instant, value => {
   if (!value || !Number.isFinite(Date.parse(value))) return
