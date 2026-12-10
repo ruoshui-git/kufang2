@@ -53,7 +53,8 @@ final class ExportDependencies
                 $resultDependencies['readPlaces'] = $result['readPlaceDependencies'];
             }
         }
-        if (($result['searchRequirements'] ?? []) !== []) {
+        if ($result['searchRequirementsTracked'] ?? false) {
+            $resultDependencies['searchRequirementsTracked'] = true;
             $resultDependencies['searchRequirements'] = $result['searchRequirements'];
         }
         if (isset($result['traceTargets'])) {

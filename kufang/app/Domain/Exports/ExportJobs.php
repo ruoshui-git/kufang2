@@ -46,7 +46,8 @@ final class ExportJobs
 
     private function authorize(stdClass $row, bool $guard = false): void
     {
-        $sets = [self::decode($row->admission)];
+        $admission = self::decode($row->admission);
+        $sets = [$admission];
         $published = $row->published_dependencies === null ? null : self::decode($row->published_dependencies);
         if ($published !== null) {
             $sets[] = $published;
@@ -60,6 +61,9 @@ final class ExportJobs
             || ! ExportReadDependencies::needsTraceEvidence($input['query']), 'NOT_FOUND');
         ApiError::require($row->state !== 'done' || isset($published['traceProjection']['lots'], $published['traceProjection']['units'])
             || ! ExportReadDependencies::needsTraceProjection($input['query']), 'NOT_FOUND');
+        if ($row->state === 'done' && (($admission['searchRequirementsTracked'] ?? false) || ($published['searchRequirementsTracked'] ?? false))) {
+            ApiError::require(is_array($published['searchRequirements'] ?? null) && array_is_list($published['searchRequirements']), 'NOT_FOUND');
+        }
         if (($input['query']['profile'] ?? null) === 'operator') {
             ApiError::require($row->state !== 'done' || ($published['operatorFacts'] ?? false)
                 || ! ExportReadDependencies::needsProjectionEvidence($input['query']), 'NOT_FOUND');

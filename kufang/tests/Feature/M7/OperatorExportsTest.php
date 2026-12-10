@@ -448,6 +448,34 @@ test('M7BL-01 legacy ready exports with projected trace require projection evide
         ->toBe(['lots' => [], 'units' => []]);
 })->with(['operator' => [['profile' => 'operator']], 'unmarked' => [[]]]);
 
+test('M7BL-02 a tracked search with no admission matches requires published search requirements', function (): void {
+    $fixture = seed();
+    post('/lots', lot(804, null, null, 'unknown'), BASELINE);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7BL-BARCODE','lot',?,'barcode',true)", [uid(804)]);
+    $query = ['profile' => 'operator', 'placeId' => uid(A), 'columns' => ['recordId'], 'q' => 'M7BL-BARCODE',
+        'searchFields' => ['barcode', 'lot']];
+    $queued = post('/exports', ['view' => 'movements', 'format' => 'csv', 'query' => (object) $query,
+        'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
+    $job = $fixture->sql('SELECT outbox_id, admission FROM m4_export_job WHERE id = ?', [$queued['id']])[0];
+    expect(json_decode($job['admission'], true, flags: JSON_THROW_ON_ERROR)['events'])->toBe([]);
+
+    $trace = [allocation('1', 804)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    [$process, $log] = startWorker(Fixture::NOW, jobId: (string) $job['outbox_id']);
+    finishWorker($process, $log);
+    $path = '/exports/'.$queued['id'];
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('"'.$event.'"');
+    removePublishedExportEvidence($fixture, $queued['id'], ['searchRequirements']);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expectMissingOperatorExport($path);
+    expect(json_decode($job['admission'], true, flags: JSON_THROW_ON_ERROR)['searchRequirements'])->toBe([]);
+    $empty = readyOperatorCsv($fixture, 'movements', array_replace($query, ['q' => 'M7BL-NO-MATCH']), Fixture::WEST);
+    $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($empty)])[0];
+    expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['searchRequirements'])->toBe([]);
+});
+
 test('M7IR4-07 ready trace-search exports fail closed when only trace evidence is missing', function (): void {
     $fixture = seed();
     $lot = lot(802, null, null, 'unknown');

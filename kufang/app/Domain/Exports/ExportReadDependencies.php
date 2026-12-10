@@ -84,6 +84,13 @@ final class ExportReadDependencies
             && array_intersect(['lot', 'serial'], $query['searchFields'] ?? []) !== [];
     }
 
+    /** @param array<string,mixed> $query */
+    public static function tracksSearchRequirements(string $view, array $query): bool
+    {
+        return ($query['profile'] ?? null) === 'operator'
+            && (self::needsSearchEvidence($view, $query) || self::needsTraceEvidence($query));
+    }
+
     /** @param array<string,mixed> $query
      * @return list<string>
      */
