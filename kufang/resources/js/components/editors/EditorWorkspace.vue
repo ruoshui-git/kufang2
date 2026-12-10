@@ -8,19 +8,18 @@ defineProps<{ count: number; summaryTitle?: string }>()
 const summaryOpen = ref(false)
 const desktop = useMediaQuery('(min-width: 1024px)')
 const editor = inject(draftEditorKey, undefined)
-const workspace = useTemplateRef('workspace')
 const overlays = useTemplateRef('overlays')
 
 // Keep each library popup in this draft's workspace, including teleported drawers.
 if (editor) provide(portalTargetInjectionKey, computed(() => overlays.value ?? false))
-onMounted(() => { if (editor) editor.workspace.value = workspace.value })
+onMounted(() => { if (editor) editor.overlayTarget.value = overlays.value })
 onBeforeUnmount(() => {
-  if (editor && editor.workspace.value === workspace.value) editor.workspace.value = null
+  if (editor && editor.overlayTarget.value === overlays.value) editor.overlayTarget.value = null
 })
 </script>
 
 <template>
-  <div ref="workspace" class="editor-workspace" data-testid="editor-workspace">
+  <div class="editor-workspace" data-testid="editor-workspace">
     <UDrawer v-if="$slots.summary && !desktop" v-model:open="summaryOpen" :title="summaryTitle ?? '操作摘要'"
       description="查看作业明细和已保存的记录"
       :ui="{

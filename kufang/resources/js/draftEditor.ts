@@ -126,7 +126,8 @@ export function useDraftEditor(options: {
     window.clearTimeout(timer)
     if (!ready.value || !valid.value || !dirty.value || conflict.value || recovery.value || unavailable.value || hasSaveToRetry.value) return
     timer = window.setTimeout(() => {
-      if (editor.blocking.value || editor.locked.value || editor.workspace.value?.querySelector('[data-slot="content"][data-state="open"]')) {
+      const openOverlay = editor.overlayTarget.value?.querySelector('[data-slot="content"][data-state="open"]')
+      if (editor.blocking.value || editor.locked.value || openOverlay) {
         schedule()
         return
       }

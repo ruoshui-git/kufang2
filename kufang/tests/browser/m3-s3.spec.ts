@@ -42,6 +42,7 @@ test('valid edits autosave across devices and a stale editor offers explicit rec
     await Promise.all([showSupplementaryRecords(page), showSupplementaryRecords(otherPage)])
     await page.getByLabel('备注', { exact: true }).fill('同一账号的另一部设备可以看见此版本')
     await expect.poll(async () => (await wire<Draft>(otherPage.request, path)).version).toBe(2)
+    await expect(page.getByRole('button', { name: /^补充记录/ })).toHaveAttribute('aria-expanded', 'true')
     await otherPage.getByLabel('备注', { exact: true }).fill('第二部设备上保留的输入')
     await expect(otherPage.getByRole('region', { name: '草稿恢复' })).toContainText('当前保存版本为 2')
     await expect(otherPage.getByRole('button', { name: '确认入账' })).toHaveCount(0)
