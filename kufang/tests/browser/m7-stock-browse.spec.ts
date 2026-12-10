@@ -42,9 +42,13 @@ test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring
   await expect(time).toHaveAttribute('aria-invalid', 'true')
   await expect(submit).toBeDisabled()
   await time.locator('[data-segment=hour]').pressSequentially('03')
+  await time.locator('[data-segment=second]').pressSequentially('17')
   await expect(submit).toBeEnabled()
   await submit.click()
-  await expect(page).toHaveURL(url => url.searchParams.get('asOf') === '2026-03-08T03:30:00-04:00')
+  await expect(page).toHaveURL(url => url.searchParams.get('asOf') === '2026-03-08T03:30:17-04:00')
+  const restrictions = page.getByLabel('生效筛选条件')
+  await expect.soft(restrictions).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)
+  await expect(restrictions).toContainText('2026-03-08 03:30:17（纽约时间）')
 })
 
 const pageScript = /(<script[^>]*data-page="app"[^>]*>)([\s\S]*?)(<\/script>)/
@@ -104,7 +108,7 @@ function fixture(params: URLSearchParams, restarted = false): OperatorResult {
       groupBy: grouped ? ['baseUnit', 'itemCode'] : [], columns: columns.map(column => column.key),
       asOf: params.get('asOf'), asOfDay: params.get('asOfDay'),
     },
-    asOf,
+    asOf: params.has('asOf') ? new Date(params.get('asOf')!).toISOString() : asOf,
     restrictions: [],
     rows: cursor ? second : first,
     totals: totals(String(matching.length)),
@@ -423,6 +427,12 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   await page.getByRole('option', { name: 'UTC-05:00' }).click()
   await page.getByRole('button', { name: '应用', exact: true }).click()
   await expect.poll(() => params.at(-1)?.get('asOf')).toBe('2026-11-01T01:30:00-05:00')
+  const chip = page.locator('.browse-chip').filter({ hasText: '历史截止' })
+  const banner = page.getByText(/^截至 /)
+  await expect.soft(chip).not.toContainText(/T\d{2}:\d{2}:[\d.]+(?:Z|[+-]\d\d:\d\d)/)
+  await expect.soft(banner).not.toContainText(/GMT/)
+  await expect.soft(chip).toContainText('历史截止 · 2026-11-01 01:30（纽约时间）')
+  await expect(banner).toHaveText('截至 2026-11-01 01:30（纽约时间）')
   await page.getByRole('button', { name: '回到现在' }).click()
 
   await page.getByRole('button', { name: '扫码', exact: true }).click()

@@ -30,6 +30,8 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   }
   await expect(page.getByRole('navigation', { name: '快捷作业' }).getByRole('link', { name: '入库', exact: true })).toBeVisible()
   await expect(page.locator('.dashboard-scope')).toContainText('合成起始库位')
+  await expect.soft(page.locator('.dashboard-scope')).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)
+  await expect.soft(page.locator('.dashboard-scope')).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
   expect(await page.locator('.dashboard-stats-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(2)
   const recent = page.locator('[data-dashboard-movement]').first()
   await expect(recent.getByRole('link')).toHaveText(/^(入库|借出) · \d+$/)
@@ -58,6 +60,9 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()
   await expect(page.getByLabel('生效筛选条件')).toContainText('历史查询')
+  const applied = page.getByLabel('生效筛选条件')
+  await expect.soft(applied).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)
+  await expect.soft(applied).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
   await expect(page.getByRole('link', { name: '登记损坏', exact: true })).toHaveCount(0)
 
   await page.getByLabel('搜索', { exact: true }).fill(lampName)
