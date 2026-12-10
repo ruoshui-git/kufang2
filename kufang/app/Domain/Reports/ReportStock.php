@@ -38,7 +38,7 @@ final class ReportStock
         private readonly array $locationMatches = [],
     ) {
         $this->operator = ($query['profile'] ?? null) === 'operator'
-            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, $budget) : null;
         $this->projectCounts = ReportColumns::stockItemGrain($view, $query)
             && array_intersect([...$query['columns'], ...$query['groupBy'], $query['sort']], ReportColumns::STOCK_COUNTS) !== [];
     }
@@ -330,6 +330,9 @@ final class ReportStock
                 'groupKeys' => ['place' => $place, 'itemCode' => $entry->item_id, 'lot' => $lot],
                 'placeIds' => [], 'itemIds' => [$entry->item_id => true],
             ];
+            if ($this->budget !== null) {
+                $row['_projectedTrace'] = ['lot' => $lot, 'unit' => $id[3]];
+            }
             if ($this->operator !== null) {
                 $row['cells']['category'] = $entry->category_label ?? null;
                 $this->operator->project($row, $place, $entry->category_id ?? null);

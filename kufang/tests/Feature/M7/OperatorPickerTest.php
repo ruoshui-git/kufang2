@@ -10,6 +10,7 @@ use const Tests\Feature\M4Blackbox\LOT_ITEM;
 use const Tests\Feature\M4Blackbox\NOW;
 
 use App\Domain\Access\Access;
+use App\Domain\Loans\LoanBrowse;
 use App\Domain\Operator\OperatorPicker;
 use App\Domain\Shared\Store;
 use Illuminate\Support\Str;
@@ -191,6 +192,69 @@ test('M7IR-R05 settlement picker bounds activity visibility queries across eligi
                     ->and($page['nextCursor'])->toBeNull()
                     ->and(count($activityQueries))->toBeLessThanOrEqual(1);
             }
+        } finally {
+            $store->db->disableQueryLog();
+            $store->db->flushQueryLog();
+        }
+    });
+});
+
+test('M7IR-S05 native allocations and operator picker keep query counts fixed across the page', function (): void {
+    $fixture = seed();
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    $actor = Fixture::GRANTEE;
+    grants($actor, [A => ['read', 'settle']]);
+    $activity = uid(1960);
+    $type = uid(1961);
+    $label = 'Synthetic checkout snapshot';
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic type', 'position' => 0, 'active' => true]);
+    post('/activities', ['id' => $activity, 'label' => $label, 'typeId' => $type, 'startsOn' => null,
+        'endsOn' => null, 'archived' => false, 'placeIds' => [uid(A), uid(B)]]);
+    post('/receipts', receipt(A, qty: '6'), BASELINE);
+    post('/receipts', receipt(B), BASELINE);
+    $nativeRows = $pickerRows = [];
+    foreach (range(0, 5) as $index) {
+        $allocation = uid(1970 + $index);
+        $lines = [line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [$allocation]]];
+        if ($index === 4) {
+            $lines[] = line(ITEM, '1') + ['from' => uid(B), 'loanAllocationIds' => [uid(1976)]];
+        }
+        $checkout = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => $lines], BASELINE)['eventId'];
+        $nativeRows[$index] = get('/loans/eligible', ['allocationId' => $allocation], $actor)['rows'][0];
+        $pickerRows[$index] = get(PICKER, ['mode' => 'settle', 'allocationId' => $allocation], $actor)['rows'][0];
+        $expectedCheckout = $index === 4 ? null : $checkout;
+        expect($nativeRows[$index]['checkoutId'])->toBe($expectedCheckout)
+            ->and($pickerRows[$index]['checkoutId'])->toBe($expectedCheckout);
+    }
+    $fixture->sql('DELETE FROM activity_place WHERE activity_id = ? AND place_id = ?', [$activity, uid(A)]);
+    $fixture->sql("UPDATE activity SET label = 'Synthetic current activity' WHERE id = ?", [$activity]);
+    expect($nativeRows[5]['activity'])->toBe(['id' => $activity, 'label' => $label]);
+    expect($pickerRows[5])->not->toHaveKey('activity');
+
+    $store = new Store;
+    $store->db->transaction(function () use ($store, $actor, $nativeRows, $pickerRows): void {
+        $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $access = Access::principal($store, uid($actor));
+        $native = new LoanBrowse($store, $access, NOW);
+        $picker = new OperatorPicker($store, $access, NOW);
+        $pageFilter = ['allocationId' => null, 'placeId' => null, 'q' => null, 'cursor' => null];
+        $store->db->enableQueryLog();
+        try {
+            $counts = [];
+            foreach ([1, 5] as $limit) {
+                $store->db->flushQueryLog();
+                $nativePage = $native->eligible($pageFilter + ['limit' => $limit]);
+                $nativeCount = count($store->db->getQueryLog());
+                $store->db->flushQueryLog();
+                $pickerPage = $picker->read(['mode' => 'settle', 'limit' => (string) $limit]);
+                $counts[] = [$nativeCount, count($store->db->getQueryLog())];
+                expect($nativePage['rows'])->toBe(array_slice(array_reverse($nativeRows), 0, $limit))
+                    ->and($nativePage['nextCursor'])->toBeString()
+                    ->and($pickerPage['rows'])->toBe(array_slice(array_reverse($pickerRows), 0, $limit))
+                    ->and($pickerPage['nextCursor'])->toBeString();
+            }
+            expect($counts[1])->toBe($counts[0]);
         } finally {
             $store->db->disableQueryLog();
             $store->db->flushQueryLog();

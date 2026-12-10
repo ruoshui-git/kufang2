@@ -5,7 +5,7 @@ import { draftEditorKey, type EditorAsync } from '../../editorAsync'
 import { siteZone } from '../../locale'
 
 const props = defineProps<{
-  id?: string; label: string; hint?: string; disabled?: boolean; required?: boolean; invalid?: boolean
+  id?: string; label: string; hint?: string; disabled?: boolean; required?: boolean; invalid?: boolean | string
   min?: string; max?: string; editor?: EditorAsync
 }>()
 const value = defineModel<string>({ required: true })

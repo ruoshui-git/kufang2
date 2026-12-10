@@ -4,7 +4,7 @@ import { router } from '@inertiajs/vue3'
 import type { TableColumn } from '@nuxt/ui'
 import { ApiError, api, handleAccessError, useCommand } from '../api'
 import { exportError, restrictionText, type ExportFormat, type ExportPreview } from '../exportJobs'
-import { siteTime, unitName } from '../locale'
+import { siteCutoffTime, siteTime, unitName } from '../locale'
 import type { Session } from '../wire'
 import ExportTotals from './ExportTotals.vue'
 
@@ -116,12 +116,13 @@ async function queue() {
     <p v-if="previewError" class="error" role="alert">{{ previewError }}</p>
     <template v-if="preview">
       <h2>导出预览</h2>
-      <p>生效截止 <time :datetime="preview.asOf">{{ siteTime(preview.asOf) }}</time></p>
+      <p>生效截止 <time :datetime="preview.asOf">{{ siteCutoffTime(preview.asOf) }}</time></p>
       <UAlert v-if="preview.scopeNarrower" color="info" variant="soft" title="导出范围小于屏幕查询范围"
         description="文件仅包含下方列出的可导出库位。" />
       <dl class="details">
         <template v-for="filter in preview.restrictions" :key="filter.key">
-          <dt>{{ filter.label }}</dt><dd>{{ restrictionText(filter.value) }}</dd>
+          <dt>{{ filter.label }}</dt>
+          <dd>{{ filter.key === 'asOf' && typeof filter.value === 'string' ? siteCutoffTime(filter.value) : restrictionText(filter.value) }}</dd>
         </template>
       </dl>
       <ExportTotals :totals="preview.totals" />

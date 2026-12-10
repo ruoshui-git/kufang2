@@ -8,7 +8,13 @@ use const Tests\Feature\M4Blackbox\BASELINE;
 use const Tests\Feature\M4Blackbox\ITEM;
 use const Tests\Feature\M4Blackbox\LOT_ITEM;
 
+use App\Domain\Access\Access;
+use App\Domain\Exports\ExportDependencies;
+use App\Domain\Exports\ExportQuery;
+use App\Domain\Shared\Store;
+use Illuminate\Support\Str;
 use Tests\Feature\M2Blackbox\Fixture;
+use Tests\Feature\M4Reports\ProjectionTestCase;
 
 use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
@@ -30,6 +36,8 @@ use function Tests\Feature\M4Blackbox\seed;
 use function Tests\Feature\M4Blackbox\startWorker;
 
 require_once __DIR__.'/../M4Blackbox/Support.php';
+
+uses(ProjectionTestCase::class);
 
 test('M7 operator export preview and render share one root and the frozen cutoff', function (): void {
     $fixture = seed();
@@ -197,8 +205,8 @@ test('M7IR-01 and M7IR-02 hide pre-release ready artifacts without evidence for 
         WITH prior AS (DELETE FROM m4_export_job WHERE id IN (?, ?) RETURNING *)
         INSERT INTO m4_export_job
         SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
-            'admission', admission - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[],
-            'published_dependencies', published_dependencies - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces'] - ?::text[]
+            'admission', admission - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces', 'searchRequirements'] - ?::text[],
+            'published_dependencies', published_dependencies - ARRAY['searchFacts', 'barcodeTarget', 'readPlaces', 'searchRequirements'] - ?::text[]
         ))).* FROM prior
         SQL, [basename($affected), basename($plain), $use === 'path projection' ? '{operatorFacts}' : '{}',
         $use === 'path projection' ? '{operatorFacts}' : '{}']);
@@ -369,6 +377,277 @@ test('M7IR-R03 and S01 movement :dataset matches require current lot visibility'
     'lot code' => [['q' => lot(782, null, null, 'unknown')['code'], 'searchFields' => ['lot']]],
 ]);
 
+test('M7IR-S02 and M7IR4-02 an item match preserves a record export when its matching :dataset becomes hidden', function (string $field): void {
+    $fixture = seed();
+    $lot = lot(800, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $code = $field === 'barcode' ? 'M7-IR-DUAL-MATCH' : $lot['code'];
+    $fixture->sql('UPDATE item SET name = ? WHERE id = ?', ['Synthetic '.$code, uid(LOT_ITEM)]);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES (?,'lot',?,'barcode',true)", [$code, uid(800)]);
+    $trace = [allocation('1', 800)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    $query = ['placeId' => uid(A), 'recordId' => $event, 'q' => $code, 'searchFields' => ['item', $field]];
+    $record = readyOperatorCsv($fixture, 'movements', $query + ['columns' => ['recordId']], Fixture::WEST);
+    $lotDetail = readyOperatorCsv($fixture, 'movements', $query + ['layout' => 'lines', 'columns' => ['recordId', 'lot']], Fixture::WEST);
+    $before = privateBytes($record.'/download', Fixture::WEST);
+    expect($before)->toContain('"'.$event.'"');
+    expect(privateBytes($lotDetail.'/download', Fixture::WEST))->toContain($lot['code']);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expect(privateBytes($record.'/download', Fixture::WEST))->toBe($before);
+    error(request('GET', $lotDetail.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    error(request('GET', $record.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+})->with(['barcode', 'lot']);
+
+/** @param list<string> $fields */
+function removePublishedExportEvidence(Fixture $fixture, string $id, array $fields, bool $legacy = false): void
+{
+    $keys = '{'.implode(',', $fields).'}';
+    $fixture->sql(<<<'SQL'
+        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
+        INSERT INTO m4_export_job
+        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
+            'published_dependencies', published_dependencies - ?::text[],
+            'admission', admission - ?::text[]
+        ))).* FROM prior
+        SQL, [$id, $keys, $legacy ? $keys : '{}']);
+}
+
+function expectMissingOperatorExport(string $path): void
+{
+    error(request('GET', $path, actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain(basename($path));
+}
+
+test('M7BL-01 projected lots gated by current visibility require projection evidence in :dataset', function (string $view): void {
+    $fixture = seed();
+    $lot = lot(803, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $trace = [allocation('1', 803)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    $untracked = post('/receipts', receipt(A), BASELINE)['eventId'];
+    $query = ['placeId' => uid(A)] + ($view === 'movements'
+        ? ['profile' => 'operator', 'layout' => 'lines', 'columns' => ['recordId', 'lot']]
+        : ['asOf' => BASELINE, 'lotDetail' => true, 'columns' => ['itemCode', 'lot']]);
+    $tracked = $view === 'movements' ? ['recordId' => $event] : ['itemId' => uid(LOT_ITEM)];
+    $plain = $view === 'movements' ? ['recordId' => $untracked] : ['itemId' => uid(ITEM)];
+    $legacy = readyExport($fixture, $view, $query + $tracked, Fixture::WEST);
+    $fresh = readyExport($fixture, $view, $query + $tracked, Fixture::WEST);
+    $empty = readyExport($fixture, $view, $query + $plain, Fixture::WEST);
+    expect(privateBytes($legacy.'/download', Fixture::WEST))->toContain($lot['code']);
+    expect(privateBytes($fresh.'/download', Fixture::WEST))->toContain($lot['code']);
+    removePublishedExportEvidence($fixture, basename($legacy), ['traceProjection', 'traceTargets'], legacy: true);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expectMissingOperatorExport($legacy);
+    expectMissingOperatorExport($fresh);
+    expect(privateBytes($empty.'/download', Fixture::WEST))->toContain($view === 'movements' ? '"'.$untracked.'"' : 'M2-ITEM-'.ITEM);
+    $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($empty)])[0];
+    expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['traceProjection'])
+        ->toBe(['lots' => [], 'units' => []]);
+})->with(['operator movement lines' => 'movements', 'native lot stock' => 'stock']);
+
+test('M7BL2-01 native :dataset exports retain lot evidence under whole-record visibility', function (string $view): void {
+    $fixture = seed();
+    $lot = lot(805, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $trace = [allocation('1', 805)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    if ($view === 'loans') {
+        $event = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
+            line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'loanAllocationIds' => [uid(806)]],
+        ]], BASELINE)['eventId'];
+        post('/settlements', ['lines' => [[
+            'loanAllocationId' => uid(806), 'memberId' => uid(Fixture::MEMBER), 'lotId' => uid(805), 'unitId' => null,
+            'qty' => '1', 'outcome' => 'returned', 'to' => uid(A),
+        ]]], BASELINE);
+    }
+    $query = ['placeId' => uid(A), 'recordId' => $event, 'layout' => 'lines', 'columns' => ['recordId', 'lot']]
+        + ($view === 'loans' ? ['state' => 'all'] : []);
+    $before = readyExport($fixture, $view, $query, Fixture::WEST);
+    $bytes = privateBytes($before.'/download', Fixture::WEST);
+    expect($bytes)->toContain($lot['code']);
+    // Recreate the overly broad projection evidence from the previous implementation.
+    $traceEvidence = json_encode(['traceProjection' => ['lots' => [uid(805)], 'units' => []]], JSON_THROW_ON_ERROR);
+    $fixture->sql(<<<'SQL'
+        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
+        INSERT INTO m4_export_job
+        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
+            'published_dependencies', published_dependencies || ?::jsonb,
+            'admission', admission || ?::jsonb
+        ))).* FROM prior
+        SQL, [basename($before), $traceEvidence, $traceEvidence]);
+    $job = post('/exports', ['view' => $view, 'format' => 'csv', 'query' => (object) $query,
+        'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
+    $queued = '/exports/'.$job['id'];
+    $outbox = $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$job['id']])[0]['outbox_id'];
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    $previewQuery = ['view' => $view, 'columns' => 'recordId,lot'] + $query;
+    expect(get('/exports/preview', $previewQuery, Fixture::WEST)['rows'][0]['cells']['lot'])->toBe($lot['code']);
+    expect(get('/exports/preview', ['profile' => 'operator'] + $previewQuery, Fixture::WEST)['rows'][0]['cells']['lot'])->toBeNull();
+    [$worker, $log] = startWorker(Fixture::NOW, jobId: (string) $outbox);
+    finishWorker($worker, $log);
+    expect(get($queued, actor: Fixture::WEST)['status'])->toBe('ready');
+    expect(privateBytes($queued.'/download', Fixture::WEST))->toBe($bytes);
+    $after = readyExport($fixture, $view, $query, Fixture::WEST);
+    expect(privateBytes($after.'/download', Fixture::WEST))->toBe($bytes);
+    expect(privateBytes($before.'/download', Fixture::WEST))->toBe($bytes);
+    $saved = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($after)])[0];
+    $published = json_decode($saved['published_dependencies'], true, flags: JSON_THROW_ON_ERROR);
+    expect($published['events'])->toBe([$event]);
+    expect($published)->not->toHaveKey('traceProjection');
+
+    $fixture->sql("INSERT INTO capability (account_id,name,place_id,mode) VALUES (?,'read',?,'deny')",
+        [uid(Fixture::WEST), uid(A)]);
+    expectMissingOperatorExport($after);
+})->with(['movements', 'loans']);
+
+test('M7BL-02 native location searches require published read places for :dataset', function (string $search, array $places): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [Fixture::WEST_TEMPLE => ['read'], A => ['read'], Fixture::SHELF => ['read', 'report']]);
+    post('/receipts', receipt(Fixture::SHELF), BASELINE);
+    $path = readyExport($fixture, 'locations', ['placeId' => uid(Fixture::SHELF), 'columns' => ['itemCode'], 'q' => $search], Fixture::WEST);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('M2-ITEM-'.ITEM);
+    $saved = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($path)])[0];
+
+    removePublishedExportEvidence($fixture, basename($path), ['readPlaces']);
+    expectMissingOperatorExport($path);
+    $published = json_decode($saved['published_dependencies'], true, flags: JSON_THROW_ON_ERROR);
+    expect($published['readPlaces'])->toBe($places);
+    if ($places === []) {
+        // Legacy direct-code matches used searchFacts with no readPlaces list.
+        removePublishedExportEvidence($fixture, basename($path), ['readPlacesTracked'], legacy: true);
+        expect(privateBytes($path.'/download', Fixture::WEST))->toContain('M2-ITEM-'.ITEM);
+    }
+})->with([
+    'an ancestor path' => ['p210/p211', [uid(Fixture::WEST_TEMPLE), uid(A)]],
+    'a direct leaf code' => ['p212', []],
+]);
+
+test('M7BL-02 a tracked search with no admission matches requires published search requirements', function (): void {
+    $fixture = seed();
+    post('/lots', lot(804, null, null, 'unknown'), BASELINE);
+    $fixture->sql("INSERT INTO scan_identifier (code,target_kind,target_id,kind,current) VALUES ('M7BL-BARCODE','lot',?,'barcode',true)", [uid(804)]);
+    $query = ['profile' => 'operator', 'placeId' => uid(A), 'columns' => ['recordId'], 'q' => 'M7BL-BARCODE',
+        'searchFields' => ['barcode', 'lot']];
+    $queued = post('/exports', ['view' => 'movements', 'format' => 'csv', 'query' => (object) $query,
+        'paper' => null, 'archive' => null], actor: Fixture::WEST, status: 202);
+    $job = $fixture->sql('SELECT outbox_id, admission FROM m4_export_job WHERE id = ?', [$queued['id']])[0];
+    expect(json_decode($job['admission'], true, flags: JSON_THROW_ON_ERROR)['events'])->toBe([]);
+
+    $trace = [allocation('1', 804)];
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', $trace), BASELINE)['eventId'];
+    [$process, $log] = startWorker(Fixture::NOW, jobId: (string) $job['outbox_id']);
+    finishWorker($process, $log);
+    $path = '/exports/'.$queued['id'];
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('"'.$event.'"');
+    removePublishedExportEvidence($fixture, $queued['id'], ['searchRequirements']);
+
+    $fixture->sql("DELETE FROM capability WHERE account_id = ? AND name = 'catalog_read'", [uid(Fixture::WEST)]);
+    post('/transfers', ['lines' => [line(LOT_ITEM, '1', $trace) + ['from' => uid(A), 'to' => uid(B), 'condition' => 'fit']]]);
+    expectMissingOperatorExport($path);
+    expect(json_decode($job['admission'], true, flags: JSON_THROW_ON_ERROR)['searchRequirements'])->toBe([]);
+    $empty = readyOperatorCsv($fixture, 'movements', array_replace($query, ['q' => 'M7BL-NO-MATCH']), Fixture::WEST);
+    $published = $fixture->sql('SELECT published_dependencies FROM m4_export_job WHERE id = ?', [basename($empty)])[0];
+    expect(json_decode($published['published_dependencies'], true, flags: JSON_THROW_ON_ERROR)['searchRequirements'])->toBe([]);
+});
+
+test('M7IR4-07 ready trace-search exports fail closed when only trace evidence is missing', function (): void {
+    $fixture = seed();
+    $lot = lot(802, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', 802)]), BASELINE)['eventId'];
+    $path = readyOperatorCsv($fixture, 'movements', ['placeId' => uid(A), 'recordId' => $event,
+        'q' => $lot['code'], 'searchFields' => ['lot'], 'columns' => ['recordId']], Fixture::WEST);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('"'.$event.'"');
+    removePublishedExportEvidence($fixture, basename($path), ['traceTargets']);
+    expectMissingOperatorExport($path);
+});
+
+test('M7IR4-06 export publication batches advisory locks for lot search targets', function (): void {
+    $store = new Store;
+    $locks = static fn (): array => $store->db->select("SELECT classid, objid, objsubid FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND mode = 'ExclusiveLock' AND granted
+        ORDER BY classid, objid, objsubid");
+    $queries = [];
+    foreach ([1, 32] as $size) {
+        $lots = array_map(uid(...), range(900, 899 + $size));
+        $expected = $store->db->transaction(static function () use ($store, $lots, $locks): array {
+            foreach ($lots as $id) {
+                $store->guard('lot', $id);
+            }
+
+            return $locks();
+        });
+        $queries[] = $store->db->transaction(static function () use ($store, $lots, $locks, $expected): int {
+            $store->db->enableQueryLog();
+            try {
+                ExportDependencies::guard($store, [
+                    ['activities' => [], 'attachments' => [], 'traceTargets' => ['lots' => array_reverse($lots), 'units' => []]],
+                    ['activities' => [], 'attachments' => [], 'barcodeTarget' => ['kind' => 'lot', 'id' => $lots[0]]],
+                ], custody: true);
+                $count = count($store->db->getQueryLog());
+                expect($locks())->toEqual($expected)->toHaveCount(count($lots));
+
+                return $count;
+            } finally {
+                $store->db->disableQueryLog();
+                $store->db->flushQueryLog();
+            }
+        });
+    }
+    expect($queries)->toBe([1, 1]);
+});
+
+test('M7BL-05 publication holds the earlier lot lock while waiting for the later lot', function (): void {
+    $fixture = seed();
+    $earlier = 950;
+    $later = 951;
+    foreach ([$earlier, $later] as $id) {
+        post('/lots', lot($id, null, null, 'unknown'), BASELINE);
+        post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', $id)]), BASELINE);
+    }
+    $queued = post('/exports', ['view' => 'movements', 'format' => 'csv', 'query' => (object) [
+        'profile' => 'operator', 'placeId' => uid(A), 'q' => 'M2-LOT-95', 'searchFields' => ['lot'], 'columns' => ['recordId'],
+    ], 'paper' => null, 'archive' => null], status: 202);
+    $job = $fixture->sql('SELECT outbox_id FROM m4_export_job WHERE id = ?', [$queued['id']])[0];
+
+    $blocker = \fixtureDb();
+    $blocker->beginTransaction();
+    $blockerPid = $blocker->query('SELECT pg_backend_pid()')->fetchColumn();
+    $blocker->prepare("SELECT pg_advisory_xact_lock(hashtextextended('lot:' || ?, 0))")->execute([uid($later)]);
+    [$process, $log] = startWorker(Fixture::NOW, jobId: (string) $job['outbox_id']);
+    try {
+        do {
+            $locks = $fixture->sql(<<<'SQL'
+                SELECT expected.position, locks.granted
+                FROM (VALUES (1, hashtextextended('lot:' || ?, 0)), (2, hashtextextended('lot:' || ?, 0))) AS expected(position, key)
+                JOIN pg_locks AS locks ON locks.classid::bigint = ((expected.key >> 32) & 4294967295)
+                    AND locks.objid::bigint = (expected.key & 4294967295)
+                    AND locks.locktype = 'advisory' AND locks.mode = 'ExclusiveLock' AND locks.objsubid = 1
+                WHERE ?::integer = ANY(pg_blocking_pids(locks.pid))
+                ORDER BY expected.position
+                SQL, [uid($earlier), uid($later), $blockerPid]);
+            if ($locks !== []) {
+                break;
+            }
+            usleep(10000);
+        } while (proc_get_status($process)['running']);
+    } finally {
+        $blocker->rollBack();
+        finishWorker($process, $log);
+    }
+    expect($locks)->toBe([['position' => 1, 'granted' => true], ['position' => 2, 'granted' => false]]);
+    expect(get('/exports/'.$queued['id'])['status'])->toBe('ready');
+});
+
 test('M7IR-R03 and S01 historical stock :dataset matches require current custody visibility', function (array $filter): void {
     $fixture = seed();
     post('/units/tracked', ['id' => uid(783), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'M7-IR-TAG', 'manufacturerSerial' => null], BASELINE);
@@ -426,6 +705,102 @@ test('M7IR-R08 activity preview detects fenced linked events with the same activ
     expect($preview['rows'][0]['cells'])->toMatchArray(['movementCount' => '1', 'loanCount' => '0']);
     expect(get('/exports/preview', ['view' => 'activities'] + $query)['scopeNarrower'])->toBeFalse();
     expect($preview['scopeNarrower'])->toBeTrue();
+});
+
+/**
+ * @param  array<string, mixed>  $query
+ * @return array{array<string, mixed>, int, int, list<array{query: string, bindings: array<array-key, mixed>}>}
+ */
+function measuredOperatorPreview(string $view, array $query): array
+{
+    $store = new Store;
+
+    return $store->db->transaction(static function () use ($store, $view, $query): array {
+        $store->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        $store->db->statement('SET LOCAL ROLE kufang_app');
+        $access = Access::principal($store, uid(Fixture::WEST));
+        $scope = ExportQuery::scope($access, uid(A));
+        $store->db->enableQueryLog();
+        try {
+            $result = ExportQuery::result($store, $access, ['view' => $view, 'query' => ['profile' => 'operator', 'placeId' => uid(A)] + $query],
+                $scope, Fixture::NOW, false);
+            $log = $store->db->getQueryLog();
+            $queries = array_column($log, 'query');
+            $activityQueries = array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'activity_place'));
+            $links = array_values(array_filter($log, static fn (array $entry): bool => str_contains($entry['query'],
+                'from "event_attribution" as "a" inner join "event" as "e"')));
+
+            return [$result, count($queries), count($activityQueries), $links];
+        } finally {
+            $store->db->disableQueryLog();
+            $store->db->flushQueryLog();
+        }
+    });
+}
+
+test('M7BL-03 and M7IR-S08 activity preview batches scope queries and fetches links only for eligible activities', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    $activity = exportActivity($fixture, 810, A);
+    post('/receipts', receipt(A) + ['activityId' => $activity], BASELINE);
+    $query = ['columns' => ['activity', 'movementCount', 'loanCount']];
+    [$single, $singleCount] = measuredOperatorPreview('activities', $query);
+    expect($single['scopeNarrower'])->toBeFalse()
+        ->and($single['totals']['rowCount'])->toBe('1')
+        ->and($single['rows'][0]['cells'])->toBe([
+            'activity' => 'Synthetic export activity 810', 'movementCount' => '1', 'loanCount' => '0',
+        ]);
+    $fixture->sql("WITH added AS (INSERT INTO activity (id, type_id, label, archived)
+        SELECT gen_random_uuid(), ?, 'Synthetic unrelated activity ' || n, false FROM generate_series(1, 104) n RETURNING id)
+        INSERT INTO activity_place (activity_id, place_id) SELECT id, ? FROM added", [uid(810), uid(B)]);
+    $hiddenActivity = $fixture->sql('SELECT activity_id FROM activity_place WHERE place_id = ? LIMIT 1', [uid(B)])[0]['activity_id'];
+    post('/receipts', receipt(B) + ['activityId' => $hiddenActivity], BASELINE);
+
+    [$many, $manyCount, , $links] = measuredOperatorPreview('activities', $query);
+    expect(json_encode($many, JSON_THROW_ON_ERROR))->toBe(json_encode($single, JSON_THROW_ON_ERROR))
+        ->and($manyCount)->toBeLessThanOrEqual($singleCount + 2)
+        ->and($links)->toHaveCount(2);
+    foreach ($links as $lookup) {
+        expect($lookup['bindings'])->toContain($activity);
+        expect($lookup['bindings'])->not->toContain($hiddenActivity);
+    }
+
+    $fixture->sql('UPDATE activity_place SET place_id = ? WHERE place_id = ? AND activity_id <> ?',
+        [uid(A), uid(B), $hiddenActivity]);
+    [$eligible, $eligibleCount, , $eligibleLinks] = measuredOperatorPreview('activities', $query);
+    expect($eligible['totals']['rowCount'])->toBe('104')
+        ->and($eligible['totals']['movementCount'])->toBe('1')
+        ->and($eligible['scopeNarrower'])->toBeFalse()
+        ->and($eligibleCount)->toBeLessThanOrEqual($manyCount + 6)
+        ->and(count($eligibleLinks))->toBeLessThanOrEqual(4);
+});
+
+test('M7IR4-03 loan preview compares activity scopes without a query per distinct checkout activity', function (): void {
+    $fixture = seed();
+    grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
+    post('/receipts', receipt(A, qty: '8'), BASELINE);
+    $fixture->grant(Fixture::ADMIN, ['manage_people']);
+    $type = (string) Str::uuid();
+    post('/activities/types', ['id' => $type, 'label' => 'Synthetic loan activity type', 'position' => 0, 'active' => true]);
+    $checkouts = [];
+    foreach (range(0, 7) as $index) {
+        $activity = (string) Str::uuid();
+        post('/activities', ['id' => $activity, 'label' => 'Synthetic checkout activity '.$index, 'typeId' => $type,
+            'startsOn' => null, 'endsOn' => null, 'archived' => false, 'placeIds' => [uid(A), uid(B)]]);
+        $checkouts[] = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'activityId' => $activity, 'lines' => [
+            line(ITEM, '1') + ['from' => uid(A), 'loanAllocationIds' => [uid(840 + $index)]],
+        ]])['eventId'];
+    }
+    $query = ['columns' => ['recordId', 'activity']];
+    [$single, , $singleCount] = measuredOperatorPreview('loans', ['recordId' => $checkouts[0]] + $query);
+    [$many, , $manyCount] = measuredOperatorPreview('loans', $query);
+    expect($single['scopeNarrower'])->toBeTrue()
+        ->and($single['rows'][0]['cells'])->toBe(['recordId' => $checkouts[0], 'activity' => null])
+        ->and($many['scopeNarrower'])->toBeTrue()
+        ->and($many['totals']['rowCount'])->toBe('8')
+        ->and(array_column(array_column($many['rows'], 'cells'), 'recordId'))->toBe($checkouts)
+        ->and(array_column(array_column($many['rows'], 'cells'), 'activity'))->toBe(array_fill(0, 8, null))
+        ->and($manyCount)->toBe($singleCount);
 });
 
 test('M7IR-R08 preview counts only matching :dataset behind the document fence', function (string $view, array $filters): void {

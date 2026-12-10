@@ -8,6 +8,7 @@ use App\Domain\Catalog\ItemSearch;
 use App\Domain\Catalog\UnitVisibility;
 use App\Domain\Places\OperatorPlaces;
 use App\Domain\Shared\Store;
+use App\Domain\Shared\Wire;
 use Illuminate\Database\Query\Builder;
 use stdClass;
 
@@ -19,17 +20,19 @@ final class OperatorStockFacts
 
     private readonly bool $documents;
 
+    private readonly bool $tracksSearch;
+
     /** @var list<string> */
     private array $categoryScope = [];
 
     /** @var array<string,list<string>> */
     private array $placeMatches = [];
 
-    /** @var list<string> */
-    private array $pathMatches = [];
-
     /** @var array{kind:string,id:string}|null */
     private ?array $barcodeTarget = null;
+
+    /** @var array<string,true> */
+    private array $seenRequirements = [];
 
     /** @param array<string,mixed> $query
      * @param  list<string>  $places
@@ -40,11 +43,13 @@ final class OperatorStockFacts
         private readonly string $view,
         private readonly array $query,
         array $places,
-        private readonly bool $retainSearch = false,
+        private readonly ?ReportExportBudget $budget = null,
     ) {
         $this->catalog = $access->mode('catalog_read') === 'direct';
         $this->places = new OperatorPlaces($store, $access);
         $this->documents = ! in_array($view, ReportColumns::STOCK, true);
+        $this->tracksSearch = $budget !== null && $query['q'] !== null
+            && array_intersect($this->fields(), ['place', 'barcode', 'lot', 'serial']) !== [];
         $roots = $query['categoryIds'] ?? [];
         if ($roots !== []) {
             $closure = $store->db->select(
@@ -60,11 +65,8 @@ final class OperatorStockFacts
                 $places = array_values(array_filter(array_keys($access->places), $access->placeVisible(...)));
             }
             $this->placeMatches = ReportPlaceSearch::matches($store, $access, $places, $query['q'], operator: true);
-            if ($retainSearch) {
-                $this->pathMatches = array_keys(array_filter($this->placeMatches));
-            }
         }
-        if ($retainSearch && $query['q'] !== null && in_array('barcode', $this->fields(), true)) {
+        if ($this->tracksSearch && in_array('barcode', $this->fields(), true)) {
             $target = $store->table('scan_identifier')->where(['kind' => 'barcode', 'code' => $query['q']])
                 ->first(['target_kind', 'target_id']);
             if ($target !== null) {
@@ -114,22 +116,19 @@ final class OperatorStockFacts
             $match->whereRaw('false');
             foreach ($this->fields() as $field) {
                 match ($field) {
-                    'item' => $match->orWhere(fn (Builder $item) => ItemSearch::operator($this->store, $item, $needle)),
+                    'item', 'record' => $this->matchDirect($match, $field, $needle),
                     'place' => $stockless ? null : $this->matchPlace($match),
                     'barcode' => $this->barcodes($match, $needle, $stockless),
                     'lot' => $stockless ? null : $match->orWhereExists($this->lot($needle)),
                     'serial' => $stockless ? null : $match->orWhereExists($this->serial($needle)),
-                    'record' => $match->orWhere(fn (Builder $record) => ItemSearch::contains(
-                        $record, ($this->view === 'counts' ? 'c.event_id' : 'k.event_id').'::text', $needle,
-                    )),
                 };
             }
         });
-        if ($this->pathMatches !== [] && $this->view === 'movements') {
+        if ($this->tracksSearch && $this->placeMatches !== [] && $this->view === 'movements') {
             // Use the very same correlated endpoints as the place predicate.
             $matches = null;
             foreach ($this->movementPlaces() as $column => $endpoints) {
-                $endpoints->select($column)->whereIn($column, $this->pathMatches);
+                $endpoints->select($column)->whereIn($column, array_keys($this->placeMatches));
                 $matches = $matches === null ? $endpoints : $matches->unionAll($endpoints);
             }
             $query->selectRaw('array_to_json(ARRAY('.$matches->toSql().')) AS _matched_paths', $matches->getBindings());
@@ -139,14 +138,32 @@ final class OperatorStockFacts
             $this->barcodes($predicate, $needle, $stockless);
             $query->selectRaw('EXISTS ('.$predicate->toSql().') AS _matched_barcode', $predicate->getBindings());
         }
-        if ($this->retainSearch && ! $stockless) {
+        if ($this->tracksSearch) {
+            $direct = $this->store->db->query()->selectRaw('1')->whereRaw('false');
+            foreach (array_intersect($this->fields(), ['item', 'record']) as $field) {
+                $this->matchDirect($direct, $field, $needle);
+            }
+            $query->selectRaw('EXISTS ('.$direct->toSql().') AS _matched_direct', $direct->getBindings());
             if (in_array('lot', $this->fields(), true)) {
-                $query->selectSub($this->lot($needle)->select('matched_lot.id'), '_matched_lot');
+                $stockless ? $query->selectRaw('NULL::uuid AS _matched_lot')
+                    : $query->selectSub($this->lot($needle)->select('matched_lot.id'), '_matched_lot');
             }
             if (in_array('serial', $this->fields(), true)) {
-                $query->selectSub($this->serial($needle)->select('matched_unit.id'), '_matched_unit');
+                $stockless ? $query->selectRaw('NULL::uuid AS _matched_unit')
+                    : $query->selectSub($this->serial($needle)->select('matched_unit.id'), '_matched_unit');
             }
         }
+    }
+
+    private function matchDirect(Builder $query, string $field, string $needle): Builder
+    {
+        return $query->orWhere(function (Builder $match) use ($field, $needle): void {
+            if ($field === 'item') {
+                ItemSearch::operator($this->store, $match, $needle);
+            } else {
+                ItemSearch::contains($match, ($this->view === 'counts' ? 'c.event_id' : 'k.event_id').'::text', $needle);
+            }
+        });
     }
 
     public function visibleLots(): Builder
@@ -247,25 +264,38 @@ final class OperatorStockFacts
     /** @param array<string,mixed> $row */
     public function retainSearch(array &$row, stdClass $entry): void
     {
-        if ($this->pathMatches !== []) {
+        if ($this->budget === null || ! $this->tracksSearch || $entry->_matched_direct) {
+            return;
+        }
+        // Every contribution to the exported row needs one visible admitting target.
+        $matches = [];
+        if ($this->placeMatches !== []) {
             $matched = $this->view === 'movements'
-                ? json_decode($entry->_matched_paths, true, flags: JSON_THROW_ON_ERROR)
+                ? json_decode($entry->_matched_paths ?? '[]', true, flags: JSON_THROW_ON_ERROR)
                 : [$entry->place_id ?? $entry->source_place_id ?? ''];
             foreach ($matched as $place) {
-                foreach ($this->placeMatches[$place] ?? [] as $ancestor) {
-                    $row['_searchReadPlaces'][$ancestor] = true;
+                if (isset($this->placeMatches[$place])) {
+                    $matches['path:'.$place] = ['kind' => 'place', 'id' => $place, 'ancestors' => $this->placeMatches[$place]];
                 }
             }
         }
-        if ($entry->_matched_barcode ?? false) {
-            $row['_barcodeTarget'] = $this->barcodeTarget;
+        if (($entry->_matched_barcode ?? false) && $this->barcodeTarget !== null) {
+            $matches[$this->barcodeTarget['kind'].':'.$this->barcodeTarget['id']] = $this->barcodeTarget;
         }
         if (isset($entry->_matched_lot)) {
-            $row['_searchLots'][$entry->_matched_lot] = true;
+            $matches['lot:'.$entry->_matched_lot] = ['kind' => 'lot', 'id' => $entry->_matched_lot];
         }
         if (isset($entry->_matched_unit)) {
-            $row['_searchUnits'][$entry->_matched_unit] = true;
+            $matches['unit:'.$entry->_matched_unit] = ['kind' => 'unit', 'id' => $entry->_matched_unit];
         }
+        ksort($matches, SORT_STRING);
+        $alternatives = array_values($matches);
+        $key = Wire::canonical($alternatives);
+        if (! isset($this->seenRequirements[$key])) {
+            $this->budget->charge(192 + strlen($key) + 128 * count($alternatives));
+            $this->seenRequirements[$key] = true;
+        }
+        $row['_searchRequirements'][$key] = $alternatives;
     }
 
     /** @param array<string,mixed> $row */

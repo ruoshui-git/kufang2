@@ -648,13 +648,13 @@ Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 a
 | ID | Severity | Finding | Disposition |
 |---|---|---|---|
 | M7IR-S01 | Major | (R03) The `lot` and `serial` **text** search branches check visibility at match time but retain no target. A historical stock export searched by asset tag with `searchFields:['serial']`, or a receipt selected by lot code, stays downloadable after the target becomes hidden. | **Fix now**, as for barcodes: retain the matched lot/unit target and recheck it at download. Test both. |
-| M7IR-S02 | Minor | When the item name and its lot barcode both match, the export requires the barcode target even though the item match alone admits the row. Moving the lot out of view hides a still-valid `recordId` CSV. | **Backlog.** It fails closed (over-hides) and never leaks. |
+| M7IR-S02 | Minor | When the item name and its lot barcode both match, the export requires the barcode target even though the item match alone admits the row. Moving the lot out of view hides a still-valid `recordId` CSV. | **Fixed in `ed04596`.** A visible search match suffices for each contributing allocation. Projected trace and whole-record visibility are checked separately. |
 | M7IR-S03 | Major (as reported) | The settlement editor's blank-search and exact-allocation calls to the native allocation endpoint bring a since-rescoped checkout activity's ID and caption into the browser. | **No change (D-088).** M2 PEO-02: the activity attributed at checkout remains visible through authorized settlement and loan reads. The native endpoint is frozen. |
 | M7IR-S04 | Major (as reported) | The event record (`lines[].allocations[].loan.activity`) and the checkout print page show the checkout's activity caption after a rescope. | **No change (D-088)**, same rule. M3 AUD-04 shows attribution on the event record. |
-| M7IR-S05 | Minor | The editor's default native allocation request and the operator picker's per-row projection walk `wholeEvent` per returned allocation (bounded by the page limit). | **Backlog** (native endpoint performance; bounded). |
+| M7IR-S05 | Minor | The editor's default native allocation request and the operator picker's per-row projection walk `wholeEvent` per returned allocation (bounded by the page limit). | **Fixed in `8b5e937`.** Check checkout visibility for the page in one batch and retain the native activity snapshot. |
 | M7IR-S06 | Major | On phone: the first autosave POST is in flight, the user opens the summary drawer, the POST resolves, and the page replaces itself with the drawer open. The guard runs only before the POST. | **Fix now:** after a successful first save, defer the page replacement until no overlay in the workspace portal is open, keeping the saved draft ID. Browser test with the response held. |
 | M7IR-S07 | Minor | `scopeNarrower` compares only loan row counts. A loans preview can blank the selected activity column (A+B activity, report only on A) and still report `false`. | **Fix now:** include the activity cell fence in the loans comparison. |
-| M7IR-S08 | Minor | The activity comparison queries scope once per scanned activity. | **Backlog** (performance). |
+| M7IR-S08 | Minor | The activity comparison queries scope once per scanned activity. | **Fixed in `2d3da95`.** Read activity scopes with the scanned activities and stream their linked records. |
 | M7IR-S09 | Minor | The `按纽约时间` cutoff modes (`BrowseCutoff.vue`, `ReportCutoff.vue`) still use the browser-localized native `datetime-local`. | **Fix now:** the shared EditorDate plus a 24-hour time field (library `UInputTime` if it fits). |
 | M7IR-S10 | Minor (root) | The M7IR2 R04 fix stripped `loanContext.activity` and `data.activity` from the LoanDetail and LoanSettlement page props. That deviates from M3 (LoanDetail keeps the native DTO) and M2 PEO-02, and protects nothing because the event page shows the same label. | **Fix now:** restore the native DTO on both pages (D-088). Keep the M7IR-03 operator-search guard. |
 | M7IR-S11 | Minor (root) | The stock filter chip showed the raw wire instant `历史截止 · 2026-11-30T21:45:00.000000Z`. | Fixed: the shared `siteCutoffTime` formatter, giving `2026-11-30 16:45（纽约时间）`. |
@@ -663,3 +663,39 @@ Fully closed: R01, R02, R06 and R09. Partially closed: R03, R04, R05, R07, R08 a
 **Disposition (root, 2026-12-10):** S01, S06, S07, S09 and S10 are the final M7 batch. S02, S05 and S08 move to the post-M7 backlog under the review-loop bound (as with D-062). After the batch: orchestrator gate, root diff review, root gate, merge. No further fresh review round.
 
 **M7IR3 result (root, 2026-12-10):** S01, S06, S07, S09, S10, S11 and S12 are fixed at `integration/m7` 0b16d31 and verified by the orchestrator's gate and the root gate at d332efb. S03 and S04 are closed by D-088. S02, S05 and S08 stay in the post-M7 backlog.
+
+## Review M7IR4 — follow-up on the final M7 batch (2026-12-10)
+
+**Verified.** The findings below were reproduced on the original implementation. For M7IR4-07, the test reproduced the exposure with the trace-evidence presence check removed.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7IR4-01 | Medium | Entering the hour first leaves the optional stock cutoff valid and applies a live query. | **Fixed in `d632183`.** Use the time input's empty-segment state to flag partial input. Clearing the date and time returns to current stock. |
+| M7IR4-02 | Low | A lot-code search dependency hides a record CSV even when the item name independently matches. | **Fixed in `ed04596`.** Apply the same per-allocation search alternatives to text and barcode targets. |
+| M7IR4-03 | Low | Loan export previews read the same activity scope separately for screen and exporter visibility, with queries growing per distinct activity. | **Fixed in `2d3da95`.** Evaluate both authorizers from the scope selected with the checkout. |
+| M7IR4-04 | Low | The two instants in the repeated New York hour have identical cutoff labels. | **Fixed in `af93ffc`.** Display the UTC offset during the repeated hour. |
+| M7IR4-05 | Low | Export previews show a long GMT heading timestamp and a raw wire timestamp in the restrictions. | **Fixed in `e1f1083`.** Use the shared New York cutoff formatter in both locations. |
+| M7IR4-06 | Minor | Export publication takes one advisory lock query per matched lot. | **Fixed in `8c21be5`.** Acquire distinct lot locks in sorted order in one statement. |
+| M7IR4-07 | Minor | The trace-search tests do not cover removal of only the published trace-evidence field. | **Covered in `24831a8`.** Missing trace evidence yields an opaque 404 for detail and download and hides the artifact from the tray. |
+
+## Review M7BL — independent recheck of the M7 backlog fixes (2026-12-10)
+
+**Verified.** The recheck used branch head `94fa521`. The lock regression was verified with separate mutations to the key namespace and acquisition order.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7BL-01 | Medium | Legacy ready exports can contain projected lot or serial detail without evidence of the trace targets they disclosed. | **Fixed in `62b6afc`.** Operator and unmarked exports record projection evidence, including empty lists. Legacy artifacts missing required evidence are unavailable until regenerated. |
+| M7BL-02 | Medium | Removing published search requirements can leave a ready artifact accessible under the older evidence checks. | **Fixed in `53980ef`.** Mark newly tracked searches at admission and publication and require the published requirements list. Existing artifacts use the legacy checks. |
+| M7BL-03 | Low | The activity preview and scope comparison buffer linked history before applying the activity scope and place filters. | **Fixed in `f736733`.** Filter activities first, query bounded batches of eligible IDs, and fetch link rows incrementally. |
+| M7BL-04 | Low | The New York cutoff formatter misses the 3 minute 58 second overlap in 1883. | **Fixed in `c9250cc`.** Resolve the possible instants from offsets on either side of the civil time and display the offset for ambiguous times. |
+| M7BL-05 | Minor | The lot lock query-count test does not verify the lock keys or acquisition order. | **Covered in `ba487e1`.** Compare exact keys with the canonical guard and observe the earlier lock held while publication waits on the later one. |
+
+## Review M7BL2 — export authorization recheck (2026-12-10)
+
+**Verified.** The regressions were reproduced on branch head `e6b39e9`.
+
+| ID | Severity | Finding | Disposition |
+|---|---|---|---|
+| M7BL2-01 | Medium | Native receipt and loan line exports deny historical lot cells after the lot moves outside the requester's visible stock, although the requester can still read the whole record. | **Fixed in `be76a5f`.** Reauthorize native document lots and document serials through the retained event. Stock-family trace and operator document lots retain their current-visibility checks and require projection evidence. |
+| M7BL-02 (remaining gap) | Low | Native location search exports can be read without their published place-search evidence. | **Fixed in `910365b`.** Newly tracked native location searches publish a read-place list, including an empty list, and require it for ready artifacts. Older artifacts retain their legacy checks. |
+| M7BL2-02 | Low | Compatibility with the intermediate `traceTargets` shape would matter if that shape had been deployed. | **Not applicable.** `94fa521` was never merged or deployed, so no artifact carries its legacy `traceTargets` shape. |

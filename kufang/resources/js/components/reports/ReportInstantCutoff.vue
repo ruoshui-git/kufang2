@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Time } from '@internationalized/date'
 import type { InputTimeProps } from '@nuxt/ui'
-import { computed, ref, watch, watchEffect } from 'vue'
+import { useMutationObserver } from '@vueuse/core'
+import { computed, ref, useTemplateRef, watch, watchEffect } from 'vue'
 import { siteCivil } from '../../locale'
 import EditorDate from '../editors/EditorDate.vue'
 
@@ -11,6 +12,13 @@ const valid = defineModel<boolean>('valid', { required: true })
 const day = ref('')
 const dayValid = ref(true)
 const time = ref<Time>()
+const timeControl = useTemplateRef('timeControl')
+const timeHasEntry = ref(false)
+// UInputTime only emits a model value for a complete time. Reka marks empty segments separately.
+useMutationObserver(timeControl, () => {
+  timeHasEntry.value = Boolean(timeControl.value?.querySelector('[data-segment][contenteditable="true"]:not([data-placeholder])'))
+}, { subtree: true, attributes: true, attributeFilter: ['data-placeholder'] })
+
 const civil = computed(() => day.value && time.value
   ? `${day.value}T${time.value.toString().slice(0, 8)}`
   : '')
@@ -32,7 +40,11 @@ const offsets = computed(() => {
 })
 const selected = computed(() => offsets.value.find(({ value }) =>
   Date.parse(value) === Math.floor(Date.parse(instant.value ?? '') / 1000) * 1000)?.value)
-const explanation = computed(() => civil.value && dayValid.value && !offsets.value.length ? '该纽约时间不存在。' : undefined)
+const explanation = computed(() => {
+  if (!time.value && (timeHasEntry.value || day.value && dayValid.value)) return '请输入完整时间。'
+  if (civil.value && dayValid.value && !offsets.value.length) return '该纽约时间不存在。'
+  return undefined
+})
 
 watch(instant, value => {
   if (!value || !Number.isFinite(Date.parse(value))) return
@@ -42,7 +54,7 @@ watch(instant, value => {
   time.value = new Time(hour, minute, second)
 }, { immediate: true })
 watchEffect(() => {
-  valid.value = dayValid.value && (Boolean(selected.value) || !props.required && !day.value && !time.value)
+  valid.value = dayValid.value && (Boolean(selected.value) || !props.required && !day.value && !time.value && !timeHasEntry.value)
 })
 
 function apply() {
@@ -62,10 +74,13 @@ function updateTime(value: InputTimeProps['modelValue']) {
 
 <template>
   <EditorDate :model-value="day" v-model:valid="dayValid" label="截止日期（纽约）" :required="required" :max="max"
+    :invalid="time && !day ? '请输入截止日期。' : undefined"
     :hint="required ? undefined : '留空查看当前库存'" @update:model-value="updateDay" />
   <UFormField label="截止时间（纽约）" :error="explanation" :required="required">
-    <UInputTime :model-value="time" :range="false" :hour-cycle="24" granularity="second" locale="zh-CN" :required="required"
-      aria-label="截止时间（纽约）" class="touch w-full" @update:model-value="updateTime" />
+    <div ref="timeControl">
+      <UInputTime :model-value="time" :range="false" :hour-cycle="24" granularity="second" locale="zh-CN" :required="required"
+        aria-label="截止时间（纽约）" class="touch w-full" @update:model-value="updateTime" />
+    </div>
   </UFormField>
   <UFormField v-if="offsets.length === 2" label="纽约时间偏移" required>
     <USelect :model-value="selected" :items="offsets" placeholder="选择重复时段" class="touch w-full" @update:model-value="instant = $event" />

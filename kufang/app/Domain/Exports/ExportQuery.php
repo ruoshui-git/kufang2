@@ -128,8 +128,9 @@ final class ExportQuery
             $scope['rowMode'] = $admission ? 'sources' : 'export';
             $scope['collectItems'] = $input['archive']['includeAttachments'] ?? false;
             $scope['textLimit'] = $input['format'] === 'pdf' ? ExportFiles::PDF_BYTES : ExportFiles::TABLE_BYTES;
-            if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])) {
-                $dependencies = new ExportReadDependencies($store, $access, $input['query']);
+            if ($operator || ExportReadDependencies::needsSearchEvidence($input['view'], $input['query'])
+                || ExportReadDependencies::needsTraceProjection($input['view'], $input['query'])) {
+                $dependencies = new ExportReadDependencies($store, $access, $input['view'], $input['query']);
                 $scope['observeRow'] = $dependencies->observe(...);
             }
         }
@@ -137,9 +138,19 @@ final class ExportQuery
         if ($dependencies !== null) {
             $result['catalogDependency'] = $dependencies->catalogRead();
             $result['readPlaceDependencies'] = $dependencies->readPlaces();
-            $result['barcodeTarget'] = $dependencies->barcodeTarget();
+            if (! $operator && ExportReadDependencies::needsSearchEvidence($input['view'], $result['query'])) {
+                $result['readPlacesTracked'] = true;
+            }
+            if (ExportReadDependencies::tracksSearchRequirements($input['view'], $result['query'])) {
+                $result['searchRequirementsTracked'] = true;
+                $result['searchRequirements'] = $dependencies->searchRequirements();
+            }
+            if (ExportReadDependencies::needsTraceProjection($input['view'], $result['query'])) {
+                $result['traceProjection'] = $dependencies->traceProjection();
+            }
             if (ExportReadDependencies::needsTraceEvidence($result['query'])) {
-                $result['traceTargets'] = $dependencies->traceTargets();
+                // Keep the D-087 presence check for text trace searches.
+                $result['traceTargets'] = ['lots' => [], 'units' => []];
             }
         }
         if ($admission) {

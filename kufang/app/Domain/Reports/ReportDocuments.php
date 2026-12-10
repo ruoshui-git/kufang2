@@ -7,11 +7,14 @@ use App\Domain\Catalog\ItemSearch;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 use Brick\Math\BigDecimal;
+use Generator;
 use Illuminate\Database\Query\Builder;
 use stdClass;
 
 final class ReportDocuments
 {
+    private const ACTIVITY_BATCH = 100;
+
     /** @var array<string,true> */
     private readonly array $placeSet;
 
@@ -40,7 +43,7 @@ final class ReportDocuments
         $this->placeSet = array_fill_keys($places, true);
         $this->operator = ($query['profile'] ?? null) === 'operator';
         $this->facts = $this->operator && $view !== 'activities'
-            ? new OperatorStockFacts($store, $access, $view, $query, $places, retainSearch: $budget !== null) : null;
+            ? new OperatorStockFacts($store, $access, $view, $query, $places, $budget) : null;
         $this->endpoints = $this->operator ? new ReportEndpointsProjection($store, $access) : null;
     }
 
@@ -112,7 +115,8 @@ final class ReportDocuments
     {
         if ($this->view === 'movements') {
             $events = array_filter($events, fn (stdClass $event): bool => $this->matchesKind($event)
-                && (! $this->groupsByActivity() || $event->activity_id === null || $this->visibility->activity($event->activity_id) !== null));
+                && (! $this->groupsByActivity() || $event->activity_id === null
+                    || $this->visibility->activity($event->activity_id, $event->activity_scope) !== null));
         }
         if ($events === []) {
             return [0, false];
@@ -130,8 +134,10 @@ final class ReportDocuments
             $fenced = [];
             if (in_array('activity', [...$this->query['columns'], ...$this->query['groupBy'], $this->query['sort']], true)) {
                 foreach ($ids as $id) {
-                    $activity = $events[$id]->activity_id;
-                    if ($activity !== null && $this->visibility->activity($activity) !== null && $export->activity($activity) === null) {
+                    $event = $events[$id];
+                    if ($event->activity_id !== null
+                        && $this->visibility->activity($event->activity_id, $event->activity_scope) !== null
+                        && $export->activity($event->activity_id, $event->activity_scope) === null) {
                         $fenced[] = $id;
                     }
                 }
@@ -230,6 +236,7 @@ final class ReportDocuments
     {
         $query->leftJoin('event_attribution as a', static fn ($join) => $join
             ->on('a.event_id', '=', 'e.id')->where('a.role', 'activity'))->addSelect('a.activity_id');
+        $this->visibility->selectActivityScope($query, 'a.activity_id');
         if ($this->view === 'movements' || ($this->operator && $this->view === 'loans')) {
             $this->text($query, 'a.label', 'activity_label');
         }
@@ -606,49 +613,95 @@ final class ReportDocuments
     /** @return iterable<array<string,mixed>> */
     private function activities(): iterable
     {
-        $activities = $this->activityQuery();
-        foreach ($this->budget === null ? $activities->lazyById(100, 'a.id', 'id')
-            : $this->read($activities->orderBy('a.id')) as $activity) {
-            $places = $this->visibility->activity($activity->id);
-            if ($places === null || ! $this->visibility->activityInPlaces($places, $this->query)) {
-                continue;
+        foreach ($this->activityBatches() as $batch) {
+            $links = $this->activityLinks(array_keys($batch));
+            foreach ($batch as [$activity, $places]) {
+                yield $this->activityRow($activity, $places, self::linksForActivity($links, $activity->id));
             }
-            $scope = array_fill_keys($places, true);
-            $events = $movements = $loans = [];
-            foreach ($this->activityEvents([$activity->id]) as [$event, $endpoints]) {
-                $id = (string) $event->id;
-                $this->budget?->charge(192);
-                $scope += array_fill_keys($endpoints, true);
-                $events[$id] = true;
-                $movements[$id] = true;
-                if ($event->kind === 'checkout') {
-                    $loans[$id] = true;
-                }
-            }
-            yield [
-                'id' => $activity->id, 'orderId' => [$activity->id], 'byUnit' => [],
-                '_oversizedText' => $this->budget !== null && ReportExportBudget::oversized($activity),
-                'itemIds' => [], 'placeIds' => $scope, 'activityIds' => [$activity->id => true], 'eventIds' => $events,
-                'movementIds' => $movements, 'loanIds' => $loans,
-                'links' => $this->operator ? [['label' => '查看活动', 'href' => '/activities/'.$activity->id]] : [],
-                'groupKeys' => ['type' => $activity->type_id],
-                'cells' => ['activity' => $activity->label, 'type' => $activity->type_label,
-                    'archived' => $activity->archived, 'from' => $activity->starts_on, 'through' => $activity->ends_on,
-                    'movementCount' => (string) count($movements), 'loanCount' => (string) count($loans)],
-            ];
         }
     }
 
-    /** @param list<string> $ids
-     * @return iterable<array{stdClass,list<string>}>
-     */
-    private function activityEvents(array $ids): iterable
+    /** @return iterable<array<string,array{stdClass,list<string>}>> */
+    private function activityBatches(): iterable
     {
-        foreach ($this->read($this->activityEventQuery($ids)->select('e.id', 'e.kind')) as $event) {
-            $scope = $this->visibility->event((string) $event->id);
-            if ($scope !== null && $this->activityEventInPlaces($scope)) {
-                yield [$event, $scope];
+        $query = $this->activityQuery();
+        $this->visibility->selectActivityScope($query, 'a.id');
+        $rows = $this->budget === null ? $query->lazyById(self::ACTIVITY_BATCH, 'a.id', 'id')
+            : $this->read($query->orderBy('a.id'));
+        $batch = [];
+        foreach ($rows as $activity) {
+            $places = $this->visibility->activity($activity->id, $activity->activity_scope);
+            if ($places === null || ! $this->visibility->activityInPlaces($places, $this->query)) {
+                continue;
             }
+            $batch[$activity->id] = [$activity, $places];
+            if (count($batch) === self::ACTIVITY_BATCH) {
+                yield $batch;
+                $batch = [];
+            }
+        }
+        if ($batch !== []) {
+            yield $batch;
+        }
+    }
+
+    /**
+     * @param  list<string>  $places
+     * @param  iterable<stdClass>  $linked
+     * @return array<string,mixed>
+     */
+    private function activityRow(stdClass $activity, array $places, iterable $linked): array
+    {
+        $scope = array_fill_keys($places, true);
+        $movements = $loans = [];
+        foreach ($linked as $event) {
+            $id = (string) $event->id;
+            $endpoints = $this->visibility->event($id);
+            if ($endpoints === null || ! $this->activityEventInPlaces($endpoints)) {
+                continue;
+            }
+            $this->budget?->charge(192);
+            $scope += array_fill_keys($endpoints, true);
+            $movements[$id] = true;
+            if ($event->kind === 'checkout') {
+                $loans[$id] = true;
+            }
+        }
+
+        return [
+            'id' => $activity->id, 'orderId' => [$activity->id], 'byUnit' => [],
+            '_oversizedText' => $this->budget !== null && ReportExportBudget::oversized($activity),
+            'itemIds' => [], 'placeIds' => $scope, 'activityIds' => [$activity->id => true], 'eventIds' => $movements,
+            'movementIds' => $movements, 'loanIds' => $loans,
+            'links' => $this->operator ? [['label' => '查看活动', 'href' => '/activities/'.$activity->id]] : [],
+            'groupKeys' => ['type' => $activity->type_id],
+            'cells' => ['activity' => $activity->label, 'type' => $activity->type_label,
+                'archived' => $activity->archived, 'from' => $activity->starts_on, 'through' => $activity->ends_on,
+                'movementCount' => (string) count($movements), 'loanCount' => (string) count($loans)],
+        ];
+    }
+
+    /**
+     * @param  list<string>  $ids
+     * @return Generator<int,stdClass>
+     */
+    private function activityLinks(array $ids): Generator
+    {
+        // A single activity can have a long history. Fetch from a PostgreSQL
+        // portal so each eligible batch also bounds the buffered link rows.
+        yield from ReportExportBudget::fetch($this->activityEventQuery($ids)
+            ->select('e.id', 'e.kind', 'a.activity_id')->orderBy('a.activity_id')->orderBy('e.id'));
+    }
+
+    /**
+     * @param  Generator<int,stdClass>  $links
+     * @return iterable<stdClass>
+     */
+    private static function linksForActivity(Generator $links, string $activity): iterable
+    {
+        while ($links->valid() && $links->current()->activity_id === $activity) {
+            yield $links->current();
+            $links->next();
         }
     }
 
@@ -669,23 +722,13 @@ final class ReportDocuments
     private function activitiesExceed(int $rowLimit, int $linkLimit): bool
     {
         $rows = $links = 0;
-        foreach ($this->activityQuery()->select('a.id')->lazyById(100, 'a.id', 'id')->chunk(100) as $batch) {
-            $activityIds = [];
-            foreach ($batch as $activity) {
-                $scope = $this->visibility->activity($activity->id);
-                if ($scope !== null && $this->visibility->activityInPlaces($scope, $this->query)) {
-                    $activityIds[] = $activity->id;
-                }
-            }
-            $rows += count($activityIds);
+        foreach ($this->activityBatches() as $batch) {
+            $rows += count($batch);
             if ($rows > $rowLimit) {
                 return true;
             }
-            if ($activityIds === []) {
-                continue;
-            }
             // Checkout links are included in movementCount. Any lost link decreases it.
-            $events = $this->activityEventQuery($activityIds)->select('e.id')->lazyById(100, 'e.id', 'id');
+            $events = $this->activityEventQuery(array_keys($batch))->select('e.id')->lazyById(100, 'e.id', 'id');
             foreach ($events->chunk(100) as $eventBatch) {
                 $scopes = $this->visibility->documentScopes(array_map(strval(...), $eventBatch->pluck('id')->all()));
                 $links += count(array_filter($scopes, $this->activityEventInPlaces(...)));
@@ -808,6 +851,9 @@ final class ReportDocuments
         $base['byUnit'] = [$entry->base_unit => $quantities];
         $base['lineIds'] = [$id.':'.$entry->line_no => true];
         $base['itemIds'] = [$entry->item_id => true];
+        if ($this->budget !== null && $this->operator && $this->query['layout'] === 'lines' && $entry->lot_code !== null) {
+            $base['_projectedTrace'] = ['lot' => $entry->lot_id];
+        }
         $this->facts?->retainSearch($base, $entry);
         if ($this->operator) {
             $this->categoryFact($base, $entry);
@@ -819,7 +865,7 @@ final class ReportDocuments
     /** @param array<string,mixed> $row */
     private function activityFact(array &$row, stdClass $event): bool
     {
-        $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id);
+        $scope = $event->activity_id === null ? null : $this->visibility->activity($event->activity_id, $event->activity_scope);
         if ($event->activity_id !== null && $scope === null && $this->groupsByActivity()) {
             if ($this->view === 'movements') {
                 return false;
@@ -918,13 +964,8 @@ final class ReportDocuments
         $base['_oversizedText'] = $base['_oversizedText'] || $detail['_oversizedText'];
         $base['lineIds'] += $detail['lineIds'];
         $base['itemIds'] += $detail['itemIds'];
-        foreach (['_searchReadPlaces', '_searchLots', '_searchUnits'] as $dependency) {
-            if (isset($detail[$dependency])) {
-                $base[$dependency] = ($base[$dependency] ?? []) + $detail[$dependency];
-            }
-        }
-        if (isset($detail['_barcodeTarget'])) {
-            $base['_barcodeTarget'] = $detail['_barcodeTarget'];
+        if (isset($detail['_searchRequirements'])) {
+            $base['_searchRequirements'] = ($base['_searchRequirements'] ?? []) + $detail['_searchRequirements'];
         }
         if (array_key_exists('category', $detail['cells'])) {
             $base['cells']['category'] = $detail['cells']['category'];
