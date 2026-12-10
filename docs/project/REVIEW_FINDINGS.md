@@ -428,6 +428,12 @@ Verdict: don't merge until M4R3-01 is fixed. M4R2-01, 02 and 05 fixed, each with
 | --- | --- | --- | --- |
 | RN-STG-05 | High | The M4 scheduler runs as `kufang_worker_runtime`, which had no privilege on `public.cache`. `schedule:run` reads its interrupt signal there, so every run failed with 42501 and media maintenance and the expiry digest never ran. No gate ran the scheduler with the database cache: the schedule test used `CACHE_STORE=array`. | Fixed by root: migration 000012 (`SELECT, DELETE` on `public.cache`) and a scheduler test under the worker role that checks both commands committed. Reviews SCHED (3 findings, all fixed in 46e4c8b) and SCHED2 (merge). Merged as 76fb40e and deployed to staging |
 
+## Root staging check after the M7 release (2026-12-10)
+| ID | Severity | Finding | Disposition |
+| --- | --- | --- | --- |
+| RN-STG-06 | High | Every 5-minute checkpoint failed from 17:14Z with "WAL proof exceeded its deadline", before the M7 release. `verify_wal` (`kufang/ops/backup/backup.py`) reads back every WAL segment since the start of the base full backup within 240 s. Checkpoints force segment switches, so the range grows about 12 segments an hour and passed the deadline at about 688 segments (2.5 days after the Sunday full). The weekly full comes too late, so the combined watermark goes stale for about a day each week | Mitigated: root ran a full backup (`20261210-203405F`) and a checkpoint at 20:35Z; both verified. Recurs about 2026-12-13 05:00Z. Fix before production with M6M-09: bound the proof to WAL since the latest verified point, or take a full or differential base often enough |
+| RN-STG-07 | High | The POSIX backup repository on the staging host grows by about 950 MB of WAL a day and no timer runs expiry. Repository 6.3 GB, host free disk 3.9 GB (shared with ERPNext staging), so the disk fills in about four days. `backup-pitr expire` verifies the oldest surviving point in scratch volumes (DB plus 3.1 GB media), which itself does not fit | Open, owner decision: grow the host disk, move the repository off-host, or lower the WAL rate (checkpoint interval); then schedule expiry |
+
 ## Review M6R (`main...8c26a4f`; milestone reviewer claudeAgent opus, security reviewer claudeAgent opus; no Codex credits)
 Verdict: no blocker, no critical or high. Batched posting (c55d7d3) is sound: one global lock order, the same error order, and no ids zipped from `RETURNING`.
 
