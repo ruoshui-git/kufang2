@@ -246,7 +246,12 @@ final class ReportAccess
                 && ($this->export === null || array_all($scope, $this->reportPlace(...)));
         }
 
-        return $this->activityScopes[$id] = $visible ? $scope : null;
+        $resolved = $visible ? $scope : null;
+        if ($scopeJson === null) {
+            $this->activityScopes[$id] = $resolved;
+        }
+
+        return $resolved;
     }
 
     /** @return list<string>|null */

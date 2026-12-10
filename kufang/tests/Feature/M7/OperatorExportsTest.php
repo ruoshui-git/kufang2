@@ -626,7 +626,7 @@ test('M7IR-R08 activity preview detects fenced linked events with the same activ
 
 /**
  * @param  array<string, mixed>  $query
- * @return array{array<string, mixed>, int, int}
+ * @return array{array<string, mixed>, int, int, list<array{query: string, bindings: array<array-key, mixed>}>}
  */
 function measuredOperatorPreview(string $view, array $query): array
 {
@@ -641,10 +641,13 @@ function measuredOperatorPreview(string $view, array $query): array
         try {
             $result = ExportQuery::result($store, $access, ['view' => $view, 'query' => ['profile' => 'operator', 'placeId' => uid(A)] + $query],
                 $scope, Fixture::NOW, false);
-            $queries = array_column($store->db->getQueryLog(), 'query');
+            $log = $store->db->getQueryLog();
+            $queries = array_column($log, 'query');
             $activityQueries = array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'activity_place'));
+            $links = array_values(array_filter($log, static fn (array $entry): bool => str_contains($entry['query'],
+                'from "event_attribution" as "a" inner join "event" as "e"')));
 
-            return [$result, count($queries), count($activityQueries)];
+            return [$result, count($queries), count($activityQueries), $links];
         } finally {
             $store->db->disableQueryLog();
             $store->db->flushQueryLog();
@@ -652,7 +655,7 @@ function measuredOperatorPreview(string $view, array $query): array
     });
 }
 
-test('M7IR-S08 activity preview scope queries stay constant across more than one batch of activities', function (): void {
+test('M7BL-03 and M7IR-S08 activity preview batches scope queries and fetches links only for eligible activities', function (): void {
     $fixture = seed();
     grants(Fixture::WEST, [0 => ['read'], A => ['report']]);
     $activity = exportActivity($fixture, 810, A);
@@ -667,10 +670,26 @@ test('M7IR-S08 activity preview scope queries stay constant across more than one
     $fixture->sql("WITH added AS (INSERT INTO activity (id, type_id, label, archived)
         SELECT gen_random_uuid(), ?, 'Synthetic unrelated activity ' || n, false FROM generate_series(1, 104) n RETURNING id)
         INSERT INTO activity_place (activity_id, place_id) SELECT id, ? FROM added", [uid(810), uid(B)]);
+    $hiddenActivity = $fixture->sql('SELECT activity_id FROM activity_place WHERE place_id = ? LIMIT 1', [uid(B)])[0]['activity_id'];
+    post('/receipts', receipt(B) + ['activityId' => $hiddenActivity], BASELINE);
 
-    [$many, $manyCount] = measuredOperatorPreview('activities', $query);
+    [$many, $manyCount, , $links] = measuredOperatorPreview('activities', $query);
     expect(json_encode($many, JSON_THROW_ON_ERROR))->toBe(json_encode($single, JSON_THROW_ON_ERROR))
-        ->and($manyCount)->toBe($singleCount);
+        ->and($manyCount)->toBeLessThanOrEqual($singleCount + 2)
+        ->and($links)->toHaveCount(2);
+    foreach ($links as $lookup) {
+        expect($lookup['bindings'])->toContain($activity);
+        expect($lookup['bindings'])->not->toContain($hiddenActivity);
+    }
+
+    $fixture->sql('UPDATE activity_place SET place_id = ? WHERE place_id = ? AND activity_id <> ?',
+        [uid(A), uid(B), $hiddenActivity]);
+    [$eligible, $eligibleCount, , $eligibleLinks] = measuredOperatorPreview('activities', $query);
+    expect($eligible['totals']['rowCount'])->toBe('104')
+        ->and($eligible['totals']['movementCount'])->toBe('1')
+        ->and($eligible['scopeNarrower'])->toBeFalse()
+        ->and($eligibleCount)->toBeLessThanOrEqual($manyCount + 6)
+        ->and(count($eligibleLinks))->toBeLessThanOrEqual(4);
 });
 
 test('M7IR4-03 loan preview compares activity scopes without a query per distinct checkout activity', function (): void {
