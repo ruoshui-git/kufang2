@@ -243,4 +243,10 @@ scripts/m7/thumbnail-bench --profile production-test --stack kufang2-m7-m7ux4-fi
 
 **Verified.** The four final focused Playwright cases passed across 1440×900 and 390×844. The wider browser run passed its other 40 cases. The held-response case now asserts the acknowledged draft ID inside the visible drawer, and the legacy time case signs in under the same clock as the report request.
 
-**Verified.** The external `m7-shots/m7ir3/index.md` indexes the requested desktop and phone cutoff captures at `00fb689`. The synthetic fixture shows the applied New York cutoff and the shared date and 24-hour time controls. At both sizes, changing a time segment sent the expected absolute cutoff. The disposable capture stack was removed.
+**Verified.** The external `m7-shots/m7ir3/index.md` indexes the requested desktop and phone cutoff captures at `86c5958`. The synthetic fixture shows the applied New York cutoff and the shared date and 24-hour time controls. At both sizes, changing a time segment sent the expected absolute cutoff. The disposable capture stack was removed.
+
+### Cutoff display follow-up
+
+**Verified.** S11 and S12 use the shared site-time formatter for operator lens chips and banners, legacy report restrictions, the dashboard scope, and cutoff summaries. A whole-minute cutoff shows hours and minutes, while nonzero seconds remain visible. The underlying URL and timestamp attributes retain their wire values. [Formatter](../../../kufang/resources/js/locale.ts) · [Operator banners](../../../kufang/resources/js/components/browse/StockBrowse.vue) · [Legacy restrictions](../../../kufang/resources/js/components/reports/ReportRestrictions.vue)
+
+**Verified.** The added assertions failed on all six baseline viewport cases. All six passed after the fix. `stock stages hierarchy and history, resolves exact scan, switches layouts and clears denied data` checks the chip and banner for localized time without a raw timestamp or GMT. `M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring gaps` verifies an applied cutoff with nonzero seconds. `dashboard, all browse routes, historical filters and saved views work at the configured viewport` checks dashboard and report restrictions. [Stock and legacy cases](../../../kufang/tests/browser/m7-stock-browse.spec.ts) · [Dashboard case](../../../kufang/tests/browser/m4-reports.spec.ts)
