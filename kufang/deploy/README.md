@@ -64,6 +64,7 @@ docker volume create kufang-v2_backup-repository
 # KUFANG_BACKUP_WRITER_FILE=<chosen absolute path>
 # KUFANG_BACKUP_IMAGE=kufang-v2-db:<loaded release tag>
 # KUFANG_BACKUP_VOLUME=kufang-v2_backup-repository
+# KUFANG_BACKUP_ARCHIVE_TIMEOUT=300s
 kufang/deploy/deploy.sh up "$image_tag"
 kufang/deploy/deploy.sh backup-pitr bootstrap
 kufang/deploy/deploy.sh backup-pitr status
@@ -71,6 +72,8 @@ kufang/deploy/deploy.sh operator ops-status
 ```
 
 **Verified.** With a POSIX writer, the backup repository process has no network. PostgreSQL and the repository communicate over restricted local sockets. The backup status and restore marker volume is writable by the DB side and mounted read-only into web and the operator CLI. The repository volume is external to the application Compose lifecycle. An authorized S3 writer file selects an egress bridge confined to the repository process. The writer settings never enter the web, worker or scheduler. [POSIX and shared status wiring](compose.backup.yml) · [S3 network](compose.backup-s3.yml)
+
+**Recommendation.** Set `KUFANG_BACKUP_ARCHIVE_TIMEOUT=300s` in the private staging `.env` and activate it with the backup-enabled release. The default is `60s`. With a WAL switch at each five-minute checkpoint, the staging setting targets about five minutes of data exposure within the frozen 15-minute RPO. Monitor the combined watermark to confirm it stays fresh. Set `"retentionFullDays": 14` in the private writer, retention and reader JSON files. The default is 35 days and the accepted range is 1–365 whole days. Physical expiry uses the retention role's setting. The 35-day media orphan protection still applies. [DB entrypoint](../ops/backup/db-start) · [Role settings](../ops/backup/settings.py) · [Backup and recovery](../../docs/ops/backup-recovery.md#roles-and-retention)
 
 **Verified (implementation).** POSIX media checkpoints batch transfers and keep a private SQLite index keyed by opaque encrypted names, scoped to the repository identity and crypt configuration. After verifying plaintext length and SHA-256, they reuse proofs while device, inode, size and change time match. Each checkpoint scrubs up to 64 MiB and 256 cached inventory objects, oldest verification first. An oldest object larger than 64 MiB gets the whole scrub by itself, up to the 128 MiB media limit. Scrubs share the checkpoint deadline. Detection invalidates the proof before repair. Repair requires matching live bytes and a successful repository readback, or the checkpoint fails. SQLite corruption quarantines the index and rebuilds from verified readbacks. Restore independently verifies every required object. [Checkpoint publisher](../ops/backup/media.py) · [Scratch restore](../ops/backup/restore.py)
 
@@ -84,13 +87,14 @@ kufang/deploy/deploy.sh operator ops-status
 
 **Recommendation.** Run `python3 scripts/m6/recovery/media-scale.py` from the repository root to measure bootstrap, two incremental checkpoints and scratch restore with 5,000 synthetic 512 KiB files. The disposable project uses loopback ports 8350–8359 and the staging repository caps. The script removes its project, scratch volumes and tagged images. [Scale drill](../../scripts/m6/recovery/media-scale.py)
 
-**Recommendation.** After bootstrap, configure these staging host systemd timers with the deployment user, the absolute path to `deploy.sh` in the deployed checkout and the existing `KUFANG_DEPLOY_DIR` in each oneshot service. Confirm that 02:02 UTC is off-hours for this installation before enabling the physical timers. Set `Persistent=false` on the physical timers so a reboot cannot trigger a catch-up backup during the day. These commands share the deployment lock. [Launcher](deploy.sh) · [D-074](../../docs/project/DECISIONS.md#d-074-m6-load-results--scope-of-the-m6-01-thresholds-upload-retry-and-gate-networking-contract-issue-m6-01-second-ruling--root-decision-under-d-046-2026-12-07)
+**Recommendation.** After bootstrap, configure these staging host systemd timers with the deployment user, the absolute path to `deploy.sh` in the deployed checkout and the existing `KUFANG_DEPLOY_DIR` in each oneshot service. Set `Persistent=false` for the physical backup and expiry timers. Enable weekly expiry after reviewing a successful manual expiry. Allow enough disk space for the oldest surviving point's scratch restore and run expiry after the Sunday full verifies. The example allows 30 minutes for the full. These commands share the deployment lock. [Launcher](deploy.sh) · [D-077](../../docs/project/DECISIONS.md#d-077-m6-media-checkpoint-fix-staging-backup-schedule-and-production-sizing--root-decision-under-d-046-2026-12-07) · [Expiry procedure](../../docs/ops/backup-recovery.md#staging-posix-scratch-verification-and-expiry)
 
 | Timer `OnCalendar` | Arguments to `deploy.sh` |
 | --- | --- |
 | `*-*-* *:00/5:00 UTC` | `backup-pitr checkpoint` |
-| `Mon..Sat *-*-* 02:02:00 UTC` | `backup-pitr run --type diff` |
-| `Sun *-*-* 02:02:00 UTC` | `backup-pitr run --type full` |
+| `Mon..Sat *-*-* 07:02:00 UTC` | `backup-pitr run --type diff` |
+| `Sun *-*-* 07:02:00 UTC` | `backup-pitr run --type full` |
+| `Sun *-*-* 07:32:00 UTC` | `backup-pitr expire --retention-file /absolute/private/retention.json --reader-file /absolute/private/reader.json` |
 
 **Recommendation.** Check the combined recovery watermark and drill the selected destination before enabling media reclamation. For S3, use the S1 file schema with private writer credentials, separate retention and recovery credentials, and the authorized TLS endpoint. Provision the same dedicated repository volume for local staging state. Hardware-loss coverage depends on the owner's off-host target. [S1 writer settings](../ops/backup/settings.py) · [REQ-OPS-03](../../docs/project/REQUIREMENTS.md#operations-and-release-gates)
 
