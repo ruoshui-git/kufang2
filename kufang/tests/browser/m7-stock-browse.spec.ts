@@ -7,6 +7,36 @@ import type { OperatorResult, OperatorRow, PrefixGroup } from '../../resources/j
 
 test.skip(synthetic, 'The proof mounts OperatorBrowse in the authenticated Laravel/Inertia document.')
 
+test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring gaps', async ({ page, baseURL }) => {
+  const origin = fixtureOrigin(baseURL)
+  const { seed } = await seedScenario(origin, false)
+  const session = await wire<LoginResult>(page.request, '/session', {
+    method: 'POST', origin, data: { login: seed.principal.login, password: seed.principal.password },
+  })
+  await page.addInitScript(login => sessionStorage.setItem('kufang.csrf', JSON.stringify(login)), session)
+  await page.goto('/browse/stock?asOf=2026-11-01T06%3A30%3A00.123456Z')
+  const form = page.getByRole('form', { name: '报表筛选' })
+  await expect(form.locator('input[type=datetime-local]')).toHaveCount(0)
+  const day = form.getByRole('textbox', { name: '截止日期（纽约）', exact: true })
+  await expect(day).toHaveValue('2026-11-01')
+  const time = form.getByRole('group', { name: '截止时间（纽约）', exact: true })
+  for (const [segment, value] of [['hour', '01'], ['minute', '30'], ['second', '00']]) {
+    await expect(time.locator(`[data-segment=${segment}]`)).toHaveText(value!)
+  }
+  const submit = form.getByRole('button', { name: '应用筛选' })
+  await submit.click()
+  await expect(page).toHaveURL(url => url.searchParams.get('asOf') === '2026-11-01T06:30:00.123456Z')
+  await expect(form.getByRole('combobox', { name: '纽约时间偏移' })).toContainText('UTC-05:00')
+  await day.fill('2026-03-08')
+  await time.locator('[data-segment=hour]').pressSequentially('02')
+  await expect(form.getByText('该纽约时间不存在。')).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await time.locator('[data-segment=hour]').pressSequentially('03')
+  await expect(submit).toBeEnabled()
+  await submit.click()
+  await expect(page).toHaveURL(url => url.searchParams.get('asOf') === '2026-03-08T03:30:00-04:00')
+})
+
 const pageScript = /(<script[^>]*data-page="app"[^>]*>)([\s\S]*?)(<\/script>)/
 const asOf = '2026-12-01T17:00:00.000000Z'
 const attachment = '/api/v1/attachments/00000000-0000-4000-8000-000000000111/thumbnail'
