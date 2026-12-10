@@ -369,6 +369,28 @@ test('M7IR-R03 and S01 movement :dataset matches require current lot visibility'
     'lot code' => [['q' => lot(782, null, null, 'unknown')['code'], 'searchFields' => ['lot']]],
 ]);
 
+test('M7IR4-07 ready trace-search exports fail closed when only trace evidence is missing', function (): void {
+    $fixture = seed();
+    $lot = lot(802, null, null, 'unknown');
+    post('/lots', $lot, BASELINE);
+    $event = post('/receipts', receipt(A, LOT_ITEM, '1', [allocation('1', 802)]), BASELINE)['eventId'];
+    $path = readyOperatorCsv($fixture, 'movements', ['placeId' => uid(A), 'recordId' => $event,
+        'q' => $lot['code'], 'searchFields' => ['lot'], 'columns' => ['recordId']], Fixture::WEST);
+    expect(privateBytes($path.'/download', Fixture::WEST))->toContain('"'.$event.'"');
+    $id = basename($path);
+    $fixture->sql(<<<'SQL'
+        WITH prior AS (DELETE FROM m4_export_job WHERE id = ? RETURNING *)
+        INSERT INTO m4_export_job
+        SELECT (jsonb_populate_record(NULL::m4_export_job, to_jsonb(prior) || jsonb_build_object(
+            'published_dependencies', published_dependencies - 'traceTargets'
+        ))).* FROM prior
+        SQL, [$id]);
+
+    error(request('GET', $path, actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    error(request('GET', $path.'/download', actor: Fixture::WEST, headers: clock()), 404, 'NOT_FOUND');
+    expect(array_column(get('/exports', actor: Fixture::WEST)['rows'], 'id'))->not->toContain($id);
+});
+
 test('M7IR-R03 and S01 historical stock :dataset matches require current custody visibility', function (array $filter): void {
     $fixture = seed();
     post('/units/tracked', ['id' => uid(783), 'itemId' => uid(Fixture::SERIAL), 'assetTag' => 'M7-IR-TAG', 'manufacturerSerial' => null], BASELINE);
