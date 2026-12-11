@@ -29,6 +29,8 @@ SHA = "a" * 64
 JOB = "d4ca112b-e4e2-4c17-bfb7-091cbc79eace"
 GENERATION = "5d175d1d-30f8-4afa-95cd-f60ab8f5643e"
 MB = 1024 * 1024
+# The production reserve, captured before any test patches it.
+STATS_RESERVE = backup.WAL_STATS_RESERVE
 ROOT = Path(__file__).resolve().parents[3]
 WAL = tuple(f"000000010000000000000{i:03X}" for i in range(1, 5))
 ARCHIVE_PATH = "archive/kufang/18-1/0000000100000000"
@@ -343,7 +345,9 @@ class WalArchiveWaitTests(unittest.TestCase):
 
         self.db.side_effect = slow_stats
         self.sleep.side_effect = finish_archive
-        with patch("backup.WAL_DEADLINE", 12), patch("backup.WAL_STATS_RESERVE", 10):
+        # Use the production reserve so lowering it fails this test.
+        self.assertGreaterEqual(STATS_RESERVE, 10)
+        with patch("backup.WAL_DEADLINE", STATS_RESERVE + 2), patch("backup.WAL_STATS_RESERVE", STATS_RESERVE):
             self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
         # Only the first poll samples, and only within the time before the reserve.
         self.assertEqual([call.kwargs["timeout"] for call in self.db.call_args_list], [2])
