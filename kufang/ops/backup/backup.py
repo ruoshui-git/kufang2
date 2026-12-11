@@ -40,6 +40,10 @@ WAL_LONG_PAGE_HEADER_BYTES = 40
 WAL_OBJECT = re.compile(r"([0-9A-F]{24})-[0-9a-f]{40}(?:\.(?:bz2|gz|lz4|zst))?\Z")
 WAL_DEADLINE = 240
 WAL_MAX_SEGMENTS = 4096
+# Advisory archiver stats samples: per-query cap and the final part of the WAL
+# deadline in which no sample starts.
+WAL_STATS_TIMEOUT = 5
+WAL_STATS_RESERVE = 10
 
 
 class WalDeadline(BackupError):
@@ -256,14 +260,21 @@ def verify_wal_segment(archive_status, segment, segment_size, output, command, s
 
             # Stats are advisory. An older WAL segment or timeline history
             # file may be blocking the queue, and PostgreSQL retries failures.
-            timeout = min(5, wal_time_remaining(started))
-            try:
-                observation = db("""
-                    SELECT last_failed_wal, last_failed_time
-                    FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;
-                    """, timeout=timeout, wal_diagnostic=("archiver stats", segment))
-            except (BackupError, OSError, subprocess.SubprocessError, UnicodeError):
-                pass
+            # Stop sampling near the deadline so a slow query cannot consume
+            # the time left for the readback after the archiver finishes.
+            spare = wal_time_remaining(started) - WAL_STATS_RESERVE
+            if spare > 0:
+                try:
+                    sample = db("""
+                        SELECT last_failed_wal, last_failed_time
+                        FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;
+                        """, timeout=min(WAL_STATS_TIMEOUT, spare), wal_diagnostic=("archiver stats", segment))
+                except (BackupError, OSError, subprocess.SubprocessError, UnicodeError):
+                    sample = ""
+                # A stats reset must not erase an earlier observed failure.
+                observation = sample or observation
+                if wal_archive_state(archive_status, segment) == "archived":
+                    break
             time.sleep(min(1, wal_time_remaining(started)))
             wal_time_remaining(started)
     except WalDeadline as exc:

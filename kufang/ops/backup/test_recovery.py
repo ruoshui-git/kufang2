@@ -71,6 +71,8 @@ class WalArchiveWaitTests(unittest.TestCase):
         self.enterContext(patch("backup.time.monotonic", side_effect=lambda: self.elapsed))
         self.sleep = self.enterContext(patch("backup.time.sleep", side_effect=self.advance_time))
         self.db = self.enterContext(patch("backup.db", return_value=""))
+        # Short fixture deadlines sample stats until the end unless a test sets a reserve.
+        self.enterContext(patch("backup.WAL_STATS_RESERVE", 0))
 
     def advance_time(self, seconds):
         self.elapsed += seconds
@@ -312,6 +314,57 @@ class WalArchiveWaitTests(unittest.TestCase):
         self.assertEqual(self.elapsed, 2.5)
         self.assertEqual(repo.reads, list(WAL[:-1]))
 
+    def test_deadline_keeps_last_failure_after_an_empty_stats_sample(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status / f"{segment}.ready").touch()
+        # A stats reset returns no failure row after an observed failure.
+        self.db.side_effect = [self.archiver_observation("last_failed_time", WAL[0]), "", ""]
+        with (patch("backup.WAL_DEADLINE", 2.5),
+              self.assertRaisesRegex(WalDeadline, f"{segment}.*last_failed_wal={WAL[0]}")):
+            self.verify(repo)
+        self.assertEqual(self.db.call_count, 3)
+
+    def test_stats_sampling_leaves_the_end_of_the_deadline_for_readback(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL[:-1])
+        ready = self.archive_status / f"{segment}.ready"
+        ready.touch()
+
+        def slow_stats(sql, *, timeout, **kwargs):
+            self.advance_time(timeout)
+            raise subprocess.TimeoutExpired("psql", timeout)
+
+        def finish_archive(seconds):
+            self.advance_time(seconds)
+            if self.elapsed >= 10:
+                repo.files[segment] = 16384
+                ready.rename(ready.with_suffix(".done"))
+
+        self.db.side_effect = slow_stats
+        self.sleep.side_effect = finish_archive
+        with patch("backup.WAL_DEADLINE", 12), patch("backup.WAL_STATS_RESERVE", 10):
+            self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        # Only the first poll samples, and only within the time before the reserve.
+        self.assertEqual([call.kwargs["timeout"] for call in self.db.call_args_list], [2])
+        self.assertEqual(repo.reads, list(WAL))
+
+    def test_archive_completing_during_a_stats_sample_skips_the_sleep(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL[:-1])
+        ready = self.archive_status / f"{segment}.ready"
+        ready.touch()
+
+        def archive_during_sample(sql, **kwargs):
+            repo.files[segment] = 16384
+            ready.rename(ready.with_suffix(".done"))
+            return ""
+
+        self.db.side_effect = archive_during_sample
+        self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.sleep.assert_not_called()
+        self.assertEqual(repo.reads, list(WAL))
+
     def test_archive_get_failure_logs_only_controlled_fields(self):
         segment = WAL[-1]
         (self.archive_status / f"{segment}.done").touch()
@@ -459,8 +512,9 @@ class WalRegressionTests(unittest.TestCase):
                 else:
                     subtraction = re.search(r"pg_current_wal_insert_lsn\(\) - (\d+)", sql)
                     lsn = insert_lsn - int(subtraction[1])
-                # pg_walfile_name reports the preceding segment at an exact boundary.
-                return f"0000000100000000{(lsn - 1) // segment_bytes:08X}"
+                # PostgreSQL 18.7 pg_walfile_name() names the segment containing
+                # the given byte; the SQL's own "- 1" selects the closed segment.
+                return f"0000000100000000{lsn // segment_bytes:08X}"
             if "pg_snapshot_xip" in sql:
                 return "t"
             return "10:10:"
