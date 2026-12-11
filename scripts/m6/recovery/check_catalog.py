@@ -1,6 +1,7 @@
 """Exercise recovery span publication and expiry as the physical SQL role."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,8 +12,9 @@ import backup
 
 
 REPOSITORY = str(uuid4())
-LABELS = [f"2026110{day}-000000F" for day in range(1, 6)]
+LABELS = [f"2026110{day}-000000F" for day in range(1, 9)]
 RETURNING, FIRST_ONLY, SECOND_ONLY = ("a" * 64, "b" * 64, "c" * 64)
+JOURNAL_ONLY, NEWEST_ONLY = ("d" * 64, "e" * 64)
 
 
 def publish(inventory, day, *digests, hour=0):
@@ -44,6 +46,19 @@ def expire(*labels):
         backup.release_hold(hold)
 
 
+def seed_journal_requirement():
+    # The physical role can read and prune journal rows. The disposable DB
+    # bootstrap role seeds this requirement without creating a live blob.
+    subprocess.run(
+        ["psql", "-Xwq", "-v", "ON_ERROR_STOP=1", "-v", f"digest={JOURNAL_ONLY}",
+         "-U", os.environ["POSTGRES_USER"], "-d", os.environ["POSTGRES_DB"]],
+        input="""
+            INSERT INTO kufang.m6_media_requirement (path, digest, kind, bytes)
+            VALUES ('catalog-drill-journal-only', :'digest', 'blob', 1);
+        """, text=True, check=True, env=os.environ | {"PGPASSWORD": os.environ["POSTGRES_PASSWORD"]},
+    )
+
+
 def spans():
     return backup.db("""
         SELECT left(digest, 1), from_cutoff::date, until_cutoff::date
@@ -71,14 +86,27 @@ class RecoveryCatalogCheck(unittest.TestCase):
             f"blob,{RETURNING}", f"blob,{SECOND_ONLY}",
         })
         self.assertEqual(spans(), ["a|2026-11-01|2026-11-02", "a|2026-11-04|", "c|2026-11-02|2026-11-02"])
+        # Its transaction is newer than point 4's snapshot. The journal alone
+        # must protect this digest both with and without a surviving snapshot.
+        seed_journal_requirement()
         self.assertEqual(expire(*LABELS[2:4]), {
-            f"point,{third}", f"point,{fourth}", f"oldest,{third}", f"blob,{RETURNING}",
+            f"point,{third}", f"point,{fourth}", f"oldest,{third}",
+            f"blob,{RETURNING}", f"blob,{JOURNAL_ONLY}",
         })
         self.assertEqual(spans(), ["a|2026-11-04|"])
-        self.assertEqual(expire(LABELS[4]), {f"blob,{RETURNING}"})
+        self.assertEqual(expire(LABELS[4]), {f"blob,{RETURNING}", f"blob,{JOURNAL_ONLY}"})
         self.assertEqual(spans(), ["a|2026-11-04|"])
-        publish(inventory, 5)
+        fifth = publish(inventory, 5)
         self.assertEqual(spans(), ["a|2026-11-04|2026-11-04"])
+
+        sixth = publish(inventory, 6)
+        publish(inventory, 7, NEWEST_ONLY)
+        self.assertEqual(expire(*LABELS[4:6]), {
+            f"point,{fifth}", f"point,{sixth}", f"oldest,{fifth}", f"blob,{NEWEST_ONLY}",
+        })
+        self.assertEqual(spans(), ["e|2026-11-07|"])
+        publish(inventory, 8)
+        self.assertEqual(spans(), ["e|2026-11-07|2026-11-07"])
 
 
 if __name__ == "__main__":

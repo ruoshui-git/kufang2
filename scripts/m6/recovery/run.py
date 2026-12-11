@@ -45,7 +45,10 @@ def main():
             with (tools / "check_catalog.py").open() as check:
                 stack.compose("exec", "-T", "--user", "postgres", "db",
                               "env", "PYTHONPATH=/opt/kufang-backup", "python3", "-", stdin=check)
-            stack.sql("TRUNCATE m6_recovery_hold, m6_recovery_root_span, m6_recovery_point, m6_recovery_catalog;")
+            stack.sql("""
+                TRUNCATE m6_recovery_hold, m6_recovery_root_span, m6_recovery_point,
+                    m6_recovery_catalog, m6_media_requirement;
+            """)
             stack.start_app()
             stack.compose("create", "--no-build", "worker")
             run([str(tools / "backup"), "--project", stack.project, "bootstrap"],

@@ -1,5 +1,13 @@
 SET LOCAL search_path TO kufang, public;
 
+-- Let active publishers, expiry and reclaim finish before taking the backfill snapshot.
+SELECT pg_advisory_xact_lock(hashtextextended('recovery:admission', 0));
+
+-- Exclude writers that bypass admission. Lock in publication order and take
+-- the root table's DROP lock up front to avoid upgrading it after the read.
+LOCK TABLE m6_recovery_point IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE m6_recovery_root IN ACCESS EXCLUSIVE MODE;
+
 CREATE TABLE m6_recovery_root_span (
     digest sha256 NOT NULL,
     from_cutoff timestamptz NOT NULL,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\M6Recovery;
 
+use PDOException;
 use Tests\Feature\M2Blackbox\Fixture;
 
 test('RN-STG-09 backfills legacy recovery roots across gaps and drops the old table', function (): void {
@@ -27,7 +28,19 @@ test('RN-STG-09 backfills legacy recovery roots across gaps and drops the old ta
                    (md5('1')::uuid, repeat('c', 64));
             SQL);
 
-        $fixture->db->exec(file_get_contents(__DIR__.'/../../../database/migrations/sql/000018_m6_recovery_root_spans.sql'));
+        $migration = file_get_contents(__DIR__.'/../../../database/migrations/sql/000018_m6_recovery_root_spans.sql');
+        $publisher = fixtureDb();
+        $publisher->beginTransaction();
+        try {
+            $publisher->exec("SELECT pg_advisory_xact_lock(hashtextextended('recovery:admission', 0))");
+            $fixture->db->exec("SAVEPOINT before_backfill; SET LOCAL lock_timeout = '100ms'");
+            expect(fn () => $fixture->db->exec($migration))->toThrow(PDOException::class, 'SQLSTATE[55P03]');
+            $fixture->db->exec('ROLLBACK TO SAVEPOINT before_backfill');
+        } finally {
+            $publisher->rollBack();
+        }
+
+        $fixture->db->exec($migration);
 
         expect($fixture->sql(<<<'SQL'
             SELECT left(digest, 1) AS digest, from_cutoff::date::text AS "from", until_cutoff::date::text AS "until"
