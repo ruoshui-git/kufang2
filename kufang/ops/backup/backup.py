@@ -498,18 +498,39 @@ def publish_catalog(metadata, inventory, before, manifest, hold):
         sql.write(f"""
             BEGIN;
             {LOCK}
-            CREATE TEMP TABLE checkpoint_roots (digest text);
+            CREATE TEMP TABLE checkpoint_roots (digest kufang.sha256 NOT NULL);
             COPY checkpoint_roots FROM STDIN;
             """.rstrip() + "\n")
         with inventory.open() as rows:
             for entry in csv.reader(rows):
                 sql.write(entry[1] + "\n")
         sql.write(r"""\.
+            -- Spans follow registered points in cutoff order.
+            SELECT EXISTS (
+                SELECT FROM kufang.m6_recovery_point WHERE cutoff_at >= :'cutoff'::timestamptz
+            ) AS cutoff_conflicts
+            \gset
+            \if :cutoff_conflicts
+                DO $$ BEGIN RAISE EXCEPTION 'recovery cutoff must advance' USING ERRCODE = '22000'; END $$;
+            \endif
             INSERT INTO kufang.m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label,
                                                  manifest_digest, manifest_bytes)
             VALUES (:'id', :'cutoff', :'before', :'repository_id', :'base_label', :'digest', :'bytes');
-            INSERT INTO kufang.m6_recovery_root
-            SELECT :'id'::uuid, digest::kufang.sha256 FROM checkpoint_roots GROUP BY digest;
+            INSERT INTO kufang.m6_recovery_root_span (digest, from_cutoff)
+            SELECT roots.digest, :'cutoff'::timestamptz
+            FROM (SELECT DISTINCT digest FROM checkpoint_roots) roots
+            WHERE NOT EXISTS (
+                SELECT FROM kufang.m6_recovery_root_span s
+                WHERE s.digest = roots.digest AND s.until_cutoff IS NULL
+            );
+            -- Expiry can leave a span whose start survives only in the span.
+            -- With no previous point, GREATEST uses the span's own start.
+            UPDATE kufang.m6_recovery_root_span s
+            SET until_cutoff = GREATEST(s.from_cutoff, (
+                SELECT max(cutoff_at) FROM kufang.m6_recovery_point WHERE cutoff_at < :'cutoff'::timestamptz
+            ))
+            WHERE s.until_cutoff IS NULL
+              AND NOT EXISTS (SELECT FROM checkpoint_roots r WHERE r.digest = s.digest);
             INSERT INTO kufang.m6_recovery_catalog (verified_at, oldest_at)
             SELECT clock_timestamp(), min(cutoff_at) FROM kufang.m6_recovery_point
             ON CONFLICT (singleton) DO UPDATE
@@ -711,23 +732,22 @@ def retention_roots(hold):
     db(f"""
         BEGIN;
         {LOCK}
-        DELETE FROM kufang.m6_recovery_root r
-            USING kufang.m6_recovery_point p
-            WHERE r.point_id = p.id
-              AND p.base_label <> ALL(string_to_array(:'labels', ','));
         DELETE FROM kufang.m6_recovery_point
             WHERE base_label <> ALL(string_to_array(:'labels', ','));
+        -- With no surviving point the bound is NULL, so all spans stay protected.
+        DELETE FROM kufang.m6_recovery_root_span
+            WHERE until_cutoff < (SELECT min(cutoff_at) FROM kufang.m6_recovery_point);
         COPY (
             SELECT 'point', id::text FROM kufang.m6_recovery_point
             UNION ALL
             SELECT 'blob', digest FROM (
-                SELECT digest FROM kufang.m6_recovery_root
+                SELECT digest FROM kufang.m6_recovery_root_span
                 UNION
                 SELECT digest FROM kufang.m6_control_inventory(clock_timestamp())
                 UNION
                 SELECT j.digest FROM kufang.m6_media_requirement j
-                WHERE NOT pg_visible_in_snapshot(j.xact,
-                    (SELECT before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at DESC LIMIT 1))
+                WHERE pg_visible_in_snapshot(j.xact,
+                    (SELECT before_snapshot FROM kufang.m6_recovery_point ORDER BY cutoff_at DESC LIMIT 1)) IS NOT TRUE
             ) protected
             UNION ALL
             SELECT 'oldest', id::text FROM (
