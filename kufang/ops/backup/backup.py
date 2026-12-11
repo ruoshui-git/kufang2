@@ -60,13 +60,16 @@ def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300):
             diagnostic = (result.stderr or result.stdout or "").splitlines()
             if diagnostic:
                 print(f"{subject}: {diagnostic[0]}", file=sys.stderr)
+            else:
+                action = argv[1] if subject == "pgbackup" else "query"
+                print(f"{subject}: {action} exited {result.returncode}", file=sys.stderr)
         raise BackupError(f"{subject} failed")
     return result.stdout.strip() if isinstance(result.stdout, str) else None
 
 
-def db(sql, output=subprocess.PIPE, **variables):
+def db(sql, output=subprocess.PIPE, *, timeout=35, **variables):
     options = [part for key, value in variables.items() for part in ("-v", f"{key}={value}")]
-    return run(PSQL + options, sql=sql, output=output, timeout=35)
+    return run(PSQL + options, sql=sql, output=output, timeout=min(35, timeout))
 
 
 def pg(action, *args, timeout=None):
@@ -181,14 +184,38 @@ def wal_range(first, last, segment_size):
         yield f"{first[:8]}{position // segments_per_log:08X}{position % segments_per_log:08X}"
 
 
-def within_wal_deadline(started, command, action, *args):
+def wal_time_remaining(started):
     remaining = WAL_DEADLINE - (time.monotonic() - started)
     if remaining <= 0:
         raise WalDeadline("WAL proof exceeded its deadline")
+    return remaining
+
+
+def within_wal_deadline(started, command, action, *args):
+    remaining = wal_time_remaining(started)
     try:
         return command(action, *args, timeout=min(120, remaining))
     except subprocess.TimeoutExpired as exc:
         raise WalDeadline("WAL proof exceeded its deadline") from exc
+
+
+def wait_for_wal_archive(archive_status, segment, started):
+    # Closing a segment queues its .ready marker. PostgreSQL renames it to
+    # .done after synchronous archive-push succeeds. Old markers can be
+    # recycled, so an absent marker calls for repository readback.
+    ready = archive_status / f"{segment}.ready"
+    try:
+        while ready.is_file():
+            failed = within_wal_deadline(
+                started, db, "SELECT last_failed_wal FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;")
+            # A retry may have succeeded while we were reading the stats.
+            if not ready.is_file():
+                return
+            if failed == segment:
+                raise BackupError(f"archive_command failed for WAL segment {segment}")
+            time.sleep(min(1, wal_time_remaining(started)))
+    except WalDeadline as exc:
+        raise WalDeadline(f"{exc} while waiting for WAL segment {segment}") from exc
 
 
 def archive_inventory(segments, archive_id, command, started, *, anchor=None, previous_sha=None):
@@ -226,6 +253,7 @@ def archive_inventory(segments, archive_id, command, started, *, anchor=None, pr
 def verify_wal(first, last, segment_size, spool, command=pg, *, archive_id, previous=None):
     started = time.monotonic()
     segments = list(wal_range(first, last, segment_size))
+    archive_status = Path(os.environ.get("PGDATA", "/var/lib/postgresql/18/docker")) / "pg_wal" / "archive_status"
     output = spool / "archive-segment"
     anchor = None
     if previous and previous["end"] in segments:
@@ -234,8 +262,14 @@ def verify_wal(first, last, segment_size, spool, command=pg, *, archive_id, prev
     tail = segments[segments.index(checked_from):]
     try:
         for segment in tail:
+            wait_for_wal_archive(archive_status, segment, started)
             output.unlink(missing_ok=True)
-            within_wal_deadline(started, command, "archive-get", segment, str(output))
+            try:
+                within_wal_deadline(started, command, "archive-get", segment, str(output))
+            except WalDeadline as exc:
+                raise WalDeadline(f"{exc} while reading WAL segment {segment}") from exc
+            except BackupError as exc:
+                raise BackupError(f"could not read required WAL segment {segment}: {exc}") from exc
             if not output.is_file() or output.stat().st_size != segment_size:
                 raise BackupError(f"missing or invalid required WAL segment {segment}")
         archive_sha = archive_inventory(segments, archive_id, command, started,

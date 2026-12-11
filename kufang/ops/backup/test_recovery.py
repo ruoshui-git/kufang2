@@ -19,7 +19,7 @@ from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
 import restore
-from backup import base_for, capture, scheduled_backup, verify_wal, wal_range
+from backup import WalDeadline, base_for, capture, run, scheduled_backup, verify_wal, wal_range
 from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
@@ -58,6 +58,91 @@ class WalRepository:
         if segment in self.files:
             with open(target, "wb") as output:
                 output.truncate(MB)
+
+
+class WalArchiveWaitTests(unittest.TestCase):
+    def setUp(self):
+        self.spool = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.archive_status = self.spool / "pg_wal" / "archive_status"
+        self.archive_status.mkdir(parents=True)
+        self.enterContext(patch.dict(os.environ, {"PGDATA": str(self.spool)}))
+        self.elapsed = 0
+        self.enterContext(patch("backup.time.monotonic", side_effect=lambda: self.elapsed))
+        self.sleep = self.enterContext(patch("backup.time.sleep", side_effect=self.advance_time))
+        self.db = self.enterContext(patch("backup.db", return_value=""))
+
+    def advance_time(self, seconds):
+        self.elapsed += seconds
+
+    def verify(self, repo):
+        return verify_wal(WAL[0], WAL[-1], MB, self.spool, repo, archive_id="18-1")
+
+    def test_waits_for_the_just_switched_segment(self):
+        repo = WalRepository(WAL[:-1])
+        previous = verify_wal(WAL[0], WAL[-2], MB, self.spool, repo, archive_id="18-1")
+        repo.reads.clear()
+        ready = self.archive_status / f"{WAL[-1]}.ready"
+        ready.touch()
+
+        def finish_archive(seconds):
+            self.advance_time(seconds)
+            self.assertEqual(repo.reads, [WAL[-2]])
+            if self.sleep.call_count == 3:
+                repo.files[WAL[-1]] = 16384
+                ready.rename(ready.with_suffix(".done"))
+
+        self.sleep.side_effect = finish_archive
+        proof = verify_wal(WAL[0], WAL[-1], MB, self.spool, repo, archive_id="18-1", previous=previous)
+        self.assertEqual(proof["checkedSegments"], 2)
+        self.assertEqual(repo.reads, list(WAL[-2:]))
+        self.assertEqual(self.sleep.call_count, 3)
+
+    def test_missing_interior_segment_fails_without_waiting(self):
+        repo = WalRepository((WAL[0], *WAL[2:]))
+        (self.archive_status / f"{WAL[-1]}.done").touch()
+
+        def command(action, *args, timeout):
+            if action == "archive-get" and args[0] == WAL[1]:
+                raise BackupError("pgbackup failed")
+            return repo(action, *args, timeout=timeout)
+
+        with self.assertRaisesRegex(BackupError, WAL[1]):
+            self.verify(command)
+        self.assertEqual(repo.reads, [WAL[0]])
+        self.sleep.assert_not_called()
+        self.db.assert_not_called()
+
+    def test_reports_archiver_failure_for_the_pending_segment(self):
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status / f"{WAL[-1]}.ready").touch()
+        self.db.side_effect = ["00000002.history", WAL[-1]]
+        with self.assertRaisesRegex(BackupError, f"archive_command failed.*{WAL[-1]}"):
+            self.verify(repo)
+        self.sleep.assert_called_once()
+        self.assertEqual(repo.reads, list(WAL[:-1]))
+
+    def test_wait_stops_at_the_wal_deadline(self):
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status / f"{WAL[-1]}.ready").touch()
+        with patch("backup.WAL_DEADLINE", 2.5), self.assertRaisesRegex(WalDeadline, WAL[-1]):
+            self.verify(repo)
+        self.assertEqual(self.elapsed, 2.5)
+        self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [1, 1, .5])
+        self.assertEqual([call.kwargs["timeout"] for call in self.db.call_args_list], [2.5, 1.5, .5])
+        self.assertEqual(repo.reads, list(WAL[:-1]))
+
+    def test_silent_command_failure_logs_only_the_action_and_exit_code(self):
+        for argv, sql, expected in (
+            (["/opt/kufang-backup/pgbackup", "archive-get", WAL[-1], "/private/spool"], None,
+             "pgbackup: archive-get exited 1\n"),
+            (["psql", "-XwqAt", "-v", "secret=fixture"], "SELECT 'private';", "psql: query exited 1\n"),
+        ):
+            with (self.subTest(command=argv[0]),
+                  patch("backup.subprocess.run", return_value=CompletedProcess(argv, 1, "", "")),
+                  patch("sys.stderr", new_callable=io.StringIO) as stderr):
+                with self.assertRaises(BackupError):
+                    run(argv, sql=sql)
+                self.assertEqual(stderr.getvalue(), expected)
 
 
 class WalRegressionTests(unittest.TestCase):
