@@ -878,3 +878,13 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 4. Accepted residual: the cached endpoint `wal-proof.json` is bound to a registered manifest digest but not checked against that manifest's contents. Tampering needs write access to the DB side's private status volume.
 5. Addendum 2026-12-11 (RN-STG-08): the bounded proof waits for PostgreSQL to archive each segment before readback, within the same 240-second deadline. It follows `XLogArchiveIsBusy()`: `.done`, `.ready`, `.done` again, then the local WAL file. Markerless local WAL counts once the repository returns the exact segment size. Archiver retries are tolerated; `pg_stat_archiver` samples are advisory, capped at 5 seconds, and none start in the last 10 seconds. `capture()` strips the 40-byte long page header when `pg_switch_wal()` returns just past a segment boundary.
 - **Approved by:** root under D-046. The owner chose no extra cost, no off-host copy and two weeks of retention on 2026-12-10.
+
+## D-091 — Recovery roots as presence spans (2026-12-11, root)
+**Context.** RN-STG-09: every verified checkpoint copied its full media root set (about 4,730 rows) into `kufang.m6_recovery_root`, deleted only at expiry. On staging that reached 2.5 million rows (about 660 MB), and its index inserts made about 94% of WAL (about 1.7 GB a day). The rows serve only as the union of media digests that cleanup must keep.
+**Decision.**
+1. Migration 000018 replaces the table with `m6_recovery_root_span (digest, from_cutoff, until_cutoff)`. Publication opens a span when a digest appears and closes it when a later publication lacks it. Expiry drops spans ending before the oldest surviving point. The reclaim guard and expiry read the spans.
+2. Protection may err toward keeping a file longer (backfill bridges gaps; spans stay open after the newest point expires), never toward early deletion.
+3. The migration takes the recovery admission lock and locks both tables before the backfill.
+4. Image rollback across 000018 needs the matched pre-upgrade set (image, database, media).
+5. Until the fix is live on staging, the checkpoint timer runs every 10 minutes; afterwards it returns to 5 minutes.
+- **Approved by:** the owner approved the design and a temporary slower checkpoint on 2026-12-11; root chose 10 minutes over 15 to stay inside the 900-second staleness alerts.
