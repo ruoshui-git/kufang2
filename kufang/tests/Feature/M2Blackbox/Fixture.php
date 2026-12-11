@@ -102,7 +102,7 @@ final class Fixture
 
     public function clearRecoveryCatalog(): void
     {
-        $this->sql('TRUNCATE m6_recovery_hold, m6_recovery_root, m6_recovery_point, m6_recovery_catalog');
+        $this->sql('TRUNCATE m6_recovery_hold, m6_recovery_root_span, m6_recovery_point, m6_recovery_catalog');
     }
 
     public function publishRecoveryCatalog(): void

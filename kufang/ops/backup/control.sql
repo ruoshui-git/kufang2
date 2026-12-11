@@ -11,7 +11,9 @@ GRANT EXECUTE ON FUNCTION pg_backup_start(text, boolean), pg_backup_stop(boolean
     TO kufang_physical;
 
 GRANT SELECT, DELETE ON kufang.m6_media_requirement TO kufang_physical;
-GRANT SELECT, INSERT, DELETE ON kufang.m6_recovery_point, kufang.m6_recovery_root, kufang.m6_recovery_hold TO kufang_physical;
+GRANT SELECT, INSERT, DELETE ON kufang.m6_recovery_point, kufang.m6_recovery_hold,
+    kufang.m6_recovery_root_span TO kufang_physical;
+GRANT UPDATE (until_cutoff) ON kufang.m6_recovery_root_span TO kufang_physical;
 GRANT UPDATE (created_at) ON kufang.m6_recovery_hold TO kufang_physical;
 GRANT SELECT, INSERT, UPDATE, DELETE ON kufang.m6_recovery_catalog TO kufang_physical;
 -- The definer has exactly the same access as the journal inventory's owner.

@@ -63,6 +63,49 @@ class WalRepository:
                 output.truncate(MB)
 
 
+class RecoveryCatalogTests(unittest.TestCase):
+    def test_publication_changes_only_digest_membership_under_the_catalog_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = Path(directory) / "inventory.csv"
+            inventory.write_text(f"first,{SHA},blob,1\nsecond,{SHA},export,1\n")
+
+            def inspect_sql(args, *, stdin, **_):
+                sql = stdin.read()
+                self.assertIn(backup.LOCK, sql)
+                self.assertIn(r"\if :cutoff_conflicts", sql)
+                self.assertIn("cutoff_at >= :'cutoff'::timestamptz", sql)
+                self.assertIn(f"{SHA}\n{SHA}\n", sql)
+                self.assertIn("INSERT INTO kufang.m6_recovery_root_span", sql)
+                self.assertIn("s.until_cutoff IS NULL", sql)
+                self.assertIn("SELECT DISTINCT digest FROM checkpoint_roots", sql)
+                self.assertIn("UPDATE kufang.m6_recovery_root_span", sql)
+                self.assertIn("max(cutoff_at)", sql)
+                self.assertIn("cutoff_at < :'cutoff'::timestamptz", sql)
+                self.assertLess(sql.index(backup.LOCK), sql.index("INSERT INTO kufang.m6_recovery_point"))
+                self.assertLess(sql.index("UPDATE kufang.m6_recovery_root_span"), sql.index("COMMIT;"))
+                return CompletedProcess(args, 0)
+
+            with patch("backup.subprocess.run", side_effect=inspect_sql):
+                backup.publish_catalog({"id": JOB, "cutoffAt": "2026-12-10T00:00:00Z", "baseLabel": FULL},
+                                       inventory, "10:10:", {"repositoryId": GENERATION, "digest": SHA, "bytes": 100},
+                                       GENERATION)
+
+    def test_expiry_prunes_only_closed_spans_strictly_before_the_oldest_survivor(self):
+        with patch("backup.sys.stdin", buffer=io.BytesIO(json.dumps([FULL]).encode())), \
+                patch("backup.db", side_effect=["retention", None]) as database:
+            backup.retention_roots(JOB)
+
+        sql = database.call_args.args[0]
+        self.assertLess(sql.index(backup.LOCK), sql.index("DELETE FROM kufang.m6_recovery_point"))
+        self.assertIn("DELETE FROM kufang.m6_recovery_root_span", sql)
+        self.assertLess(sql.index("DELETE FROM kufang.m6_recovery_point"),
+                        sql.index("DELETE FROM kufang.m6_recovery_root_span"))
+        self.assertIn("until_cutoff < (SELECT min(cutoff_at) FROM kufang.m6_recovery_point)", sql)
+        self.assertIn("SELECT digest FROM kufang.m6_recovery_root_span", sql)
+        self.assertIn("SELECT digest FROM kufang.m6_control_inventory", sql)
+        self.assertIn("SELECT j.digest FROM kufang.m6_media_requirement", sql)
+
+
 class WalArchiveWaitTests(unittest.TestCase):
     def setUp(self):
         self.spool = Path(self.enterContext(tempfile.TemporaryDirectory()))

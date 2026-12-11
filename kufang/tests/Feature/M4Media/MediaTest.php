@@ -553,12 +553,12 @@ test('physical cleanup requires a fresh complete recovery catalog without histor
     expect(Media::read($digest))->toBe($bytes);
 
     $fixture->publishRecoveryCatalog();
-    $fixture->sql('INSERT INTO m6_recovery_root SELECT id, ? FROM m6_recovery_point', [$digest]);
+    $fixture->sql('INSERT INTO m6_recovery_root_span (digest, from_cutoff) SELECT ?, cutoff_at FROM m6_recovery_point', [$digest]);
     expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, SWEEP);
     expect(Media::read($digest))->toBe($bytes);
 
-    $fixture->sql('DELETE FROM m6_recovery_root');
+    $fixture->sql('DELETE FROM m6_recovery_root_span');
     $fixture->sql(<<<'SQL'
         INSERT INTO m6_recovery_hold (id, kind, point_id)
         SELECT '00000000-0000-4000-8000-000000000005', 'restore', id FROM m6_recovery_point;
@@ -574,6 +574,34 @@ test('physical cleanup requires a fresh complete recovery catalog without histor
     expect(Media::read($digest))->toBe($bytes);
 
     $fixture->sql('UPDATE m6_recovery_catalog SET verified_at = clock_timestamp()');
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBeNull();
+});
+
+test('RN-STG-09 keeps a blob protected by a closed recovery span', function (): void {
+    $fixture = mediaFixture();
+    $bytes = 'synthetic closed recovery span';
+    $digest = hash('sha256', $bytes);
+    ok(upload($bytes, 'text/plain'));
+    expect(schedule($fixture, ORPHAN, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, ORPHAN);
+
+    $fixture->publishRecoveryCatalog();
+    $fixture->sql(<<<'SQL'
+        INSERT INTO m6_recovery_point (id, cutoff_at, before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes)
+        SELECT ?, cutoff_at + interval '1 day', before_snapshot, repository_id, base_label, manifest_digest, manifest_bytes
+        FROM m6_recovery_point;
+        SQL, [\uid(7)]);
+    $fixture->sql(<<<'SQL'
+        INSERT INTO m6_recovery_root_span (digest, from_cutoff, until_cutoff)
+        SELECT ?, oldest_at, oldest_at FROM m6_recovery_catalog;
+        SQL, [$digest]);
+    expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
+    runWork($fixture, MediaWork::CLEANUP, SWEEP);
+    expect(Media::read($digest))->toBe($bytes);
+
+    $fixture->sql('DELETE FROM m6_recovery_root_span');
     expect(schedule($fixture, SWEEP, HORIZON))->toBe(1);
     runWork($fixture, MediaWork::CLEANUP, SWEEP);
     expect(Media::read($digest))->toBeNull();

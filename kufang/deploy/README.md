@@ -104,6 +104,8 @@ kufang/deploy/deploy.sh operator ops-status
 
 **Verified.** An image without the M6 export-generation migration is refused if any committed export uses generated storage. The launcher checks before stopping live writers and again after quiescing them. Use a compatible forward repair or matched image, database and private-media restore in that case. The D-070 media guard also applies when the target predates M4. [Release guards](deploy.sh) · [Export layout query](m6-rollback.sql)
 
+**Verified.** Migration `000018` replaces the per-point recovery-root table with presence spans. Deploy the matching app and backup DB images together. Rollback across this migration requires the matched pre-upgrade images, database and private media. [Span migration](../database/migrations/sql/000018_m6_recovery_root_spans.sql) · [Exact schema readiness check](../app/Domain/Ops/OpsStatus.php)
+
 **Verified.** On an empty account table, D-059's operator command creates one account, grants it all frozen capabilities and writes one operator audit entry. Read the password with terminal echo disabled and supply one line on stdin. Sign in at the public HTTPS hostname, create ordinary accounts through `operator account-create` with their passwords on stdin and grant access from the administrator account. Use `operator password-reset --account UUID --reason REASON` from a terminal. `account-disable` and `account-enable` take the same account and reason arguments. [D-059](../../docs/project/DECISIONS.md#d-059-first-administrator-bootstrap-contract-issue-m2-06--root-decision-under-d-046-2026-12-04), [operator entry](../docker/operator)
 
 ```bash

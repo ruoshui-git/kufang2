@@ -41,6 +41,11 @@ def main():
             shutil.copyfile(writer, reader)
             reader.chmod(0o600)
             stack.start_database()
+            stack.compose("exec", "-T", "db", "/opt/kufang-backup/provision-db")
+            with (tools / "check_catalog.py").open() as check:
+                stack.compose("exec", "-T", "--user", "postgres", "db",
+                              "env", "PYTHONPATH=/opt/kufang-backup", "python3", "-", stdin=check)
+            stack.sql("TRUNCATE m6_recovery_hold, m6_recovery_root_span, m6_recovery_point, m6_recovery_catalog;")
             stack.start_app()
             stack.compose("create", "--no-build", "worker")
             run([str(tools / "backup"), "--project", stack.project, "bootstrap"],
