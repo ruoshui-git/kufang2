@@ -1,6 +1,7 @@
 """Serve only the backup writer protocol over the isolated socket volume."""
 
 import os
+import re
 import shlex
 import socket
 import socketserver
@@ -33,6 +34,10 @@ SERVER_OPTIONS = {
 
 def pg_arguments(line):
     argv = shlex.split(line)
+    if len(argv) == 2 and argv[0] == "repo-ls" and re.fullmatch(r"archive/kufang/18-[1-9][0-9]*/[0-9A-F]{16}", argv[1]):
+        # Allow metadata for one WAL directory, with fixed local configuration.
+        return ["/usr/bin/pgbackrest", f"--config={PG_CONFIG}", "--stanza=kufang",
+                "repo-ls", "--output=json", argv[1]]
     if len(argv) < 2 or argv[0] not in ("pgbackrest", "/usr/bin/pgbackrest") or argv[-1] not in PG_WRITER_COMMANDS:
         raise BackupError("command outside backup writer permissions")
     for argument in argv[1:-1]:
@@ -119,12 +124,16 @@ def main():
     directory(REPOSITORY / "media", MEDIA_UID, MEDIA_UID, 0o700)
     protected_config(PG_CONFIG, pg_config(config), REPO_UID)
     protected_config(RCLONE_CONFIG, media_config(config), MEDIA_UID)
+    identity = repository_id(config)
+    identity_file = CONTROL / ".repository-id"
+    protected_config(identity_file, identity + "\n", POSTGRES_UID)
+    identity_file.replace(CONTROL / "repository-id")
     for name, uid in (("pg", REPO_UID), ("media", MEDIA_UID)):
         path = CONTROL / f"{name}.sock"
         path.unlink(missing_ok=True)
         server = Broker(str(path), Request)
         server.media = name == "media"
-        server.repository_id = repository_id(config)
+        server.repository_id = identity
         os.chown(path, 0, POSTGRES_UID)
         os.chmod(path, 0o660)
         if name == "pg" and os.fork():

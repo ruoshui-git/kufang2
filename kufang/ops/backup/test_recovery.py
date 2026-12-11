@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -17,7 +18,8 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
-from backup import scheduled_backup, wal_range
+import restore
+from backup import base_for, capture, scheduled_backup, verify_wal, wal_range
 from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
@@ -26,6 +28,219 @@ SHA = "a" * 64
 JOB = "d4ca112b-e4e2-4c17-bfb7-091cbc79eace"
 GENERATION = "5d175d1d-30f8-4afa-95cd-f60ab8f5643e"
 MB = 1024 * 1024
+ROOT = Path(__file__).resolve().parents[3]
+WAL = tuple(f"000000010000000000000{i:03X}" for i in range(1, 5))
+ARCHIVE_PATH = "archive/kufang/18-1/0000000100000000"
+FULL = "20261206-070200F"
+DATABASE = {"id": 1, "repo-key": 1}
+
+
+class WalRepository:
+    def __init__(self, segments):
+        self.files = {segment: 16384 for segment in segments}
+        self.reads = []
+
+    def __call__(self, action, *args, timeout):
+        if action == "repo-ls":
+            bucket = args[0].rsplit("/", 1)[-1]
+            return json.dumps({f"{segment}-{SHA[:40]}.gz": {"type": "file", "size": size}
+                               for segment, size in self.files.items() if segment.startswith(bucket)})
+        if action == "info":
+            return json.dumps([{"name": "kufang", "status": {"code": 0},
+                                "db": [DATABASE | {"system-id": 1234, "version": "18"}],
+                                "archive": [{"id": "18-1", "database": DATABASE}],
+                                "backup": [{"label": FULL, "type": "full", "database": DATABASE,
+                                            "archive": {"start": WAL[0], "stop": WAL[0]}}]}])
+        if action != "archive-get":
+            raise AssertionError(action)
+        segment, target = args
+        self.reads.append(segment)
+        if segment in self.files:
+            with open(target, "wb") as output:
+                output.truncate(MB)
+
+
+class WalRegressionTests(unittest.TestCase):
+    def test_restore_metadata_commands_use_repository_options_only(self):
+        with patch("restore.run") as run:
+            restore.pg("info", "--output=json")
+            self.assertEqual(run.call_args.args[0][3:], ["info", "--output=json"])
+            restore.pg("repo-ls", ARCHIVE_PATH)
+            self.assertEqual(run.call_args.args[0][3:], ["--output=json", "repo-ls", ARCHIVE_PATH])
+
+    def test_checkpoint_rejects_lost_interior_wal_after_a_verified_prefix(self):
+        repo = WalRepository(WAL[:3])
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            previous = verify_wal(WAL[0], WAL[2], MB, spool, repo, archive_id="18-1")
+            self.assertEqual(repo.reads, list(WAL[:3]))
+            del repo.files[WAL[1]]
+            repo.files[WAL[3]] = 16192
+            with self.assertRaisesRegex(BackupError, WAL[1]):
+                verify_wal(WAL[0], WAL[3], MB, spool, repo, archive_id="18-1", previous=previous)
+            self.assertEqual(repo.reads[3:], list(WAL[2:]))
+
+    def test_checkpoint_rejects_a_truncated_archived_wal_object(self):
+        repo = WalRepository(WAL)
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            previous = verify_wal(WAL[0], WAL[2], MB, spool, repo, archive_id="18-1")
+            for truncated, error in ((0, WAL[1]), (16383, "metadata changed")):
+                with self.subTest(truncated=truncated), self.assertRaisesRegex(BackupError, error):
+                    repo.files[WAL[1]] = truncated
+                    verify_wal(WAL[0], WAL[3], MB, spool, repo, archive_id="18-1", previous=previous)
+
+    def test_checkpoint_rejects_an_oversize_range_even_with_an_endpoint(self):
+        # 4097 segments at a one-MiB segment size.
+        end = "000000010000000100000000"
+        repo = WalRepository((end,))
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(BackupError, "range exceeds"):
+            verify_wal("000000010000000000000000", end, MB, Path(directory), repo,
+                       archive_id="18-1", previous={"end": end})
+        self.assertEqual(repo.reads, [])
+
+    def capture_at_wal_positions(self, insert_lsn, switch_lsn):
+        segment_bytes = 16 * MB
+
+        def database(sql, output=None, **variables):
+            if output is not None:
+                if "REPEATABLE READ" in sql:
+                    output.write("10:10:\n")
+                return
+            if "pg_create_restore_point" in sql:
+                return f"2026-12-10T00:00:00.000000Z|0/2000100|{WAL[1]}|1234|{segment_bytes}"
+            if "pg_walfile_name" in sql:
+                match = re.fullmatch(
+                    r"SELECT pg_walfile_name\((pg_switch_wal|pg_current_wal_insert_lsn)\(\)(?: - (\d+))?\);",
+                    sql,
+                )
+                function, subtraction = match.groups()
+                lsn = switch_lsn if function == "pg_switch_wal" else insert_lsn
+                return f"0000000100000000{(lsn - int(subtraction or 0)) // segment_bytes:08X}"
+            if "pg_snapshot_xip" in sql:
+                return "t"
+            return "10:10:"
+
+        with tempfile.TemporaryDirectory() as directory, patch("backup.db", side_effect=database):
+            return capture(Path(directory), {}, JOB, GENERATION)[4]
+
+    def test_capture_uses_closed_segment_if_timed_switch_already_closed_fence(self):
+        # A timed switch between the sample and explicit switch returns the next boundary.
+        self.assertEqual(self.capture_at_wal_positions(0x2000200, 0x3000000), WAL[1])
+        # A switch that inserts its own record returns the end of that record.
+        self.assertEqual(self.capture_at_wal_positions(0x2000200, 0x2000218), WAL[1])
+
+    def test_capture_uses_closed_segment_if_timed_switch_precedes_fence_sample(self):
+        # WAL after the long header really is in the next segment.
+        with self.assertRaisesRegex(BackupError, "time fence"):
+            self.capture_at_wal_positions(0x3000048, 0x3000000)
+        # PostgreSQL 18.7 reports the end of the 40-byte header in empty S+1.
+        # The subsequent no-op switch returns the start of S+1, proving S.
+        self.assertEqual(self.capture_at_wal_positions(0x3000028, 0x3000000), WAL[1])
+
+    def test_endpoint_does_not_require_a_new_migration(self):
+        self.assertFalse(any((ROOT / "kufang/database/migrations").glob("*backup_wal_endpoint.php")))
+
+    def test_restore_base_is_latest_compatible_full_or_diff(self):
+        backups = [
+            {"label": FULL, "type": "full", "database": DATABASE, "archive": {"start": WAL[0], "stop": WAL[0]}},
+            {"label": FULL + "_20261207-070200D", "type": "diff", "database": DATABASE,
+             "archive": {"start": WAL[1], "stop": WAL[1]}, "prior": FULL, "reference": [FULL]},
+            {"label": FULL + "_20261207-080200I", "type": "incr", "database": DATABASE,
+             "archive": {"start": WAL[2], "stop": WAL[2]}},
+        ]
+        stanza = {"backup": backups, "db": [DATABASE | {"system-id": 1234, "version": "18"}]}
+        self.assertEqual(base_for(stanza, "1234", WAL[3]), backups[1])
+        self.assertEqual(base_for(stanza, "1234", WAL[3], label=backups[1]["label"]), backups[1])
+
+    def incompatible_differential_parents(self):
+        fallback = {"label": "20261129-070200F", "type": "full", "database": DATABASE,
+                    "archive": {"start": WAL[0], "stop": WAL[0]}}
+        full = fallback | {"label": FULL}
+        diff = {"label": FULL + "_20261207-070200D", "type": "diff", "database": DATABASE,
+                "archive": {"start": WAL[1], "stop": WAL[1]}, "prior": FULL, "reference": [FULL]}
+        other_db = {"id": 2, "repo-key": 1}
+        other_repo = {"id": 1, "repo-key": 2}
+        other_system = {"id": 3, "repo-key": 1}
+        databases = [database | {"system-id": 1234, "version": "18"}
+                     for database in (DATABASE, other_db, other_repo)]
+        databases.append(other_system | {"system-id": 5678, "version": "18"})
+        for problem, parents, differential, expected in (
+            ("missing full", [], diff, fallback),
+            ("full in error", [full | {"error": True}], diff, fallback),
+            ("prior is not full", [full | {"type": "incr"}], diff, fallback),
+            ("different DB ID", [full | {"database": other_db}], diff, full | {"database": other_db}),
+            ("different repository", [full | {"database": other_repo}], diff, full | {"database": other_repo}),
+            ("different system", [full | {"database": other_system}], diff, fallback),
+            ("missing prior", [full], diff | {"prior": None}, full),
+            ("inconsistent references", [full], diff | {"reference": [fallback["label"]]}, full),
+        ):
+            yield problem, {"backup": [fallback, *parents, differential], "db": databases}, expected
+
+    def test_latest_base_skips_differentials_without_a_compatible_parent_full(self):
+        for problem, stanza, expected in self.incompatible_differential_parents():
+            with self.subTest(problem=problem):
+                self.assertEqual(base_for(stanza, "1234", WAL[3]), expected)
+
+    def test_pinned_base_refuses_differentials_without_a_compatible_parent_full(self):
+        for problem, stanza, _ in self.incompatible_differential_parents():
+            with self.subTest(problem=problem), self.assertRaisesRegex(BackupError, "no compatible preceding"):
+                base_for(stanza, "1234", WAL[3], label=stanza["backup"][-1]["label"])
+
+    def test_restore_checks_pinned_archive_before_pgbackrest_restore(self):
+        meta = {"wal": {"start": WAL[0], "end": WAL[2], "segmentBytes": MB, "segments": 3},
+                "timeline": 1, "marker": f"kufang-{JOB}", "baseLabel": "20261206-070200F",
+                "systemIdentifier": "1234"}
+        with tempfile.TemporaryDirectory() as directory:
+            pin = Path(directory) / "pin.json"
+            pin.write_text(json.dumps({"id": JOB}))
+            repo = WalRepository((WAL[0], WAL[2]))
+            with (patch.object(sys, "argv", ["restore", "--pin", str(pin)]),
+                  patch("restore.private_settings"), patch("restore.prepare"),
+                  patch("restore.read_manifest", return_value=(meta, pin)),
+                  patch("restore.pg", side_effect=lambda action, *args, timeout=120: repo(action, *args, timeout=timeout)) as pg,
+                  patch("restore.start_database", side_effect=AssertionError("replay must not start")),
+                  patch("sys.stdout", new_callable=io.StringIO) as output,
+                  self.assertRaises(SystemExit)):
+                restore.main()
+            self.assertEqual(json.loads(output.getvalue())["phase"], "archive")
+            self.assertIn("repo-ls", [call.args[0] for call in pg.call_args_list])
+            self.assertNotIn("restore", [call.args[0] for call in pg.call_args_list])
+
+    def test_archive_timeout_rejects_invalid_values_before_database_setup(self):
+        script = ROOT / "kufang/ops/backup/db-start"
+        with tempfile.TemporaryDirectory() as directory:
+            stub = Path(directory) / "install"
+            stub.write_text("#!/bin/sh\nexit 86\n")
+            stub.chmod(0o700)
+            env = os.environ | {"PATH": directory + ":" + os.environ["PATH"]}
+            env.pop("KUFANG_BACKUP_ARCHIVE_TIMEOUT", None)
+            for value in (None, "60", "300", "147", "0", "59", "301", "60s", "1min", "2.5", "-60", " 60", ""):
+                with self.subTest(value=value):
+                    result = subprocess.run(
+                        ["sh", script], capture_output=True, text=True, check=False,
+                        env=env if value is None else env | {"KUFANG_BACKUP_ARCHIVE_TIMEOUT": value},
+                    )
+                    self.assertEqual(result.returncode, 86 if value in (None, "60", "300", "147") else 2)
+
+    def test_posix_role_files_must_agree_on_retention(self):
+        script = ROOT / "scripts/m6/recovery/staging.sh"
+        settings = {"type": "posix", "repositoryId": JOB, "dbCipherPass": "fixture",
+                    "mediaCryptPass": "fixture", "mediaCryptSalt": "fixture"}
+        with tempfile.TemporaryDirectory() as directory:
+            roles = [Path(directory) / role for role in ("writer", "retention", "reader")]
+            for days, allowed in (((None, None, None), True), ((14, 14, 14), True), ((14, 35, 14), False),
+                                  ((None, 14, 14), False), ((14, 14, True), False)):
+                with self.subTest(days=days):
+                    for path, day in zip(roles, days, strict=True):
+                        path.write_text(json.dumps(settings if day is None else settings | {"retentionFullDays": day}))
+                        path.chmod(0o600)
+                    result = subprocess.run(
+                        ["bash", "-c", 'source "$1"; shift; staging_settings "$@"', "bash", script, *roles],
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode == 0, allowed, result.stderr)
+
 
 
 class RecoveryTests(unittest.TestCase):
@@ -85,6 +300,77 @@ class RecoveryTests(unittest.TestCase):
                            ("000000010000000100000000", 17 * MB)):
             with self.assertRaises(BackupError):
                 list(wal_range("000000010000000000000001", last, size))
+
+    def test_wal_proof_extends_an_old_verified_prefix(self):
+        repo = WalRepository(WAL)
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            previous = verify_wal(WAL[0], WAL[1], MB, spool, repo, archive_id="18-1")
+            repo.reads.clear()
+            proof = verify_wal(WAL[0], WAL[3], MB, spool, repo, archive_id="18-1", previous=previous)
+        self.assertEqual(repo.reads, list(WAL[1:]))
+        self.assertEqual(proof["start"], WAL[0])
+        self.assertEqual(proof["end"], WAL[3])
+        self.assertEqual(proof["segments"], 4)
+        self.assertEqual(proof["checkedSegments"], 3)
+
+    def test_wal_proof_fails_when_the_endpoint_cannot_be_revalidated(self):
+        repo = WalRepository(WAL)
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            previous = verify_wal(WAL[0], WAL[1], MB, spool, repo, archive_id="18-1")
+            repo.reads.clear()
+            del repo.files[WAL[1]]
+            with self.assertRaisesRegex(BackupError, "missing or invalid"):
+                verify_wal(WAL[0], WAL[3], MB, spool, repo, archive_id="18-1", previous=previous)
+        self.assertEqual(repo.reads, [WAL[1]])
+
+    def test_wal_proof_rejects_a_gap_after_the_endpoint(self):
+        repo = WalRepository((WAL[0], WAL[1], WAL[3]))
+        with tempfile.TemporaryDirectory() as directory:
+            spool = Path(directory)
+            previous = verify_wal(WAL[0], WAL[1], MB, spool, repo, archive_id="18-1")
+            repo.reads.clear()
+            with self.assertRaisesRegex(BackupError, WAL[2]):
+                verify_wal(WAL[0], WAL[3], MB, spool, repo, archive_id="18-1", previous=previous)
+        self.assertEqual(repo.reads, list(WAL[1:3]))
+
+    def test_wal_proof_ignores_an_endpoint_on_an_old_timeline(self):
+        start = "000000020000000000000001"
+        end = "000000020000000000000002"
+        repo = WalRepository((start, end))
+        with tempfile.TemporaryDirectory() as directory:
+            proof = verify_wal(start, end, MB, Path(directory), repo, archive_id="18-1",
+                               previous={"end": WAL[1]})
+        self.assertEqual(repo.reads, [start, end])
+        self.assertEqual(proof["checkedSegments"], 2)
+
+    def test_wal_proof_keeps_the_segment_bound_without_an_endpoint(self):
+        command = Mock()
+        with tempfile.TemporaryDirectory() as directory, self.assertRaisesRegex(BackupError, "WAL proof range"):
+            verify_wal("000000010000000000000000", "000000010000000100000000", MB, Path(directory), command,
+                       archive_id="18-1")
+        command.assert_not_called()
+
+    def test_wal_proof_caps_each_read_by_the_remaining_deadline(self):
+        segment = "000000010000000000000001"
+        command = Mock(side_effect=subprocess.TimeoutExpired("archive-get", 1))
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("backup.time.monotonic", side_effect=[0, 239]),
+              self.assertRaisesRegex(BackupError, "WAL proof exceeded its deadline")):
+            verify_wal(segment, segment, MB, Path(directory), command, archive_id="18-1")
+        self.assertEqual(command.call_args.kwargs["timeout"], 1)
+
+    def test_physical_retention_days_are_configurable(self):
+        config = {"type": "posix", "dbCipherPass": "fixture"}
+        self.assertIn("repo1-retention-full=35\n", pg_config(config))
+        self.assertIn("repo1-retention-full=14\n", pg_config(config | {"retentionFullDays": 14}))
+
+    def test_physical_retention_days_reject_invalid_settings(self):
+        config = {"type": "posix", "dbCipherPass": "fixture"}
+        for invalid in (0, -1, 366, True, "14", 14.0, None):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(BackupError, "retentionFullDays"):
+                pg_config(config | {"retentionFullDays": invalid})
 
     MISSING = ((3, b""), (4, b""), (0, b"null"), (0, b""), (0, b"null\n"))
 
@@ -209,10 +495,15 @@ class RecoveryTests(unittest.TestCase):
                   "--stanza=kufang --repo1-path=/var/lib/kufang-backup-repository/db ")
         self.assertEqual(pg_arguments(remote + "backup:remote")[-1], "backup:remote")
         self.assertTrue(all(not option.startswith("--repo1-path") for option in pg_arguments(remote + "backup:remote")))
+        self.assertEqual(pg_arguments(f"repo-ls {ARCHIVE_PATH}")[-3:], ["repo-ls", "--output=json", ARCHIVE_PATH])
         for request in ("expire:remote", "restore:remote", "repo-rm:remote", "--stanza=other backup:remote",
-                        "--repo1-path=/unbound backup:remote", "--remote-type=pg backup:remote"):
+                        "--repo1-path=/unbound backup:remote", "--remote-type=pg backup:remote", "repo-ls:remote"):
             with self.subTest(request=request), self.assertRaises(BackupError):
                 pg_arguments(remote + request)
+        for request in ("repo-ls backup/kufang", f"repo-ls {ARCHIVE_PATH} --recurse", "repo-ls /etc",
+                        "repo-ls archive/kufang/18-1/../../backup"):
+            with self.subTest(request=request), self.assertRaises(BackupError):
+                pg_arguments(request)
 
     def test_fixture_keys_are_private_and_s3_requires_tls(self):
         config = {"type": "s3", "repositoryId": JOB, "dbCipherPass": "fixture",

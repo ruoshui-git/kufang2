@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from backup import STATUS, verify_wal
+from backup import STATUS, archive_id_for, archive_inventory, base_for, physical_status, wal_range
 from media import (BATCH_BYTES, BATCH_FILES, MAX_HEADER, MAX_INVENTORY, MAX_ROWS, MediaRepository, canonical,
                    directory_fd, manifest_key, object_key, safe_entry, source_file, verified)
 from settings import LABEL, BackupError, media_config, pg_config, private_settings, repository_id
@@ -34,9 +34,13 @@ def run(argv, timeout=120, **kwargs):
     return result.stdout.decode().strip()
 
 
-def pg(action, *args):
-    return run(["pgbackrest", f"--config={READ_PG}", "--stanza=kufang",
-                f"--pg1-path={PGDATA}", f"--lock-path={PRIVATE / 'pg'}", action, *args], **PHYSICAL)
+def pg(action, *args, timeout=120):
+    options = ["pgbackrest", f"--config={READ_PG}", "--stanza=kufang"]
+    if action == "repo-ls":
+        options.append("--output=json")
+    elif action == "restore":
+        options.extend([f"--pg1-path={PGDATA}", f"--lock-path={PRIVATE / 'pg'}"])
+    return run([*options, action, *args], timeout=timeout, **PHYSICAL)
 
 
 def protection(path, content, uid, mode=0o400):
@@ -239,8 +243,6 @@ def main():
         prepare(config)
         with tempfile.TemporaryDirectory(prefix="kufang-restore-") as directory:
             scratch = Path(directory)
-            (scratch / "wal").mkdir(mode=0o700)
-            os.chown(scratch / "wal", 999, 999)
             scratch.chmod(0o711)
             proof["phase"] = "manifest"
             meta, manifest = read_manifest(config, pin, scratch)
@@ -248,8 +250,18 @@ def main():
                 raise BackupError("requested UTC target lacks an individually verified checkpoint")
             proof["phase"] = "archive"
             wal = meta["wal"]
+            segments = list(wal_range(wal["start"], wal["end"], wal["segmentBytes"]))
             if int(wal["start"][:8], 16) != meta["timeline"]:
                 raise BackupError("manifest timeline differs from its archive range")
+            if wal["segments"] != len(segments):
+                raise BackupError("manifest WAL segment count differs from its archive range")
+            stanza = physical_status(pg)
+            base = base_for(stanza, meta["systemIdentifier"], wal["end"], label=meta["baseLabel"])
+            if base["archive"]["start"] != wal["start"]:
+                raise BackupError("manifest archive start differs from the pinned physical backup")
+            archive_sha = archive_inventory(segments, archive_id_for(stanza, base), pg, time.monotonic())
+            if "archiveSha256" in wal and wal["archiveSha256"] != archive_sha:
+                raise BackupError("pinned WAL archive metadata has changed")
             proof["phase"] = "database"
             target_type = "name" if args.target_time is None else "time"
             target = meta["marker"]
@@ -259,12 +271,14 @@ def main():
                 target = datetime.fromisoformat(args.target_time).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f+00")
             pg("restore", f"--set={meta['baseLabel']}", f"--type={target_type}", f"--target={target}",
                f"--target-timeline={meta['timeline']}", "--target-action=pause", "--archive-mode=off")
+            # PostgreSQL checks the required WAL records while replaying from the
+            # pinned base to the exact target. Missing WAL prevents that pause.
             proof["phase"] = "archive"
-            verify_wal(wal["start"], wal["end"], wal["segmentBytes"], scratch / "wal", pg)
-            proof["phase"] = "database"
+            replay_started = time.monotonic()
             process = start_database()
             try:
                 proof["replayLsn"] = paused(process, meta, named=args.target_time is None)
+                proof["replaySeconds"] = round(time.monotonic() - replay_started, 3)
                 inventory = scratch / "inventory"
                 proof["phase"] = "media"
                 with inventory.open("wb") as rows:
