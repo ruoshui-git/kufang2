@@ -38,7 +38,8 @@ def expire(*labels):
             ["python3", backup.__file__, "retention-roots", hold],
             input=json.dumps(labels), text=True, stdout=subprocess.PIPE, check=True,
         )
-        return set(result.stdout.splitlines())
+        # psql emits an empty result line for the advisory lock before COPY.
+        return set(result.stdout.strip().splitlines())
     finally:
         backup.release_hold(hold)
 
