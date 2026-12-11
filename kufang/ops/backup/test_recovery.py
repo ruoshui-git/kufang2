@@ -18,6 +18,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
 
+import backup
 import restore
 from backup import WalDeadline, base_for, capture, run, scheduled_backup, verify_wal, wal_range
 from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
@@ -112,23 +113,156 @@ class WalArchiveWaitTests(unittest.TestCase):
         self.sleep.assert_not_called()
         self.db.assert_not_called()
 
-    def test_reports_archiver_failure_for_the_pending_segment(self):
+    def test_checkpoint_verifies_after_archiver_retry(self):
+        repo = WalRepository(WAL[:-1])
+        ready = self.archive_status / f"{WAL[-1]}.ready"
+        ready.touch()
+        (self.spool / "repository-id").write_text(JOB)
+
+        def db(sql, **kwargs):
+            if "pg_stat_archiver" in sql:
+                return self.archiver_observation(sql, WAL[-1])
+            return ""
+
+        def retry(seconds):
+            self.advance_time(seconds)
+            self.assertEqual(repo.reads, list(WAL[:-1]))
+            repo.files[WAL[-1]] = 16384
+            ready.rename(ready.with_suffix(".done"))
+
+        def capture_checkpoint(spool, proof, checkpoint_id, hold):
+            proof.update(cutoffAt="2026-12-10T00:00:00Z", lsn="0/2000100")
+            return spool / "inventory.csv", "10:10:", f"kufang-{checkpoint_id}", WAL[1], WAL[-1], "1234", MB
+
+        self.db.side_effect = db
+        self.sleep.side_effect = retry
+        publish_catalog = Mock()
+        with (patch.dict(os.environ, {"KUFANG_BACKUP_BUILD": "fixture"}),
+              patch.multiple("backup", STATE=self.spool, CONTROL=self.spool, STATUS=self.spool / "status.json",
+                             WAL_PROOF=self.spool / "wal-proof.json", capture=capture_checkpoint,
+                             acquire_hold=Mock(), release_hold=Mock(),
+                             physical_status=Mock(return_value=json.loads(repo("info", timeout=120))[0]),
+                             verify_wal=lambda *args, **kwargs: verify_wal(*args, command=repo, **kwargs),
+                             publish_media=Mock(return_value={"status": "verified", "repositoryId": JOB,
+                                                              "digest": SHA}),
+                             publish_catalog=publish_catalog),
+              patch("sys.stdout", new_callable=io.StringIO) as stdout):
+            status = backup.backup_and_checkpoint(None)
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(stdout.getvalue())["state"], "verified")
+        publish_catalog.assert_called_once()
+        self.assertFalse(any("DELETE FROM kufang.m6_recovery_catalog" in call.args[0]
+                             for call in self.db.call_args_list))
+        self.sleep.assert_called_once()
+        self.assertEqual(repo.reads, list(WAL))
+
+    @staticmethod
+    def archiver_observation(sql, name):
+        if "last_failed_time" in sql:
+            return f"{name}|2026-12-10 00:00:01+00"
+        return name
+
+    def test_deadline_reports_latest_archiver_observations(self):
         repo = WalRepository(WAL[:-1])
         (self.archive_status / f"{WAL[-1]}.ready").touch()
-        self.db.side_effect = ["00000002.history", WAL[-1]]
-        with self.assertRaisesRegex(BackupError, f"archive_command failed.*{WAL[-1]}"):
+
+        def db(sql, **kwargs):
+            name = WAL[0] if self.elapsed < 1 else "00000002.history"
+            return self.archiver_observation(sql, name)
+
+        self.db.side_effect = db
+        with patch("backup.WAL_DEADLINE", 2.5), self.assertRaises(WalDeadline) as raised:
             self.verify(repo)
-        self.sleep.assert_called_once()
+        self.assertEqual(str(raised.exception),
+                         f"WAL proof exceeded its deadline while waiting for WAL segment {WAL[-1]} "
+                         "(archiver observations: last_failed_wal=00000002.history, "
+                         "last_failed_time=2026-12-10 00:00:01+00)")
         self.assertEqual(repo.reads, list(WAL[:-1]))
 
     def test_wait_stops_at_the_wal_deadline(self):
         repo = WalRepository(WAL[:-1])
         (self.archive_status / f"{WAL[-1]}.ready").touch()
-        with patch("backup.WAL_DEADLINE", 2.5), self.assertRaisesRegex(WalDeadline, WAL[-1]):
+        with (patch("backup.WAL_DEADLINE", 2.5),
+              self.assertRaisesRegex(WalDeadline, f"{WAL[-1]}.*check the PostgreSQL archiver log")):
             self.verify(repo)
         self.assertEqual(self.elapsed, 2.5)
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [1, 1, .5])
         self.assertEqual([call.kwargs["timeout"] for call in self.db.call_args_list], [2.5, 1.5, .5])
+        self.assertEqual(repo.reads, list(WAL[:-1]))
+
+    def test_waits_if_markers_are_absent_but_wal_is_present(self):
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status.parent / WAL[-1]).touch()
+
+        def finish_archive(seconds):
+            self.advance_time(seconds)
+            self.assertEqual(repo.reads, list(WAL[:-1]))
+            repo.files[WAL[-1]] = 16384
+            (self.archive_status / f"{WAL[-1]}.done").touch()
+
+        self.sleep.side_effect = finish_archive
+        self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.sleep.assert_called_once()
+        self.assertEqual(repo.reads, list(WAL))
+
+    def test_missing_markers_and_wal_go_straight_to_readback(self):
+        repo = WalRepository(WAL[:-1])
+        segment = WAL[-1]
+        ready = self.archive_status / f"{segment}.ready"
+        done = ready.with_suffix(".done")
+        wal = self.archive_status.parent / segment
+        seen = []
+        stat = Path.stat
+
+        def record_stat(path, *args, **kwargs):
+            if path in (done, ready, wal):
+                seen.append(path)
+            return stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", record_stat), self.assertRaisesRegex(BackupError, segment):
+            self.verify(repo)
+        self.assertEqual(seen, [done, ready, done, wal])
+        self.assertEqual(repo.reads, list(WAL))
+        self.sleep.assert_not_called()
+        self.db.assert_not_called()
+
+    def test_checks_done_again_if_ready_disappears_during_busy_check(self):
+        repo = WalRepository(WAL[:-1])
+        ready = self.archive_status / f"{WAL[-1]}.ready"
+        done = ready.with_suffix(".done")
+        ready.touch()
+        wal = self.archive_status.parent / WAL[-1]
+        wal.touch()
+        seen = []
+        stat = Path.stat
+
+        def finish_before_ready_stat(path, *args, **kwargs):
+            if path in (done, ready, wal):
+                seen.append(path)
+            if path == ready:
+                repo.files[WAL[-1]] = 16384
+                ready.rename(done)
+            return stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", finish_before_ready_stat):
+            self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.assertEqual(seen, [done, ready, done])
+        self.sleep.assert_not_called()
+        self.db.assert_not_called()
+
+    def test_archive_status_stat_errors_name_only_the_segment(self):
+        repo = WalRepository(WAL)
+        ready = self.archive_status / f"{WAL[-1]}.ready"
+        stat = Path.stat
+
+        def deny_stat(path, *args, **kwargs):
+            if path == ready:
+                raise PermissionError(13, "Permission denied", str(path))
+            return stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", deny_stat), self.assertRaises(BackupError) as raised:
+            self.verify(repo)
+        self.assertEqual(str(raised.exception), f"could not inspect archive status for WAL segment {WAL[-1]}")
         self.assertEqual(repo.reads, list(WAL[:-1]))
 
     def test_silent_command_failure_logs_only_the_action_and_exit_code(self):
@@ -186,6 +320,7 @@ class WalRegressionTests(unittest.TestCase):
 
     def capture_at_wal_positions(self, insert_lsn, switch_lsn):
         segment_bytes = 16 * MB
+        switches = []
 
         def database(sql, output=None, **variables):
             if output is not None:
@@ -195,19 +330,27 @@ class WalRegressionTests(unittest.TestCase):
             if "pg_create_restore_point" in sql:
                 return f"2026-12-10T00:00:00.000000Z|0/2000100|{WAL[1]}|1234|{segment_bytes}"
             if "pg_walfile_name" in sql:
-                match = re.fullmatch(
-                    r"SELECT pg_walfile_name\((pg_switch_wal|pg_current_wal_insert_lsn)\(\)(?: - (\d+))?\);",
-                    sql,
-                )
-                function, subtraction = match.groups()
-                lsn = switch_lsn if function == "pg_switch_wal" else insert_lsn
-                return f"0000000100000000{(lsn - int(subtraction or 0)) // segment_bytes:08X}"
+                if "pg_switch_wal()" in sql:
+                    switches.extend(re.findall(r"pg_switch_wal\(\)", sql))
+                    lsn = switch_lsn - 1
+                    correction = re.search(
+                        r"\(pg_walfile_name_offset\(lsn\)\)\.file_offset = (\d+)\s+THEN (\d+) ELSE 0 END",
+                        sql,
+                    )
+                    if correction and switch_lsn % segment_bytes == int(correction[1]):
+                        lsn -= int(correction[2])
+                else:
+                    subtraction = re.search(r"pg_current_wal_insert_lsn\(\) - (\d+)", sql)
+                    lsn = insert_lsn - int(subtraction[1])
+                return f"0000000100000000{lsn // segment_bytes:08X}"
             if "pg_snapshot_xip" in sql:
                 return "t"
             return "10:10:"
 
         with tempfile.TemporaryDirectory() as directory, patch("backup.db", side_effect=database):
-            return capture(Path(directory), {}, JOB, GENERATION)[4]
+            end = capture(Path(directory), {}, JOB, GENERATION)[4]
+        self.assertEqual(len(switches), 1)
+        return end
 
     def test_capture_uses_closed_segment_if_timed_switch_already_closed_fence(self):
         # A timed switch between the sample and explicit switch returns the next boundary.
@@ -222,6 +365,11 @@ class WalRegressionTests(unittest.TestCase):
         # PostgreSQL 18.7 reports the end of the 40-byte header in empty S+1.
         # The subsequent no-op switch returns the start of S+1, proving S.
         self.assertEqual(self.capture_at_wal_positions(0x3000028, 0x3000000), WAL[1])
+
+    def test_capture_uses_closed_segment_if_switch_record_exactly_fills_it(self):
+        self.assertEqual(self.capture_at_wal_positions(0x2FFFFE8, 0x3000028), WAL[1])
+        # A switch record that continues after the long header closes both segments.
+        self.assertEqual(self.capture_at_wal_positions(0x2FFFFF0, 0x3000030), WAL[2])
 
     def test_endpoint_does_not_require_a_new_migration(self):
         self.assertFalse(any((ROOT / "kufang/database/migrations").glob("*backup_wal_endpoint.php")))

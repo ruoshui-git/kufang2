@@ -199,23 +199,47 @@ def within_wal_deadline(started, command, action, *args):
         raise WalDeadline("WAL proof exceeded its deadline") from exc
 
 
-def wait_for_wal_archive(archive_status, segment, started):
-    # Closing a segment queues its .ready marker. PostgreSQL renames it to
-    # .done after synchronous archive-push succeeds. Old markers can be
-    # recycled, so an absent marker calls for repository readback.
-    ready = archive_status / f"{segment}.ready"
+def wal_path_exists(path, segment):
     try:
-        while ready.is_file():
-            failed = within_wal_deadline(
-                started, db, "SELECT last_failed_wal FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;")
-            # A retry may have succeeded while we were reading the stats.
-            if not ready.is_file():
-                return
-            if failed == segment:
-                raise BackupError(f"archive_command failed for WAL segment {segment}")
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise BackupError(f"could not inspect archive status for WAL segment {segment}") from None
+    return True
+
+
+def wal_archive_busy(archive_status, segment):
+    # Follow PostgreSQL 18 XLogArchiveIsBusy(). The archiver may rename .ready
+    # to .done between checks, or a checkpoint may remove an archived WAL file.
+    done = archive_status / f"{segment}.done"
+    ready = archive_status / f"{segment}.ready"
+    if wal_path_exists(done, segment):
+        return False
+    if wal_path_exists(ready, segment):
+        return True
+    return not wal_path_exists(done, segment) and wal_path_exists(archive_status.parent / segment, segment)
+
+
+def wait_for_wal_archive(archive_status, segment, started):
+    observation = ""
+    try:
+        while wal_archive_busy(archive_status, segment):
+            # PostgreSQL retries failed pushes. The latest failure can also be
+            # an older WAL segment or a timeline history file blocking the queue.
+            observation = within_wal_deadline(started, db, """
+                SELECT last_failed_wal, last_failed_time
+                FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;
+                """)
             time.sleep(min(1, wal_time_remaining(started)))
+            wal_time_remaining(started)
     except WalDeadline as exc:
-        raise WalDeadline(f"{exc} while waiting for WAL segment {segment}") from exc
+        if observation:
+            failed_wal, _, failed_time = observation.partition("|")
+            detail = f"archiver observations: last_failed_wal={failed_wal}, last_failed_time={failed_time}"
+        else:
+            detail = "no archiver failure recorded, check the PostgreSQL archiver log"
+        raise WalDeadline(f"{exc} while waiting for WAL segment {segment} ({detail})") from exc
 
 
 def archive_inventory(segments, archive_id, command, started, *, anchor=None, previous_sha=None):
@@ -402,9 +426,16 @@ def capture(spool, proof, checkpoint_id, hold):
     # After a timed switch, the insert pointer includes the empty next
     # segment's long page header. Locate the last segment with record bytes.
     fence_segment = db(f"SELECT pg_walfile_name(pg_current_wal_insert_lsn() - {WAL_LONG_PAGE_HEADER_BYTES + 1});")
-    # An already-closed segment can make pg_switch_wal() return the next
-    # segment's start. Use the WAL byte immediately before the switch point.
-    end_segment = db("SELECT pg_walfile_name(pg_switch_wal() - 1);")
+    # In PostgreSQL 18, a no-op switch returns the segment boundary. If the
+    # switch record ends exactly there, XLogInsertRecord adds the next long
+    # page header. A record ending inside the next segment must extend past
+    # that header. Strip the header-only offset, then use the preceding byte.
+    end_segment = db(f"""
+        SELECT pg_walfile_name(lsn - CASE
+            WHEN (pg_walfile_name_offset(lsn)).file_offset = {WAL_LONG_PAGE_HEADER_BYTES}
+            THEN {WAL_LONG_PAGE_HEADER_BYTES} ELSE 0 END - 1)
+        FROM (SELECT pg_switch_wal() AS lsn OFFSET 0) switched;
+        """)
     if not (segment[:8] == fence_segment[:8] == end_segment[:8] and segment <= fence_segment <= end_segment):
         raise BackupError("WAL cutoff and time fence are on different archive ranges")
     return inventory, before, marker, segment, end_segment, system, int(segment_size)
