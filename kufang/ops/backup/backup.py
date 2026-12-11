@@ -50,13 +50,16 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300):
+def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300, wal_diagnostic=None):
     result = subprocess.run(argv, input=sql, stdout=output, stderr=subprocess.PIPE, text=True, timeout=timeout)
     if result.returncode:
         # Logs are private and SQL input, credentials, and row-level media paths
         # are excluded. pgBackRest redacts its own configured secrets.
         subject = Path(argv[0]).name
-        if subject in ("psql", "pgbackup"):
+        if wal_diagnostic is not None:
+            action, segment = wal_diagnostic
+            print(f"{subject}: {action} exited {result.returncode} for WAL segment {segment}", file=sys.stderr)
+        elif subject in ("psql", "pgbackup"):
             diagnostic = (result.stderr or result.stdout or "").splitlines()
             if diagnostic:
                 print(f"{subject}: {diagnostic[0]}", file=sys.stderr)
@@ -67,9 +70,9 @@ def run(argv, *, sql=None, output=subprocess.PIPE, timeout=300):
     return result.stdout.strip() if isinstance(result.stdout, str) else None
 
 
-def db(sql, output=subprocess.PIPE, *, timeout=35, **variables):
+def db(sql, output=subprocess.PIPE, *, timeout=35, wal_diagnostic=None, **variables):
     options = [part for key, value in variables.items() for part in ("-v", f"{key}={value}")]
-    return run(PSQL + options, sql=sql, output=output, timeout=min(35, timeout))
+    return run(PSQL + options, sql=sql, output=output, timeout=min(35, timeout), wal_diagnostic=wal_diagnostic)
 
 
 def pg(action, *args, timeout=None):
@@ -78,7 +81,8 @@ def pg(action, *args, timeout=None):
     if action == "repo-ls":
         return run([str(Path(PG).with_name("repo-transport")), "kufang-repository@kufang-repository",
                     f"repo-ls {args[0]}"], timeout=timeout)
-    return run([PG, action, *args], timeout=timeout)
+    wal_diagnostic = (action, args[0]) if action == "archive-get" else None
+    return run([PG, action, *args], timeout=timeout, wal_diagnostic=wal_diagnostic)
 
 
 def read_status():
@@ -209,28 +213,57 @@ def wal_path_exists(path, segment):
     return True
 
 
-def wal_archive_busy(archive_status, segment):
+def wal_archive_state(archive_status, segment):
     # Follow PostgreSQL 18 XLogArchiveIsBusy(). The archiver may rename .ready
     # to .done between checks, or a checkpoint may remove an archived WAL file.
     done = archive_status / f"{segment}.done"
     ready = archive_status / f"{segment}.ready"
     if wal_path_exists(done, segment):
-        return False
+        return "archived"
     if wal_path_exists(ready, segment):
-        return True
-    return not wal_path_exists(done, segment) and wal_path_exists(archive_status.parent / segment, segment)
+        return "ready"
+    if not wal_path_exists(done, segment) and wal_path_exists(archive_status.parent / segment, segment):
+        return "markerless"
+    return "archived"
 
 
-def wait_for_wal_archive(archive_status, segment, started):
+def read_wal_segment(segment, segment_size, output, command, started):
+    output.unlink(missing_ok=True)
+    try:
+        within_wal_deadline(started, command, "archive-get", segment, str(output))
+    except WalDeadline as exc:
+        raise WalDeadline(f"{exc} while reading WAL segment {segment}") from exc
+    except (BackupError, OSError, UnicodeError):
+        raise BackupError(f"could not read required WAL segment {segment}") from None
+    if not output.is_file() or output.stat().st_size != segment_size:
+        raise BackupError(f"missing or invalid required WAL segment {segment}")
+
+
+def verify_wal_segment(archive_status, segment, segment_size, output, command, started):
     observation = ""
     try:
-        while wal_archive_busy(archive_status, segment):
-            # PostgreSQL retries failed pushes. The latest failure can also be
-            # an older WAL segment or a timeline history file blocking the queue.
-            observation = within_wal_deadline(started, db, """
-                SELECT last_failed_wal, last_failed_time
-                FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;
-                """)
+        while (state := wal_archive_state(archive_status, segment)) != "archived":
+            if state == "markerless":
+                # After a crash the repository may have the bytes even when
+                # PostgreSQL has lost both archive status markers.
+                try:
+                    read_wal_segment(segment, segment_size, output, command, started)
+                except BackupError:
+                    pass
+                else:
+                    if wal_archive_state(archive_status, segment) != "ready":
+                        return
+
+            # Stats are advisory. An older WAL segment or timeline history
+            # file may be blocking the queue, and PostgreSQL retries failures.
+            timeout = min(5, wal_time_remaining(started))
+            try:
+                observation = db("""
+                    SELECT last_failed_wal, last_failed_time
+                    FROM pg_catalog.pg_stat_archiver WHERE failed_count > 0;
+                    """, timeout=timeout, wal_diagnostic=("archiver stats", segment))
+            except (BackupError, OSError, subprocess.SubprocessError, UnicodeError):
+                pass
             time.sleep(min(1, wal_time_remaining(started)))
             wal_time_remaining(started)
     except WalDeadline as exc:
@@ -240,6 +273,7 @@ def wait_for_wal_archive(archive_status, segment, started):
         else:
             detail = "no archiver failure recorded, check the PostgreSQL archiver log"
         raise WalDeadline(f"{exc} while waiting for WAL segment {segment} ({detail})") from exc
+    read_wal_segment(segment, segment_size, output, command, started)
 
 
 def archive_inventory(segments, archive_id, command, started, *, anchor=None, previous_sha=None):
@@ -286,16 +320,7 @@ def verify_wal(first, last, segment_size, spool, command=pg, *, archive_id, prev
     tail = segments[segments.index(checked_from):]
     try:
         for segment in tail:
-            wait_for_wal_archive(archive_status, segment, started)
-            output.unlink(missing_ok=True)
-            try:
-                within_wal_deadline(started, command, "archive-get", segment, str(output))
-            except WalDeadline as exc:
-                raise WalDeadline(f"{exc} while reading WAL segment {segment}") from exc
-            except BackupError as exc:
-                raise BackupError(f"could not read required WAL segment {segment}: {exc}") from exc
-            if not output.is_file() or output.stat().st_size != segment_size:
-                raise BackupError(f"missing or invalid required WAL segment {segment}")
+            verify_wal_segment(archive_status, segment, segment_size, output, command, started)
         archive_sha = archive_inventory(segments, archive_id, command, started,
                                         anchor=anchor, previous_sha=previous["archiveSha256"] if anchor else None)
         elapsed = time.monotonic() - started

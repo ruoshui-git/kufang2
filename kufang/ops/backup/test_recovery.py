@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 import backup
 import restore
-from backup import WalDeadline, base_for, capture, run, scheduled_backup, verify_wal, wal_range
+from backup import WalDeadline, base_for, capture, db, run, scheduled_backup, verify_wal, wal_range
 from media import MediaRepository, manifest_key, object_key, safe_entry, source_file, verified
 from repository import pg_arguments
 from settings import BackupError, media_config, pg_config, private_settings, repository_id
@@ -190,20 +190,137 @@ class WalArchiveWaitTests(unittest.TestCase):
         self.assertEqual([call.kwargs["timeout"] for call in self.db.call_args_list], [2.5, 1.5, .5])
         self.assertEqual(repo.reads, list(WAL[:-1]))
 
+    def test_markerless_wal_already_in_repository_is_read_once(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL)
+        (self.archive_status.parent / segment).touch()
+        self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.assertEqual(repo.reads, list(WAL))
+        self.sleep.assert_not_called()
+        self.db.assert_not_called()
+        self.assertFalse((self.spool / "archive-segment").exists())
+
     def test_waits_if_markers_are_absent_but_wal_is_present(self):
+        segment = WAL[-1]
         repo = WalRepository(WAL[:-1])
-        (self.archive_status.parent / WAL[-1]).touch()
+        (self.archive_status.parent / segment).touch()
+
+        def command(action, *args, timeout):
+            result = repo(action, *args, timeout=timeout)
+            if action == "archive-get" and args[0] == segment:
+                if len(repo.reads) == len(WAL):
+                    raise BackupError("archive-get failed")
+                if self.sleep.call_count == 1:
+                    Path(args[1]).write_bytes(b"truncated")
+            return result
 
         def finish_archive(seconds):
             self.advance_time(seconds)
-            self.assertEqual(repo.reads, list(WAL[:-1]))
-            repo.files[WAL[-1]] = 16384
-            (self.archive_status / f"{WAL[-1]}.done").touch()
+            self.assertEqual(repo.reads, list(WAL[:-1]) + [segment] * self.sleep.call_count)
+            if self.sleep.call_count == 2:
+                repo.files[segment] = 16384
+                (self.archive_status / f"{segment}.done").touch()
 
         self.sleep.side_effect = finish_archive
-        self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.assertEqual(self.verify(command)["checkedSegments"], len(WAL))
+        self.assertEqual(self.sleep.call_count, 2)
+        self.assertEqual(repo.reads, [*WAL, segment, segment])
+
+    def test_markerless_wal_stops_retrying_at_the_shared_deadline(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status.parent / segment).touch()
+        with (patch("backup.WAL_DEADLINE", 2.5),
+              self.assertRaisesRegex(WalDeadline, f"waiting for WAL segment {segment}")):
+            self.verify(repo)
+        self.assertEqual(self.elapsed, 2.5)
+        self.assertEqual(repo.reads, [*WAL, segment, segment])
+
+    def test_ready_marker_created_during_probe_requires_archive_completion(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL)
+        (self.archive_status.parent / segment).touch()
+        ready = self.archive_status / f"{segment}.ready"
+
+        def command(action, *args, timeout):
+            result = repo(action, *args, timeout=timeout)
+            if action == "archive-get" and args[0] == segment and not self.sleep.call_count:
+                ready.touch()
+            return result
+
+        def finish_archive(seconds):
+            self.advance_time(seconds)
+            self.assertEqual(repo.reads, list(WAL))
+            ready.rename(ready.with_suffix(".done"))
+
+        self.sleep.side_effect = finish_archive
+        self.assertEqual(self.verify(command)["checkedSegments"], len(WAL))
         self.sleep.assert_called_once()
+        self.assertEqual(repo.reads, [*WAL, segment])
+
+    def test_archiver_stats_failure_logs_only_controlled_fields_and_proof_continues(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL)
+        ready = self.archive_status / f"{segment}.ready"
+        ready.touch()
+        self.db.side_effect = db
+
+        def finish_archive(seconds):
+            self.advance_time(seconds)
+            ready.rename(ready.with_suffix(".done"))
+
+        self.sleep.side_effect = finish_archive
+        with (patch("backup.subprocess.run", return_value=CompletedProcess(
+                  backup.PSQL, 2, "", 'connection to socket "/private/socket" failed')),
+              patch("sys.stderr", new_callable=io.StringIO) as stderr):
+            self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        self.assertEqual(stderr.getvalue(), f"psql: archiver stats exited 2 for WAL segment {segment}\n")
         self.assertEqual(repo.reads, list(WAL))
+
+    def test_archiver_stats_timeout_is_short_and_proof_continues(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL)
+        ready = self.archive_status / f"{segment}.ready"
+        ready.touch()
+        self.db.side_effect = db
+
+        def time_out(argv, *, timeout, **kwargs):
+            self.assertLessEqual(timeout, 5)
+            self.advance_time(timeout)
+            ready.rename(ready.with_suffix(".done"))
+            raise subprocess.TimeoutExpired(argv, timeout, stderr=b"/private/socket")
+
+        with (patch("backup.subprocess.run", side_effect=time_out) as sample,
+              patch("sys.stderr", new_callable=io.StringIO) as stderr):
+            self.assertEqual(self.verify(repo)["checkedSegments"], len(WAL))
+        sample.assert_called_once()
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(repo.reads, list(WAL))
+
+    def test_deadline_keeps_last_good_archiver_observation_when_samples_fail(self):
+        segment = WAL[-1]
+        repo = WalRepository(WAL[:-1])
+        (self.archive_status / f"{segment}.ready").touch()
+        self.db.side_effect = [
+            self.archiver_observation("last_failed_time", WAL[0]),
+            BackupError("psql failed"),
+            subprocess.TimeoutExpired("psql", .5),
+        ]
+        with (patch("backup.WAL_DEADLINE", 2.5),
+              self.assertRaisesRegex(WalDeadline, f"{segment}.*last_failed_wal={WAL[0]}")):
+            self.verify(repo)
+        self.assertEqual(self.elapsed, 2.5)
+        self.assertEqual(repo.reads, list(WAL[:-1]))
+
+    def test_archive_get_failure_logs_only_controlled_fields(self):
+        segment = WAL[-1]
+        (self.archive_status / f"{segment}.done").touch()
+        with (patch("backup.subprocess.run", return_value=CompletedProcess(
+                  [backup.PG, "archive-get"], 1, "", "unable to read /private/repository/file")),
+              patch("sys.stderr", new_callable=io.StringIO) as stderr,
+              self.assertRaisesRegex(BackupError, f"could not read required WAL segment {segment}")):
+            verify_wal(segment, segment, MB, self.spool, archive_id="18-1")
+        self.assertEqual(stderr.getvalue(), f"pgbackup: archive-get exited 1 for WAL segment {segment}\n")
 
     def test_missing_markers_and_wal_go_straight_to_readback(self):
         repo = WalRepository(WAL[:-1])
@@ -332,17 +449,18 @@ class WalRegressionTests(unittest.TestCase):
             if "pg_walfile_name" in sql:
                 if "pg_switch_wal()" in sql:
                     switches.extend(re.findall(r"pg_switch_wal\(\)", sql))
-                    lsn = switch_lsn - 1
-                    correction = re.search(
-                        r"\(pg_walfile_name_offset\(lsn\)\)\.file_offset = (\d+)\s+THEN (\d+) ELSE 0 END",
-                        sql,
-                    )
-                    if correction and switch_lsn % segment_bytes == int(correction[1]):
-                        lsn -= int(correction[2])
+                    self.assertEqual(" ".join(sql.split()),
+                                     "SELECT pg_walfile_name(lsn - CASE "
+                                     "WHEN (pg_walfile_name_offset(lsn)).file_offset = 40 "
+                                     "THEN 40 ELSE 0 END - 1) "
+                                     "FROM (SELECT pg_switch_wal() AS lsn OFFSET 0) switched;")
+                    offset = switch_lsn % segment_bytes
+                    lsn = switch_lsn - (40 if offset == 40 else 0) - 1
                 else:
                     subtraction = re.search(r"pg_current_wal_insert_lsn\(\) - (\d+)", sql)
                     lsn = insert_lsn - int(subtraction[1])
-                return f"0000000100000000{lsn // segment_bytes:08X}"
+                # pg_walfile_name reports the preceding segment at an exact boundary.
+                return f"0000000100000000{(lsn - 1) // segment_bytes:08X}"
             if "pg_snapshot_xip" in sql:
                 return "t"
             return "10:10:"
