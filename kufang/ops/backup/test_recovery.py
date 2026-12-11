@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -98,40 +99,93 @@ class WalRegressionTests(unittest.TestCase):
                        archive_id="18-1", previous={"end": end})
         self.assertEqual(repo.reads, [])
 
-    def test_capture_uses_closed_segment_if_timed_switch_already_closed_fence(self):
+    def capture_at_wal_positions(self, insert_lsn, switch_lsn):
+        segment_bytes = 16 * MB
+
         def database(sql, output=None, **variables):
             if output is not None:
                 if "REPEATABLE READ" in sql:
                     output.write("10:10:\n")
                 return
             if "pg_create_restore_point" in sql:
-                return f"2026-12-10T00:00:00.000000Z|0/2000100|{WAL[1]}|1234|{MB}"
-            if "pg_switch_wal" in sql:
-                return WAL[2] if "pg_switch_wal() - 1" not in sql else WAL[1]
-            if "pg_current_wal_insert_lsn" in sql:
-                return WAL[1]
+                return f"2026-12-10T00:00:00.000000Z|0/2000100|{WAL[1]}|1234|{segment_bytes}"
+            if "pg_walfile_name" in sql:
+                match = re.fullmatch(
+                    r"SELECT pg_walfile_name\((pg_switch_wal|pg_current_wal_insert_lsn)\(\)(?: - (\d+))?\);",
+                    sql,
+                )
+                function, subtraction = match.groups()
+                lsn = switch_lsn if function == "pg_switch_wal" else insert_lsn
+                return f"0000000100000000{(lsn - int(subtraction or 0)) // segment_bytes:08X}"
             if "pg_snapshot_xip" in sql:
                 return "t"
             return "10:10:"
 
         with tempfile.TemporaryDirectory() as directory, patch("backup.db", side_effect=database):
-            self.assertEqual(capture(Path(directory), {}, JOB, GENERATION)[4], WAL[1])
+            return capture(Path(directory), {}, JOB, GENERATION)[4]
+
+    def test_capture_uses_closed_segment_if_timed_switch_already_closed_fence(self):
+        # A timed switch between the sample and explicit switch returns the next boundary.
+        self.assertEqual(self.capture_at_wal_positions(0x2000200, 0x3000000), WAL[1])
+        # A switch that inserts its own record returns the end of that record.
+        self.assertEqual(self.capture_at_wal_positions(0x2000200, 0x2000218), WAL[1])
+
+    def test_capture_uses_closed_segment_if_timed_switch_precedes_fence_sample(self):
+        # WAL after the long header really is in the next segment.
+        with self.assertRaisesRegex(BackupError, "time fence"):
+            self.capture_at_wal_positions(0x3000048, 0x3000000)
+        # PostgreSQL 18.7 reports the end of the 40-byte header in empty S+1.
+        # The subsequent no-op switch returns the start of S+1, proving S.
+        self.assertEqual(self.capture_at_wal_positions(0x3000028, 0x3000000), WAL[1])
 
     def test_endpoint_does_not_require_a_new_migration(self):
         self.assertFalse(any((ROOT / "kufang/database/migrations").glob("*backup_wal_endpoint.php")))
 
     def test_restore_base_is_latest_compatible_full_or_diff(self):
-        full = "20261206-070200F"
-        database = {"id": 1, "repo-key": 1}
         backups = [
-            {"label": full, "type": "full", "database": database, "archive": {"start": WAL[0], "stop": WAL[0]}},
-            {"label": full + "_20261207-070200D", "type": "diff", "database": database,
-             "archive": {"start": WAL[1], "stop": WAL[1]}},
-            {"label": full + "_20261207-080200I", "type": "incr", "database": database,
+            {"label": FULL, "type": "full", "database": DATABASE, "archive": {"start": WAL[0], "stop": WAL[0]}},
+            {"label": FULL + "_20261207-070200D", "type": "diff", "database": DATABASE,
+             "archive": {"start": WAL[1], "stop": WAL[1]}, "prior": FULL, "reference": [FULL]},
+            {"label": FULL + "_20261207-080200I", "type": "incr", "database": DATABASE,
              "archive": {"start": WAL[2], "stop": WAL[2]}},
         ]
-        stanza = {"backup": backups, "db": [database | {"system-id": 1234, "version": "18"}]}
+        stanza = {"backup": backups, "db": [DATABASE | {"system-id": 1234, "version": "18"}]}
         self.assertEqual(base_for(stanza, "1234", WAL[3]), backups[1])
+        self.assertEqual(base_for(stanza, "1234", WAL[3], label=backups[1]["label"]), backups[1])
+
+    def incompatible_differential_parents(self):
+        fallback = {"label": "20261129-070200F", "type": "full", "database": DATABASE,
+                    "archive": {"start": WAL[0], "stop": WAL[0]}}
+        full = fallback | {"label": FULL}
+        diff = {"label": FULL + "_20261207-070200D", "type": "diff", "database": DATABASE,
+                "archive": {"start": WAL[1], "stop": WAL[1]}, "prior": FULL, "reference": [FULL]}
+        other_db = {"id": 2, "repo-key": 1}
+        other_repo = {"id": 1, "repo-key": 2}
+        other_system = {"id": 3, "repo-key": 1}
+        databases = [database | {"system-id": 1234, "version": "18"}
+                     for database in (DATABASE, other_db, other_repo)]
+        databases.append(other_system | {"system-id": 5678, "version": "18"})
+        for problem, parents, differential, expected in (
+            ("missing full", [], diff, fallback),
+            ("full in error", [full | {"error": True}], diff, fallback),
+            ("prior is not full", [full | {"type": "incr"}], diff, fallback),
+            ("different DB ID", [full | {"database": other_db}], diff, full | {"database": other_db}),
+            ("different repository", [full | {"database": other_repo}], diff, full | {"database": other_repo}),
+            ("different system", [full | {"database": other_system}], diff, fallback),
+            ("missing prior", [full], diff | {"prior": None}, full),
+            ("inconsistent references", [full], diff | {"reference": [fallback["label"]]}, full),
+        ):
+            yield problem, {"backup": [fallback, *parents, differential], "db": databases}, expected
+
+    def test_latest_base_skips_differentials_without_a_compatible_parent_full(self):
+        for problem, stanza, expected in self.incompatible_differential_parents():
+            with self.subTest(problem=problem):
+                self.assertEqual(base_for(stanza, "1234", WAL[3]), expected)
+
+    def test_pinned_base_refuses_differentials_without_a_compatible_parent_full(self):
+        for problem, stanza, _ in self.incompatible_differential_parents():
+            with self.subTest(problem=problem), self.assertRaisesRegex(BackupError, "no compatible preceding"):
+                base_for(stanza, "1234", WAL[3], label=stanza["backup"][-1]["label"])
 
     def test_restore_checks_pinned_archive_before_pgbackrest_restore(self):
         meta = {"wal": {"start": WAL[0], "end": WAL[2], "segmentBytes": MB, "segments": 3},

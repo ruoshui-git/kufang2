@@ -35,6 +35,8 @@ STATUS_FIELDS = (
 UTC_SQL = "to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
 TS_FORMAT = "YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\""
 WAL_NAME = re.compile(r"[0-9A-F]{24}\Z")
+# PostgreSQL 18 SizeOfXLogLongPHD (access/xlog_internal.h).
+WAL_LONG_PAGE_HEADER_BYTES = 40
 WAL_OBJECT = re.compile(r"([0-9A-F]{24})-[0-9a-f]{40}(?:\.(?:bz2|gz|lz4|zst))?\Z")
 WAL_DEADLINE = 240
 WAL_MAX_SEGMENTS = 4096
@@ -131,6 +133,16 @@ def base_for(stanza, system, wal, *, label=None):
                 and str(matching[0]["system-id"]) == system and matching[0]["version"] == "18"
                 and backup["archive"]["start"][:8] == backup["archive"]["stop"][:8] == wal[:8]
                 and backup["archive"]["stop"] <= wal):
+            if backup["type"] == "diff":
+                prior = backup["label"].partition("_")[0]
+                if backup.get("prior") != prior or backup.get("reference") != [prior]:
+                    continue
+                # The full supplies files to the differential. Its database
+                # identity resolves to the same system, even across timelines.
+                if not any(parent["label"] == prior and parent["type"] == "full"
+                           and parent.get("database") == database and not parent.get("error")
+                           for parent in stanza["backup"]):
+                    continue
             return backup
     raise BackupError("no compatible preceding physical backup on checkpoint timeline")
 
@@ -353,7 +365,9 @@ def capture(spool, proof, checkpoint_id, hold):
     # A commit after the UTC cutoff lets time-target recovery prove it reached
     # the target, even on an otherwise idle database.
     db("UPDATE kufang.m6_recovery_hold SET created_at = created_at WHERE id = :'id';", id=hold)
-    fence_segment = db("SELECT pg_walfile_name(pg_current_wal_insert_lsn() - 1);")
+    # After a timed switch, the insert pointer includes the empty next
+    # segment's long page header. Locate the last segment with record bytes.
+    fence_segment = db(f"SELECT pg_walfile_name(pg_current_wal_insert_lsn() - {WAL_LONG_PAGE_HEADER_BYTES + 1});")
     # An already-closed segment can make pg_switch_wal() return the next
     # segment's start. Use the WAL byte immediately before the switch point.
     end_segment = db("SELECT pg_walfile_name(pg_switch_wal() - 1);")
