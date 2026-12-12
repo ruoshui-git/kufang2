@@ -21,7 +21,8 @@ final class OperatorActivityDetail
      */
     public function read(string $id, array $raw): array
     {
-        $filter = Wire::normalize((object) $raw, ['placeId' => '?uuid', 'from' => '?date', 'through' => '?date']);
+        $filter = Wire::normalize((object) $raw, ['placeId' => '?uuid', 'from' => '?date', 'through' => '?date'] + ReportQuery::CUTOFF_SELECTORS);
+        ReportQuery::validateCutoffSelectors($filter);
         ApiError::require(! isset($filter['from'], $filter['through']) || $filter['from'] <= $filter['through'], 'INVALID_FIELD', '/through');
         $this->visibility->authorize('activities', $filter + ['activityId' => $id]);
         $scope = $this->visibility->activity($id);
@@ -31,10 +32,12 @@ final class OperatorActivityDetail
         ApiError::require($activity !== null && (! isset($filter['from'], $activity->ends_on) || $activity->ends_on >= $filter['from'])
             && (! isset($filter['through'], $activity->starts_on) || $activity->starts_on <= $filter['through']), 'NOT_FOUND');
 
-        $asOf = Wire::instant($this->now);
-        $query = $filter + ['profile' => 'operator', 'activityId' => $id, 'asOf' => $asOf];
-        $movements = ReportBrowse::result($this->store, $this->access, 'movements', $query + ['limit' => 1], $asOf, thumbnails: false);
-        $outstanding = ReportBrowse::result($this->store, $this->access, 'loans', $query + ['limit' => 1], $asOf, thumbnails: false);
+        $asOf = ReportQuery::cutoff($filter, $this->now);
+        $pin = ReportQuery::navigationCutoff($filter, $asOf);
+        $query = array_diff_key($filter, ReportQuery::CUTOFF_SELECTORS) + ['profile' => 'operator', 'activityId' => $id] + $pin;
+        $loans = $query + ['state' => 'outstanding'];
+        $movements = ReportBrowse::result($this->store, $this->access, 'movements', $query + ['limit' => 1], $this->now, thumbnails: false);
+        $outstanding = ReportBrowse::result($this->store, $this->access, 'loans', $loans + ['limit' => 1], $this->now, thumbnails: false);
         $kinds = [];
         foreach ($movements['operator']['facets']['kinds'] as $facet) {
             $kinds[] = ['kind' => $facet['key'], 'count' => $facet['count'], 'href' => self::href('movements', $query + ['kind' => $facet['key']])];
@@ -46,11 +49,11 @@ final class OperatorActivityDetail
                 'startsOn' => $activity->starts_on, 'endsOn' => $activity->ends_on, 'archived' => $activity->archived],
             'asOf' => $asOf,
             'restrictions' => ReportRestrictions::list($this->store, $this->access, 'activities',
-                $filter + ['activityId' => $id], $asOf, false, false),
+                $filter + ['activityId' => $id], $asOf, $pin !== [], false),
             'movementKinds' => $kinds,
             'outstandingLoans' => [
                 'recordCount' => $outstanding['totals']['recordCount'], 'totals' => $outstanding['totals'],
-                'href' => self::href('loans', $query + ['state' => 'outstanding']),
+                'href' => self::href('loans', $loans),
             ],
             'links' => [
                 ['label' => '查看流动记录', 'href' => self::href('movements', $query)],
