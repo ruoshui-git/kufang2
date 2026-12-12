@@ -24,6 +24,12 @@ async function choose(page: Page, label: string) {
   await page.getByRole('menuitem', { name: label, exact: true }).click()
 }
 
+async function captureSettings(page: Page, name: string) {
+  const path = test.info().outputPath(`${name}.png`)
+  await page.screenshot({ path, fullPage: true, animations: 'disabled' })
+  await test.info().attach(name, { path, contentType: 'image/png' })
+}
+
 test('D-097 applies five display scales and wraps keyboard-accessible settings at 200%', async ({ page, baseURL }) => {
   await signedIn(page, baseURL)
   await page.goto('/more')
@@ -53,9 +59,7 @@ test('D-097 applies five display scales and wraps keyboard-accessible settings a
     await page.keyboard.press('Enter')
     await expect(page.getByText('显示设置已保存。')).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-text-size', String(percent))
-    const path = test.info().outputPath(`settings-${percent}.png`)
-    await page.screenshot({ path, fullPage: true })
-    await test.info().attach(`settings-${percent}`, { path, contentType: 'image/png' })
+    await captureSettings(page, `settings-${percent}`)
   }
   await page.reload()
   await expect(scale).toHaveText('200%')
@@ -93,6 +97,15 @@ test('dashboard all time and inherited ranges preserve live links, saved-view sc
   const { origin, csrfToken } = await signedIn(page, baseURL)
   await page.context().setExtraHTTPHeaders({ 'X-P3A-Clock': '2026-10-15T16:00:00.000000Z' })
   await page.goto('/settings')
+  const presets = page.getByRole('button', { name: /^日期预设/ })
+  await presets.click()
+  await expect(page.getByRole('menuitem', { name: '全部时间', exact: true })).toBeVisible()
+  await captureSettings(page, 'settings-date-presets')
+  await page.getByRole('menuitem', { name: '自定义 · 固定日期', exact: true }).click()
+  await page.getByRole('textbox', { name: /^起始日期/ }).fill('2026-10-01')
+  await page.getByRole('textbox', { name: /^结束日期/ }).fill('2026-10-15')
+  await expect(page.getByText('不会随日期移动')).toBeVisible()
+  await captureSettings(page, 'settings-date-fixed')
   await choose(page, '自定义 · 近 N 天')
   const days = page.getByRole('spinbutton', { name: '最近天数' })
   await days.fill('367')
@@ -100,6 +113,7 @@ test('dashboard all time and inherited ranges preserve live links, saved-view sc
   await expect(save).toBeDisabled()
   await days.fill('12')
   await expect(page.getByText('随日期移动', { exact: true })).toBeVisible()
+  await captureSettings(page, 'settings-date-rolling')
   await save.click()
   await expect(page.getByText('默认日期范围已保存。')).toBeVisible()
   await page.goto('/dashboard')
