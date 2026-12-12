@@ -398,7 +398,7 @@ php_tool() {
 }
 
 frontend_tool() {
-    tool frontend-tool --memory=1152m --memory-swap=1152m --env NODE_OPTIONS=--max-old-space-size=768 \
+    tool frontend-tool --memory=1536m --memory-swap=1536m --env NODE_OPTIONS=--max-old-space-size=1024 \
         "$KUFANG_STACK-frontend:local" "$@"
 }
 
