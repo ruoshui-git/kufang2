@@ -34,7 +34,7 @@ export const moreLinks = {
 type Destination = keyof typeof destinations
 
 const routeGroups: ReadonlyArray<{ destination: Destination; pattern: RegExp }> = [
-  { destination: 'home', pattern: /^\/(?:dashboard\/?)?$/ },
+  { destination: 'home', pattern: /^\/(?:dashboard(?:\/lists)?\/?)?$/ },
   { destination: 'stock', pattern: /^\/(?:browse\/(?:stock|expiry|locations|damage)|holdings|damage|items|lots|units|places|warehouse|admin\/places\/rooms)(?:\/|$)/ },
   { destination: 'movements', pattern: /^\/(?:browse\/movements|events|movements)(?:\/|$)/ },
   { destination: 'loans', pattern: /^\/(?:browse\/loans|loans|settlements)(?:\/|$)/ },

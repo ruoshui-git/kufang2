@@ -73,6 +73,8 @@ test('dashboard discloses capped categories and empty places and opens equivalen
   await emptyLink.click()
   await expect(page).toHaveURL(/\/dashboard\/lists\?panel=empty$/)
   const listPage = page.locator('[data-dashboard-list]')
+  await expect(page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '首页' }))
+    .toHaveAttribute('aria-current', 'page')
   await expect(listPage.getByRole('heading', { name: '空库位', exact: true })).toBeVisible()
   await expect(listPage.getByRole('listitem')).toHaveCount(13)
   await capture(page, 'dashboard-full-empty-places')
