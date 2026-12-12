@@ -17,12 +17,16 @@ from uploads_v2.snapshot_media import compare_candidates
 from uploads_v2.source import load_inputs, register_rows
 
 PNG = b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XoXkAAAAASUVORK5CYII="
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPwrdsIAAKYAX0NqDTzAAAAAElFTkSuQmCC"
 )
 
 
 @pytest.fixture
 def seed_inputs(tmp_path):
+    return build_seed_inputs(tmp_path)
+
+
+def build_seed_inputs(tmp_path):
     root = tmp_path / "uploads"
     store = tmp_path / "store"
     register = root / "register/kufang-register.csv"
