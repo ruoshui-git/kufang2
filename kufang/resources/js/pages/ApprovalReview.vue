@@ -43,7 +43,7 @@ async function approve() {
         <dt>依据摘要</dt><dd class="break-anywhere">{{ data.basisDigest }}</dd>
         <template v-if="review.reason"><dt>原因</dt><dd class="break-anywhere">{{ review.reason }}</dd></template>
       </dl>
-      <a v-if="data.eventId" class="text-link touch w-fit" :href="`/events/${data.eventId}`">查看入账凭证</a>
+      <a v-if="data.eventId" class="text-link touch w-fit" :href="`/events/${data.eventId}`">查看入账单据</a>
     </section>
     <section class="panel stack">
       <h2>各单位调整合计</h2>
@@ -75,7 +75,7 @@ async function approve() {
     <div class="actions">
       <UButton v-if="stale" :href="`/approvals/${data.id}`" class="touch" color="neutral" variant="outline" type="button">重新加载审核</UButton>
       <UButton v-if="review.canApprove && !stale" class="touch" :disabled="locked" @click="approve">批准并入账</UButton>
-      <UButton v-if="navigationRetry" class="touch" @click="retryNavigation">继续打开凭证</UButton>
+      <UButton v-if="navigationRetry" class="touch" @click="retryNavigation">继续打开单据</UButton>
       <a class="text-link touch" href="/approvals">返回待审批</a>
     </div>
   </Shell>

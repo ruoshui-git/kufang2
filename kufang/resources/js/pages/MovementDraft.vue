@@ -324,7 +324,7 @@ const errorText = computed(() => {
         @accept="staged.accept" @cancel="staged.cancel" />
       <section v-if="saved?.eventId" class="panel stack">
         <p>此草稿已入账。</p>
-        <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印凭证</a>
+        <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印单据</a>
       </section>
       <template v-else>
         <form class="stack" aria-label="编辑库存草稿" @submit.prevent="save">

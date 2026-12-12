@@ -401,7 +401,7 @@ test('receipt date and time retain the historical instant and allow an explicit 
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAADElEQVQImWNgYGAAAAAEAAGjChXjAAAAAElFTkSuQmCC', 'base64') })
   await expect(page.getByText(filename, { exact: true })).toBeVisible()
   const upload = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/uploads' && response.request().method() === 'POST')
-  await page.getByRole('button', { name: '暂存凭证', exact: true }).click()
+  await page.getByRole('button', { name: '暂存附件', exact: true }).click()
   const staged = await upload
   expect(staged.status()).toBe(201)
   const { uploadId } = (await staged.json()).data as { uploadId: string }

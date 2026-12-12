@@ -203,7 +203,7 @@ async function lifecycle(action: 'retire' | 'delete') {
             </fieldset>
             <p v-if="proposedPath" class="break-anywhere">保存后的路径：{{ proposedPath }}</p>
             <div v-if="confirmation" ref="moveConfirmation" class="error stack" tabindex="-1" role="alert">
-              <p>移动库位会按新位置重新计算历史记录的访问权限。跨寺院移动后，原寺院的人员可能失去访问权限，新寺院的人员可能获得访问权限。已入账凭证仍保留原路径。</p>
+              <p>移动库位会按新位置重新计算历史记录的访问权限。跨寺院移动后，原寺院的人员可能失去访问权限，新寺院的人员可能获得访问权限。已入账单据仍保留原路径。</p>
               <div class="actions">
                 <UButton class="touch" type="submit" :disabled="busy">确认移动</UButton>
                 <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="busy" @click="cancelMove">取消确认</UButton>

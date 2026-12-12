@@ -77,7 +77,7 @@ final class OperatorResourceEndpoints
             $links[] = ['label' => '图库与附件', 'href' => '/items/'.$id.'/media'.($place === null ? '' : '?placeId='.$place)];
         }
         foreach ($evidence->itemEvents($id, $place) as $event) {
-            $links[] = ['label' => '来源凭证 '.$event, 'href' => '/events/'.$event];
+            $links[] = ['label' => '来源单据 '.$event, 'href' => '/events/'.$event];
         }
         $totals = ReportBrowse::summary($store, $access, 'stock', $criteria, $now);
         [$thumbnail] = ItemCoverBatch::project($store, $access, [['itemId' => $id, 'placeId' => $place]]);

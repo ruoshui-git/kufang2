@@ -190,6 +190,34 @@ test('the Letter PDF labels allocations when a split line continues onto another
     }
 });
 
+test('M8-07 browser worker captions resolve every print kind and old queued labels', function (): void {
+    $names = [
+        'receipt' => '入库单', 'issue' => '出库单', 'distribution' => '出库单', 'transfer' => '调拨单',
+        'checkout' => '借出单', 'settle' => '归还结算单', 'settlement' => '归还结算单', 'count' => '盘点单',
+        'damage' => '损坏登记单', 'repair' => '修复单', 'dispose' => '处置单', 'loss' => '盘亏单',
+        'stock_loss' => '盘亏单', 'reverse' => '撤销单', 'correction' => '更正单', 'provenance' => '补充说明单',
+        'custody_recovery' => '收回单', 'opening' => '期初单', 'opening_declaration' => '期初单',
+    ];
+    $renderer = __DIR__.'/trace_pdf_captions.py';
+    $script = __DIR__.'/../../../app/Domain/Print/render.py';
+    foreach ($names as $kind => $name) {
+        $document = ['id' => '123', 'kind' => 'event', 'type' => $kind, 'title' => '旧打印标题', 'stateLabel' => '已入账',
+            'version' => null, 'reviewDigest' => null, 'effectiveAt' => null, 'details' => new stdClass, 'headings' => [], 'rows' => []];
+        $process = new Process(['/usr/bin/python3', $renderer, $script]);
+        $process->setInput(Wire::canonical($document));
+        $captions = json_decode($process->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+        expect($captions)->toContain($name.' 123', $name.' · 已入账');
+    }
+
+    $legacy = ['id' => '123', 'kind' => 'event', 'type' => 'correction', 'title' => '业务凭证', 'stateLabel' => '已更正',
+        'version' => null, 'reviewDigest' => null, 'effectiveAt' => null,
+        'details' => ['原始凭证' => '42', '备注' => '用户原文凭证'], 'headings' => [], 'rows' => []];
+    $process = new Process(['/usr/bin/python3', $renderer, $script]);
+    $process->setInput(Wire::canonical($legacy));
+    $captions = json_decode($process->mustRun()->getOutput(), true, flags: JSON_THROW_ON_ERROR);
+    expect($captions)->toContain('更正单 123', '原始单据　42', '备注　用户原文凭证');
+})->group('m8-wording');
+
 test('publishes a private Letter PDF once and withdraws it after a reversal', function (): void {
     $f = new Intake;
     $f->sql('UPDATE item SET name = ? WHERE id = ?', ['纸质凭证测试 & <img src="http://invalid.test">', uid(Fixture::PLAIN)]);

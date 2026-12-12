@@ -238,7 +238,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     expect((await response.request().allHeaders())['idempotency-key']).toBe(sentKey)
     expect(await response.headerValue('idempotency-replayed')).toBe('true')
     expect(response.request().postDataJSON()).toEqual({ expectedVersion: draft.version + 1 })
-    await expect(page.getByRole('button', { name: '打印凭证' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '打印单据' })).toBeVisible()
   })
 
   async function expectTransferNote(note: string) {
@@ -272,7 +272,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   await page.getByRole('link', { name: '重新加载草稿' }).click()
   await expectTransferNote('合成调拨更新备注')
   await page.getByRole('button', { name: '确认入账' }).click()
-  await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^调拨单 / })).toBeVisible()
 
 
   await test.step('loan settlement saves its checkout allocation and resumes before posting', async () => {
@@ -310,7 +310,7 @@ test('receipt editor, transfer, settlement, count, printable record and report',
     expect(settlement.request().postDataJSON()).toEqual({ expectedVersion: draft.version })
     expect((await settlement.request().allHeaders())['idempotency-key'])
       .not.toBe((await saved.request().allHeaders())['idempotency-key'])
-    await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /^归还结算单 / })).toBeVisible()
   })
 
   await privateResponse(await page.goto(`/counts/${count.id}`), true)
@@ -321,13 +321,13 @@ test('receipt editor, transfer, settlement, count, printable record and report',
   const confirmed = await confirmation
   expect(confirmed.status()).toBe(201)
   expect(confirmed.request().postDataJSON()).toEqual({ reviewDigest: count.reviewDigest })
-  await expect(page.getByRole('heading', { name: /^业务凭证 / })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^盘点单 / })).toBeVisible()
 
   const printPath = `/events/${receipt.eventId}/print`
   await privateResponse(await page.goto(printPath), true)
   await page.emulateMedia({ media: 'print' })
-  await expect(page.getByRole('button', { name: '打印凭证' })).toBeHidden()
-  await expect(page.getByRole('heading', { name: `业务凭证 ${receipt.eventId}` })).toBeVisible()
+  await expect(page.getByRole('button', { name: '打印单据' })).toBeHidden()
+  await expect(page.getByRole('heading', { name: `入库单 ${receipt.eventId}` })).toBeVisible()
   await capture(page, 'printable-record')
   await page.emulateMedia({ media: 'screen' })
 

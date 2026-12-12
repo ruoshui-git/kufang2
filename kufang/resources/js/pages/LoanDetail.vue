@@ -15,7 +15,7 @@ import type { Display, Loan, Session } from '../wire'
 const props = defineProps<{ data: Loan; session: Session; display?: Display; loanContext: LoanContext;
   canSettle: boolean; unitLabels: Record<string, string>; visibleItems: string[]; visibleLots: string[] }>()
 const title = computed(() => `借出记录 ${props.data.checkoutId}`)
-const checkout = computed(() => ({ label: '查看借出凭证', to: `/events/${props.data.checkoutId}`, icon: 'i-lucide-file-text', external: true }))
+const checkout = computed(() => ({ label: '查看借出单', to: `/events/${props.data.checkoutId}`, icon: 'i-lucide-file-text', external: true }))
 const primary = computed(() => props.canSettle
   ? { label: '结算此借用', to: `/loans/${props.data.checkoutId}/settle`, icon: 'i-lucide-clipboard-check' }
   : checkout.value)

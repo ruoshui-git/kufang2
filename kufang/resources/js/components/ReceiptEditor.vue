@@ -835,12 +835,12 @@ function save() {
         <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" :disabled="disabled" />
         <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" :disabled="disabled" />
       </div>
-      <UFormField label="入库凭证">
+      <UFormField label="单据附件">
         <UFileUpload id="receipt-evidence" :model-value="upload" accept="image/jpeg,image/png" label="选择图片（JPEG 或 PNG）"
           :description="upload?.name" layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
       </UFormField>
       <div class="actions">
-        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存凭证</UButton>
+        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存附件</UButton>
         <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
           @click="cancelEvidence">取消所选图片</UButton>
       </div>
@@ -848,7 +848,7 @@ function save() {
         <span>{{ item.filename }}</span>
         <UCheckbox v-model="item.required" label="必需" :disabled="disabled || uploading" />
         <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
-          @click="evidence.splice(index, 1)">移除凭证</UButton>
+          @click="evidence.splice(index, 1)">移除附件</UButton>
       </div>
       <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
         :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />
