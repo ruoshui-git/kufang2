@@ -735,6 +735,32 @@ KUFANG_STACK=kufang2-m8-milestone-98bf407 flock /tmp/kufang2-m8-browser-suite.lo
 
 **Verified.** Runner parity was exact with 5,146 allowed cases, 1,073 denied cases, 39,747 assertions, 14 retries and zero reconciliation failures. The prior gate at `6673593` stopped before its final browser report and exposed an unscoped saved-view status locator. On the fixed revision the saved-view case passed in both viewports. [Exact runner expectations](../scripts/m-gate.sh) · [Saved-view case](tests/browser/m7-saved-views.spec.ts)
 
+## Gate after independent review fixes
+
+**Verified.** The first independent review found two Major and three Minor issues. The fixes preserve unbounded item and activity drill-downs, retain the first sampled instant for dashboard date pagination, recognize the uncategorized scope after returning or refreshing, and prevent clipping of the selected Settings values at 200%. The regression cases reproduced both Major issues before the fixes. The focused rerun passed 11 PostgreSQL tests with 1,149 assertions and six Chromium cases covering both viewports. [Live navigation](tests/Feature/M8/LiveNavigationTest.php) · [Dashboard pagination](tests/Feature/M8/DashboardListsTest.php) · [Dashboard browser coverage](tests/browser/m8-dashboard-lists.spec.ts) · [Settings layout](tests/browser/m8-settings.spec.ts)
+
+**Verified.** The clean clone at `5b49187321d49d299a0620b427f0614440b5d3d7` passed the full milestone gate in 1,906.97 seconds. The owner screenshot index was regenerated from this run. [Milestone gate](../scripts/m-gate.sh)
+
+```sh
+KUFANG_STACK=kufang2-m8-release-5b49187 flock /tmp/kufang2-m8-browser-suite.lock scripts/m-gate.sh milestone
+```
+
+| Check | Result | Wall time |
+| --- | --- | ---: |
+| Clean builds | Development, production-test and production passed | 299, 259 and 255 s |
+| Pint, Larastan, Vue type checking and ESLint | Passed | 154 s |
+| Dependency audit and license check | Passed | 10 s |
+| Publication scan | Passed | 20 s |
+| Pest development shard 1 | 221 tests, 6,269 assertions | 508 s |
+| Pest development shard 2 | 184 tests, 8,153 assertions | 619 s |
+| Pest development shard 3 | 257 tests, 7,766 assertions | 636 s |
+| Pest native total | 662 tests, 22,188 assertions | Parallel |
+| Production smoke and Pest | 3 tests, 20 assertions | 2 and 4 s |
+| Production-test SQL probes | 87 of 87 passed | 9 s |
+| Shared database tests | 45 of 45 passed | 3 s |
+| Independent contract runner | Exact parity, 84 passed, 0 failed, 3 deferred | 716 s |
+| Chromium Playwright | 248 passed, 4 existing skips, 0 failed, 0 flaky | 903 s |
+
 **Verified.** The uploads-v2 suite passed 115 tests in 17.45 seconds with Ruff lint and format checks. A fresh PostgreSQL intake produced 15 categories including 14 top-level categories, three items, three rooms, two positive stock pairs and totals of 3 ea and 1.25 lb. The ERPNext root was absent. Reconciliation reported zero gaps and zero skips. Two exact envelope replays left 30 checked tables unchanged. [Rehearsal and command](../tools/uploads-v2/tests/test_m8_rehearsal.py)
 
 **Verified.** The owner index contains 128 synthetic screenshots, 64 each at 1440 × 900 and 390 × 844. The matrix includes stock, item editor and catalog category pickers, both warehouse modes, all five text scales, date presets and both custom date modes. The named browser captures and accessibility matrix passed their serious and critical axe checks. [Category states](tests/browser/m8-categories.spec.ts) · [Warehouse states](tests/browser/m8-warehouse.spec.ts) · [Settings states](tests/browser/m8-settings.spec.ts) · [Accessibility matrix](tests/browser/m6-accessibility.spec.ts)
