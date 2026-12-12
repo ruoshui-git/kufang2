@@ -50,7 +50,7 @@ test('stock forest parent selection fixes descendants and 未分类 is independe
   await expect(page.getByRole('heading', { name: '库存', exact: true })).toBeVisible()
   const rail = page.getByRole('complementary', { name: '库存分类' })
   const phone = page.getByRole('dialog', { name: '分类', exact: true })
-  const entry = page.getByRole('button', { name: '分类', exact: true })
+  const entry = page.locator('.browse-toolbar').getByRole('button', { name: '分类', exact: true })
   if (isMobile) {
     await expect(rail).toBeHidden()
     await entry.click()
