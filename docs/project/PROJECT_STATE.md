@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-12-10. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
+Updated 2026-12-12. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root keeps this current after every milestone, merge or handoff. It's the first file a replacement root reads.
 
 ## Current milestone
 **P1 Research: done** (rows 1.1–1.6, root-verified; reports in `docs/investigation/A-*..I-*`, root findings in `ROOT-NOTES.md`).
@@ -48,6 +48,7 @@ Updated 2026-12-10. Repo public at github.com/ruoshui-git/kufang2 (D-004). Root 
 - Media checkpoint fix (rows 10.21–10.28, D-077) merged as `3de6b09` after three review rounds (M6M), the scale drill and a fresh-clone gate.
 - **Before production cutover:** M6S-01 (repository server reachable from the DB container), M6S-05 (expiry/restore capabilities), M6M-09 and M6M-10 must close. 2 vCPU is sufficient (D-077). The off-host target (same as the original app) awaits the owner's scoped keys.
 **M7 operator UI/UX rebuild and faster gates: done** (rows 11.0–11.14). Merged to main as `f7665c2` (2026-12-10). Root fresh-clone gate at `d332efb` green: Pest 573/19,279, production 3/20, Playwright 208 + 4 skipped (desktop and phone, axe), runner 84/0/3 exact parity, probes 87/87, shared 45/45. Reviews: visual M7UX1–4 and independent M7IR, M7IR2, M7IR3, plus D-085..D-088. Post-M7 backlog S02, S05 and S08 done (row 11.15, D-089): merged as `1721eb3` after reviews M7IR4, M7BL and M7BL2. Root fresh-clone gate at `1999a0d` green: Pest 588/19,789, production 3/20, Playwright 210 + 4 skipped, runner 84/0/3 exact parity, audit clean on laravel/framework 13.46.0. The owner's end-of-milestone review is next. Originally: (D-078, D-079; brief `briefs/M7-orchestrator.md`). Gap research done (row 11.0c; report and screenshots outside the repo in `kufang2-data/m7-ui-research/`). Phase 0 = gate rework (two levels, parallel Pest/Playwright) + UI spec and `contracts/M7.md`; root freezes the spec, then Phases 1–4. The owner reviews only when M7 is done.
+**M8 owner feedback round 1: running** (rows 12.0–12.1, D-092..D-097). Orchestrator on codex_ws1 in the T3 worktree for `integration/m8`. Phase 0 ends with `M8 SPEC READY` plus mockups in `kufang2-data/m8-mockups/`; root freezes after the owner reviews the category, 库房 and default-date-range mockups. Order (D-092.4): orchestrator gate, independent review, redo on Blocker/Major, then root gate and merge. Staging release needs a matched rollback set (text-size and category migrations).
 **Staging seeded with real data (D-065):** 559 items, 49 rooms, 655 item-room balances, 1,307 photos; reconciled exactly with the uploads register and replay-verified. New uploads batches can now go to v2 staging in parallel with ERPNext via the uploads wrapper.
 Owner questionnaire answered (D-007..D-014).
 
