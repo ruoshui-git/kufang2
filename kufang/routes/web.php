@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Route;
 use Symfony\Component\HttpFoundation\Response;
 
 Route::get('/', static fn () => new Response('', 302, ['Location' => '/dashboard']));
+Route::get('/admin/places', [PageController::class, 'redirectPlaces'])->name('admin.places');
 
 foreach ([
     '/holdings' => ['holdings.index', 'stock'],
@@ -23,7 +24,6 @@ foreach ([
     '/admin' => ['admin.index', 'AdminIndex', ''],
     '/admin/catalog' => ['admin.catalog', 'AdminCatalog', 'GET /catalog/items'],
     '/admin/catalog/items/{id}' => ['admin.items.show', 'AdminItem', 'GET /catalog/items/{id}'],
-    '/admin/places' => ['admin.places', 'AdminPlaces', 'GET /places'],
     '/admin/places/rooms/{id}/go-live' => ['rooms.go-live', 'RoomGoLive', 'GET /rooms/{id}/go-live-status'],
     '/places/{id}' => ['places.show', 'OperatorPlace', 'GET /places/{id}'],
     '/lots/{id}' => ['lots.show', 'OperatorTrace', 'GET /lots/{id}'],

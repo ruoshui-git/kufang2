@@ -141,17 +141,21 @@ final class PlaceMaintenance
 
     public function validateTree(string $id, string $kind, bool $storable, ?stdClass $parent, ?stdClass $old): void
     {
-        $permittedParents = match ($kind) {
-            'temple' => [null],
-            'area', 'room' => ['temple', 'area'],
-            'shelf' => ['room', 'shelf'],
-            default => [],
-        };
-        ApiError::require(in_array($parent?->kind, $permittedParents, true)
+        ApiError::require(self::allowsParent($kind, $parent?->kind)
             && ! in_array($id, $this->access->path($parent?->id), true), 'INVALID_FIELD', '/parentId');
         ApiError::require(! $storable || in_array($kind, ['shelf', 'room'], true), 'INVALID_FIELD', '/storable');
         ApiError::require(($old === null || $this->access->active($id))
             && ($parent === null || $this->access->active($parent->id)), 'PLACE_INELIGIBLE');
+    }
+
+    public static function allowsParent(string $kind, ?string $parentKind): bool
+    {
+        return in_array($parentKind, match ($kind) {
+            'temple' => [null],
+            'area', 'room' => ['temple', 'area'],
+            'shelf' => ['room', 'shelf'],
+            default => [],
+        }, true);
     }
 
     /**

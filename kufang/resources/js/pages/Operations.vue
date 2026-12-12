@@ -6,7 +6,7 @@ import type { Session } from '../wire'
 
 const { data } = defineProps<{
   session: Session
-  data: { actions: string[]; rooms: { id: string; label: string; codePath: string }[] }
+  data: { actions: string[] }
 }>()
 
 const entries = [
@@ -47,15 +47,5 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', redirectSettings)
         <a class="text-link touch font-semibold" :href="entry.href">{{ entry.label }}</a>
       </li>
     </ul>
-    <section v-if="data.rooms.length" class="stack">
-      <h2>启用库房</h2>
-      <ul class="fields">
-        <li v-for="room in data.rooms" :key="room.id" class="panel">
-          <a class="text-link touch break-anywhere" :href="`/admin/places/rooms/${room.id}/go-live`">
-            {{ room.codePath }} · {{ room.label }}
-          </a>
-        </li>
-      </ul>
-    </section>
   </Shell>
 </template>

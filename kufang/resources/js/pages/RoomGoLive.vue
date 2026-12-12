@@ -31,6 +31,7 @@ async function activate() {
 <template>
   <Head title="启用库房" />
   <Shell :session="session">
+    <a class="text-link touch" href="/warehouse">返回库房</a>
     <h1>启用库房</h1>
     <section class="panel stack">
       <h2 class="break-anywhere">{{ room.label }} · {{ room.codePath }}</h2>

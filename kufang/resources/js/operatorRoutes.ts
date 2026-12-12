@@ -6,11 +6,14 @@ export const destinations = {
   more: { label: '更多', href: '/more', icon: 'i-lucide-ellipsis' },
 } as const
 
+export const warehouse = { label: '库房', href: '/warehouse', icon: 'i-lucide-warehouse' } as const
+
 export const stockLinks = [
   { label: '库存列表', shortLabel: '库存', to: destinations.stock.href, icon: 'i-lucide-package', external: true },
   { label: '效期批次', shortLabel: '效期', to: '/browse/expiry?profile=operator', icon: 'i-lucide-calendar-clock', external: true },
   { label: '库位', shortLabel: '库位', to: '/browse/locations?profile=operator', icon: 'i-lucide-warehouse', external: true },
   { label: '损坏待处理', shortLabel: '损坏', to: '/browse/damage?profile=operator', icon: 'i-lucide-package-x', external: true },
+  { label: warehouse.label, shortLabel: warehouse.label, to: warehouse.href, icon: warehouse.icon, external: true },
 ]
 
 export const moreLinks = {
@@ -32,7 +35,7 @@ type Destination = keyof typeof destinations
 
 const routeGroups: ReadonlyArray<{ destination: Destination; pattern: RegExp }> = [
   { destination: 'home', pattern: /^\/(?:dashboard\/?)?$/ },
-  { destination: 'stock', pattern: /^\/(?:browse\/(?:stock|expiry|locations|damage)|holdings|damage|items|lots|units|places)(?:\/|$)/ },
+  { destination: 'stock', pattern: /^\/(?:browse\/(?:stock|expiry|locations|damage)|holdings|damage|items|lots|units|places|warehouse|admin\/places\/rooms)(?:\/|$)/ },
   { destination: 'movements', pattern: /^\/(?:browse\/movements|events|movements)(?:\/|$)/ },
   { destination: 'loans', pattern: /^\/(?:browse\/loans|loans|settlements)(?:\/|$)/ },
 ]

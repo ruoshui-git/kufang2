@@ -51,6 +51,11 @@ final class Places
         return $path;
     }
 
+    public function visibleActive(string $id): bool
+    {
+        return array_all($this->visiblePath($id), fn ($ancestor) => ! $this->access->places[$ancestor]->retired);
+    }
+
     public function visibleRoom(string $id): ?string
     {
         $room = $this->access->places[$id]->room_id;
@@ -97,7 +102,7 @@ final class Places
      * @param  array<array-key, mixed>  $filter
      * @return array<array-key, mixed>
      */
-    public function browse(array $filter): array
+    public function browse(array $filter, bool $contiguous = false): array
     {
         if ($filter['parentId'] !== null) {
             $this->access->visiblePlace($filter['parentId']);
@@ -105,7 +110,7 @@ final class Places
         $rows = [];
         foreach ($this->access->places as $place) {
             if (! $this->access->placeVisible($place->id)
-                || (! $filter['includeRetired'] && ! $this->access->active($place->id))) {
+                || (! $filter['includeRetired'] && ! ($contiguous ? $this->visibleActive($place->id) : $this->access->active($place->id)))) {
                 continue;
             }
             $summary = $this->summary($place->id);
@@ -116,10 +121,18 @@ final class Places
                 && ! str_contains(mb_strtolower($place->label), mb_strtolower($filter['q']))) {
                 continue;
             }
-            $rows[] = $this->editingResult($place->id);
+            $row = $this->editingResult($place->id);
+            if ($contiguous) {
+                $row['roomId'] = $this->visibleRoom($place->id);
+            }
+            $rows[] = $row;
         }
 
-        return PageCursor::page($this->access, 'places', $filter, $rows, static fn ($row) => [$row['label'], $row['id']]);
+        if ($contiguous) {
+            $filter['_authRevision'] = $this->access->authorizationRevision();
+        }
+
+        return PageCursor::page($this->access, $contiguous ? 'warehouse-structure' : 'places', $filter, $rows, static fn ($row) => [$row['label'], $row['id']]);
     }
 
     /**

@@ -16,6 +16,8 @@ use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Operator\OperatorPicker;
 use App\Domain\Places\DisplayPreferences;
 use App\Domain\Places\Places;
+use App\Domain\Places\PlaceStructure;
+use App\Domain\Places\Warehouse;
 use App\Domain\Print\PrintRecords;
 use App\Domain\Reports\OperatorDashboard;
 use App\Domain\Shared\ApiError;
@@ -37,6 +39,24 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class PageController
 {
+    public function redirectPlaces(Request $request): Response
+    {
+        $query = InventoryQueries::query($request);
+        $filters = ['view' => 'structure'];
+        foreach (['q' => '?text', 'parentId' => '?uuid', 'includeRetired' => '?queryBool'] as $key => $type) {
+            try {
+                $value = Wire::normalize($query[$key] ?? null, $type, '/'.$key);
+                if ($value !== null) {
+                    $filters[$key] = $key === 'includeRetired' ? ($value ? 'true' : 'false') : $value;
+                }
+            } catch (ApiError) {
+                continue;
+            }
+        }
+
+        return new Response('', 302, ['Location' => '/warehouse?'.http_build_query($filters, encoding_type: PHP_QUERY_RFC3986)]);
+    }
+
     public function show(Request $request, string $component, ?string $query): Response
     {
         $store = new Store;
@@ -93,6 +113,22 @@ final class PageController
                 if (in_array($component, ['DraftReview', 'MovementDraft', 'LoanSettlement', 'CountReview', 'ApprovalReview'], true)) {
                     $props['editorUnitLabels'] = Inertia::always((object) ($access->mode('catalog_read') === 'direct'
                         ? $store->table('unit')->pluck('label', 'code')->all() : []));
+                }
+                if ($component === 'Warehouse') {
+                    $filters = InventoryQueries::query($request);
+                    $view = Wire::normalize($filters['view'] ?? 'operations', 'operations|structure', '/view');
+                    if ($view === 'structure') {
+                        ApiError::require(in_array('places', $sections, true), 'FORBIDDEN');
+                        unset($filters['view']);
+
+                        return $props + (new PlaceStructure($store, $access))->page($filters);
+                    }
+                    unset($filters['view']);
+                    try {
+                        return $props + ['data' => (new Warehouse($store, $access, $now))->browse($filters)];
+                    } catch (ApiError $error) {
+                        return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
+                    }
                 }
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
@@ -172,10 +208,10 @@ final class PageController
                     return $props;
                 }
                 if ($component === 'Operations') {
-                    return $props + ['data' => $this->operations($store, $access)];
+                    return $props + ['data' => $this->operations($access)];
                 }
                 if ($component === 'DraftReview' && $query === '') {
-                    $initial = $this->initialDraft($store, $access, $request);
+                    $initial = $this->initialDraft($store, $access, $request, $now);
 
                     return $props + ['initial' => $initial]
                         + $this->draftEditor($store, $access, $request, $initial + ['status' => 'draft'], $now);
@@ -207,7 +243,9 @@ final class PageController
                     default => InventoryQueries::read($store, $access, $query, $target, $request, $now),
                 };
                 if ($component === 'OperatorPlace') {
-                    $data['roomId'] = (new Places($store, $access))->visibleRoom($data['id']);
+                    $room = (new Places($store, $access))->visibleRoom($data['id']);
+                    $data['roomId'] = $room;
+                    $data['phase'] = $room === null ? null : $access->places[$room]->phase;
                 }
                 $display = $this->display($component, $data, $store, $access);
                 $props += ['data' => $data, 'display' => $display];
@@ -291,6 +329,9 @@ final class PageController
         if (isset($props['status'])) {
             return Inertia::render('M4ReadError', $props)->toResponse($request)->setStatusCode($props['status']);
         }
+        if ($component === 'Warehouse' && isset($props['placeOptions'])) {
+            $component = 'AdminPlaces';
+        }
         if ($component === 'ReportBrowse' && isset($props['data']['operator'])) {
             $component = 'OperatorBrowse';
         }
@@ -302,7 +343,7 @@ final class PageController
     }
 
     /** @return array{id:string,kind:string,input:array<string,mixed>} */
-    private function initialDraft(Store $store, Access $access, Request $request): array
+    private function initialDraft(Store $store, Access $access, Request $request, string $now): array
     {
         $kind = match ($request->route()?->getName()) {
             'movements.receipt' => 'receipt',
@@ -314,9 +355,19 @@ final class PageController
         if ($kind === 'receipt') {
             ApiError::require((new ReceiptOptions($store, $access))->places() !== [], 'FORBIDDEN');
         }
+        $countPlaces = [];
+        if ($kind === 'count') {
+            $filter = InventoryQueries::query($request);
+            if (array_key_exists('placeId', $filter)) {
+                $place = Wire::normalize($filter['placeId'], 'uuid', '/placeId');
+                $access->visiblePlace($place);
+                $countPlaces = [$place];
+                (new CountBrowse($store, $access, $now))->requireCountPlaces($countPlaces);
+            }
+        }
         $input = match ($kind) {
             'checkout' => ['effectiveAt' => null, 'memberId' => null, 'dueOn' => null, 'lines' => []],
-            'count' => ['placeIds' => [], 'observedAt' => null, 'observations' => []],
+            'count' => ['placeIds' => $countPlaces, 'observedAt' => null, 'observations' => []],
             default => ['effectiveAt' => null, 'lines' => []],
         };
 
@@ -345,8 +396,8 @@ final class PageController
         return $sections;
     }
 
-    /** @return array{actions:list<string>,rooms:list<array{id:string,label:string,codePath:string}>} */
-    private function operations(Store $store, Access $access): array
+    /** @return array{actions:list<string>} */
+    private function operations(Access $access): array
     {
         $capabilities = [];
         $storable = $access->readableStorablePlaces();
@@ -362,15 +413,7 @@ final class PageController
             }
         }
 
-        $places = new Places($store, $access);
-        $rooms = [];
-        foreach (MovementQueries::goLiveRoomIds($store, $access) as $id) {
-            $summary = $places->summary($id);
-            $rooms[] = ['id' => $id, 'label' => $summary['label'], 'codePath' => $summary['codePath']];
-        }
-        usort($rooms, static fn (array $left, array $right) => [$left['codePath'], $left['id']] <=> [$right['codePath'], $right['id']]);
-
-        return ['actions' => array_keys($capabilities), 'rooms' => $rooms];
+        return ['actions' => array_keys($capabilities)];
     }
 
     /** @param list<string> $codes */
@@ -423,7 +466,6 @@ final class PageController
     {
         $section = match ($component) {
             'AdminCatalog', 'AdminItem' => 'catalog',
-            'AdminPlaces' => 'places',
             'AdminPeople' => 'people',
             'AdminActivities' => 'activities',
             'AdminAccess', 'AdminAccount' => 'access',
@@ -481,9 +523,6 @@ final class PageController
         return match ($section) {
             'catalog' => ['data' => $data, 'catalogOptions' => $this->catalogOptions($store, $access, $now),
                 'writable' => $access->mode('catalog_write') === 'direct'] + ($thumbnails ?? []),
-            'places' => ['data' => $data, 'placeOptions' => $this->visiblePlaces($store, $access),
-                'createTemple' => $access->mode('manage_places') === 'direct',
-                'goLiveRoomIds' => MovementQueries::goLiveRoomIds($store, $access)],
             'activities' => ['data' => ['activities' => $data, 'types' => $this->options($store, $access, '/activities/types', $now)],
                 'placeOptions' => $this->visiblePlaces($store, $access)],
         };
