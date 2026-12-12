@@ -6,6 +6,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .basis import unique_index
+from .categories import ERPNEXT_ROOT, category_ref, check_erpnext_root
 from .model import (
     InputError,
     Object,
@@ -47,6 +48,25 @@ def local_input(path: Path) -> Path:
 def optional_text(value, context: str) -> None:
     if value is not None and (not isinstance(value, str) or "\x00" in value):
         raise InputError(f"{context} must be text or null")
+
+
+def category_parents(rows: dict[str, Object]) -> dict[str, str | None]:
+    check_erpnext_root(rows, "parent_item_group")
+    parents = {}
+    for name, row in rows.items():
+        parent = row.get("parent_item_group")
+        optional_text(parent, "category.parent_item_group")
+        require(not parent or parent in rows, "catalog category parent is missing")
+        parents[name] = parent or None
+    checked: set[str] = set()
+    for name in parents:
+        trail: set[str] = set()
+        while name is not None and name not in checked:
+            require(name not in trail, "catalog category hierarchy contains a cycle")
+            trail.add(name)
+            name = parents[name]
+        checked.update(trail)
+    return parents
 
 
 def text_fields(
@@ -207,7 +227,7 @@ class SnapshotInputs:
             records(self.projected.get("items"), "projection items"),
             lambda row: code(row.get("item_code")),
         )
-        self.categories = unique_index(
+        raw_categories = unique_index(
             records(self.projected.get("item_groups"), "projection item groups"),
             lambda row: string(row.get("name"), "category.name"),
         )
@@ -215,14 +235,21 @@ class SnapshotInputs:
             records(self.projected.get("batches"), "projection batches"),
             lambda row: string(row.get("name"), "batch.name"),
         )
-        for row in self.categories.values():
-            optional_text(row.get("parent_item_group"), "category.parent_item_group")
+        parents = category_parents(raw_categories)
         for row in self.lots.values():
             code(row.get("item"))
             optional_text(row.get("expiry_date"), "batch.expiry_date")
         self.item_refs: dict[str, str] = {}
         self.projection = defaultdict(list)
-        self.stock_by_place = self.check_stock()
+        self.stock_by_place = self.check_stock(raw_categories)
+        self.category_parents = {
+            name: category_ref(parent)
+            for name, parent in parents.items()
+            if name != ERPNEXT_ROOT
+        }
+        self.item_categories = {
+            code: category_ref(item["category"]) for code, item in self.items.items()
+        }
         room_amounts = defaultdict(list)
         for (place, item), qty in self.stock_by_place.items():
             room_amounts[self.parent_room(place), item].append(qty)
@@ -350,7 +377,7 @@ class SnapshotInputs:
         unit = base_unit(self.items[item]["stock_uom"])
         return quantity(value, UNIT_SCALES[unit], aggregate=aggregate)
 
-    def check_stock(self) -> dict:
+    def check_stock(self, raw_categories: dict[str, Object]) -> dict:
         require(
             self.items.keys() == self.raw_items.keys(),
             "catalog and projection item sets differ",
@@ -386,7 +413,7 @@ class SnapshotInputs:
                 )
                 and disabled == raw_disabled
                 and item["category"] == raw["item_group"]
-                and item["category"] in self.categories,
+                and item["category"] in raw_categories,
                 "catalog item metadata disagrees with the initial-count projection",
             )
             require(

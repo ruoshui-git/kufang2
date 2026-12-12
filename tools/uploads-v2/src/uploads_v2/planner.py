@@ -9,6 +9,7 @@ from datetime import date
 from typing import Any
 
 from .basis import Basis, BasisClient, Identities, Selection, fetch_basis, unique_index
+from .categories import ERPNEXT_ROOT, category_ref, check_erpnext_root
 from .model import (
     MAX_BODY,
     MAX_ROWS,
@@ -88,6 +89,7 @@ class Planner:
     selection: Selection = field(default_factory=Selection)
     changes: dict[tuple[str, str], Object] = field(default_factory=dict)
     new_items: dict[str, Object] = field(init=False)
+    categories: dict[str, Object] = field(init=False)
     reuse: dict[str, str] = field(default_factory=dict)
     item_refs: dict[str, str] = field(default_factory=dict)
     new_places: set[str] = field(default_factory=set)
@@ -117,6 +119,18 @@ class Planner:
         self.new_items = unique_index(
             package.fixture("new_items"), lambda row: row["seed_key"]
         )
+        self.categories = unique_index(
+            package.fixture("categories", optional=True),
+            lambda row: string(row.get("name"), "category label"),
+        )
+        check_erpnext_root(self.categories, "parent")
+        for ref, row in self.categories.items():
+            previous = row.get("rename_from")
+            if previous == ERPNEXT_ROOT or (ref == ERPNEXT_ROOT and previous):
+                raise InputError(
+                    "ERPNext item-group root cannot take part in a reviewed rename"
+                )
+        self.categories.pop(ERPNEXT_ROOT, None)
         self.stock_targets = package.fixture("stock_targets")
         self.moves = object_(
             self.inputs.extras.get("movements_file", {}), "movements file"
@@ -309,12 +323,10 @@ class Planner:
             category = spec.get(
                 "category", override.get("item_group", row.get("item_group"))
             )
-            if category is not None:
-                self.select_category(category)
-        for change in self.inputs.package.fixture("categories", optional=True):
+            self.select_category(category)
+        for change in self.categories.values():
             self.select_category(change["name"])
-            if change.get("parent"):
-                self.select_category(change["parent"])
+            self.select_category(change.get("parent"))
         for ref, spec in self.updates.items():
             self.select_item(ref)
             if source_ref := spec.get("ti_import_ref"):
@@ -336,7 +348,10 @@ class Planner:
         for ref in CODE_TOKEN.findall(value):
             self.select_item(ref)
 
-    def select_category(self, ref: str) -> None:
+    def select_category(self, ref: str | None) -> None:
+        ref = category_ref(ref)
+        if ref is None:
+            return
         row = object_(
             self.ids.section("categories").get(ref), "reviewed category mapping"
         )
@@ -346,6 +361,7 @@ class Planner:
             )
 
     def category(self, ref: str | None) -> str | None:
+        ref = category_ref(ref)
         if ref is None:
             return None
         spec = object_(
@@ -586,10 +602,7 @@ class Planner:
                 self.verify("place", identifier)
 
     def write_categories(self) -> None:
-        fixtures = unique_index(
-            self.inputs.package.fixture("categories", optional=True),
-            lambda r: r["name"],
-        )
+        fixtures = self.categories
         done: set[str] = set()
 
         def visit(ref: str, trail: frozenset[str]) -> None:
