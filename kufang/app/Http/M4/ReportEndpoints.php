@@ -25,13 +25,14 @@ final class ReportEndpoints
         'GET /browse/damage', 'GET /browse/loans', 'GET /browse/movements', 'GET /browse/counts',
         'GET /browse/activities', 'GET /browse/reconciliation', 'GET /saved-views', 'GET /saved-views/{id}',
         'GET /saved-views/{id}/run', 'GET /operator/places',
-        'GET /operator/loans/{E}/history', 'GET /operator/activities/{id}',
+        'GET /operator/loans/{E}/history', 'GET /operator/activities/{id}', 'GET /operator/dashboard-list',
     ];
 
     public const WRITES = ['POST /saved-views', 'PUT /saved-views/{id}', 'DELETE /saved-views/{id}'];
 
     public const PAGES = [
         '/dashboard' => ['dashboard', 'Dashboard', 'GET /dashboard'],
+        '/dashboard/lists' => ['dashboard.lists', 'DashboardList', 'GET /operator/dashboard-list'],
         '/browse/stock' => ['browse.stock', 'ReportBrowse', 'GET /browse/stock'],
         '/browse/expiry' => ['browse.expiry', 'ReportBrowse', 'GET /browse/expiry'],
         '/browse/locations' => ['browse.locations', 'ReportBrowse', 'GET /browse/locations'],
@@ -79,6 +80,9 @@ final class ReportEndpoints
         }
         if ($command === 'GET /operator/activities/{id}') {
             return (new OperatorActivityDetail($store, $access, new ReportAccess($store, $access, $now), $now))->read($target['id'], $query);
+        }
+        if ($command === 'GET /operator/dashboard-list') {
+            return (new OperatorDashboard($store, $access, $now))->list($query);
         }
         if ($command === 'GET /dashboard' && array_key_exists('profile', $query)) {
             return (new OperatorDashboard($store, $access, $now))->read($query);
