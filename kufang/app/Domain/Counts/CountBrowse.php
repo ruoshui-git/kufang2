@@ -29,6 +29,17 @@ final class CountBrowse
         return array_values($ids);
     }
 
+    /** @param list<string> $places Already resolved visible place references. */
+    public function requireCountPlaces(array $places): void
+    {
+        $this->access->action('count', $places);
+        foreach ($places as $place) {
+            $row = $this->access->places[$place];
+            ApiError::require($row->storable && $this->access->active($place), 'PLACE_INELIGIBLE');
+            ApiError::require($row->room_id !== null && $this->access->places[$row->room_id]->phase === 'live', 'ROOM_PHASE');
+        }
+    }
+
     /** @param array<string, mixed> $filter
      * @return array<array-key, mixed>
      */
@@ -57,12 +68,7 @@ final class CountBrowse
         }
         $inventory = new InventoryRead($this->store, $this->access, $this->now);
         $stockFilter = $this->visibleFilters($inventory, $filter);
-        $this->access->action('count', $places);
-        foreach ($places as $place) {
-            $row = $this->access->places[$place];
-            ApiError::require($row->storable && $this->access->active($place), 'PLACE_INELIGIBLE');
-            ApiError::require($row->room_id !== null && $this->access->places[$row->room_id]->phase === 'live', 'ROOM_PHASE');
-        }
+        $this->requireCountPlaces($places);
         // The editor can browse the scope before the native preview pins the observation.
         [$effective] = (new Posting($this->store, $this->access, [], $this->now))->time($filter['observedAt'], $places);
         $rows = $filter['placeId'] === null ? $places : array_values(array_intersect($places, [$filter['placeId']]));

@@ -21,10 +21,15 @@ function observeCsp(page: Page) {
   })
 }
 
-async function audit(page: Page, state: string, screenshot = false) {
+async function audit(page: Page, state: string, screenshot = false, dialog = false) {
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
-  await expect(page.getByRole('main')).toHaveCount(1)
-  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
+  if (dialog) {
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(0)
+  } else {
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
+  }
   const { violations, incomplete } = await new AxeBuilder({ page }).analyze()
   if (violations.length || incomplete.length) {
     const summarize = (issues: typeof violations) => issues.map(({ id, impact, nodes }) => ({
@@ -142,7 +147,7 @@ test('axe matrix for administration, inventory and every R1 operations page', as
 
   const routes = [
     ['admin', '/admin'], ['catalog', '/admin/catalog'], ['catalog-item', `/admin/catalog/items/${seed.lamp}`],
-    ['places', '/admin/places'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
+    ['places', '/warehouse?view=structure'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
     ['people', '/admin/people'], ['activities', '/admin/activities'],
     ['access', '/admin/access'], ['account', `/admin/access/${seed.outsider.accountId}`],
     ['holdings', '/browse/stock?profile=operator'], ['operations', '/operations'],
@@ -358,7 +363,7 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await activate(page, review)
   const warning = form.getByRole('alert')
   await expect(warning).toBeFocused()
-  await audit(page, 'place-move-confirmation', true)
+  await audit(page, 'place-move-confirmation', true, true)
   await page.keyboard.press('Tab')
   await focusedTarget(form.getByRole('button', { name: '确认移动' }))
   await page.keyboard.press('Escape')

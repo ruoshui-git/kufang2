@@ -24,7 +24,7 @@ final class OperatorPlaces
     /** @param array<array-key,mixed> $raw
      * @return array<string,mixed>
      */
-    public function browse(array $raw): array
+    public function browse(array $raw, string $resource = 'operator-places'): array
     {
         $filter = Wire::normalize((object) ($raw + ['limit' => '50']), [
             'parentId' => '?uuid', 'q' => '?text', 'limit' => 'pageLimit', 'cursor' => '?nonempty',
@@ -67,7 +67,7 @@ final class OperatorPlaces
             }
             $rows[] = ['row' => $row, 'order' => [$rank, $codePath, $id]];
         }
-        $page = PageCursor::page($this->access, 'operator-places', $filter, $rows, static fn ($entry) => $entry['order']);
+        $page = PageCursor::page($this->access, $resource, $filter, $rows, static fn ($entry) => $entry['order']);
         $page['rows'] = array_map(static fn ($entry) => $entry['row'] + ['childCount' => $children[$entry['row']['id']] ?? 0], $page['rows']);
 
         return $page;

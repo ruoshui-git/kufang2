@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { kinds, placeName } from '../admin'
-import type { PlaceScope } from '../wire'
+import type { StructureScope } from '../warehouse'
 
-export type AdminBranch = PlaceScope & { listed: boolean; goLive: boolean; children: AdminBranch[] }
+export type AdminBranch = StructureScope & { listed: boolean; goLive: boolean; children: AdminBranch[] }
 defineProps<{ branch: AdminBranch }>()
 const emit = defineEmits<{ select: [id: string]; child: [id: string] }>()
 </script>
@@ -14,8 +14,9 @@ const emit = defineEmits<{ select: [id: string]; child: [id: string] }>()
         type="button" @click="emit('select', branch.id)">{{ placeName(branch) }}</UButton>
       <span v-else class="break-anywhere">{{ placeName(branch) }}</span>
       <small class="muted">{{ kinds[branch.kind] }}<template v-if="!branch.active"> · 已停用</template></small>
+      <a class="text-link touch" :href="branch.stockHref">查看库存</a>
       <a v-if="branch.goLive" class="text-link touch" :href="`/admin/places/rooms/${branch.id}/go-live`">启用库房</a>
-      <UButton v-if="branch.manageable && branch.active" class="touch" color="neutral" variant="outline" size="sm"
+      <UButton v-if="branch.editable" class="touch" color="neutral" variant="outline" size="sm"
         type="button" :aria-label="`添加下级 · ${branch.label}`" @click="emit('child', branch.id)">添加下级</UButton>
     </div>
     <ul v-if="branch.children.length" class="place-children stack">
