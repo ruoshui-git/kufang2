@@ -9,7 +9,7 @@ import ItemTraceList from '../components/ItemTraceList.vue'
 import ItemDetailMedia from '../components/media/ItemDetailMedia.vue'
 import { decimal, type Cover } from '../components/browse/stockRegistry'
 import { detailUnitName } from '../components/detailLabels'
-import { reportPath, type Totals } from '../reportBrowse'
+import { navigationCutoff, reportPath, type Totals } from '../reportBrowse'
 import type { Session } from '../wire'
 
 const props = defineProps<{ session: Session; canEditItem: boolean; data: {
@@ -21,9 +21,11 @@ const props = defineProps<{ session: Session; canEditItem: boolean; data: {
   thumbnail: Cover | null
   links: { label: string; href: string }[]
 } }>()
-const placeId = new URLSearchParams(window.location.search).get('placeId')
-const scope = computed(() => ({ profile: 'operator', itemId: props.data.item.id, placeId }))
-const stockScope = computed(() => ({ ...scope.value, asOf: props.data.stock.asOf }))
+const selectors = new URLSearchParams(window.location.search)
+const placeId = selectors.get('placeId')
+const asOf = computed(() => navigationCutoff({ asOf: selectors.get('asOf'), asOfDay: selectors.get('asOfDay') }, props.data.stock.asOf))
+const stockScope = computed(() => ({ profile: 'operator', placeId, asOf: asOf.value }))
+const scope = computed(() => ({ ...stockScope.value, itemId: props.data.item.id }))
 const media = computed(() => props.data.links.find(link => link.href.startsWith(`/items/${props.data.item.id}/media`))?.href)
 const provenance = computed(() => props.data.links.filter(link => link.href.startsWith('/events/')))
 const tracking = { none: '不追踪', lot: '批次', serial: '序列号' }
@@ -32,7 +34,7 @@ const metrics = [{ key: 'available', label: '可用' }, { key: 'loaned', label: 
 const stock = computed(() => props.data.stock.totals.byUnit.length ? props.data.stock.totals.byUnit
   : [{ baseUnit: props.data.item.baseUnit, quantities: {} }])
 const stockAction = computed(() => ({ label: '查看库存', icon: 'i-lucide-package',
-  to: reportPath('/browse/stock', { ...stockScope.value, locationDetail: placeId ? true : null }), external: true }))
+  to: reportPath('/browse/stock', { ...scope.value, locationDetail: placeId ? true : null }), external: true }))
 const primary = computed(() => props.canEditItem
   ? { label: '编辑物品资料', to: `/admin/catalog/items/${props.data.item.id}`, icon: 'i-lucide-pencil' }
   : stockAction.value)
@@ -46,7 +48,7 @@ const actions = computed(() => [
 <template>
   <Head :title="data.item.name" />
   <Shell :session="session" :title="data.item.name">
-    <DetailHeader title="物品详情" :back="{ label: '返回库存', to: reportPath('/browse/stock', { profile: 'operator', placeId, locationDetail: placeId ? true : null }) }"
+    <DetailHeader title="物品详情" :back="{ label: '返回库存', to: reportPath('/browse/stock', { ...stockScope, locationDetail: placeId ? true : null }) }"
       :primary="primary" :actions="actions" />
     <ItemDetailMedia :href="media" :cover="data.thumbnail" :name="data.item.name">
       <div class="stack">
@@ -79,10 +81,10 @@ const actions = computed(() => [
         <p class="text-muted text-sm">库存截至 <ListDate :value="data.stock.asOf" cutoff /></p>
       </div>
     </ItemDetailMedia>
-    <ItemDetailReport view="locations" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+    <ItemDetailReport view="locations" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     <template v-if="data.item.tracking !== 'none'">
-      <ItemTraceList v-if="!placeId" :item-id="data.item.id" :tracking="data.item.tracking" />
-      <ItemDetailReport v-else :view="data.item.tracking" :scope="stockScope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
+      <ItemTraceList v-if="!placeId && !asOf" :item-id="data.item.id" :tracking="data.item.tracking" />
+      <ItemDetailReport v-else :view="data.item.tracking" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     </template>
     <ItemDetailReport view="movements" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />
     <ItemDetailReport view="loans" :scope="scope" :unit-labels="data.unitLabels" :base-unit="data.item.baseUnit" />

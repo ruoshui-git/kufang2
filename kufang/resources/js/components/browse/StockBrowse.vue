@@ -25,7 +25,7 @@ import {
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
 import { listDate, siteCutoffTime, unitName } from '../../locale'
-import { filterLabels, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
+import { filterLabels, navigationCutoff, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
 import { defaultPeriod } from '../../reportPeriods'
 import type { Category, ScanMatch, Session } from '../../wire'
 
@@ -76,8 +76,12 @@ const stockRegistry = computed(() => ({
     href(row: OperatorRow) {
       const itemId = Array.isArray(row.id) ? row.id[1] : null
       if (!itemId || row.cells.locationCount === '1' || row.cells.locationCount == null) return
-      const { asOf, asOfDay, placeId, placeIds } = result.value?.query ?? {}
-      return reportPath('/browse/locations', { profile: 'operator', itemId, asOf, asOfDay, placeId, placeIds })
+      if (!result.value) return
+      const { query, asOf: cutoff } = result.value
+      const asOf = navigationCutoff(query, cutoff)
+      if (asOf && !props.stockUi?.catalog && !itemLink(row)) return
+      const { profile, placeId, placeIds } = query
+      return reportPath('/browse/locations', { profile, itemId, asOf, placeId, placeIds })
     },
   },
   baseUnit: { ...stockColumns.baseUnit, format: (row: OperatorRow) => unitLabel(String(row.cells.baseUnit ?? '—')) },
@@ -171,10 +175,20 @@ function unitLabel(code: string) {
 
 function rowHref(row: OperatorRow) {
   if (identityColumn.value !== 'itemName') return documentHref(row)
+  if (!result.value) return
+  const { query, asOf: cutoff } = result.value
+  const asOf = navigationCutoff(query, cutoff)
   const linked = itemLink(row)?.href
-  if (linked || !Array.isArray(row.id) || (historical.value && !props.stockUi?.catalog)) return linked
+  if (linked) {
+    const url = new URL(linked, location.origin)
+    url.searchParams.delete('asOfDay')
+    if (asOf) url.searchParams.set('asOf', asOf)
+    else url.searchParams.delete('asOf')
+    return url.pathname + url.search + url.hash
+  }
+  if (!Array.isArray(row.id) || (asOf && !props.stockUi?.catalog)) return
   const [placeId, item] = row.id
-  return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? appliedCriteria.value.placeId }) : undefined
+  return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? query.placeId, asOf }) : undefined
 }
 
 function chooseCategory(ids: string[], category: Category) {

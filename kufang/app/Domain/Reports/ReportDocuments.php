@@ -237,6 +237,10 @@ final class ReportDocuments
         $query->leftJoin('event_attribution as a', static fn ($join) => $join
             ->on('a.event_id', '=', 'e.id')->where('a.role', 'activity'))->addSelect('a.activity_id');
         $this->visibility->selectActivityScope($query, 'a.activity_id');
+        if ($this->operator && (isset($this->query['from']) || isset($this->query['through']))) {
+            $query->leftJoin('activity as linked_activity', 'linked_activity.id', '=', 'a.activity_id')
+                ->addSelect('linked_activity.starts_on as activity_starts_on', 'linked_activity.ends_on as activity_ends_on');
+        }
         if ($this->view === 'movements' || ($this->operator && $this->view === 'loans')) {
             $this->text($query, 'a.label', 'activity_label');
         }
@@ -673,7 +677,7 @@ final class ReportDocuments
             '_oversizedText' => $this->budget !== null && ReportExportBudget::oversized($activity),
             'itemIds' => [], 'placeIds' => $scope, 'activityIds' => [$activity->id => true], 'eventIds' => $movements,
             'movementIds' => $movements, 'loanIds' => $loans,
-            'links' => $this->operator ? [['label' => '查看活动', 'href' => '/activities/'.$activity->id]] : [],
+            'links' => $this->operator ? [['label' => '查看活动', 'href' => $this->activityHref($activity->id, $places)]] : [],
             'groupKeys' => ['type' => $activity->type_id],
             'cells' => ['activity' => $activity->label, 'type' => $activity->type_label,
                 'archived' => $activity->archived, 'from' => $activity->starts_on, 'through' => $activity->ends_on,
@@ -812,6 +816,7 @@ final class ReportDocuments
         $history = ['recordId' => $id, 'asOf' => $this->cutoff];
         if ($this->operator) {
             $history['profile'] = 'operator';
+            $history += array_intersect_key($this->query, ['from' => true, 'through' => true]);
         }
         if ($this->view === 'loans') {
             $history['state'] = 'all';
@@ -881,11 +886,28 @@ final class ReportDocuments
             $row['activityIds'] = [$event->activity_id => true];
             $row['placeIds'] += array_fill_keys($scope, true);
             if ($this->operator) {
-                $row['links'][] = ['label' => '查看活动', 'href' => '/activities/'.$event->activity_id];
+                $overlapsPeriod = (! isset($this->query['from'], $event->activity_ends_on) || $event->activity_ends_on >= $this->query['from'])
+                    && (! isset($this->query['through'], $event->activity_starts_on) || $event->activity_starts_on <= $this->query['through']);
+                $row['links'][] = ['label' => '查看活动', 'href' => $this->activityHref($event->activity_id, $scope, $overlapsPeriod)];
             }
         }
 
         return true;
+    }
+
+    /** @param list<string> $scope */
+    private function activityHref(string $id, array $scope, bool $includePeriod = true): string
+    {
+        $criteria = $this->historical ? ['asOf' => $this->cutoff] : [];
+        if ($includePeriod) {
+            $criteria += array_intersect_key($this->query, ['from' => true, 'through' => true]);
+        }
+        if (isset($this->query['placeId']) && $this->visibility->activityInPlaces($scope, $this->query)) {
+            $criteria['placeId'] = $this->query['placeId'];
+        }
+        $query = http_build_query($criteria);
+
+        return '/activities/'.$id.($query === '' ? '' : '?'.$query);
     }
 
     private function groupsByActivity(): bool

@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 import { test } from './worker-fixture.ts'
-import { fixtureOrigin, lampName, seedScenario, synthetic } from './fixtures.ts'
+import { fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M4 report acceptance uses the native ledger and HTTP authorization.')
 
@@ -57,8 +57,11 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await expect(page).toHaveURL(url => !!url.searchParams.get('from')?.endsWith('-01') && url.searchParams.get('placeId') === seed.origin)
   await evidence('m4-dashboard')
   await page.getByRole('link', { name: '查看库存', exact: true }).click()
-  await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
+  await expect(page).toHaveURL(url => url.pathname === '/browse/stock' && !url.searchParams.has('asOf') && !url.searchParams.has('asOfDay'))
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()
+  await expect(page.getByLabel('生效筛选条件')).toContainText('当前查询')
+  const { asOf } = await wire<{ asOf: string }>(page.request, `/browse/stock?placeId=${seed.origin}`)
+  await page.goto(`/browse/stock?placeId=${seed.origin}&asOf=${encodeURIComponent(asOf)}`)
   await expect(page.getByLabel('生效筛选条件')).toContainText('历史查询')
   const applied = page.getByLabel('生效筛选条件')
   await expect.soft(applied).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)

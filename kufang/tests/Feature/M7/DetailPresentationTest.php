@@ -131,7 +131,7 @@ test('item detail table queries preserve the item cut-off and readable place and
     $checkout = post('/loans', ['memberId' => uid(Fixture::MEMBER), 'lines' => [
         line(ITEM, '2') + ['from' => uid(A), 'loanAllocationIds' => [uid(1911)]],
     ]])['eventId'];
-    $item = get('/operator/items/'.uid(ITEM), actor: Fixture::WEST);
+    $item = get('/operator/items/'.uid(ITEM), ['asOfDay' => '2026-10-15'], actor: Fixture::WEST);
     $scope = ['profile' => 'operator', 'itemId' => uid(ITEM), 'limit' => 12];
     $holdings = $scope + ['asOf' => $item['stock']['asOf'], 'sort' => 'place',
         'columns' => 'placeCodePath,available,loaned,damaged,placeLabel,baseUnit'];

@@ -80,7 +80,7 @@ export function readPeriodPreset(account: string, lens: string): PeriodPreset | 
 }
 
 export function defaultPeriod(search: URLSearchParams, account: string, lens: string, today: string) {
-  if (search.has('from') || search.has('through')) return
+  if (search.has('from') || search.has('through') || search.has('asOf') || search.has('asOfDay')) return
   const key = readPeriodPreset(account, lens)
   if (!key || key === 'manual' || (key === 'current-month' && lens !== 'dashboard')) return
   const bounds = resolvePeriod(key, today)

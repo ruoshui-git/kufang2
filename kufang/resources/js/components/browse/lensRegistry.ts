@@ -14,7 +14,7 @@ const date = (key: string, precision: 'day' | 'minute' = 'day') => column(key, {
 })
 const time = date('effectiveAt', 'minute')
 export function documentHref(row: OperatorRow) {
-  return row.links.find(link => /^\/(events|loans|counts|activities)\//.test(link.href))?.href
+  return row.links.find(link => /^\/(?:events|loans|counts|activities)\/|^\/browse\/(?:movements|loans|counts)\?/.test(link.href))?.href
 }
 
 const record = { ...title('recordId'), href: documentHref }

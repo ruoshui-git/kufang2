@@ -8,6 +8,7 @@ use App\Domain\Catalog\OperatorUnits;
 use App\Domain\Intake\OperatorIntakeEvidence;
 use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Reports\ReportBrowse;
+use App\Domain\Reports\ReportQuery;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
@@ -42,11 +43,15 @@ final class OperatorResourceEndpoints
      */
     private static function item(Store $store, Access $access, OperatorIntakeEvidence $evidence, string $id, array $query, string $now): array
     {
-        $place = Wire::normalize((object) $query, ['placeId' => '?uuid'])['placeId'];
+        $filter = Wire::normalize((object) $query, ['placeId' => '?uuid'] + ReportQuery::CUTOFF_SELECTORS);
+        ReportQuery::validateCutoffSelectors($filter);
+        $place = $filter['placeId'];
         if ($place !== null) {
             $access->visiblePlace($place);
         }
         $item = (new CatalogQueries($store, $access))->item($id);
+        $cutoff = ReportQuery::cutoff($filter, $now);
+        $pin = ReportQuery::navigationCutoff($filter, $cutoff);
         $conversions = $item['conversions'];
         unset($item['conversions']);
         $catalog = $access->mode('catalog_read') === 'direct';
@@ -55,7 +60,7 @@ final class OperatorResourceEndpoints
         }
         $codes = [$item['baseUnit'], ...array_column($conversions, 'entryUnit')];
         $labels = $catalog ? $store->table('unit')->whereIn('code', $codes)->pluck('label', 'code')->all() : [];
-        $criteria = ['profile' => 'operator', 'itemId' => $id, 'placeId' => $place];
+        $criteria = ['profile' => 'operator', 'itemId' => $id, 'placeId' => $place] + $pin;
         $links = [];
         foreach (['stock' => '查看库存', 'locations' => '查看库位', 'movements' => '查看货物流动', 'loans' => '查看借用'] as $view => $label) {
             $links[] = ['label' => $label, 'href' => '/browse/'.$view.'?'.http_build_query($criteria)];
@@ -63,7 +68,7 @@ final class OperatorResourceEndpoints
         if ($item['tracking'] === 'lot') {
             $links[] = ['label' => '批次与效期', 'href' => '/browse/expiry?'.http_build_query($criteria)];
         }
-        if ($access->visibleCatalogReferences([$id]) !== []) {
+        if ($pin === [] && $access->visibleCatalogReferences([$id]) !== []) {
             $links[] = ['label' => '图库与附件', 'href' => '/items/'.$id.'/media'.($place === null ? '' : '?placeId='.$place)];
         }
         foreach ($evidence->itemEvents($id, $place) as $event) {
@@ -73,6 +78,6 @@ final class OperatorResourceEndpoints
         [$thumbnail] = ItemCoverBatch::project($store, $access, [['itemId' => $id, 'placeId' => $place]]);
 
         return ['item' => $item, 'conversions' => $conversions, 'unitLabels' => (object) $labels,
-            'stock' => ['asOf' => $now, 'totals' => $totals], 'thumbnail' => $thumbnail, 'links' => $links];
+            'stock' => ['asOf' => $cutoff, 'totals' => $totals], 'thumbnail' => $thumbnail, 'links' => $links];
     }
 }

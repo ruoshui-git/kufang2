@@ -39,46 +39,51 @@ final class OperatorDashboard
      */
     private function dashboard(array $raw, bool $forPage): array
     {
-        $period = Wire::normalize((object) array_intersect_key($raw, ['from' => true, 'through' => true]),
-            ['from' => '?date', 'through' => '?date']);
+        $periodFields = ['from' => '?date', 'through' => '?date'];
+        $period = Wire::normalize((object) array_intersect_key($raw, $periodFields), $periodFields);
         $allowed = array_diff_key($raw, $period);
-        $filter = Wire::normalize((object) array_intersect_key($allowed, ['profile' => true, 'placeId' => true, 'uncategorized' => true]),
-            ['profile' => 'operator', 'placeId' => '?uuid', 'uncategorized' => '?queryBool']);
+        $fields = ['profile' => 'operator', 'placeId' => '?uuid', 'uncategorized' => '?queryBool'] + ReportQuery::CUTOFF_SELECTORS;
+        $filter = Wire::normalize((object) array_intersect_key($allowed, $fields), $fields);
         $unknown = array_diff_key($allowed, $filter, ['categoryIds' => true]);
         ksort($unknown, SORT_STRING);
         ApiError::require($unknown === [], 'INVALID_FIELD', '/'.array_key_first($unknown));
+        ReportQuery::validateCutoffSelectors($filter);
         $criteria = array_filter(['placeId' => $filter['placeId'], 'uncategorized' => $filter['uncategorized']], static fn ($value) => $value !== null);
         if (isset($raw['categoryIds'])) {
             $categories = OperatorReportQuery::normalize('stock', ['profile' => 'operator', 'categoryIds' => $raw['categoryIds']], http: true);
             $criteria['categoryIds'] = $categories['categoryIds'];
         }
-        $today = Wire::siteDate($this->now);
         ApiError::require(($period['from'] === null) === ($period['through'] === null), 'INVALID_FIELD',
             $period['from'] === null ? '/from' : '/through');
-        $from = $period['from'] ?? ReportQuery::shift($today, -6);
-        $through = $period['through'] ?? $today;
-        ApiError::require($through >= $from && $through <= ReportQuery::shift($from, 365), 'INVALID_FIELD', '/through');
+        if (isset($period['from'], $period['through'])) {
+            ApiError::require($period['through'] >= $period['from'] && $period['through'] <= ReportQuery::shift($period['from'], 365),
+                'INVALID_FIELD', '/through');
+        }
 
-        $base = ['profile' => 'operator', 'asOf' => $this->now] + $criteria;
+        $base = ['profile' => 'operator'] + $criteria;
         $stockQuery = OperatorReportQuery::normalize('locations', $base);
         $this->visibility->authorize('locations', $stockQuery);
-        ApiError::require($through <= $today, 'INVALID_TIME', '/through');
+        $cutoff = ReportQuery::cutoff($filter, $this->now);
+        $pin = ReportQuery::navigationCutoff($filter, $cutoff);
+        $base += $pin;
+        $day = Wire::siteDate($cutoff);
+        $movementPeriod = ['from' => $period['from'] ?? ReportQuery::shift($day, -6), 'through' => $period['through'] ?? $day];
 
-        $native = ReportDashboard::read($this->store, $this->access, $filter['placeId'], $this->now);
+        $native = ReportDashboard::read($this->store, $this->access, $filter['placeId'], $cutoff, historical: $pin !== []);
         $places = $this->visibility->places($stockQuery);
-        $movement = OperatorReportQuery::normalize('movements', ['from' => $from, 'through' => $through] + $base);
+        $movement = $movementPeriod + $base;
         $facets = new ReportDocumentFacets('movements');
-        [$recent, $recentDisplay] = $this->preview('movements', $movement, $places, $facets, includeMovementDisplay: $forPage);
+        [$recent, $recentDisplay] = $this->preview('movements', $movement, $places, $cutoff, $facets, includeMovementDisplay: $forPage);
         $kinds = [];
         foreach (((array) $facets->result())['kinds'] as $kind) {
-            $kinds[] = ['kind' => $kind['key'], 'count' => $kind['count'], 'href' => self::link('movements',
-                ['kind' => $kind['key'], 'from' => $from, 'through' => $through] + $base)];
+            $kinds[] = ['kind' => $kind['key'], 'count' => $kind['count'], 'href' => self::link('movements', ['kind' => $kind['key']] + $movement)];
         }
-        [$distribution, $empty] = $this->stockPanels($stockQuery, $base, $places);
-        [$expiry] = $this->preview('expiry', OperatorReportQuery::normalize('expiry', $base), $places);
-        [$loans] = $this->preview('loans', OperatorReportQuery::normalize('loans', ['state' => 'outstanding'] + $base), $places);
-        $restrictions = ReportRestrictions::list($this->store, $this->access, 'locations', $stockQuery, $this->now, false, false);
-        $restrictions[] = ['key' => 'movementPeriod', 'label' => '流动日期', 'value' => $from.' 至 '.$through];
+        [$distribution, $empty] = $this->stockPanels($stockQuery, $base, $places, $cutoff);
+        [$expiry] = $this->preview('expiry', $base, $places, $cutoff);
+        [$loans] = $this->preview('loans', ['state' => 'outstanding'] + $base, $places, $cutoff);
+        $restrictions = ReportRestrictions::list($this->store, $this->access, 'locations',
+            array_replace($stockQuery, ['asOfDay' => $filter['asOfDay']]), $cutoff, $pin !== [], false);
+        $restrictions[] = ['key' => 'movementPeriod', 'label' => '流动日期', 'value' => $movementPeriod['from'].' 至 '.$movementPeriod['through']];
 
         return [
             'data' => $native + ['operator' => [
@@ -90,16 +95,18 @@ final class OperatorDashboard
         ];
     }
 
-    /** @param array<string,mixed> $query
+    /** @param array<string,mixed> $criteria
      * @param  list<string>  $places
      * @return array{list<array<string,mixed>>,list<array<string,mixed>>}
      */
-    private function preview(string $view, array $query, array $places, ?ReportDocumentFacets $facets = null, bool $includeMovementDisplay = false): array
+    private function preview(string $view, array $criteria, array $places, string $cutoff, ?ReportDocumentFacets $facets = null, bool $includeMovementDisplay = false): array
     {
         $expiry = $view === 'expiry';
+        $query = OperatorReportQuery::normalize($view, $criteria);
+        $historical = isset($criteria['asOf']);
         $relation = $expiry
-            ? (new ReportStock($this->store, $this->access, $view, $query, $this->now, $places))->rows()
-            : (new ReportDocuments($this->store, $this->access, $this->visibility, $view, $query, $this->now, $places, false))->rows();
+            ? (new ReportStock($this->store, $this->access, $view, $query, $cutoff, $places))->rows()
+            : (new ReportDocuments($this->store, $this->access, $this->visibility, $view, $query, $cutoff, $places, $historical))->rows();
         $rows = [];
         $order = match ($view) {
             'expiry' => static fn ($row): array => [$row['cells']['last'], $row['id'][2], $row['id'][0]],
@@ -126,7 +133,7 @@ final class OperatorDashboard
                 : null;
         }, $rows);
         $covers = ItemCoverBatch::project($this->store, $this->access, $subjects);
-        $preview = array_map(static function (int $index, array $row) use ($view, $covers): array {
+        $preview = array_map(static function (int $index, array $row) use ($view, $covers, $criteria, $historical): array {
             $id = $row['id'];
             $cells = $row['cells'];
             [$title, $href] = match ($view) {
@@ -134,6 +141,11 @@ final class OperatorDashboard
                 'loans' => ['借用 '.$id, '/loans/'.$id],
                 default => [$cells['kind'].' · '.$id, '/events/'.$id],
             };
+
+            if ($historical) {
+                $href = self::link($view, $view === 'expiry' ? ['lotId' => $id[2], 'placeId' => $id[0]] + $criteria
+                    : ['recordId' => $id] + $criteria);
+            }
 
             return ['id' => $id, 'title' => $title, 'href' => $href,
                 'effectiveAt' => $cells['effectiveAt'] ?? null, 'dueOn' => $cells['dueOn'] ?? null,
@@ -163,7 +175,7 @@ final class OperatorDashboard
      * @param  list<string>  $places
      * @return array{list<array<string,mixed>>,array{count:string,rows:list<array<string,string>>}}
      */
-    private function stockPanels(array $query, array $base, array $places): array
+    private function stockPanels(array $query, array $base, array $places, string $cutoff): array
     {
         $catalog = $this->access->mode('catalog_read') === 'direct';
         $categories = $catalog ? $this->store->table('category')->get(['id', 'parent_id', 'label'])->keyBy('id')->all() : [];
@@ -171,7 +183,7 @@ final class OperatorDashboard
         $totals = ['category' => [], 'place' => []];
         $populated = [];
         $placesRoot = $query['placeId'];
-        foreach ((new ReportStock($this->store, $this->access, 'locations', $query, $this->now, $places))->rows() as $row) {
+        foreach ((new ReportStock($this->store, $this->access, 'locations', $query, $cutoff, $places))->rows() as $row) {
             $place = $row['id'][0];
             $populated[$place] = true;
             foreach ($this->access->path($place) as $ancestor) {
@@ -230,7 +242,8 @@ final class OperatorDashboard
         $empty = [];
         foreach ($places as $id) {
             if (! isset($populated[$id]) && $this->access->active($id)) {
-                $empty[] = ['placeId' => $id, 'codePath' => $placeReader->codePath($id), 'href' => '/places/'.$id];
+                $empty[] = ['placeId' => $id, 'codePath' => $placeReader->codePath($id),
+                    'href' => isset($base['asOf']) ? self::link('stock', ['placeId' => $id] + $base) : '/places/'.$id];
             }
         }
         usort($empty, static fn ($a, $b): int => [$a['codePath'], $a['placeId']] <=> [$b['codePath'], $b['placeId']]);

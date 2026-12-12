@@ -198,6 +198,10 @@ export function adaptQuery(view: View, source: ReportQuery, priorView = view) {
   return { query, dropped: [...new Set(dropped)] }
 }
 
+export function navigationCutoff(query: { asOf?: QueryValue; asOfDay?: QueryValue }, cutoff: string) {
+  return query.asOf != null || query.asOfDay != null ? cutoff : null
+}
+
 export function reportPath(path: string, query: ReportQuery) {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(query)) {

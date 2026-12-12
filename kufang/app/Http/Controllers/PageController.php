@@ -103,8 +103,9 @@ final class PageController
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
                         if ($component === 'OperatorItem') {
-                            $props['canEditItem'] = $access->mode('catalog_read') === 'direct'
-                                && $access->mode('catalog_write') === 'direct';
+                            $filter = InventoryQueries::query($request);
+                            $props['canEditItem'] = ! isset($filter['asOf']) && ! isset($filter['asOfDay'])
+                                && $access->mode('catalog_read') === 'direct' && $access->mode('catalog_write') === 'direct';
                         }
                         if ($component === 'Dashboard') {
                             $recentMovementDisplay = $data['recentMovementDisplay'];

@@ -9,7 +9,7 @@ import ListDate from '../components/ListDate.vue'
 import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
 import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
 import { listDate } from '../locale'
-import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
+import { navigationCutoff, reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
 import { defaultPeriod, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
 import type { Session } from '../wire'
 
@@ -19,6 +19,8 @@ const props = defineProps<{
   dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }
 }>()
 const initial = new URLSearchParams(location.search)
+const selectors = { asOf: initial.get('asOf'), asOfDay: initial.get('asOfDay') }
+const asOf = computed(() => navigationCutoff(selectors, props.data.asOf))
 const appliedPlace = initial.get('placeId')
 const appliedCategories = (initial.get('categoryIds') ?? '').split(',').filter(Boolean)
 const appliedUncategorized = initial.get('uncategorized') === 'true'
@@ -44,7 +46,15 @@ const scope = computed(() => [
   [categoryName.value, appliedUncategorized ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
 ].join(' · '))
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
-const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters }))
+const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters, asOf: props.data.asOf }))
+const linkScope = computed(() => ({ profile: 'operator', placeId: appliedPlace, asOf: asOf.value }))
+const movementHref = computed(() => {
+  const kindHref = props.data.operator?.kindCounts[0]?.href
+  if (!kindHref) return reportPath('/browse/movements', { ...linkScope.value, ...movementBounds.value })
+  const url = new URL(kindHref, location.origin)
+  url.searchParams.delete('kind')
+  return url.pathname + url.search
+})
 
 const quick = [
   { path: '/movements/new/receipt', label: '入库', icon: 'i-lucide-package-plus' },
@@ -56,14 +66,14 @@ const more = [
   ...props.data.actions.filter(action => !quick.some(entry => entry.path === action.href))
     .map(action => ({ label: action.label, to: action.href, external: true })),
   ...Object.entries(views).map(([view, label]) => ({
-    label, to: reportPath(`/browse/${view}`, { profile: 'operator', placeId: appliedPlace }), external: true,
+    label, to: view === 'movements' ? movementHref.value : reportPath(`/browse/${view}`, linkScope.value), external: true,
   })),
   { label: '已保存视图', to: '/saved-views', external: true },
 ]
 
 function dashboardPath(overrides: ReportQuery) {
   return reportPath('/dashboard', {
-    profile: 'operator', placeId: appliedPlace,
+    profile: 'operator', placeId: appliedPlace, ...selectors,
     categoryIds: appliedCategories,
     uncategorized: appliedUncategorized || null,
     from: initial.get('from'), through: initial.get('through'), ...overrides,
@@ -143,7 +153,7 @@ function applyPeriod() {
       </nav>
     </header>
 
-    <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
+    <OperatorDashboardPanels :data="data" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
           <UButton class="touch" color="neutral" variant="outline" type="button"

@@ -6,7 +6,7 @@ import BrowseTotals from '../browse/BrowseTotals.vue'
 import { decimal } from '../browse/stockRegistry'
 import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
+const props = defineProps<{ data: DashboardData; movementHref: string; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
@@ -24,14 +24,6 @@ const distributions = computed(() => panels.value?.distribution.map(({ dimension
 })) ?? [])
 const buckets = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value)?.buckets ?? [])
 const maximum = computed(() => Number(buckets.value[0]?.itemCount ?? '1'))
-const movementHref = computed(() => {
-  const first = panels.value?.kindCounts[0]?.href
-  if (!first) return '/browse/movements?profile=operator'
-  const url = new URL(first, location.origin)
-  url.searchParams.delete('kind')
-  return url.pathname + url.search
-})
-
 const stockTiles = computed(() => stockMetrics.map(metric => ({
   ...metric,
   amounts: (stock.value?.totals.byUnit ?? []).flatMap(({ baseUnit, quantities }) => quantities[metric.key] === undefined ? [] : [{

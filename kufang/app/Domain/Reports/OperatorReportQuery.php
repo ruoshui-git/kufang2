@@ -99,7 +99,7 @@ final class OperatorReportQuery
         foreach (['locationDetail' => $view === 'locations', 'lotDetail' => $grain['lotDetail'], 'serialDetail' => $grain['serialDetail']] as $key => $required) {
             ApiError::require(! $stock || ! $required || $query[$key], 'INVALID_FIELD', $path.'/'.$key);
         }
-        ApiError::require($query['asOf'] === null || $query['asOfDay'] === null, 'INVALID_FIELD', $path.'/asOfDay');
+        ReportQuery::validateCutoffSelectors($query, $path);
         ApiError::require(! isset($query['from'], $query['through']) || $query['from'] <= $query['through'], 'INVALID_FIELD', $path.'/through');
         ApiError::require(! isset($query['placeId'], $query['placeIds']), 'INVALID_FIELD', $path.'/placeIds');
         ApiError::require(! isset($query['kind'], $query['kinds']), 'INVALID_FIELD', $path.'/kinds');
