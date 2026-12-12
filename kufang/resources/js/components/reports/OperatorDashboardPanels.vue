@@ -22,7 +22,12 @@ const distributionTab = ref<'place' | 'category'>('place')
 const distributions = computed(() => panels.value?.distribution.map(({ dimension }) => ({
   value: dimension, label: dimension === 'place' ? '按库位' : '按类别',
 })) ?? [])
-const buckets = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value)?.buckets ?? [])
+const distribution = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value))
+const buckets = computed(() => distribution.value?.buckets ?? [])
+const truncatedDistribution = computed(() => distribution.value && Number(distribution.value.count) > buckets.value.length
+  ? distribution.value : null)
+const truncatedEmpty = computed(() => panels.value && Number(panels.value.emptyPlaces.count) > panels.value.emptyPlaces.rows.length
+  ? panels.value.emptyPlaces : null)
 const maximum = computed(() => Number(buckets.value[0]?.itemCount ?? '1'))
 const stockTiles = computed(() => stockMetrics.map(metric => ({
   ...metric,
@@ -110,6 +115,10 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
           </UPopover>
         </li>
       </ol>
+      <div v-if="truncatedDistribution" class="mt-2 flex flex-wrap items-center justify-between gap-x-3" data-dashboard-cap="distribution">
+        <span class="text-muted">前 10 个 · 共 {{ truncatedDistribution.count }} 个</span>
+        <UButton :to="truncatedDistribution.allHref" external variant="link" class="touch">查看全部</UButton>
+      </div>
       <UCollapsible class="mt-4">
         <UButton class="touch" color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down">空库位 · {{ panels.emptyPlaces.count }}</UButton>
         <template #content>
@@ -119,6 +128,10 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
               <ULink :to="place.href" external class="touch text-link">{{ place.codePath }}</ULink>
             </li>
           </ul>
+          <div v-if="truncatedEmpty" class="mt-2 flex flex-wrap items-center justify-between gap-x-3" data-dashboard-cap="empty">
+            <span class="text-muted">前 10 个 · 共 {{ truncatedEmpty.count }} 个</span>
+            <UButton :to="truncatedEmpty.allHref" external variant="link" class="touch">查看全部</UButton>
+          </div>
         </template>
       </UCollapsible>
     </UCard>

@@ -44,6 +44,15 @@ export interface BrowseResult {
   groups: { key: GroupKey; label: string; totals: Totals }[]
   nextCursor: string | null
 }
+export type DashboardBucket = { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }
+export type DashboardEmptyPlace = { placeId: string; codePath: string; href: string }
+export type DashboardDistribution = {
+  dimension: 'category' | 'place'; count: string; allHref: string; buckets: DashboardBucket[]
+}
+export type DashboardList = { asOf: string; count: string; nextCursor: string | null } & (
+  { panel: 'category' | 'place'; rows: DashboardBucket[] }
+  | { panel: 'empty'; rows: DashboardEmptyPlace[] }
+)
 export interface DashboardData {
   asOf: string
   restrictions: Restriction[]
@@ -51,8 +60,8 @@ export interface DashboardData {
   actions: { label: string; href: string }[]
   operator?: {
     restrictions: Restriction[]
-    distribution: { dimension: 'category' | 'place'; buckets: { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }[] }[]
-    emptyPlaces: { count: string; rows: { placeId: string; codePath: string; href: string }[] }
+    distribution: DashboardDistribution[]
+    emptyPlaces: { count: string; allHref: string; rows: DashboardEmptyPlace[] }
     kindCounts: { kind: string; count: string; href: string }[]
     recentEvents: DashboardRow[]
     expiryPreview: DashboardRow[]
