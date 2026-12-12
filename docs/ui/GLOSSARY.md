@@ -1,4 +1,4 @@
-# 单据用语 · M8 freeze draft
+# 单据用语 · M8
 
 **Verified · Inventory at `9add8d6`.** The source sweep was `rg -n '凭证' kufang/app kufang/resources kufang/routes`; locations below include visible controls, titles, table captions, status text, accessibility labels, server-provided captions and PDF-renderer text. [D-094](../project/DECISIONS.md#L926)
 
