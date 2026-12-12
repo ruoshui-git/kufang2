@@ -399,13 +399,16 @@ quality_gate() (
 )
 
 milestone_counts() {
-    python3 - "$reports" <<'PY'
+    python3 - "$reports" "$milestone" <<'PY'
 import json
 import re
 import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+baseline, minimum_tests, minimum_assertions, minimum_browser = (
+    ("M7", 590, 19_807, 210) if sys.argv[2] == "m8" else ("M6", 474, 15_816, 150)
+)
 totals = [0, 0]
 for profile in ("dev", "dev-2", "dev-3", "production"):
     log = (root / profile / "gate.log").read_text()
@@ -418,14 +421,14 @@ for profile in ("dev", "dev-2", "dev-3", "production"):
         totals[0] += tests
         totals[1] += assertions
 print(f"Pest native regression: {totals[0]} tests, {totals[1]} assertions")
-if totals[0] < 474 or totals[1] < 15816:
-    sys.exit("Pest native regression counts are below the M6 baseline.")
+if totals[0] < minimum_tests or totals[1] < minimum_assertions:
+    sys.exit(f"Pest native regression counts are below the {baseline} baseline.")
 
 stats = json.loads((root / "browser" / "results.json").read_text())["stats"]
 print(f"Playwright: {stats['expected']} passed, {stats['skipped']} skipped, "
       f"{stats['unexpected']} failed, {stats['flaky']} flaky")
-if stats["expected"] < 150 or stats["skipped"] != 4 or stats["unexpected"] or stats["flaky"]:
-    sys.exit("Playwright counts differ from the passing baseline.")
+if stats["expected"] < minimum_browser or stats["skipped"] != 4 or stats["unexpected"] or stats["flaky"]:
+    sys.exit(f"Playwright counts differ from the passing {baseline} baseline.")
 PY
 }
 
