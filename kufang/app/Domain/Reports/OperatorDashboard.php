@@ -6,6 +6,7 @@ use App\Domain\Access\Access;
 use App\Domain\Media\ItemCoverBatch;
 use App\Domain\Places\OperatorPlaces;
 use App\Domain\Shared\ApiError;
+use App\Domain\Shared\PageCursor;
 use App\Domain\Shared\Store;
 use App\Domain\Shared\Wire;
 
@@ -32,6 +33,74 @@ final class OperatorDashboard
     public function page(array $raw): array
     {
         return $this->dashboard($raw, forPage: true);
+    }
+
+    /** @param array<string,mixed> $raw
+     * @return array{asOf:string,panel:string,count:string,rows:list<array<string,mixed>>,nextCursor:?string}
+     */
+    public function list(array $raw): array
+    {
+        $fields = ['panel' => 'category|place|empty', 'placeId' => '?uuid', 'uncategorized' => '?queryBool']
+            + ReportQuery::CUTOFF_SELECTORS;
+        $filter = Wire::normalize((object) array_intersect_key($raw, $fields), $fields);
+        $unknown = array_diff_key($raw, $filter, ['categoryIds' => true, 'limit' => true, 'cursor' => true]);
+        ksort($unknown, SORT_STRING);
+        ApiError::require($unknown === [], 'INVALID_FIELD', '/'.array_key_first($unknown));
+        ApiError::require(isset($filter['panel']), 'INVALID_FIELD', '/panel');
+        if (isset($raw['categoryIds'])) {
+            $categories = OperatorReportQuery::normalize('stock', [
+                'profile' => 'operator', 'categoryIds' => $raw['categoryIds'],
+            ], http: true);
+            $filter['categoryIds'] = $categories['categoryIds'];
+        } else {
+            $filter['categoryIds'] = [];
+        }
+        $filter += ['uncategorized' => false];
+        $scope = array_filter([
+            'profile' => 'operator', 'placeId' => $filter['placeId'],
+            'categoryIds' => $filter['categoryIds'] ?: null,
+            'uncategorized' => $filter['uncategorized'] ? true : null,
+        ], static fn ($value) => $value !== null);
+        $query = OperatorReportQuery::normalize('locations', $scope);
+        $visibility = new ReportAccess($this->store, $this->access, $this->now);
+        $visibility->authorize('locations', $query);
+        if ($filter['panel'] === 'category') {
+            ApiError::require($this->access->mode('catalog_read') === 'direct', 'NOT_FOUND');
+        }
+
+        $paging = Wire::normalize((object) (array_intersect_key($raw, ['limit' => true, 'cursor' => true]) + ['limit' => '50']),
+            ['limit' => 'pageLimit', 'cursor' => '?nonempty']);
+        $cutoff = ReportQuery::cutoff($filter, $this->now, check: false);
+        $pin = ReportQuery::navigationCutoff($filter, $cutoff);
+        $criteria = $scope + $pin;
+        $stockQuery = OperatorReportQuery::normalize('locations', $criteria);
+        $places = $visibility->places($stockQuery);
+        $cursorFilter = $paging + [
+            'panel' => $filter['panel'], 'placeId' => $filter['placeId'],
+            'categoryIds' => $filter['categoryIds'], 'uncategorized' => $filter['uncategorized'],
+            'asOf' => $pin['asOf'] ?? null,
+            '_authRevision' => $this->access->authorizationRevision(),
+        ];
+        $position = PageCursor::position($this->access, 'operator-dashboard-list', $cursorFilter);
+        ReportQuery::cutoff($filter, $this->now);
+
+        [$distribution, $empty] = $this->stockPanels($stockQuery, $criteria, $places, $cutoff, full: true);
+        $allRows = $filter['panel'] === 'empty' ? $empty['rows'] : (array_column($distribution, 'buckets', 'dimension')[$filter['panel']] ?? []);
+        $count = count($allRows);
+        $key = $filter['panel'] === 'empty'
+            ? static fn (array $row): array => [$row['codePath'], $row['placeId']]
+            : static fn (array $row): array => [-(int) $row['itemCount'], $row['key'] ?? ''];
+        usort($allRows, static fn ($a, $b): int => $key($a) <=> $key($b));
+        if ($position !== null) {
+            $allRows = array_values(array_filter($allRows, static fn ($row): bool => $key($row) > $position));
+        }
+        $next = null;
+        if (count($allRows) > $paging['limit']) {
+            $allRows = array_slice($allRows, 0, $paging['limit']);
+            $next = PageCursor::token($this->access, 'operator-dashboard-list', $cursorFilter, $key($allRows[array_key_last($allRows)]));
+        }
+
+        return ['asOf' => $cutoff, 'panel' => $filter['panel'], 'count' => (string) $count, 'rows' => $allRows, 'nextCursor' => $next];
     }
 
     /** @param array<string,mixed> $raw
@@ -176,7 +245,7 @@ final class OperatorDashboard
      * @param  list<string>  $places
      * @return array{list<array<string,mixed>>,array{count:string,rows:list<array<string,string>>}}
      */
-    private function stockPanels(array $query, array $base, array $places, string $cutoff): array
+    private function stockPanels(array $query, array $base, array $places, string $cutoff, bool $full = false): array
     {
         $catalog = $this->access->mode('catalog_read') === 'direct';
         $categories = $catalog ? $this->store->table('category')->get(['id', 'parent_id', 'label'])->keyBy('id')->all() : [];
@@ -238,7 +307,9 @@ final class OperatorDashboard
                     'quantities' => $result['byUnit'], 'href' => self::link('locations', $drill)];
             }
             usort($rows, static fn ($a, $b): int => [(int) $b['itemCount'], $a['key'] ?? ''] <=> [(int) $a['itemCount'], $b['key'] ?? '']);
-            $distribution[] = ['dimension' => $dimension, 'buckets' => array_slice($rows, 0, 10)];
+            $distribution[] = ['dimension' => $dimension, 'count' => (string) count($rows),
+                'allHref' => self::dashboardListLink($dimension, $base),
+                'buckets' => $full ? $rows : array_slice($rows, 0, 10)];
         }
         $empty = [];
         foreach ($places as $id) {
@@ -249,7 +320,21 @@ final class OperatorDashboard
         }
         usort($empty, static fn ($a, $b): int => [$a['codePath'], $a['placeId']] <=> [$b['codePath'], $b['placeId']]);
 
-        return [$distribution, ['count' => (string) count($empty), 'rows' => array_slice($empty, 0, 10)]];
+        return [$distribution, ['count' => (string) count($empty), 'allHref' => self::dashboardListLink('empty', $base),
+            'rows' => $full ? $empty : array_slice($empty, 0, 10)]];
+    }
+
+    /** @param array<string,mixed> $criteria */
+    private static function dashboardListLink(string $panel, array $criteria): string
+    {
+        $query = ['panel' => $panel];
+        foreach (['placeId', 'categoryIds', 'uncategorized', 'asOf'] as $key) {
+            if (isset($criteria[$key]) && $criteria[$key] !== []) {
+                $query[$key] = is_array($criteria[$key]) ? implode(',', $criteria[$key]) : $criteria[$key];
+            }
+        }
+
+        return '/dashboard/lists?'.http_build_query($query, encoding_type: PHP_QUERY_RFC3986);
     }
 
     /** @param array<string,mixed> $criteria */
