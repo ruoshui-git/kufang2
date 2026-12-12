@@ -2,11 +2,13 @@
 import { useMediaQuery } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, api } from '../../api'
+import { categoryCriteria, categoryFilter, categoryForest, useCategories, type CategorySource } from '../../categories'
 import { listDate } from '../../locale'
 import { requireLogin } from '../../privacy'
 import { periodViews, reportPath, type View } from '../../reportBrowse'
 import type { PeriodChoice } from '../../reportPeriods'
-import type { CatalogUnit, Category, PageRows } from '../../wire'
+import type { CatalogUnit, PageRows } from '../../wire'
+import CategoryPicker from '../categories/CategoryPicker.vue'
 import OverlayMenuScope from '../OverlayMenuScope.vue'
 import ReportPeriodFields from '../reports/ReportPeriodFields.vue'
 import BrowseCutoff from './BrowseCutoff.vue'
@@ -15,7 +17,7 @@ import { lensSpec } from './lensRegistry'
 import { groupsFor, sortsFor } from './stockQuery'
 import { grainFields, itemStatusOptions, searchFields, statusOptions, trackingOptions, type BrowseLayout, type StockQuery } from './stockRegistry'
 
-const props = withDefaults(defineProps<{ initialPeriod?: PeriodChoice | null; query: StockQuery; layout: BrowseLayout; iconOnly?: boolean; view?: View }>(), { view: 'stock' })
+const props = withDefaults(defineProps<{ initialPeriod?: PeriodChoice | null; query: StockQuery; layout: BrowseLayout; iconOnly?: boolean; view?: View; categorySource?: CategorySource }>(), { view: 'stock' })
 const emit = defineEmits<{ apply: [query: StockQuery, labels: Record<string, string>, choice?: PeriodChoice | null] }>()
 const open = ref(false)
 const draft = ref<StockQuery>({})
@@ -25,10 +27,15 @@ const periodChoice = ref<PeriodChoice | null>(null)
 const periodEdited = ref(false)
 const periodValid = ref(true)
 const labels = ref<Record<string, string>>({})
-const categories = ref<Category[]>([])
+const localCategories = useCategories()
+const categories = props.categorySource ?? localCategories
+const categorySelection = computed({
+  get: () => categoryFilter(draft.value),
+  set: values => { draft.value = { ...draft.value, ...categoryCriteria(values) } },
+})
 const units = ref<CatalogUnit[]>([])
-const lookupStatus = ref({ categories: '', units: '' })
-const cursors = ref({ categories: '', units: '' })
+const lookupStatus = ref('')
+const cursors = ref('')
 const cutoffValid = ref(true)
 const mobile = useMediaQuery('(max-width: 599px)')
 const noGrouping = { value: '', label: '无' }
@@ -49,10 +56,9 @@ function edit(value: boolean) {
   }
   cutoffValid.value = true
   labels.value = {}
-  categories.value = []
   units.value = []
-  lookupStatus.value = { categories: '', units: '' }
-  cursors.value = { categories: '', units: '' }
+  lookupStatus.value = ''
+  cursors.value = ''
   lookup = new AbortController()
 }
 
@@ -90,39 +96,29 @@ function remember(id: string, label: string) {
   labels.value[id] = label
 }
 
-async function loadOptions(kind: 'categories' | 'units', more = false) {
+async function loadUnits(more = false) {
   const signal = lookup?.signal
-  if (!signal || lookupStatus.value[kind] === 'loading') return
-  lookupStatus.value[kind] = 'loading'
+  if (!signal || lookupStatus.value === 'loading') return
+  lookupStatus.value = 'loading'
   try {
-    const query = { cursor: more ? cursors.value[kind] : null }
-    if (kind === 'categories') {
-      const page = await api<PageRows<Category>>(reportPath('/catalog/categories', query), { signal })
-      if (signal.aborted) return
-      categories.value = [...(more ? categories.value : []), ...page.rows]
-      page.rows.forEach(row => remember(row.id, row.label))
-      cursors.value.categories = page.nextCursor ?? ''
-    } else {
-      const page = await api<PageRows<CatalogUnit>>(reportPath('/catalog/units', query), { signal })
-      if (signal.aborted) return
-      units.value = [...(more ? units.value : []), ...page.rows]
-      page.rows.forEach(row => remember(row.code, row.label))
-      cursors.value.units = page.nextCursor ?? ''
-    }
-    lookupStatus.value[kind] = 'ready'
+    const page = await api<PageRows<CatalogUnit>>(reportPath('/catalog/units', { cursor: more ? cursors.value : null }), { signal })
+    if (signal.aborted) return
+    units.value = [...(more ? units.value : []), ...page.rows]
+    page.rows.forEach(row => remember(row.code, row.label))
+    cursors.value = page.nextCursor ?? ''
+    lookupStatus.value = 'ready'
   } catch (error) {
     if (signal.aborted) return
     if (error instanceof ApiError && error.status === 401) requireLogin()
-    lookupStatus.value[kind] = error instanceof ApiError && [403, 404].includes(error.status) ? 'denied' : 'error'
+    lookupStatus.value = error instanceof ApiError && [403, 404].includes(error.status) ? 'denied' : 'error'
   }
-}
-
-function chooseOptions(kind: 'categories' | 'units', values: string[]) {
-  if (values.length <= 20) set(kind === 'categories' ? 'categoryIds' : 'baseUnits', values)
 }
 
 function apply() {
   if (!cutoffValid.value || !periodValid.value) return
+  if (props.view !== 'activities' && categorySelection.value.length) {
+    categorySelection.value = categoryForest(categories.rows.value).roots(categorySelection.value)
+  }
   emit('apply', draft.value, labels.value, periodEdited.value ? periodChoice.value : undefined)
   edit(false)
 }
@@ -150,22 +146,15 @@ onBeforeUnmount(() => lookup?.abort())
           </template>
           <template #catalog>
             <div class="browse-filter-form">
-              <UFormField label="分类">
-                <USelectMenu :model-value="picks('categoryIds')" :items="categories.map(item => ({ value: item.id, label: item.label }))" value-key="value"
-                  multiple placeholder="全部分类" class="w-full" :loading="lookupStatus.categories === 'loading'"
-                  :disabled="lookupStatus.categories === 'denied'" @update:open="$event && !lookupStatus.categories && loadOptions('categories')"
-                  @update:model-value="chooseOptions('categories', $event)" />
-              </UFormField>
-              <UButton v-if="cursors.categories || lookupStatus.categories === 'error'" type="button" variant="ghost" color="neutral" @click="loadOptions('categories', !!cursors.categories)">加载分类</UButton>
-              <UCheckbox label="包括未分类物品" :model-value="draft.uncategorized === true" @update:model-value="set('uncategorized', $event === true)" />
+              <CategoryPicker v-if="open" v-model="categorySelection" :source="categories" />
               <UFormField label="单位">
                 <USelectMenu :model-value="picks('baseUnits')" :items="units.map(item => ({ value: item.code, label: item.label }))" value-key="value"
-                  multiple placeholder="全部单位" class="w-full" :loading="lookupStatus.units === 'loading'"
-                  :disabled="lookupStatus.units === 'denied'" @update:open="$event && !lookupStatus.units && loadOptions('units')"
-                  @update:model-value="chooseOptions('units', $event)" />
+                  multiple placeholder="全部单位" class="w-full" :loading="lookupStatus === 'loading'"
+                  :disabled="lookupStatus === 'denied'" @update:open="$event && !lookupStatus && loadUnits()"
+                  @update:model-value="$event.length <= 20 && set('baseUnits', $event)" />
               </UFormField>
-              <UButton v-if="cursors.units || lookupStatus.units === 'error'" type="button" variant="ghost" color="neutral" @click="loadOptions('units', !!cursors.units)">加载单位</UButton>
-              <p v-if="Object.values(lookupStatus).includes('denied')" class="filter-explanation">当前账号无法查看部分目录选项。</p>
+              <UButton v-if="cursors || lookupStatus === 'error'" type="button" variant="ghost" color="neutral" @click="loadUnits(!!cursors)">加载单位</UButton>
+              <p v-if="lookupStatus === 'denied'" class="filter-explanation">当前账号无法查看计量单位。</p>
             </div>
           </template>
         </UAccordion>

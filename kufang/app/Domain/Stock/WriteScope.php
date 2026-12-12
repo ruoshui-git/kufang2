@@ -163,6 +163,12 @@ final class WriteScope
                     $this->master('item_code', $code, true);
                 }
                 break;
+            case 'PUT /operator/catalog/categories/{id}/archive':
+                ApiError::require($this->access->mode('catalog_read') === 'direct', 'NOT_FOUND');
+                $this->master('category_tree', 'tree', true);
+                $this->resource('category', $id);
+                $this->master('category', $id, true);
+                break;
             case 'POST /catalog/categories':
             case 'PUT /catalog/categories/{id}':
             case 'DELETE /catalog/categories/{id}':

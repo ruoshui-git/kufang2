@@ -13,6 +13,9 @@ import SaveBrowseView from './SaveBrowseView.vue'
 import StageSelection from './StageSelection.vue'
 import { type SelectionRowId } from './stageSelection'
 import { visitStageHandoff } from '../../stageHandoff'
+import CategoryChips from '../categories/CategoryChips.vue'
+import CategoryFilterSheet from '../categories/CategoryFilterSheet.vue'
+import { categoryCriteria, categoryFilter, useCategories } from '../../categories'
 import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
@@ -28,7 +31,7 @@ import ScanLookup from '../ScanLookup.vue'
 import { listDate, siteCutoffTime, unitName } from '../../locale'
 import { filterLabels, navigationCutoff, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
 import { periodForBounds, periodSummary, readPeriodChoice, savePeriodChoice, type DateRange, type PeriodChoice } from '../../reportPeriods'
-import type { Category, ScanMatch, Session } from '../../wire'
+import type { ScanMatch, Session } from '../../wire'
 
 const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi; inheritedRange?: DateRange | null }>()
 const view = props.data.view
@@ -121,7 +124,10 @@ const entries = computed(() => {
 const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
 const filtersChanging = computed(() => criteria.value !== appliedCriteria.value)
-const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
+const categorySource = useCategories()
+const categorySelection = computed(() => categoryFilter(criteria.value))
+const categoryRows = categorySource.rows
+watch(categorySelection, selection => { if (selection.length) void categorySource.load() }, { immediate: true })
 const operationLinks: Record<string, { label: string; to: string; icon: string }> = {
   receipt: { label: '入库', to: '/movements/new/receipt', icon: 'i-lucide-package-plus' },
   issue: { label: '出库', to: '/movements/new/issue', icon: 'i-lucide-package-minus' },
@@ -144,7 +150,7 @@ const exportQuery = computed(() => {
   return columns.length ? { ...query, columns } : undefined
 })
 const moreMenu = computed(() => [
-  { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0, onSelect: clearFilters },
+  { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0 && categorySelection.value.length === 0, onSelect: clearFilters },
   { label: '恢复默认', icon: 'i-lucide-rotate-ccw', disabled: !changed.value, onSelect: reset },
   ...(props.stockUi?.export ? [{ label: '导出', icon: 'i-lucide-download', disabled: !exportQuery.value, onSelect: () => { exportOpen.value = true } }] : []),
 ])
@@ -204,8 +210,8 @@ function rowHref(row: OperatorRow) {
   return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? query.placeId, asOf }) : undefined
 }
 
-function chooseCategory(ids: string[], category: Category) {
-  applyFilters({ ...criteria.value, categoryIds: ids.length ? ids : null }, { [category.id]: category.label })
+function chooseCategory(values: string[]) {
+  applyFilters({ ...criteria.value, ...categoryCriteria(values) })
 }
 
 function chooseFacet(key: string) {
@@ -346,7 +352,7 @@ const chips = computed(() => {
   }
   return Object.entries(fieldLabels).flatMap(([key, label]) => {
     const value = criteria.value[key]
-    if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction'].includes(key) || value === 'all' || value === 'records'
+    if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction', 'categoryIds', 'uncategorized'].includes(key) || value === 'all' || value === 'records'
       || (key === 'locationDetail' && ['locations', 'expiry'].includes(view)) || (key === 'lotDetail' && view === 'expiry')) return []
     if (!value || (Array.isArray(value) && !value.length)) return []
     if (key === 'asOf' && typeof value === 'string') return [{ key, text: `${label} · ${siteCutoffTime(value)}` }]
@@ -505,6 +511,7 @@ onBeforeUnmount(() => {
               <UBadge v-if="!historical" color="neutral" variant="soft" class="browse-chip">截至：现在</UBadge>
               <UBadge v-if="stock && !criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
               <UBadge v-if="dateSummary" color="neutral" variant="soft" class="browse-chip">{{ dateSummary }}</UBadge>
+              <CategoryChips class="browse-category-chips" :selected="categorySelection" :rows="categoryRows" clear @change="chooseCategory" />
               <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
                 {{ chip.text }}
                 <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
@@ -516,7 +523,9 @@ onBeforeUnmount(() => {
               <UButton class="touch" type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
               <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
             </UModal>
-            <StockFilters :key="revision" :initial-period="appliedChoice" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
+            <CategoryFilterSheet v-if="view !== 'activities'" mobile-only :source="categorySource"
+              :selected="categorySelection" @apply="chooseCategory" />
+            <StockFilters :category-source="categorySource" :key="revision" :initial-period="appliedChoice" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
           </template>
         </BrowseSearch>
 
@@ -538,7 +547,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="browse-frame" :class="{ 'browse-frame--rail': stock && stockUi?.catalog }">
-        <StockCategoryRail v-if="stock && stockUi?.catalog" :selected="categoryIds" @change="chooseCategory" />
+        <StockCategoryRail v-if="stock && stockUi?.catalog" :source="categorySource" :model-value="categorySelection" @update:model-value="chooseCategory" />
         <div class="browse-body">
           <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" :title="stock ? '历史库存' : '历史结果'">
             <template #description>
@@ -703,6 +712,7 @@ onBeforeUnmount(() => {
 .browse-field-details { display: grid; gap: .7rem; }
 .browse-field-details dt { color: var(--secondary); }
 .browse-field-details dd { overflow-wrap: anywhere; }
+.browse-category-chips { flex: none; }
 @media (min-width: 1024px) {
   .browse-frame--rail { grid-template-columns: clamp(12rem, 20vw, 17rem) minmax(0, 1fr); }
   .browse-frame--rail:has(> [data-collapsed="true"]) { grid-template-columns: 2.25rem minmax(0, 1fr); }

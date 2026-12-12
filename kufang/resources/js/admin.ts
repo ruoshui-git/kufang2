@@ -1,4 +1,4 @@
-import type { Category, PlaceKind, PlaceSummary } from './wire'
+import type { PlaceKind, PlaceSummary } from './wire'
 
 export const adminSections = {
   catalog: { label: '物品目录', href: '/admin/catalog' },
@@ -15,10 +15,6 @@ export function placeName(place?: Pick<PlaceSummary, 'label' | 'codePath'> | nul
   return place ? `${place.label} · ${place.codePath}` : '库位不可选'
 }
 
-export function categoryName(category: Category, categories: Category[]): string {
-  const parent = categories.find(candidate => candidate.id === category.parentId)
-  return parent ? `${categoryName(parent, categories)} / ${category.label}` : category.label
-}
 
 export function textList(value: string) {
   return value.split(/\r?\n/).filter(line => line !== '')

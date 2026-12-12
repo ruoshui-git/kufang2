@@ -4,6 +4,7 @@ namespace App\Http;
 
 use App\Domain\Access\Access;
 use App\Domain\Catalog\CatalogQueries;
+use App\Domain\Catalog\OperatorCategories;
 use App\Domain\Catalog\OperatorUnits;
 use App\Domain\Intake\OperatorIntakeEvidence;
 use App\Domain\Media\ItemCoverBatch;
@@ -17,7 +18,7 @@ use Illuminate\Http\Request;
 
 final class OperatorResourceEndpoints
 {
-    public const READS = ['GET /operator/items/{id}', 'GET /operator/items/{id}/images', 'GET /operator/intake-evidence/{parentType}/{id}', 'GET /operator/units'];
+    public const READS = ['GET /operator/items/{id}', 'GET /operator/items/{id}/images', 'GET /operator/intake-evidence/{parentType}/{id}', 'GET /operator/units', 'GET /operator/catalog/categories'];
 
     public const WRITES = [];
 
@@ -36,6 +37,7 @@ final class OperatorResourceEndpoints
             'GET /operator/items/{id}/images' => (new ItemMedia($store, $access))->images(
                 $target['id'], Wire::normalize((object) $query, ['placeId' => '?uuid'])['placeId']),
             'GET /operator/intake-evidence/{parentType}/{id}' => $evidence->read($target['parentType'], $target['id'], $query),
+            'GET /operator/catalog/categories' => (new OperatorCategories($store, $access))->read($query),
             'GET /operator/units' => (new OperatorUnits($store, $access))->read($query),
             default => throw new ApiError('NOT_FOUND'),
         };
