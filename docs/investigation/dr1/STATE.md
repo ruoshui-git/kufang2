@@ -57,3 +57,11 @@ printf 'Changed head files scanned: %s\n' "${#changed[@]}"
 **Verified.** The saved validator summary, both note outputs and the import rehearsal matched fresh stdout byte for byte under `cmp`. The note rehearsal still has zero eligible edits. The offline import report contains eight attempts, five with zero writes, and ends with one dossier, two revisions, two mappings and three receipts. All three aliases resolve. The mockup passed 24 route/role renders and six checklist/permission assertions in a Node VM. Actual deployment, physical confirmation and browser layout were outside this research gate.
 
 **Verified.** [DR1R dispositions](reviews/DR1R-dispositions.md) address all eight findings. DR1-17 records the remaining contract decision for any future implementation of scope corrections. The unmodified [frozen stock rules](../../project/CONTRACTS.md#2-transaction-and-policy-rules) remain authoritative.
+
+## DR1R2 final verification
+
+**Verified.** Root’s bounded recheck closed seven prior findings and requested two further evidence checks under DR1R-02. Both are implemented and tested. The private owner brief now uses a labelled desktop setup for the set pilot and lists the counter and bracket as a dedicated pairing. [DR1R2 dispositions](reviews/DR1R-dispositions.md#dr1r2-final-fixes).
+
+**Verified.** On WSL Ubuntu, `python3 -B -m unittest discover -s domain-research-dr1 -p 'test_validate_dataset.py'` passed 27 tests. A separate run of the six earlier controls passed. The prior private head `24e2176` accepted both reported mutations in memory. The revised tests deny them. The stdlib and independent Draft 2020-12 validators passed with 170 records and zero errors. The saved validation report, both held-only note outputs and the import rehearsal matched fresh stdout byte for byte. The import rehearsal also reproduced across three hash seeds. The private README describes the human evidence review still needed.
+
+**Verified.** The publication gate above was rerun for the final batch. It scanned 17 current head files across `origin/main...integration/dr1` and returned zero matches in all three pattern groups. `git diff --check` passed on the public merge range and the private fix range.
