@@ -7,6 +7,7 @@ import { requireLogin } from '../../privacy'
 import { periodViews, reportPath, type View } from '../../reportBrowse'
 import type { PeriodChoice } from '../../reportPeriods'
 import type { CatalogUnit, Category, PageRows } from '../../wire'
+import OverlayMenuScope from '../OverlayMenuScope.vue'
 import ReportPeriodFields from '../reports/ReportPeriodFields.vue'
 import BrowseCutoff from './BrowseCutoff.vue'
 import BrowsePlaceTree from './BrowsePlaceTree.vue'
@@ -136,6 +137,7 @@ onBeforeUnmount(() => lookup?.abort())
     <UButton icon="i-lucide-filter" :variant="iconOnly ? 'ghost' : 'outline'" color="neutral" type="button"
       aria-label="筛选" :title="iconOnly ? '筛选' : undefined"><template v-if="!iconOnly">筛选</template></UButton>
     <template #body>
+      <OverlayMenuScope>
       <UForm id="stock-filter-form" class="browse-filter-form" @submit="apply">
         <UFormField v-if="query.q" label="搜索范围">
           <USelectMenu :model-value="picks('searchFields')" :items="allowedSearch" value-key="value" multiple
@@ -229,6 +231,7 @@ onBeforeUnmount(() => lookup?.abort())
         </template>
         <p class="filter-explanation">数量按各自单位显示。当前库存列表提供文字字段排序。</p>
       </UForm>
+      </OverlayMenuScope>
     </template>
     <template #footer>
       <UButton type="submit" form="stock-filter-form" :disabled="!cutoffValid || !periodValid">应用</UButton>

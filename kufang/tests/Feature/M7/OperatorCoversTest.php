@@ -29,10 +29,13 @@ require_once __DIR__.'/../M4Blackbox/Support.php';
 
 uses(ProjectionTestCase::class);
 
-/** @return array{state:string,url:?string} */
-function thumbnail(string $state, ?int $attachment = null): array
+/** @return array{state:string,url:?string,itemId:string,attachmentId:string,placeId:?string} */
+function thumbnail(string $state, int $attachment, int $item, ?int $place): array
 {
-    return ['state' => $state, 'url' => $attachment === null ? null : '/api/v1/attachments/'.uid($attachment).'/thumbnail'];
+    return [
+        'state' => $state, 'url' => $state === 'ready' ? '/api/v1/attachments/'.uid($attachment).'/thumbnail' : null,
+        'itemId' => uid($item), 'attachmentId' => uid($attachment), 'placeId' => $place === null ? null : uid($place),
+    ];
 }
 
 function cover(Fixture $fixture, int $id, int $item, ?int $place, string $digest): void
@@ -80,12 +83,12 @@ test('M7 covers select active item associations and reauthorize byte requests fo
     try {
         $query = ['profile' => 'operator', 'itemId' => uid(ITEM)];
         $aggregate = get('/browse/stock', $query);
-        expect($aggregate['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('pending'));
+        expect($aggregate['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('pending', 752, ITEM, null));
         $detail = get('/browse/locations', $query);
-        expect(array_column(array_column($detail['rows'], 'operator'), 'thumbnail'))->toBe([thumbnail('ready', 753), thumbnail('failed')]);
+        expect(array_column(array_column($detail['rows'], 'operator'), 'thumbnail'))->toBe([thumbnail('ready', 753, ITEM, A), thumbnail('failed', 754, ITEM, B)]);
 
         $scoped = get('/browse/stock', ['profile' => 'operator'], Fixture::GRANTEE);
-        expect($scoped['rows'])->toHaveCount(1)->and($scoped['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('ready', 753));
+        expect($scoped['rows'])->toHaveCount(1)->and($scoped['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('ready', 753, ITEM, A));
         expect(json_encode($scoped, JSON_THROW_ON_ERROR))->not->toContain(uid(755), uid(Fixture::LOT), $local);
         expect(hash('sha256', privateBytes('/attachments/'.uid(753).'/thumbnail', Fixture::GRANTEE)))->toBe($digest);
         error(request('GET', '/attachments/'.uid(755).'/thumbnail', actor: Fixture::GRANTEE), 404, 'NOT_FOUND');
@@ -94,13 +97,13 @@ test('M7 covers select active item associations and reauthorize byte requests fo
 
         Media::reclaim($digest);
         error(request('GET', '/attachments/'.uid(753).'/thumbnail', actor: Fixture::GRANTEE), 409, 'FILE_REQUIRED');
-        expect(get('/browse/stock', $query + ['placeId' => uid(A)], Fixture::GRANTEE)['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('ready', 753));
+        expect(get('/browse/stock', $query + ['placeId' => uid(A)], Fixture::GRANTEE)['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('ready', 753, ITEM, A));
         grants(Fixture::GRANTEE, []);
         error(request('GET', '/attachments/'.uid(753).'/thumbnail', actor: Fixture::GRANTEE), 404, 'NOT_FOUND');
 
         $fixture->sql('UPDATE attachment SET detached = true WHERE id = ?', [uid(753)]);
         error(request('GET', '/attachments/'.uid(753).'/thumbnail'), 404, 'NOT_FOUND');
-        expect(get('/browse/stock', $query + ['placeId' => uid(A)])['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('pending'));
+        expect(get('/browse/stock', $query + ['placeId' => uid(A)])['rows'][0]['operator']['thumbnail'])->toBe(thumbnail('pending', 752, ITEM, null));
     } finally {
         if (Media::read($digest) !== null) {
             Media::reclaim($digest);
@@ -156,9 +159,9 @@ test('M7 stock and early movement and loan cover lookup adds three SQL statement
                     foreach ($covers['rows'] as $row) {
                         $index = (int) substr($row['cells']['itemCode'], strlen('M7-COVER-'));
                         $expected = match ($index % 3) {
-                            0 => thumbnail('ready', 900 + $index),
-                            1 => thumbnail('pending'),
-                            default => thumbnail('failed'),
+                            0 => thumbnail('ready', 900 + $index, 800 + $index, A),
+                            1 => thumbnail('pending', 900 + $index, 800 + $index, A),
+                            default => thumbnail('failed', 900 + $index, 800 + $index, A),
                         };
                         expect($row['operator']['thumbnail'])->toBe($expected);
                     }

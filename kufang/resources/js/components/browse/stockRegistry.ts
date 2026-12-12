@@ -1,10 +1,11 @@
+import type { Cover } from '../media/itemImageViewer'
 import { unitName } from '../../locale'
 import { headers, type BrowseResult, type Cell, type GroupKey, type ReportQuery, type ReportRow, type Totals } from '../../reportBrowse'
 
 export type BrowseLayout = 'table' | 'list' | 'card'
 export type { GroupKey } from '../../reportBrowse'
 export type PrefixGroup = { key: GroupKey; parentKey: GroupKey | null; label: string; totals: Totals; childCount: string }
-export type Cover = { state: 'ready' | 'pending' | 'failed'; url: string | null }
+export type { Cover } from '../media/itemImageViewer'
 export type OperatorEndpoint = {
   role: 'place' | 'custody' | 'outside' | 'none'
   placeId: string | null

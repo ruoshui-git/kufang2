@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OverlayMenuScope from '../components/OverlayMenuScope.vue'
 import { Head } from '@inertiajs/vue3'
 import { computed, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
@@ -126,7 +127,9 @@ function applyPeriod() {
           @click="apply()">刷新</UButton>
         <UModal v-if="dashboardUi?.export && stock" title="导出库存概览" description="使用当前总览库位和截止时间预览库存导出。">
           <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-down">导出</UButton>
-          <template #body><ExportQueue :session="session" view="stock" :query="exportQuery" /></template>
+          <template #body>
+            <OverlayMenuScope><ExportQueue :session="session" view="stock" :query="exportQuery" /></OverlayMenuScope>
+          </template>
         </UModal>
       </div>
       <div class="dashboard-scope-picker">
@@ -159,7 +162,7 @@ function applyPeriod() {
       </nav>
     </header>
 
-    <OperatorDashboardPanels :data="data" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
+    <OperatorDashboardPanels :data="data" :place-id="appliedPlace" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
           <UButton class="touch max-w-full whitespace-normal text-start" color="neutral" variant="outline" type="button"

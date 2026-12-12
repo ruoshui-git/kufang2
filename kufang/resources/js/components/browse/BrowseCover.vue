@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useIntersectionObserver } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
-import type { Cover } from './stockRegistry'
+import { useItemImageViewer, type Cover } from '../media/itemImageViewer'
 
-const props = defineProps<{ cover?: Cover | null; name: string; interactive?: boolean }>()
-const emit = defineEmits<{ open: [url: string] }>()
+const props = defineProps<{ cover?: Cover | null; name: string; placeId?: string | null }>()
+const viewer = useItemImageViewer()
 const failed = ref(false)
 const root = ref<HTMLElement>()
 const nearViewport = ref(false)
@@ -16,7 +16,7 @@ const { isSupported, stop } = useIntersectionObserver(root, entries => {
 }, { rootMargin: '300px 0px' })
 const url = computed(() => {
   const path = props.cover?.url
-  return props.cover?.state === 'ready' && path && /^\/api\/v1\/attachments\/[0-9a-f-]+\/thumbnail$/i.test(path) ? path : ''
+  return props.cover?.state === 'ready' && path === `/api/v1/attachments/${props.cover.attachmentId}/thumbnail` ? path : ''
 })
 watch(() => props.cover, () => { failed.value = false })
 const ready = computed(() => Boolean(url.value && !failed.value))
@@ -26,19 +26,24 @@ const label = computed(() => {
   if (props.cover?.state === 'pending') return '封面处理中'
   return '无封面'
 })
+
+function open(event: MouseEvent) {
+  if (!props.cover) return
+  event.stopPropagation()
+  viewer.open({ ...props.cover, placeId: props.cover.placeId ?? props.placeId ?? null }, props.name, event)
+}
 </script>
 
 <template>
   <div ref="root" class="browse-cover" :data-m7-thumbnail="load ? url : undefined">
-    <UButton v-if="load && interactive" class="cover-button" color="neutral" variant="ghost" type="button"
-      :aria-label="`查看封面：${name}`" @click="emit('open', url)">
-      <img :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
-    </UButton>
-    <img v-else-if="load" :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
-    <USkeleton v-else-if="ready" class="size-full" aria-hidden="true" />
-    <div v-else class="cover-placeholder" role="img" :aria-label="label" :title="label">
-      <UIcon :name="cover?.state === 'pending' ? 'i-lucide-clock-3' : 'i-lucide-image-off'" aria-hidden="true" />
-    </div>
+    <component :is="cover ? 'button' : 'div'" class="cover-button" :type="cover ? 'button' : undefined"
+      :aria-label="cover ? `查看封面：${name}` : label" :aria-description="cover && !ready ? label : undefined" :role="cover ? undefined : 'img'" @click="open">
+      <img v-if="load" :src="url" alt="" loading="lazy" decoding="async" @error="failed = true">
+      <USkeleton v-else-if="ready" class="size-full" aria-hidden="true" />
+      <span v-else class="cover-placeholder" :title="label">
+        <UIcon :name="cover?.state === 'pending' ? 'i-lucide-clock-3' : 'i-lucide-image-off'" aria-hidden="true" />
+      </span>
+    </component>
   </div>
 </template>
 

@@ -1,3 +1,4 @@
+import type { Cover } from './components/media/itemImageViewer'
 export const views = {
   stock: '库存', expiry: '效期', locations: '库位', damage: '损坏', loans: '借用',
   movements: '流动记录', counts: '盘点', activities: '活动', reconciliation: '库存收支',
@@ -60,7 +61,7 @@ export interface DashboardData {
 }
 export type DashboardRow = {
   id: ReportRow['id']; title: string; href: string; effectiveAt: string | null; dueOn: string | null; expiryLast: string | null;
-  byUnit: UnitTotals[]; thumbnail: { state: 'ready' | 'pending' | 'failed'; url: string | null } | null
+  byUnit: UnitTotals[]; thumbnail: Cover | null
 }
 export type RecentMovementDisplay = {
   eventId: string

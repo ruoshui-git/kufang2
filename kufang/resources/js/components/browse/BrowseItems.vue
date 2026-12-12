@@ -9,12 +9,13 @@ import { formatColumn, type BrowseColumn, type OperatorRow, type PrefixGroup } f
 
 const props = defineProps<{
   registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K;
+  placeId?: string | null;
   rowHref: (row: OperatorRow) => string | undefined;
   unitLabels?: Record<string, string>;
   layout: 'card' | 'list'; visible: K[]; entries: BrowseEntry[]; collapsed: Set<string>; selected?: Set<string>; loanQuantities?: boolean;
 }>()
 const emit = defineEmits<{
-  toggleGroup: [group: PrefixGroup]; cover: [url: string, row: OperatorRow]; details: [row: OperatorRow]; select: [row: OperatorRow];
+  toggleGroup: [group: PrefixGroup]; details: [row: OperatorRow]; select: [row: OperatorRow];
 }>()
 const cellText = (row: OperatorRow, key: K) => formatColumn(row, key, props.layout, props.registry[key])
 const hasCover = computed(() => props.visible.includes(props.coverColumn))
@@ -48,8 +49,7 @@ function selectByClick(event: MouseEvent, row: OperatorRow) {
       <UCard v-else data-m7-result-row :data-browse-focus="entry.id" tabindex="-1"
         class="browse-item" :ui="{ root: layout === 'list' ? 'rounded-none ring-0 bg-transparent' : undefined, body: 'browse-item-body' }"
         @click="selectByClick($event, entry.row)">
-        <BrowseCover v-if="hasCover" :cover="entry.row.operator?.thumbnail" :name="cellText(entry.row, identityColumn)"
-          :interactive="!selected" @open="emit('cover', $event, entry.row)" />
+        <BrowseCover v-if="hasCover" :cover="entry.row.operator?.thumbnail" :name="String(entry.row.cells.itemName ?? '物品图片')" :place-id="(Array.isArray(entry.row.id) ? entry.row.id[0] : null) ?? placeId" />
         <div class="item-content">
           <p v-if="meta.length" class="item-meta">
             <span v-for="key in meta" :key="key">{{ cellText(entry.row, key) }}</span>

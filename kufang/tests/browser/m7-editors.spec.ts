@@ -17,9 +17,9 @@ async function login(page: Page, actor: { login: string; password: string }) {
 }
 
 async function expectFooterClear(picker: Locator) {
-  const results = picker.getByRole('listbox')
+  const results = picker.getByRole('list', { name: '物品搜索结果' })
   const cancel = picker.getByRole('button', { name: '取消', exact: true })
-  await expect(results.getByRole('option').first()).toBeVisible()
+  await expect(results.getByRole('button').first()).toBeVisible()
   await expect(cancel).toBeInViewport()
   const resultsBounds = await results.boundingBox()
   const cancelBounds = await cancel.boundingBox()
@@ -47,10 +47,10 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   const picker = page.getByRole('dialog', { name: '选择入库物品' })
   await trigger.click()
   await expect(picker).toBeVisible()
-  const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  const search = picker.getByRole('textbox', { name: '按名称或编码搜索物品' })
   const cancel = picker.getByRole('button', { name: '取消', exact: true })
   await search.fill(searchTerm)
-  await expect(picker.getByRole('listbox').getByRole('option')).toHaveCount(24)
+  await expect(picker.getByRole('list', { name: '物品搜索结果' }).getByRole('listitem')).toHaveCount(24)
   await expectFooterClear(picker)
   const violations = await new AxeBuilder({ page }).analyze()
   expect(violations.violations.filter(issue => issue.impact === 'serious' || issue.impact === 'critical')).toEqual([])
@@ -61,7 +61,7 @@ test('cancel the receipt picker, then deny a previously visible choice after a g
   await trigger.click()
   const bowlCode = `SYN-BOWL-${seed.tag.toUpperCase()}`
   await search.fill(bowlCode)
-  const bowl = page.getByRole('listbox').getByRole('option', { name: new RegExp(`${bowlName} · ${bowlCode}`) })
+  const bowl = page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(`${bowlName} · ${bowlCode}`) })
   await expect(bowl).toBeVisible()
 
   const grantDb = await connectFixtureDb()
@@ -133,9 +133,9 @@ test('transfer picks exact source stock and keeps the action bar in view', async
     const viewport = page.viewportSize()!
     await expect.poll(() => picker.evaluate(element => element.clientHeight)).toBeGreaterThan(viewport.height * 0.85)
   }
-  await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(code)
+  await picker.getByRole('textbox', { name: '按名称或编码搜索物品' }).fill(code)
   await expectFooterClear(picker)
-  const source = picker.getByRole('option', { name: new RegExp(code) })
+  const source = picker.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(code) })
   await expect(source).toContainText(`4 ${unitLabel}`)
   await expect(picker).not.toContainText(unitCode)
   await source.click()
@@ -223,8 +223,8 @@ for (const calendar of ['due date', 'effective date'] as const) {
     await chooseMenuOption(page, page.getByRole('button', { name: /^借用人/ }), memberName)
     await page.getByRole('button', { name: '添加物品', exact: true }).click()
     const sources = page.getByRole('dialog', { name: '选择来源库存' })
-    await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
-    await sources.getByRole('option', { name: new RegExp(lampName) }).click()
+    await sources.getByRole('textbox', { name: '按名称或编码搜索物品' }).fill(`SYN-LAMP-${seed.tag.toUpperCase()}`)
+    await sources.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(lampName) }).click()
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
     await sources.getByRole('button', { name: '加入明细', exact: true }).click()
     await expect(sources).toBeHidden()

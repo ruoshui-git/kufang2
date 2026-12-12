@@ -50,7 +50,7 @@ const actions = computed(() => [
   <Shell :session="session" :title="data.item.name">
     <DetailHeader title="物品详情" :back="{ label: '返回库存', to: reportPath('/browse/stock', { ...stockScope, locationDetail: placeId ? true : null }) }"
       :primary="primary" :actions="actions" />
-    <ItemDetailMedia :href="media" :cover="data.thumbnail" :name="data.item.name">
+    <ItemDetailMedia :href="media" :item-id="data.item.id" :place-id="placeId" :cover="data.thumbnail" :name="data.item.name">
       <div class="stack">
         <div class="stack">
           <p v-if="data.item.category || data.item.code" class="text-muted break-anywhere">{{ [data.item.category, data.item.code].filter(Boolean).join(' · ') }}</p>

@@ -181,13 +181,13 @@ test('receipt editor, transfer, settlement, count, printable record and report',
       const url = new URL(result.url())
       return url.pathname === '/api/v1/operator/picker' && url.searchParams.get('q') === fixtureCode('BOWL')
     })
-    await picker.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(fixtureCode('BOWL'))
+    await picker.getByRole('textbox', { name: '按名称或编码搜索物品' }).fill(fixtureCode('BOWL'))
     const response = await lookup
     expect(response.status()).toBe(200)
     expect((await response.json()).data.rows).toEqual([expect.objectContaining({
       key: seed.bowl, entryUnits: expect.arrayContaining(['ea', boxUnit]),
     })])
-    await page.getByRole('listbox').getByRole('option', { name: new RegExp(bowlName) }).click()
+    await page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(bowlName) }).click()
     await expect(picker).toHaveCount(0)
     await expect(qty).toHaveValue('3.')
     await expect(note).toHaveValue(receiptNote)

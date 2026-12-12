@@ -296,7 +296,7 @@ def controls(full, restricted, sql):
     sql(f"DELETE FROM derivative WHERE original_digest={quote(same_digest)} AND profile='thumbnail';")
     for limit in [1, 10, 50]:
         pending = restricted.browse("locations", limit=limit)
-        check(pending["rows"][0]["operator"]["thumbnail"] == {"state": "pending", "url": None}, "Pending state differs by limit")
+        check(pending["rows"][0]["operator"]["thumbnail"] == {**ready, "state": "pending", "url": None}, "Pending state differs by limit")
     check(restricted.request(url)[0] == 409, "Pending byte endpoint did not return 409")
     failed_job = sql(f"""INSERT INTO outbox (topic,schema_version,effect_key,actor_id,payload,state,run_after)
         VALUES ('m4_media_derivative',1,'m7-negative-control',{quote(fixture_id(1, 0))},'{{}}','ready',{quote(CLOCK)}) RETURNING id;""")
@@ -307,7 +307,7 @@ def controls(full, restricted, sql):
         VALUES ({quote(same_digest)},'thumbnail',{failed_job});""")
     for limit in [1, 10, 50]:
         failed = restricted.browse("locations", limit=limit)
-        check(failed["rows"][0]["operator"]["thumbnail"] == {"state": "failed", "url": None}, "Failed state differs by limit")
+        check(failed["rows"][0]["operator"]["thumbnail"] == {**ready, "state": "failed", "url": None}, "Failed state differs by limit")
     check(restricted.request(url)[0] == 404, "Failed byte endpoint did not return 404")
     sql(f"INSERT INTO derivative (original_digest,profile,digest) VALUES ({quote(same_digest)},'thumbnail',{quote(derivative)});")
     report = full.browse("locations", itemId=visible_item, placeId=visible_place, limit=1)

@@ -6,7 +6,7 @@ import BrowseTotals from '../browse/BrowseTotals.vue'
 import { decimal } from '../browse/stockRegistry'
 import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ data: DashboardData; movementHref: string; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
+const props = defineProps<{ data: DashboardData; movementHref: string; placeId?: string | null; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
@@ -83,7 +83,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters, periodMode: 'explicit' })"
           external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
       </div>
-      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
+      <DashboardPreview :place-id="placeId" :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
     </UCard>
 
     <UCard class="dashboard-distribution">
@@ -132,7 +132,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         <p v-if="categoryFiltered" class="text-xs text-muted">未归还总计仅按库位统计</p>
         <BrowseTotals :totals="loans.totals" :unit-labels="unitLabels" />
       </div>
-      <DashboardPreview :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
+      <DashboardPreview :place-id="placeId" :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
     </UCard>
 
     <UCard class="dashboard-expiry">
@@ -145,7 +145,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         </li>
       </ul>
       <h3 class="mt-3 text-base">批次效期</h3>
-      <DashboardPreview :rows="panels.expiryPreview" :unit-labels="unitLabels" />
+      <DashboardPreview expiry :place-id="placeId" :rows="panels.expiryPreview" :unit-labels="unitLabels" />
     </UCard>
   </div>
 </template>

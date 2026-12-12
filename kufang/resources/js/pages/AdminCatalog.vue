@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OverlayMenuScope from '../components/OverlayMenuScope.vue'
 import { computed, ref } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
 import AdminSearch from '../components/AdminSearch.vue'
@@ -66,7 +67,9 @@ const columns: TableColumn<CatalogItem>[] = [
       <UModal title="计量单位" description="查看当前目录中引用每个单位的物品数。">
         <UButton class="touch" type="button" variant="outline" color="neutral">查看计量单位</UButton>
         <template #body>
-          <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+          <OverlayMenuScope>
+            <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+          </OverlayMenuScope>
         </template>
       </UModal>
       <UButton v-if="writable" class="touch" type="button" icon="i-lucide-plus" aria-controls="new-item"

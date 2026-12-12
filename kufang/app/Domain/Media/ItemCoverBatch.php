@@ -14,7 +14,7 @@ final class ItemCoverBatch
      * Pass the already-authorized matched row keys. Null represents zero or multiple items.
      *
      * @param  list<array{itemId:string,placeId:?string}|null>  $keys
-     * @return list<array{state:'ready'|'pending'|'failed',url:?string}|null>
+     * @return list<array{state:'ready'|'pending'|'failed',url:?string,itemId:string,attachmentId:string,placeId:?string}|null>
      */
     public static function project(Store $store, Access $access, array $keys): array
     {
@@ -78,7 +78,10 @@ final class ItemCoverBatch
             }
             $state = $states[$cover->digest];
 
-            return ['state' => $state, 'url' => $state === 'ready' ? '/api/v1/attachments/'.$cover->id.'/thumbnail' : null];
+            return [
+                'state' => $state, 'url' => $state === 'ready' ? '/api/v1/attachments/'.$cover->id.'/thumbnail' : null,
+                'itemId' => $cover->item_id, 'attachmentId' => $cover->id, 'placeId' => $cover->place_id,
+            ];
         }, $selected);
     }
 
