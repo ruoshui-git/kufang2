@@ -34,7 +34,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await expect.soft(page.locator('.dashboard-scope')).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
   expect(await page.locator('.dashboard-stats-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(2)
   const recent = page.locator('[data-dashboard-movement]').first()
-  await expect(recent.getByRole('link')).toHaveText(/^(入库|借出) · \d+$/)
+  await expect(recent.getByRole('link')).toHaveText(/^(入库单|借出单) \d+$/)
   await expect(recent).toContainText(/合成|\d+ 种物品/)
   await expect(recent.locator('[data-dashboard-movement-quantity]')).toHaveText(/^[+−]\d+(\.\d+)? 个 [↑↓]$/)
   await expect(recent).not.toContainText(/库存操作|可用增加|可用减少/)

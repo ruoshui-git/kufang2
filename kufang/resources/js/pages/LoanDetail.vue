@@ -9,12 +9,13 @@ import ListDate from '../components/ListDate.vue'
 import LoanHistory from '../components/LoanHistory.vue'
 import { placeName } from '../admin'
 import { detailUnitName } from '../components/detailLabels'
+import { documentTitle } from '../documentLabels'
 import type { LoanContext } from '../loanCount'
 import type { Display, Loan, Session } from '../wire'
 
 const props = defineProps<{ data: Loan; session: Session; display?: Display; loanContext: LoanContext;
   canSettle: boolean; unitLabels: Record<string, string>; visibleItems: string[]; visibleLots: string[] }>()
-const title = computed(() => `借出记录 ${props.data.checkoutId}`)
+const title = computed(() => `${documentTitle('checkout')} ${props.data.checkoutId}`)
 const checkout = computed(() => ({ label: '查看借出单', to: `/events/${props.data.checkoutId}`, icon: 'i-lucide-file-text', external: true }))
 const primary = computed(() => props.canSettle
   ? { label: '结算此借用', to: `/loans/${props.data.checkoutId}/settle`, icon: 'i-lucide-clipboard-check' }
@@ -39,7 +40,7 @@ function unit(itemId: string) {
 </script>
 
 <template>
-  <Head title="借出明细" />
+  <Head :title="title" />
   <Shell :session="session" :title="title">
     <DetailHeader :title="title" :back="{ label: '返回借用记录', to: '/browse/loans?profile=operator' }"
       :primary="primary" :actions="canSettle ? [checkout] : []" />

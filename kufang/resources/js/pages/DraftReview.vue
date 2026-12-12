@@ -297,7 +297,7 @@ async function propose() {
           </ol>
         </section>
         <section v-else-if="currentDraft?.kind === 'count'" class="panel stack">
-          <h2>盘点记录</h2>
+          <h2>盘点单</h2>
           <ul><li v-for="(row, index) in currentDraft.input.observations" :key="index">{{ row.key.itemId }} · {{ row.qty }}</li></ul>
           <a v-if="countReview && reviewVersion === currentDraft.version" class="touch text-link" :href="`/counts/${countReview.countId}`">查看盘点审核</a>
           <UButton v-else class="touch w-fit" type="button" :disabled="!canProceed" @click="reviewCount">生成盘点审核</UButton>

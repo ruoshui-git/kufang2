@@ -336,11 +336,11 @@ test('M7IR-03 and S10 operator search guards activity while native checkout page
 
     const checkout = `/loans/${eventId}`
     await page.goto(checkout)
-    await expect(page.getByRole('heading', { name: `借出记录 ${eventId}` })).toBeVisible()
+    await expect(page.getByRole('heading', { name: `借出单 ${eventId}` })).toBeVisible()
     await expect(page.getByText(label, { exact: true })).toBeVisible()
     await page.goto(`${checkout}/settle`)
     if (isMobile) await page.getByTestId('editor-summary-trigger').click()
-    await expect(page.getByRole('link', { name: '查看借出记录', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '查看借出单', exact: true })).toBeVisible()
     await expect(page.getByText(label, { exact: true })).toBeVisible()
     await expect(page.getByText(currentLabel, { exact: true })).toHaveCount(0)
   } finally {

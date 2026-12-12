@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { kindName, unitName } from '../../locale'
+import { unitName } from '../../locale'
+import { documentTitle } from '../../documentLabels'
 import { headers, type DashboardRow, type RecentMovementDisplay } from '../../reportBrowse'
 import ListDate from '../ListDate.vue'
 import BrowseCover from '../browse/BrowseCover.vue'
@@ -26,7 +27,7 @@ const displayRows = computed(() => {
         :name="row.movement?.itemName ?? (expiry ? row.title : '物品图片')" />
       <div class="flex-1 min-w-28">
         <ULink :to="row.href" external class="font-medium text-primary underline underline-offset-2 break-words">
-          {{ row.movement ? `${kindName(row.movement.kind)} · ${row.id}` : row.title }}
+          {{ expiry ? row.title : `${documentTitle(row.movement?.kind ?? 'checkout')} ${row.id}` }}
         </ULink>
         <p v-if="row.movement" class="break-anywhere">{{ row.movement.itemName ?? `${row.movement.itemCount} 种物品` }}</p>
         <p v-if="row.effectiveAt || row.dueOn || row.expiryLast" class="text-sm text-muted">

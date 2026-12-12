@@ -363,7 +363,7 @@ test('revise a saved correction across devices, reject the earlier review and pr
     await page.getByRole('link', { name: `原始单据 ${receipt.eventId}` }).click()
     await expect(page).toHaveURL(original)
     await expect(page.getByText('已撤销', { exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: `撤销 ${correctionId}` })).toBeVisible()
+    await expect(page.getByRole('link', { name: `撤销单 ${correctionId}` })).toBeVisible()
     await capture(page, 'cancelled-receipt-with-correction')
 
     await page.getByRole('link', { name: '打印单据', exact: true }).click()

@@ -26,9 +26,10 @@ let uploadKey = crypto.randomUUID()
 const eventPath = `/events/${props.data.posted.eventId}`
 const back = new URLSearchParams(window.location.search).get('back') ?? ''
 const historyPath = /^\/browse\/movements(?:\?|#|$)/.test(back) ? back : '/browse/movements?profile=operator'
-const relationship: Record<string, string> = { original: '原始单据', reverse: '撤销', correction: '更正', provenance: '补充说明',
-  replacement: '替代单据', replaced_correction: '被替代的更正', opening_predecessor: '前一份期初单',
-  opening_successor: '后一份期初单', custody_recovery: '收回物品' }
+const relationship: Record<string, string> = { original: '原始单据', reverse: documentTitle('reverse'),
+  correction: documentTitle('correction'), provenance: documentTitle('provenance'),
+  replacement: '替代单据', replaced_correction: '被替代的更正单', opening_predecessor: '前一份期初单',
+  opening_successor: '后一份期初单', custody_recovery: documentTitle('custody_recovery') }
 const peopleRoles: Record<string, string> = { activity: '活动', recorder: '录入人', handler: '经手人', witness: '见证人' }
 
 watch(file, () => {

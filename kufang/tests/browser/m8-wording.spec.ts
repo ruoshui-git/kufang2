@@ -42,6 +42,8 @@ test('M8-07 display audit keeps legacy print literals behind transformed rendere
     'resources/js/pages/MovementDraft.vue', 'resources/js/pages/ApprovalReview.vue',
     'resources/js/pages/AdminPlaces.vue', 'resources/js/pages/OperatorTrace.vue',
     'resources/js/pages/LoanDetail.vue', 'resources/js/components/ReceiptEditor.vue',
+    'resources/js/pages/LoanSettlement.vue', 'resources/js/components/SettlementEditor.vue',
+    'resources/js/components/reports/DashboardPreview.vue',
     'resources/js/components/IntakeEvidenceList.vue', 'resources/js/components/LoanHistory.vue',
     'resources/js/components/CorrectionEditor.vue', 'resources/js/components/media/EventMedia.vue',
     'resources/js/locale.ts', 'resources/js/movement.ts', 'resources/js/documentLabels.ts',

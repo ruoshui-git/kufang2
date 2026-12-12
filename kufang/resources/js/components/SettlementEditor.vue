@@ -224,7 +224,7 @@ onScopeDispose(() => { for (const cancel of lookups.values()) cancel() })
               <template v-if="row.option.lotCode"><dt>批次</dt><dd>{{ row.option.lotCode }}</dd></template>
               <dt>待结算</dt><dd>{{ row.option.remaining }} {{ unitName(row.option.baseUnit) }}</dd>
             </dl>
-            <a v-if="row.option.checkoutId" class="touch text-link" :href="`/loans/${row.option.checkoutId}`">查看原借出记录</a>
+            <a v-if="row.option.checkoutId" class="touch text-link" :href="`/loans/${row.option.checkoutId}`">查看原借出单</a>
           </template>
           <div v-if="row.line && row.option?.eligible" class="fields">
             <FieldInput :id="`settlement-quantity-${row.key}`" v-model="row.line.qty" :label="`第 ${index + 1} 项结算数量`"
