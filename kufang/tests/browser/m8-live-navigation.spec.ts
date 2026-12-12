@@ -171,8 +171,11 @@ test('M8-01 stock locations and item sections use applied live or historical int
   }
 
   await page.context().setExtraHTTPHeaders({ 'X-P3A-Clock': '2026-10-16T17:00:00.000000Z' })
+  const { csrfToken: currentCsrf } = await wire<LoginResult>(page.request, '/session', {
+    method: 'POST', origin, data: { login: seed.principal.login, password: seed.principal.password },
+  })
   await wire(page.request, '/operator/preferences/date-range', {
-    method: 'PUT', origin, csrf: csrfToken, status: 200,
+    method: 'PUT', origin, csrf: currentCsrf, status: 200,
     data: { defaultDateRange: { kind: 'preset', preset: 'today' } },
   })
   await page.goto(`/items/${seed.bowl}`)

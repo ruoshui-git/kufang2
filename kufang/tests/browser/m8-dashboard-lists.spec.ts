@@ -108,6 +108,6 @@ test('dashboard discloses capped categories and empty places and opens equivalen
   const chip = page.getByRole('group', { name: '所选分类' })
   await expect(chip).toContainText('未分类')
   await page.getByRole('button', { name: '刷新', exact: true }).click()
-  await expect(page).toHaveURL(url => ['1', 'true'].includes(url.searchParams.get('uncategorized') ?? ''))
+  await expect(page).toHaveURL(url => url.searchParams.get('uncategorized') === 'true')
   await expect(chip).toContainText('未分类')
 })
