@@ -6,7 +6,7 @@ import BrowseTotals from '../browse/BrowseTotals.vue'
 import { decimal } from '../browse/stockRegistry'
 import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ data: DashboardData; movementHref: string; placeId?: string | null; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
+const props = defineProps<{ data: DashboardData; movementHref: string; placeId?: string | null; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[]; categoryLabels?: Record<string, string> }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
@@ -89,10 +89,13 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
     <UCard class="dashboard-distribution">
       <template #header><h2>库存分布</h2></template>
       <UTabs v-if="distributions.length > 1" v-model="distributionTab" :items="distributions" :content="false" aria-label="库存分布维度" />
+      <div v-if="distributionTab === 'category' && $slots['category-filter']" class="mt-2">
+        <slot name="category-filter" />
+      </div>
       <UEmpty v-if="!buckets.length" icon="i-lucide-warehouse" title="暂无可查看的库存" />
       <ol v-else class="mt-3 grid gap-2">
         <li v-for="bucket in buckets" :key="bucket.key ?? 'uncategorized'" class="distribution-row">
-          <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ bucket.label }}</ULink>
+          <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ distributionTab === 'category' && bucket.key ? categoryLabels?.[bucket.key] ?? bucket.label : bucket.label }}</ULink>
           <UProgress :model-value="Number(bucket.itemCount)" :max="maximum" :aria-label="`${bucket.label}物品种数`" />
           <strong class="tabular-nums">{{ bucket.itemCount }}</strong>
           <UPopover :content="{ align: 'end' }">

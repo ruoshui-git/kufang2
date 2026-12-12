@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import OverlayMenuScope from '../components/OverlayMenuScope.vue'
 import { Head } from '@inertiajs/vue3'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import BrowsePlaceTree from '../components/browse/BrowsePlaceTree.vue'
-import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
+import CategoryChips from '../components/categories/CategoryChips.vue'
+import CategoryFilterSheet from '../components/categories/CategoryFilterSheet.vue'
+import CategoryPicker from '../components/categories/CategoryPicker.vue'
+import { categoryCriteria, categoryFilter, categoryForest, useCategories } from '../categories'
 import ExportQueue from '../components/ExportQueue.vue'
 import ListDate from '../components/ListDate.vue'
 import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
@@ -31,8 +34,12 @@ const selectedPlace = computed({
   get: () => placeId.value ? [placeId.value] : [],
   set: ids => { placeId.value = ids.at(-1) ?? null },
 })
-const categories = ref([...appliedCategories])
-const uncategorized = ref(appliedUncategorized)
+const appliedSelection = categoryFilter({ categoryIds: appliedCategories, uncategorized: appliedUncategorized })
+const categories = ref([...appliedSelection])
+const categorySource = useCategories()
+const categoryRows = categorySource.rows
+const forest = computed(() => categoryForest(categoryRows.value))
+onMounted(() => { if (props.dashboardUi?.catalog) void categorySource.load() })
 const period = ref<ReportQuery>({})
 const periodChoice = ref<PeriodChoice | null>(null)
 const periodValid = ref(true)
@@ -48,11 +55,11 @@ const dateChoice = computed(() => props.inheritedRange
     : readPeriodChoice(props.session.accountId, 'dashboard', movementBounds.value) ?? periodForBounds(movementBounds.value, nowDay.value)))
 const movementSummary = computed(() => periodSummary(movementBounds.value, dateChoice.value, Boolean(props.inheritedRange)))
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
-const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
-const scope = computed(() => [
-  placeName.value,
-  [categoryName.value, appliedUncategorized ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
-].join(' · '))
+const categoryFallback = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
+const scope = computed(() => [placeName.value, appliedSelection.length ? null : '全部分类'].filter(Boolean).join(' · '))
+function applyCategories(ids: string[]) {
+  apply(categoryCriteria(ids))
+}
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters, asOf: props.data.asOf }))
 const linkScope = computed(() => ({ profile: 'operator', placeId: appliedPlace, asOf: asOf.value }))
@@ -99,8 +106,7 @@ function apply(overrides: ReportQuery = {}) {
 function resetScope(open: boolean) {
   if (!open) return
   placeId.value = appliedPlace
-  categories.value = [...appliedCategories]
-  uncategorized.value = appliedUncategorized
+  categories.value = [...appliedSelection]
 }
 
 function resetPeriod(open: boolean) {
@@ -136,13 +142,12 @@ function applyPeriod() {
         <UPopover :content="{ align: 'end' }" @update:open="resetScope">
           <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">总览范围</UButton>
           <template #content="{ close }">
-            <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, categoryIds: categories, uncategorized: uncategorized || null })">
+            <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, ...categoryCriteria(forest.roots(categories)) })">
               <h2>总览范围</h2>
               <BrowsePlaceTree v-model="selectedPlace" />
               <UButton v-if="placeId" type="button" color="neutral" variant="ghost" @click="placeId = null">所有可查看库位</UButton>
               <template v-if="dashboardUi?.catalog">
-                <StockCategoryRail :selected="categories" @change="categories = $event" />
-                <UCheckbox v-model="uncategorized" label="包含未分类物品" />
+                <CategoryPicker v-model="categories" :source="categorySource" />
               </template>
               <div class="actions">
                 <UButton type="submit">应用范围</UButton>
@@ -152,7 +157,11 @@ function applyPeriod() {
           </template>
         </UPopover>
       </div>
-      <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
+      <div class="dashboard-scope">
+        <p>范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
+        <span v-if="!categoryRows.length && categoryFallback" class="text-muted">{{ categoryFallback }}</span>
+        <CategoryChips :selected="appliedSelection" :rows="categoryRows" clear @change="applyCategories" />
+      </div>
       <nav class="dashboard-quick" aria-label="快捷作业">
         <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
           color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>
@@ -162,7 +171,11 @@ function applyPeriod() {
       </nav>
     </header>
 
-    <OperatorDashboardPanels :data="data" :place-id="appliedPlace" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
+    <OperatorDashboardPanels :data="data" :place-id="appliedPlace" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay"
+      :category-labels="Object.fromEntries(categoryRows.map(row => [row.id, forest.path(row.id)]))">
+      <template v-if="dashboardUi?.catalog" #category-filter>
+        <CategoryFilterSheet :source="categorySource" :selected="appliedSelection" label="筛选分类" @apply="applyCategories" />
+      </template>
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
           <UButton class="touch max-w-full whitespace-normal text-start" color="neutral" variant="outline" type="button"

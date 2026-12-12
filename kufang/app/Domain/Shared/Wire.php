@@ -161,6 +161,7 @@ final class Wire
         return match ($command) {
             'POST /items' => ['id' => 'uuid'] + $item,
             'PUT /items/{id}' => ['aliases' => ['optional', $item['aliases']]] + $item + ['retired' => 'bool', 'expectedVersion' => 'version'],
+            'PUT /operator/catalog/categories/{id}/archive',
             'DELETE /items/{id}', 'DELETE /catalog/categories/{id}', 'DELETE /activities/types/{id}', 'DELETE /activities/{id}' => $version,
             'POST /catalog/categories' => $new + $category,
             'PUT /catalog/categories/{id}' => $version + $category,

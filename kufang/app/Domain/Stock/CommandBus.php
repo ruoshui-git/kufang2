@@ -273,6 +273,7 @@ final class CommandBus
             'POST /items' => $catalog->saveItem($input['id'], $input, $now, true, $submittedIndices),
             'PUT /items/{id}' => $catalog->saveItem($target['id'], $input, $now, false, $submittedIndices),
             'DELETE /items/{id}' => $catalog->deleteItem($id, $input['expectedVersion'], $now),
+            'PUT /operator/catalog/categories/{id}/archive' => (new CatalogMaintenance($store, $access))->archiveCategory($id, $input['expectedVersion'], $now),
             'POST /catalog/categories', 'PUT /catalog/categories/{id}', 'DELETE /catalog/categories/{id}' => (new CatalogMaintenance($store, $access))->category($command, $id, $input, $now),
             'POST /catalog/unit-categories', 'PUT /catalog/unit-categories/{code}', 'POST /catalog/units', 'PUT /catalog/units/{code}' => (new CatalogMaintenance($store, $access))->unit($command, $target['code'] ?? $input['code'], $input, $now),
             'POST /lots' => $catalog->saveLot($input['id'], $input, $now, true),

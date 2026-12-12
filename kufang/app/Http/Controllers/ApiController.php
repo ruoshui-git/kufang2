@@ -24,6 +24,7 @@ final class ApiController
     ];
 
     public const WRITES = [
+        'PUT /operator/catalog/categories/{id}/archive',
         'DELETE /items/{id}', 'POST /catalog/categories', 'PUT /catalog/categories/{id}', 'DELETE /catalog/categories/{id}',
         'POST /catalog/unit-categories', 'PUT /catalog/unit-categories/{code}', 'POST /catalog/units', 'PUT /catalog/units/{code}',
         'POST /places', 'PUT /places/{id}', 'DELETE /places/{id}',

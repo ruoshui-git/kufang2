@@ -179,6 +179,7 @@ export type Display = {
 }
 export type Category = { id: string; parentId: string | null; label: string; version: number }
 export type UnitCategory = { code: string; label: string }
+export type OperatorCategory = Category & { archived: boolean; itemCount: string }
 export type CatalogUnit = UnitCategory & { categoryCode: string; scale: number }
 export type CatalogOptions = { categories: Category[]; units: CatalogUnit[]; unitCategories: UnitCategory[] }
 export type CatalogItem = ReceiptItem & {

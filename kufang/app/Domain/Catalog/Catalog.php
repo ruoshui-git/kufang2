@@ -94,6 +94,7 @@ final class Catalog
      */
     public function checkItem(string $id, ?stdClass $old, array $input, array $indices = [], bool $checkRetirement = true): array
     {
+        CatalogMaintenance::requireActiveCategory($this->store, $input['categoryId'] ?? null, $old?->category_id, '/categoryId');
         $codesInUse = [$input['baseUnit'], ...array_column($input['conversions'], 'entryUnit')];
         $units = $this->store->table('unit')->whereIn('code', $codesInUse)->get()->keyBy('code');
         ApiError::require(isset($units[$input['baseUnit']]), 'NOT_FOUND');
