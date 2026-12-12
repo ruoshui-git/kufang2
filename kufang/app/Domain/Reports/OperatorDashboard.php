@@ -46,7 +46,7 @@ final class OperatorDashboard
         $unknown = array_diff_key($raw, $filter, ['categoryIds' => true, 'limit' => true, 'cursor' => true]);
         ksort($unknown, SORT_STRING);
         ApiError::require($unknown === [], 'INVALID_FIELD', '/'.array_key_first($unknown));
-        ApiError::require(isset($filter['panel']), 'INVALID_FIELD', '/panel');
+        ReportQuery::validateCutoffSelectors($filter);
         if (isset($raw['categoryIds'])) {
             $categories = OperatorReportQuery::normalize('stock', [
                 'profile' => 'operator', 'categoryIds' => $raw['categoryIds'],
@@ -55,7 +55,9 @@ final class OperatorDashboard
         } else {
             $filter['categoryIds'] = [];
         }
-        $filter += ['uncategorized' => false];
+        $filter['uncategorized'] ??= false;
+        $paging = Wire::normalize((object) (array_intersect_key($raw, ['limit' => true, 'cursor' => true]) + ['limit' => '50']),
+            ['limit' => 'pageLimit', 'cursor' => '?nonempty']);
         $scope = array_filter([
             'profile' => 'operator', 'placeId' => $filter['placeId'],
             'categoryIds' => $filter['categoryIds'] ?: null,
@@ -68,8 +70,6 @@ final class OperatorDashboard
             ApiError::require($this->access->mode('catalog_read') === 'direct', 'NOT_FOUND');
         }
 
-        $paging = Wire::normalize((object) (array_intersect_key($raw, ['limit' => true, 'cursor' => true]) + ['limit' => '50']),
-            ['limit' => 'pageLimit', 'cursor' => '?nonempty']);
         $cutoff = ReportQuery::cutoff($filter, $this->now, check: false);
         $pin = ReportQuery::navigationCutoff($filter, $cutoff);
         $criteria = $scope + $pin;

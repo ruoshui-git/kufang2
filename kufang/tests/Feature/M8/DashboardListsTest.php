@@ -114,6 +114,11 @@ test('dashboard list authorizes explicit scope before malformed cursor and binds
     error(request('GET', '/operator/dashboard-list?panel=category', actor: Fixture::GRANTEE), 404, 'NOT_FOUND');
     error(request('GET', path('/operator/dashboard-list', ['panel' => 'invalid', 'placeId' => uid(A)])),
         422, 'INVALID_FIELD', '/panel');
+    error(request('GET', path('/operator/dashboard-list', ['panel' => 'place', 'placeId' => uid(B), 'limit' => '0']),
+        actor: Fixture::WEST), 422, 'INVALID_FIELD', '/limit');
+    error(request('GET', path('/operator/dashboard-list', [
+        'panel' => 'place', 'placeId' => uid(B), 'asOf' => Fixture::NOW, 'asOfDay' => '2026-10-15',
+    ]), actor: Fixture::WEST), 422, 'INVALID_FIELD', '/asOfDay');
 
     $historical = get('/operator/dashboard-list', ['panel' => 'place', 'placeId' => uid(A), 'asOfDay' => '2026-10-15', 'limit' => 1]);
     expect($historical['asOf'])->toBe(Fixture::NOW);
