@@ -25,7 +25,7 @@ const inventory = computed(() => ({ label: '查看库存', icon: 'i-lucide-packa
   lotDetail: lot.value ? true : null, serialDetail: unit.value ? true : null,
 }), external: true }))
 const item = computed(() => ({ label: '物品详情', to: `/items/${props.data.itemId}`, icon: 'i-lucide-package', external: true }))
-const columns: TableColumn<Posted>[] = [{ id: 'eventId', header: '凭证' }, { id: 'kind', header: '类型' }, { id: 'effectiveAt', header: '生效时间' }]
+const columns: TableColumn<Posted>[] = [{ id: 'eventId', header: '单据' }, { id: 'kind', header: '类型' }, { id: 'effectiveAt', header: '生效时间' }]
 </script>
 
 <template>

@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import { computed, onScopeDispose, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
+import { documentTitle as displayDocumentTitle } from '../documentLabels'
 import { ApiError, api, errorMessage, handleAccessError, useCommand } from '../api'
 import { rememberPrintJob, type PrintJob } from '../printJobs'
 import type { PrintDocument, Session } from '../wire'
@@ -10,6 +11,9 @@ const props = defineProps<{ document: PrintDocument; session: Session }>()
 const { busy, error, showError, submit } = useCommand(() => props.session)
 const job = ref<PrintJob>()
 let checkTimer: number | undefined
+const documentTitle = computed(() => displayDocumentTitle(props.document.type))
+const displayDetails = computed(() => Object.fromEntries(Object.entries(props.document.details)
+  .map(([label, value]) => [label === '原始凭证' ? '原始单据' : label, value])))
 // Split cells into rows that fit inside Letter's printable area. Keep
 // explicit line breaks in the size estimate and preserve the screen rows.
 function fragments(value: string): string[] {
@@ -68,20 +72,20 @@ onScopeDispose(() => window.clearTimeout(checkTimer))
 </script>
 
 <template>
-  <Head :title="document.title" />
+  <Head :title="documentTitle" />
   <Shell :session="session">
     <article class="stack record-print">
       <p class="page-mark">{{ document.stateLabel }}</p>
-      <h1>{{ document.kind === 'event' ? `业务凭证 ${document.id}` : document.title }}</h1>
-      <p>{{ document.kind === 'event' ? `${document.title} · ${document.stateLabel}` : document.stateLabel }}</p>
+      <h1>{{ document.kind === 'event' ? `${documentTitle} ${document.id}` : documentTitle }}</h1>
+      <p>{{ document.kind === 'event' ? `${documentTitle} · ${document.stateLabel}` : document.stateLabel }}</p>
       <dl class="details panel">
         <dt>编号</dt><dd>{{ document.id }}</dd>
         <dt>生效时间</dt><dd>{{ document.effectiveAt ?? '待入账' }}</dd>
         <template v-if="document.version !== null"><dt>保存版本</dt><dd>{{ document.version }}</dd></template>
         <template v-if="document.reviewDigest"><dt>审核摘要</dt><dd>{{ document.reviewDigest }}</dd></template>
-        <template v-for="(value, label) in document.details" :key="label"><dt>{{ label }}</dt><dd class="verbatim">{{ value }}</dd></template>
+        <template v-for="(value, label) in displayDetails" :key="label"><dt>{{ label }}</dt><dd class="verbatim">{{ value }}</dd></template>
       </dl>
-      <div v-if="document.rows.length" class="table-scroll" tabindex="0" role="region" aria-label="凭证明细">
+      <div v-if="document.rows.length" class="table-scroll" tabindex="0" role="region" aria-label="单据明细">
         <table>
           <thead><tr><th v-for="heading in document.headings" :key="heading" scope="col">{{ heading }}</th></tr></thead>
           <tbody class="record-screen-rows"><tr v-for="(row, index) in document.rows" :key="index">
@@ -95,7 +99,7 @@ onScopeDispose(() => window.clearTimeout(checkTimer))
       <p class="record-signature">签名 ___________________________&nbsp;&nbsp; 日期 __________________</p>
     </article>
     <div class="actions print-action">
-      <UButton class="touch" type="button" @click="print">打印凭证</UButton>
+      <UButton class="touch" type="button" @click="print">打印单据</UButton>
       <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="busy || job?.status === 'queued'" @click="queue">生成 PDF</UButton>
       <a v-if="job?.status === 'ready'" class="touch text-link" :href="`/api/v1/print-jobs/${job.id}/pdf`">下载 PDF</a>
     </div>

@@ -64,7 +64,7 @@ export const kinds: Record<string, string> = {
   receipt: '入库', issue: '出库', transfer: '调拨', checkout: '借出', settle: '借用结算', settlement: '借用结算',
   damage: '损坏登记', repair: '修复', count: '盘点',
   opening: '期初库存', opening_declaration: '启用期初库存', reverse: '冲销', correction: '更正',
-  provenance: '凭证更正', custody_recovery: '收回物品', distribution: '发放', dispose: '处置', loss: '盘亏',
+  provenance: '更正单据', custody_recovery: '收回物品', distribution: '发放', dispose: '处置', loss: '盘亏',
 }
 
 export function unitName(code: string, labels?: Record<string, string>) {

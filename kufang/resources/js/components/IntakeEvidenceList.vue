@@ -13,7 +13,7 @@ const { rows, next, busy, failed, load } = usePrivatePages<EvidenceRow>(`/operat
     <USkeleton v-if="busy && !rows.length" class="h-10 w-full" role="status" aria-label="正在加载导入来源" />
     <ul v-if="rows.length" class="grid gap-2">
       <li v-for="row in rows" :key="`${row.eventHref}:${row.observationId}:${row.revision}`" class="flex flex-wrap items-center gap-x-3">
-        <ULink :to="row.eventHref" external class="text-primary">{{ row.sourceClass === 'opening' ? '期初凭证' : '作业凭证' }} {{ row.eventHref.split('/').at(-1) }}</ULink>
+        <ULink :to="row.eventHref" external class="text-primary">{{ row.sourceClass === 'opening' ? '期初单' : '作业单据' }} {{ row.eventHref.split('/').at(-1) }}</ULink>
         <ListDate :value="row.effectiveAt" show-time />
         <span class="text-muted break-all">来源 {{ row.observationId }} · 版本 {{ row.revision }}</span>
       </li>

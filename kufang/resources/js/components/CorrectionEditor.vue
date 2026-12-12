@@ -59,7 +59,7 @@ function save() {
 </script>
 
 <template>
-  <p v-if="!record.eligibleActions.length">此凭证没有当前可用的更正方式。</p>
+  <p v-if="!record.eligibleActions.length">此单据当前无法更正。</p>
   <form v-else class="stack" aria-label="编辑更正草稿" @submit.prevent="save">
     <LoanCountTime v-model:civil="civil" v-model:offset="offset" label="更正时间" :disabled="locked" />
     <EditorSelect id="correction-mode" v-model="mode" label="更正方式" :disabled="locked"

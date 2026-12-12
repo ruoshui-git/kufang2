@@ -15,13 +15,13 @@ function signedDetails(id: string) {
   return props.signed.find(file => file.id === id)?.attachedAt
 }
 async function detach(id: string) {
-  if (window.confirm('移除此凭证附件？') && await submit(`${path}/${id}`, {}, 'DELETE')) reload()
+  if (window.confirm('移除此单据附件？') && await submit(`${path}/${id}`, {}, 'DELETE')) reload()
 }
 </script>
 
 <template>
   <UCard v-if="data.files.length || data.retained.length || data.canEdit" :ui="{ body: 'stack' }" data-detail-event-media>
-    <template #header><h2>凭证附件</h2></template>
+    <template #header><h2>单据附件</h2></template>
     <p v-if="error" ref="errorSummary" class="error" tabindex="-1" role="alert">{{ mediaProblem(error) }}</p>
     <ul class="stack">
       <li v-for="file in [...data.files, ...data.retained]" :key="file.id" class="panel stack">

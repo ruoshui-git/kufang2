@@ -220,7 +220,7 @@ test('axe matrix for reports, exports, media, inbox and the protected read error
   await activate(page, attachment.getByRole('button', { name: '关闭预览' }))
   await expect(preview).toBeFocused()
   await expect(attachment.locator('pre')).toHaveCount(0)
-  await dismissConfirm(page, attachment.getByRole('button', { name: '移除' }), '移除此凭证附件？')
+  await dismissConfirm(page, attachment.getByRole('button', { name: '移除' }), '移除此单据附件？')
   await expect(attachment).toBeVisible()
 
   await page.goto(`/items/${seed.lamp}/media?placeId=${seed.origin}`)

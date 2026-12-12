@@ -252,12 +252,12 @@ test('dated and undated checkouts and an ordered multi-borrower settlement', asy
     ])
     expect((await wire<Loan>(page.request, `/loans/${checkoutIds[0]}`)).allocations[0]?.remaining).toBe('1')
     await page.goto(`/events/${settled.eventId}`)
-    const checkoutLinks = page.getByRole('link', { name: '借出凭证', exact: true })
+    const checkoutLinks = page.getByRole('link', { name: '借出单', exact: true })
     await expect(checkoutLinks).toHaveCount(2)
     await capture(page, 'ordered-settlement')
     await checkoutLinks.first().click()
     await expect(page).toHaveURL(new RegExp(`/loans/${checkoutIds[1]}$`))
-    await page.getByRole('link', { name: new RegExp(`结算凭证 ${settled.eventId}`) }).click()
+    await page.getByRole('link', { name: new RegExp(`归还结算单 ${settled.eventId}`) }).click()
     await expect(page).toHaveURL(new RegExp(`/events/${settled.eventId}$`))
 
     await wire<Posted>(page.request, `/events/${settled.eventId}/corrections`, {

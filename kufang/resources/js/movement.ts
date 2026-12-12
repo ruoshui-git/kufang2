@@ -56,7 +56,7 @@ export type DamageOptions = {
 
 export const damageActions = { repair: '修复入库', loss: '登记盘亏', dispose: '登记处置' }
 export const movementTitle = { issue: '出库', transfer: '调拨', damage: '登记损坏', repair: '修复入库', loss: '登记盘亏', dispose: '登记处置' }
-export const approvalCommands = { dispose: '处置', stock_loss: '盘亏', count_confirm: '盘点调整', correction: '凭证更正' }
+export const approvalCommands = { dispose: '处置', stock_loss: '盘亏', count_confirm: '盘点调整', correction: '单据更正' }
 export type ApprovalSummary = {
   id: string
   command: keyof typeof approvalCommands

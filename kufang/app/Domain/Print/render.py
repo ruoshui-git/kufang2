@@ -21,10 +21,19 @@ TINT = (0.92, 0.95, 0.93)
 
 
 class LetterRecord:
+    TITLES = {
+        "receipt": "入库单", "issue": "出库单", "transfer": "调拨单", "checkout": "借出单", "distribution": "出库单",
+        "settle": "归还结算单", "settlement": "归还结算单", "count": "盘点单",
+        "damage": "损坏登记单", "repair": "修复单", "dispose": "处置单", "loss": "盘亏单",
+        "stock_loss": "盘亏单", "reverse": "撤销单", "correction": "更正单", "provenance": "补充说明单",
+        "custody_recovery": "收回单", "opening": "期初单", "opening_declaration": "期初单",
+    }
+
     def __init__(self, document):
         self.doc = document
+        self.display_title = self.TITLES.get(document.get("type"), "业务单据")
         self.surface = cairo.PDFSurface(sys.stdout.buffer, WIDTH, HEIGHT)
-        self.surface.set_metadata(cairo.PDF_METADATA_TITLE, document["title"])
+        self.surface.set_metadata(cairo.PDF_METADATA_TITLE, self.display_title)
         self.context = cairo.Context(self.surface)
         self.page = 0
         self.y = MARGIN
@@ -127,16 +136,18 @@ class LetterRecord:
     def render(self):
         doc = self.doc
         if doc["kind"] == "event":
-            self.paragraph("业务凭证 " + doc["id"], 19, True)
-            self.paragraph(doc["title"] + " · " + doc["stateLabel"], 10, True)
+            self.paragraph(self.display_title + " " + doc["id"], 19, True)
+            self.paragraph(self.display_title + " · " + doc["stateLabel"], 10, True)
         else:
-            self.paragraph(doc["title"], 19, True)
+            self.paragraph(self.display_title, 19, True)
         top = {"编号": doc["id"], "生效时间": doc["effectiveAt"] or "待入账"}
         if doc["version"] is not None:
             top["保存版本"] = doc["version"]
         if doc["reviewDigest"]:
             top["审核摘要"] = doc["reviewDigest"]
         for label, value in (top | doc["details"]).items():
+            if label == "原始凭证":
+                label = "原始单据"
             self.paragraph(f"{label}　{value}")
         if doc["rows"]:
             self.y += 8
