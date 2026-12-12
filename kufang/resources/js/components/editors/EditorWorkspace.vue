@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusOverlayOnOpen } from '../overlayFocus'
 import { portalTargetInjectionKey } from '@nuxt/ui/composables/usePortal'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, inject, onBeforeUnmount, onMounted, provide, ref, useTemplateRef } from 'vue'
@@ -21,9 +22,9 @@ onBeforeUnmount(() => {
 <template>
   <div class="editor-workspace" data-testid="editor-workspace">
     <UDrawer v-if="$slots.summary && !desktop" v-model:open="summaryOpen" :title="summaryTitle ?? '操作摘要'"
-      description="查看作业明细和已保存的记录"
+      description="查看作业明细和已保存的记录" :content="focusOverlayOnOpen"
       :ui="{
-        overlay: 'z-[var(--layer-overlay)]', content: 'z-[var(--layer-overlay)] max-h-[calc(100dvh-env(safe-area-inset-top))]',
+        content: 'max-h-[calc(100dvh-env(safe-area-inset-top))]',
         body: 'stack overflow-auto',
       }">
       <UButton type="button" color="neutral" variant="outline" icon="i-lucide-list" class="touch w-full justify-start"

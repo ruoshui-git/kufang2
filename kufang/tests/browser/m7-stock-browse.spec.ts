@@ -53,7 +53,11 @@ test('M7IR-S09 legacy report cutoff keeps the New York offset and rejects spring
 
 const pageScript = /(<script[^>]*data-page="app"[^>]*>)([\s\S]*?)(<\/script>)/
 const asOf = '2026-12-01T17:00:00.000000Z'
-const attachment = '/api/v1/attachments/00000000-0000-4000-8000-000000000111/thumbnail'
+const attachmentId = '00000000-0000-4000-8000-000000000111'
+const coverItemId = '00000000-0000-4000-8000-000000000021'
+const attachment = `/api/v1/attachments/${attachmentId}/thumbnail`
+const preview = `/api/v1/attachments/${attachmentId}/preview`
+const previewImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPQyPADAAGaAN+A3Q0vAAAAAElFTkSuQmCC', 'base64')
 const fixtureImage = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#28684e"/></svg>'
 const columns = [
   ['itemName', '物品名称'], ['itemCode', '物品编号'], ['available', '可用'], ['baseUnit', '单位'], ['category', '分类'],
@@ -74,7 +78,7 @@ function row(index: number, grouped: boolean): OperatorRow {
     links: [],
     operator: {
       links: [],
-      thumbnail: index === 1 ? { state: 'ready', url: attachment } : index === 2 ? { state: 'pending', url: null } : null,
+      thumbnail: index === 1 ? { state: 'ready', url: attachment, itemId: coverItemId, attachmentId, placeId: null } : index === 2 ? { state: 'pending', url: null, itemId: coverItemId, attachmentId, placeId: null } : null,
     },
   }
 }
@@ -376,8 +380,12 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   const params: URLSearchParams[] = []
   let revoked = false
   const placeId = '00000000-0000-4000-8000-000000000001'
-  await page.route(`**${attachment}`, route => route.fulfill(revoked
-    ? { status: 404, body: '' } : { body: fixtureImage, contentType: 'image/svg+xml' }))
+  await page.route(`**${attachment}`, route => route.fulfill({ body: fixtureImage, contentType: 'image/svg+xml' }))
+  await page.route(`**/api/v1/operator/items/${coverItemId}/images`, route => send(route, {
+    itemId: coverItemId, images: [{ attachmentId, placeId: null, role: 'cover', previewUrl: preview, thumbnailUrl: attachment }],
+  }))
+  await page.route(`**${preview}`, route => route.fulfill(revoked
+    ? { status: 404, body: '' } : { body: previewImage, contentType: 'image/png' }))
   await page.route('**/api/v1/operator/places*', route => {
     const parent = new URL(route.request().url()).searchParams.get('parentId')
     const code = parent ? 'S1' : 'R1'
@@ -411,12 +419,12 @@ test('stock stages hierarchy and history, resolves exact scan, switches layouts 
   const coverButton = page.getByRole('button', { name: '查看封面：合成灯具 1' })
   await coverButton.click()
   const lightbox = page.getByRole('dialog', { name: '合成灯具 1' })
-  await expect(lightbox.getByRole('img', { name: '合成灯具 1的封面' })).toBeVisible()
+  await expect(lightbox.getByRole('img', { name: '合成灯具 1的图片' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(lightbox).toBeHidden()
   revoked = true
   await coverButton.click()
-  await expect(lightbox.getByText('封面不可用')).toBeVisible()
+  await expect(lightbox.getByText('图片不可用')).toBeVisible()
   await page.keyboard.press('Escape')
 
   await page.getByRole('button', { name: '筛选', exact: true }).click()

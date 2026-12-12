@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OverlayMenuScope from '../components/OverlayMenuScope.vue'
 import { Head } from '@inertiajs/vue3'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
@@ -97,10 +98,12 @@ onBeforeUnmount(() => recoveryRequest.abort())
           <UModal title="筛选草稿" description="按单据类型或状态缩小草稿范围。" @update:open="open => { if (open) resetFilterDraft() }">
             <UButton type="button" color="neutral" variant="ghost" icon="i-lucide-filter" aria-label="筛选草稿" />
             <template #body>
-              <div class="grid gap-3">
-                <UFormField label="单据类型"><USelect v-model="kind" :items="kinds" /></UFormField>
-                <UFormField label="状态"><USelect v-model="status" :items="statuses" /></UFormField>
-              </div>
+              <OverlayMenuScope>
+                <div class="grid gap-3">
+                  <UFormField label="单据类型"><USelect v-model="kind" :items="kinds" /></UFormField>
+                  <UFormField label="状态"><USelect v-model="status" :items="statuses" /></UFormField>
+                </div>
+              </OverlayMenuScope>
             </template>
             <template #footer>
               <UButton type="button" @click="apply({ kind, status })">应用筛选</UButton>

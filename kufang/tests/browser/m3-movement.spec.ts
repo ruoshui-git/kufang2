@@ -55,9 +55,9 @@ async function openStockPicker(page: Page) {
 
 async function chooseStock(page: Page, query: string, match = query) {
   const picker = await openStockPicker(page)
-  const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  const search = picker.getByRole('textbox', { name: '按名称或编码搜索物品' })
   await search.fill(query)
-  await page.getByRole('listbox').getByRole('option', { name: new RegExp(match) }).click()
+  await page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(match) }).click()
   await picker.getByRole('button', { name: '加入明细' }).click()
   await expect(picker).toHaveCount(0)
 }
@@ -124,13 +124,13 @@ test('review a multi-destination receipt, retain its signed copy, and acknowledg
   await page.goto('/movements/new/issue')
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   const sources = await openStockPicker(page)
-  const lookup = sources.getByRole('combobox', { name: '按名称或编码搜索物品' })
+  const lookup = sources.getByRole('textbox', { name: '按名称或编码搜索物品' })
   await lookup.fill('合成批次库存')
-  await page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ }).click()
+  await page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: /SYN-EXPIRED/ }).click()
   await sources.getByRole('button', { name: '查看先到期批次' }).click()
-  await sources.getByRole('combobox', { name: '按名称或编码搜索物品' }).click()
-  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-VALID/ })).toBeVisible()
-  await expect(page.getByRole('listbox').getByRole('option', { name: /SYN-EXPIRED/ })).toHaveCount(0)
+  await sources.getByRole('textbox', { name: '按名称或编码搜索物品' }).click()
+  await expect(page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: /SYN-VALID/ })).toBeVisible()
+  await expect(page.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: /SYN-EXPIRED/ })).toHaveCount(0)
   await sources.getByRole('button', { name: '取消', exact: true }).click()
   await chooseStock(page, '合成批次库存', 'SYN-EXPIRED')
   await expect(page).toHaveURL(/\/drafts\/[a-f0-9-]+$/)
@@ -175,8 +175,8 @@ test('transfer with a destination override, damage stock, repair a portion and r
   await chooseMenuOption(page, page.getByRole('button', { name: '默认目标库位', exact: true }), new RegExp(destinationLabel))
   await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), new RegExp(sourceLabel))
   const firstSource = await openStockPicker(page)
-  await firstSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(lampName)
-  await firstSource.getByRole('option', { name: new RegExp(lampName) }).click()
+  await firstSource.getByRole('textbox', { name: '按名称或编码搜索物品' }).fill(lampName)
+  await firstSource.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(lampName) }).click()
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))
 
   const draftsPath = '**/api/v1/drafts'
@@ -212,9 +212,9 @@ test('transfer with a destination override, damage stock, repair a portion and r
     await expect(secondSource).toBeVisible()
     expect(saveStarted).toBe(false)
 
-    await secondSource.getByRole('combobox', { name: '按名称或编码搜索物品' }).fill(bowlName)
+    await secondSource.getByRole('textbox', { name: '按名称或编码搜索物品' }).fill(bowlName)
     await page.clock.runFor(200)
-    await secondSource.getByRole('option', { name: new RegExp(bowlName) }).click()
+    await secondSource.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(bowlName) }).click()
     await secondSource.getByRole('button', { name: '加入明细' }).click()
     await expect(secondSource).toHaveCount(0)
     await targets.nth(1).click()

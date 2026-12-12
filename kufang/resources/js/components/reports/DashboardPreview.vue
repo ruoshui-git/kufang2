@@ -6,7 +6,7 @@ import ListDate from '../ListDate.vue'
 import BrowseCover from '../browse/BrowseCover.vue'
 import { decimal, movementQuantity } from '../browse/stockRegistry'
 
-const props = defineProps<{ rows: DashboardRow[]; unitLabels?: Record<string, string>; movementDisplay?: RecentMovementDisplay[] }>()
+const props = defineProps<{ rows: DashboardRow[]; expiry?: boolean; placeId?: string | null; unitLabels?: Record<string, string>; movementDisplay?: RecentMovementDisplay[] }>()
 const displayRows = computed(() => {
   const displayById = new Map(props.movementDisplay?.map(entry => [entry.eventId, entry]))
   return props.rows.map(row => ({
@@ -22,7 +22,8 @@ const displayRows = computed(() => {
     <li v-for="row in displayRows" :key="row.href + JSON.stringify(row.id)" class="flex flex-wrap items-center gap-2 py-2"
       :data-dashboard-movement="row.movement ? '' : undefined">
       <BrowseCover v-if="row.movement || row.thumbnail" :cover="row.movement ? row.movement.thumbnail : row.thumbnail"
-        :name="row.movement?.itemName ?? row.title" />
+        :place-id="(expiry && Array.isArray(row.id) ? row.id[0] : null) ?? placeId"
+        :name="row.movement?.itemName ?? (expiry ? row.title : '物品图片')" />
       <div class="flex-1 min-w-28">
         <ULink :to="row.href" external class="font-medium text-primary underline underline-offset-2 break-words">
           {{ row.movement ? `${kindName(row.movement.kind)} · ${row.id}` : row.title }}

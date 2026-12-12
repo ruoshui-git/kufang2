@@ -21,7 +21,9 @@ test('admin catalog cover metadata uses current page items and unscoped attachme
     $props = json_decode($body, true, 512, JSON_THROW_ON_ERROR)['props'];
     expect($status)->toBe(200)
         ->and(array_keys($props['thumbnails']))->toBe(array_column($props['data']['rows'], 'id'))
-        ->and($props['thumbnails'][uid(Fixture::PLAIN)])->toBe(['state' => 'pending', 'url' => null])
+        ->and($props['thumbnails'][uid(Fixture::PLAIN)])->toBe([
+            'state' => 'pending', 'url' => null, 'itemId' => uid(Fixture::PLAIN), 'attachmentId' => uid(916), 'placeId' => null,
+        ])
         ->and($props['thumbnails'][uid(Fixture::LOT)])->toBeNull()
         ->and(get('/catalog/items', ['limit' => 1])['rows'][0])->not->toHaveKey('thumbnail');
 

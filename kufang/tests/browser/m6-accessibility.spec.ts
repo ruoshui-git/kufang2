@@ -418,9 +418,9 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
     await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
     await activate(page, page.getByRole('button', { name: '添加物品', exact: true }))
     const picker = page.getByRole('dialog', { name: '选择来源库存' })
-    const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+    const search = picker.getByRole('textbox', { name: '按名称或编码搜索物品' })
     await search.fill(lampName)
-    await page.getByRole('option', { name: new RegExp(lampName) }).click()
+    await picker.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(lampName) }).click()
     await expect(picker).toHaveCSS('opacity', '1')
     // The keyboard test owns the save while it tabs through the line controls.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))

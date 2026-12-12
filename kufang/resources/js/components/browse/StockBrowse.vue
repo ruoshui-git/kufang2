@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import BrowseLightbox from './BrowseLightbox.vue'
+import OverlayMenuScope from '../OverlayMenuScope.vue'
+import { useItemImageViewer } from '../media/itemImageViewer'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage, handleAccessError, type ApiError } from '../../api'
 import ExportQueue from '../ExportQueue.vue'
@@ -156,7 +157,7 @@ const columnOpen = ref(false)
 const columnDraft = ref<string[]>([])
 const scanOpen = ref(false)
 const detail = ref<OperatorRow>()
-const lightbox = ref<{ url: string; name: string }>()
+const imageViewer = useItemImageViewer()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const selectionToggle = ref<{ $el: HTMLElement }>()
@@ -288,7 +289,7 @@ async function initializePosition(allowRestore: boolean) {
 }
 
 function closePrivateOverlays() {
-  lightbox.value = undefined
+  imageViewer.close()
   detail.value = undefined
   scanOpen.value = false
   exportOpen.value = false
@@ -396,10 +397,6 @@ function scan(match: ScanMatch) {
     if (match.type === 'unit') Object.assign(query, { unitId: match.id, ...(documentGrain || view === 'counts' ? {} : { serialDetail: true, stockless: null }) })
   }
   applyFilters(query, { [match.id]: match.codePath ?? match.label })
-}
-
-function openCover(url: string, row: OperatorRow) {
-  lightbox.value = { url, name: formatColumn(row, identityColumn.value, layout.value, registry.value[identityColumn.value]) }
 }
 
 function editColumns(value: boolean) {
@@ -629,13 +626,13 @@ onBeforeUnmount(() => {
             :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
             <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" :title="stock ? '没有匹配的库存' : '没有匹配的结果'" description="可修改搜索内容或筛选条件。" />
             <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
-              :registry="registry" :identity-column="identityColumn" cover-column="cover" :caption="`${title}结果`"
+              :registry="registry" :identity-column="identityColumn" cover-column="cover" :place-id="typeof criteria.placeId === 'string' ? criteria.placeId : null" :caption="`${title}结果`"
               :row-href="rowHref" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
               :sort="String(appliedCriteria.sort ?? reportDefaults(view).sort)" :direction="appliedCriteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable" :unit-labels="unitLabels"
-              @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
-            <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :row-href="rowHref"
+              @sort="sort" @toggle-group="toggleGroup" @select="select" />
+            <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :place-id="typeof criteria.placeId === 'string' ? criteria.placeId : null" :row-href="rowHref"
               :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :loan-quantities="view === 'loans'" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
-              @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
+              @toggle-group="toggleGroup" @details="detail = $event" @select="select" />
             <div v-if="result.nextCursor" class="browse-pagination">
               <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
               <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
@@ -653,10 +650,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
-    <BrowseLightbox v-model="lightbox" />
     <UModal v-model:open="exportOpen" title="导出查询结果" description="导出当前查询的全部匹配记录。" :ui="{ content: 'max-w-4xl' }">
       <template #body>
-        <ExportQueue v-if="exportOpen && exportQuery" :session="session" :view="view" :query="exportQuery" />
+        <OverlayMenuScope v-if="exportOpen && exportQuery">
+          <ExportQueue :session="session" :view="view" :query="exportQuery" />
+        </OverlayMenuScope>
       </template>
     </UModal>
     <UModal :open="!!detail" :title="detail ? formatColumn(detail, identityColumn, layout, registry[identityColumn]) : '结果字段'" description="当前显示的字段。"
