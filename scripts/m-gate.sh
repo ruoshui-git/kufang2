@@ -39,13 +39,13 @@ case "$mode" in
 esac
 
 launcher=$PWD/kufang/run
-prefix=${KUFANG_STACK:-kufang2-m7-gate-$$}
-if [[ ! $prefix =~ ^kufang2-m[1-7]-[a-z0-9_-]+$ || $prefix =~ [-_]disposable(-prod)?$ ]]; then
-    echo 'Invalid KUFANG_STACK (use a disposable gate namespace starting with kufang2-m1- through kufang2-m7-)' >&2
+prefix=${KUFANG_STACK:-kufang2-m8-gate-$$}
+if [[ ! $prefix =~ ^kufang2-m[1-8]-[a-z0-9_-]+$ || $prefix =~ [-_]disposable(-prod)?$ ]]; then
+    echo 'Invalid KUFANG_STACK (use a disposable gate namespace starting with kufang2-m1- through kufang2-m8-)' >&2
     exit 2
 fi
-if [[ $mode == milestone && $prefix != kufang2-m7-* ]]; then
-    echo 'The milestone gate uses kufang2-m7- stack names.' >&2
+if [[ $mode == milestone && $prefix != kufang2-m[78]-* ]]; then
+    echo 'The milestone gate uses kufang2-m7- or kufang2-m8- stack names.' >&2
     exit 2
 fi
 
@@ -58,7 +58,7 @@ fi
 if [[ $mode == worker && $slice != check ]]; then
     ports[dev]=${P3A_HTTP_PORT:-8300}
     if [[ ! ${ports[dev]} =~ ^83[0-6][0-8]$ ]]; then
-        echo 'Use the first of two consecutive assigned M7 worker or integration ports.' >&2
+        echo 'Use the first of two consecutive assigned worker or integration ports.' >&2
         exit 2
     fi
 fi
@@ -84,13 +84,15 @@ for port in "${lock_ports[@]}"; do
     flock -n "$port_lock" || { echo "Another gate owns port $port." >&2; exit 2; }
 done
 
+milestone=${prefix#kufang2-}
+milestone=${milestone%%-*}
 destination=${KUFANG_GATE_REPORTS:-${TMPDIR:-/tmp}}
 mkdir -p -- "$destination"
-reports=$(mktemp -d -- "$(realpath "$destination")/kufang-m7-$mode.XXXXXXXX")
+reports=$(mktemp -d -- "$(realpath "$destination")/kufang-$milestone-$mode.XXXXXXXX")
 # Keep generated endpoint credentials outside report and build directories.
-scratch=$(mktemp -d -- "${TMPDIR:-/tmp}/kufang-m7-fixtures.XXXXXXXX")
+scratch=$(mktemp -d -- "${TMPDIR:-/tmp}/kufang-$milestone-fixtures.XXXXXXXX")
 export UV_PROJECT_ENVIRONMENT=$scratch/shared
-printf 'M7 %s gate at %s\nReports in %s\n' "$mode" "$(git rev-parse HEAD)" "$reports"
+printf '%s %s gate at %s\nReports in %s\n' "${milestone^^}" "$mode" "$(git rev-parse HEAD)" "$reports"
 log=$reports/quality.log
 
 select_stack() {
@@ -173,7 +175,7 @@ cleanup() {
     done
     for key in "${owned[@]}"; do clean_namespace "$key" || result=1; done
     rm -rf -- "$scratch" || result=1
-    printf 'M7 %s gate exit %s. Reports in %s\n' "$mode" "$result" "$reports"
+    printf '%s %s gate exit %s. Reports in %s\n' "${milestone^^}" "$mode" "$result" "$reports"
     exit "$result"
 }
 trap cleanup EXIT
