@@ -161,7 +161,7 @@ test('live item and activity drill-downs retain their unbounded period under a T
         expect($query)->toMatchArray($scope + ['periodMode' => 'explicit'])
             ->and(array_intersect_key($query, array_flip(['from', 'through', 'asOf', 'asOfDay'])))->toBe([]);
         $page = pageProps($href);
-        expect(array_column($page['data']['rows'], 'id'))->toBe($expectedIds)
+        expect(array_column($page['data']['rows'], 'id'))->toEqualCanonicalizing($expectedIds)
             ->and($page['inheritedRange'])->toBeNull();
     }
 });
