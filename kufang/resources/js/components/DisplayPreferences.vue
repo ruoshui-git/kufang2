@@ -17,6 +17,7 @@ const densities = [
 ]
 const scales = [100, 125, 150, 175, 200] as const
 const textSizes: { label: string; value: DisplayPreference['textSize'] }[] = scales.map(value => ({ label: `${value}%`, value }))
+const selectUi = { base: 'leading-[var(--line-body)]', value: 'whitespace-normal break-words' }
 
 watch([density, textSize], () => { status.value = '' })
 async function save() {
@@ -36,10 +37,10 @@ async function save() {
     <h2>显示设置</h2>
     <fieldset class="fields" :disabled="busy">
       <UFormField label="列表间距" name="displayDensity">
-        <USelect v-model="density" class="touch w-full" :items="densities" :disabled="busy" />
+        <USelect v-model="density" class="touch w-full" :items="densities" :disabled="busy" :ui="selectUi" />
       </UFormField>
       <UFormField label="文字大小" name="textSize">
-        <USelect v-model="textSize" class="touch w-full" :items="textSizes" :disabled="busy" />
+        <USelect v-model="textSize" class="touch w-full" :items="textSizes" :disabled="busy" :ui="selectUi" />
       </UFormField>
     </fieldset>
     <UCard role="group" aria-label="显示示例">

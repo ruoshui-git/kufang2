@@ -70,19 +70,23 @@ final class OperatorDashboard
             ApiError::require($this->access->mode('catalog_read') === 'direct', 'NOT_FOUND');
         }
 
-        $cutoff = ReportQuery::cutoff($filter, $this->now, check: false);
-        $pin = ReportQuery::navigationCutoff($filter, $cutoff);
-        $criteria = $scope + $pin;
-        $stockQuery = OperatorReportQuery::normalize('locations', $criteria);
-        $places = $visibility->places($stockQuery);
         $cursorFilter = $paging + [
             'panel' => $filter['panel'], 'placeId' => $filter['placeId'],
             'categoryIds' => $filter['categoryIds'], 'uncategorized' => $filter['uncategorized'],
-            'asOf' => $pin['asOf'] ?? null,
+            'asOf' => $filter['asOf'], 'asOfDay' => $filter['asOfDay'],
             '_authRevision' => $this->access->authorizationRevision(),
         ];
         $position = PageCursor::position($this->access, 'operator-dashboard-list', $cursorFilter);
-        ReportQuery::cutoff($filter, $this->now);
+        $cutoff = ReportQuery::cutoff($filter, $this->now);
+        if ($position !== null && $filter['asOfDay'] !== null) {
+            // A date cursor retains the first page's exact instant, even when the date is today.
+            $pinned = array_shift($position);
+            ApiError::require(is_string($pinned) && $pinned <= $cutoff, 'INVALID_FIELD', '/cursor');
+            $cutoff = $pinned;
+        }
+        $criteria = $scope + ReportQuery::navigationCutoff($filter, $cutoff);
+        $stockQuery = OperatorReportQuery::normalize('locations', $criteria);
+        $places = $visibility->places($stockQuery);
 
         [$distribution, $empty] = $this->stockPanels($stockQuery, $criteria, $places, $cutoff, full: true);
         $allRows = $filter['panel'] === 'empty' ? $empty['rows'] : (array_column($distribution, 'buckets', 'dimension')[$filter['panel']] ?? []);
@@ -97,7 +101,9 @@ final class OperatorDashboard
         $next = null;
         if (count($allRows) > $paging['limit']) {
             $allRows = array_slice($allRows, 0, $paging['limit']);
-            $next = PageCursor::token($this->access, 'operator-dashboard-list', $cursorFilter, $key($allRows[array_key_last($allRows)]));
+            $last = $key($allRows[array_key_last($allRows)]);
+            $next = PageCursor::token($this->access, 'operator-dashboard-list', $cursorFilter,
+                $filter['asOfDay'] === null ? $last : [$cutoff, ...$last]);
         }
 
         return ['asOf' => $cutoff, 'panel' => $filter['panel'], 'count' => (string) $count, 'rows' => $allRows, 'nextCursor' => $next];

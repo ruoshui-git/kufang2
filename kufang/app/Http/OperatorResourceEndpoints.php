@@ -68,7 +68,8 @@ final class OperatorResourceEndpoints
         $criteria = ['profile' => 'operator', 'itemId' => $id, 'placeId' => $place] + $pin;
         $links = [];
         foreach (['stock' => '查看库存', 'locations' => '查看库位', 'movements' => '查看货物流动', 'loans' => '查看借用'] as $view => $label) {
-            $links[] = ['label' => $label, 'href' => '/browse/'.$view.'?'.http_build_query($criteria)];
+            $browse = in_array($view, ['movements', 'loans'], true) ? $criteria + ['periodMode' => 'explicit'] : $criteria;
+            $links[] = ['label' => $label, 'href' => '/browse/'.$view.'?'.http_build_query($browse)];
         }
         if ($item['tracking'] === 'lot') {
             $links[] = ['label' => '批次与效期', 'href' => '/browse/expiry?'.http_build_query($criteria)];

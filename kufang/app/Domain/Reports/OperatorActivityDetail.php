@@ -65,6 +65,10 @@ final class OperatorActivityDetail
     /** @param array<string,mixed> $query */
     private static function href(string $view, array $query): string
     {
+        if (! isset($query['from']) && ! isset($query['through'])) {
+            $query['periodMode'] = 'explicit';
+        }
+
         return '/browse/'.$view.'?'.http_build_query($query, encoding_type: PHP_QUERY_RFC3986);
     }
 }

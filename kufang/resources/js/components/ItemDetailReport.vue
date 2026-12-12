@@ -25,7 +25,7 @@ const configuration: Record<typeof props.view, { title: string; columns: (TableC
 const { title, columns, query } = configuration[props.view]
 const byPlace = !['movements', 'loans'].includes(props.view)
 const path = `/browse/${byPlace ? 'locations' : props.view}`
-const browse = reportPath(path, { ...props.scope, ...query })
+const browse = reportPath(path, { ...props.scope, ...query, periodMode: byPlace ? null : 'explicit' })
 const { rows, next, busy, failed, load } = usePrivatePages<OperatorRow>(reportPath(path, {
   ...props.scope, ...query, limit: 12,
   columns: [...columns.map(column => column.id), ...(byPlace ? ['placeLabel', 'baseUnit'] : [])],

@@ -28,7 +28,7 @@ const selectors = { asOf: initial.get('asOf'), asOfDay: initial.get('asOfDay') }
 const asOf = computed(() => navigationCutoff(selectors, props.data.asOf))
 const appliedPlace = initial.get('placeId')
 const appliedCategories = (initial.get('categoryIds') ?? '').split(',').filter(Boolean)
-const appliedUncategorized = initial.get('uncategorized') === 'true'
+const appliedUncategorized = ['true', '1'].includes(initial.get('uncategorized') ?? '')
 const placeId = ref(appliedPlace)
 const selectedPlace = computed({
   get: () => placeId.value ? [placeId.value] : [],

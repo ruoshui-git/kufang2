@@ -119,7 +119,7 @@ test('M8-01 live dashboard, item and activity destinations include a subsequent 
         $link = criteria($href);
         expect($link)->toMatchArray(OPERATOR + $place + ['itemId' => uid(ITEM)])
             ->and(array_intersect_key($link, ['asOf' => true, 'asOfDay' => true]))->toBe([]);
-        $target = get($href, time: LATER);
+        $target = pageProps($href, time: LATER)['data'];
         expect($target['asOf'])->toBe(LATER);
         match ($target['view']) {
             'movements' => expect(array_column($target['rows'], 'id'))->toContain($next),
@@ -222,7 +222,7 @@ test('M8-01 resolves both historical selectors across DST and pins dashboard, it
     foreach (array_column($item['links'], 'href') as $href) {
         $link = criteria($href);
         expect($link)->toMatchArray($history + $place + ['itemId' => uid(LOT_ITEM)])->and($link)->not->toHaveKey('asOfDay');
-        expect(get($href, time: NOVEMBER_LATER)['asOf'])->toBe($cutoff);
+        expect(pageProps($href, time: NOVEMBER_LATER)['data']['asOf'])->toBe($cutoff);
     }
 
     $activityQuery = $place + PERIOD + $selector;

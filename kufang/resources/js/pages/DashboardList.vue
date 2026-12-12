@@ -6,7 +6,7 @@ import { categoryForest, useCategories } from '../categories'
 import DetailHeader from '../components/DetailHeader.vue'
 import ListDate from '../components/ListDate.vue'
 import BrowseTotals from '../components/browse/BrowseTotals.vue'
-import { reportPath, type DashboardBucket, type DashboardList } from '../reportBrowse'
+import { navigationCutoff, reportPath, type DashboardBucket, type DashboardList } from '../reportBrowse'
 import type { Session } from '../wire'
 
 const props = defineProps<{ data: DashboardList; session: Session }>()
@@ -17,7 +17,9 @@ const scope = {
   placeId: query.get('placeId'), categoryIds: query.get('categoryIds'), uncategorized: query.get('uncategorized'),
   asOf: query.get('asOf'), asOfDay: query.get('asOfDay'),
 }
-const back = reportPath('/dashboard', scope)
+const back = computed(() => reportPath('/dashboard', {
+  ...scope, asOf: navigationCutoff(scope, props.data.asOf), asOfDay: null,
+}))
 const next = computed(() => reportPath('/dashboard/lists', {
   ...scope, panel: props.data.panel, limit: query.get('limit'), cursor: props.data.nextCursor,
 }))

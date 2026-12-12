@@ -18,6 +18,7 @@ use function Tests\Feature\M4Blackbox\countAt;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\grants;
 use function Tests\Feature\M4Blackbox\observation;
+use function Tests\Feature\M4Blackbox\pageProps;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\quantities;
@@ -136,7 +137,7 @@ test('operator activity details use pinned authorized movement and outstanding c
         ->and($kinds['checkout']['count'])->toBe('1')
         ->and($kinds['issue']['count'])->toBe('0')
         ->and($detail['outstandingLoans']['recordCount'])->toBe('1');
-    $drillDown = get($detail['outstandingLoans']['href'], actor: Fixture::WEST);
+    $drillDown = pageProps($detail['outstandingLoans']['href'], actor: Fixture::WEST)['data'];
     expect($drillDown['asOf'])->toBe($detail['asOf'])->and($drillDown['totals'])->toBe($detail['outstandingLoans']['totals'])
         ->and($drillDown['rows'][0]['id'])->toBe($checkout);
     error(request('GET', path($endpoint, ['placeId' => uid(B)]), actor: Fixture::WEST), 404, 'NOT_FOUND');
