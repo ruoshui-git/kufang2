@@ -46,6 +46,7 @@ final class OpsStatus
                        AND has_table_privilege('kufang_app', 'kufang.account', 'SELECT')
                        AND has_column_privilege('kufang_app', 'kufang.push_device', 'enrollment_digest', 'SELECT')
                        AND has_column_privilege('kufang_app', 'kufang.push_device', 'enrollment_digest', 'UPDATE')
+                       AND has_column_privilege('kufang_app', 'kufang.display_preference', 'default_date_range', 'UPDATE')
                     SQL);
                 if ($store->db->getConfig('username') === 'kufang_runtime') {
                     $store->db->statement('SET LOCAL ROLE kufang_app');

@@ -5,7 +5,7 @@ import { ApiError, api } from '../../api'
 import { listDate } from '../../locale'
 import { requireLogin } from '../../privacy'
 import { periodViews, reportPath, type View } from '../../reportBrowse'
-import { savePeriodPreset, type PeriodPreset } from '../../reportPeriods'
+import type { PeriodChoice } from '../../reportPeriods'
 import type { CatalogUnit, Category, PageRows } from '../../wire'
 import ReportPeriodFields from '../reports/ReportPeriodFields.vue'
 import BrowseCutoff from './BrowseCutoff.vue'
@@ -14,13 +14,15 @@ import { lensSpec } from './lensRegistry'
 import { groupsFor, sortsFor } from './stockQuery'
 import { grainFields, itemStatusOptions, searchFields, statusOptions, trackingOptions, type BrowseLayout, type StockQuery } from './stockRegistry'
 
-const props = withDefaults(defineProps<{ accountId?: string; query: StockQuery; layout: BrowseLayout; iconOnly?: boolean; view?: View }>(), { view: 'stock' })
-const emit = defineEmits<{ apply: [query: StockQuery, labels: Record<string, string>] }>()
+const props = withDefaults(defineProps<{ initialPeriod?: PeriodChoice | null; query: StockQuery; layout: BrowseLayout; iconOnly?: boolean; view?: View }>(), { view: 'stock' })
+const emit = defineEmits<{ apply: [query: StockQuery, labels: Record<string, string>, choice?: PeriodChoice | null] }>()
 const open = ref(false)
 const draft = ref<StockQuery>({})
 const hasPeriod = computed(() => periodViews.includes(props.view))
 const today = ref('')
-const periodPreset = ref<PeriodPreset | null>(null)
+const periodChoice = ref<PeriodChoice | null>(null)
+const periodEdited = ref(false)
+const periodValid = ref(true)
 const labels = ref<Record<string, string>>({})
 const categories = ref<Category[]>([])
 const units = ref<CatalogUnit[]>([])
@@ -40,7 +42,9 @@ function edit(value: boolean) {
   draft.value = { ...props.query }
   if (hasPeriod.value) {
     today.value = listDate(new Date().toISOString())
-    periodPreset.value = null
+    periodChoice.value = props.initialPeriod ?? null
+    periodEdited.value = false
+    periodValid.value = true
   }
   cutoffValid.value = true
   labels.value = {}
@@ -117,9 +121,8 @@ function chooseOptions(kind: 'categories' | 'units', values: string[]) {
 }
 
 function apply() {
-  if (!cutoffValid.value) return
-  if (hasPeriod.value && props.accountId) savePeriodPreset(props.accountId, props.view, periodPreset.value)
-  emit('apply', draft.value, labels.value)
+  if (!cutoffValid.value || !periodValid.value) return
+  emit('apply', draft.value, labels.value, periodEdited.value ? periodChoice.value : undefined)
   edit(false)
 }
 
@@ -205,7 +208,8 @@ onBeforeUnmount(() => lookup?.abort())
         </UFormField>
         <UCheckbox v-if="view === 'activities'" label="包含已归档活动" :model-value="draft.includeArchived === true"
           @update:model-value="set('includeArchived', $event === true)" />
-        <ReportPeriodFields v-if="open && hasPeriod" v-model="draft" v-model:preset="periodPreset" :today="today" />
+        <ReportPeriodFields v-if="open && hasPeriod" v-model="draft" v-model:choice="periodChoice" v-model:valid="periodValid"
+          :today="today" :reconciliation="view === 'reconciliation'" @change="periodEdited = true" />
         <BrowseCutoff v-if="open" v-model="draft" v-model:valid="cutoffValid" />
         <UFormField label="第一分组">
           <USelect :model-value="groupBy[0] ?? ''" :items="groupOptions" class="w-full" @update:model-value="group(0, $event)" />
@@ -227,7 +231,7 @@ onBeforeUnmount(() => lookup?.abort())
       </UForm>
     </template>
     <template #footer>
-      <UButton type="submit" form="stock-filter-form" :disabled="!cutoffValid">应用</UButton>
+      <UButton type="submit" form="stock-filter-form" :disabled="!cutoffValid || !periodValid">应用</UButton>
       <UButton type="button" variant="ghost" color="neutral" @click="edit(false)">取消</UButton>
     </template>
   </USlideover>

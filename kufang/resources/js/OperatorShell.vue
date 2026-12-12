@@ -41,7 +41,7 @@ function measureChrome() {
 useResizeObserver([header, nav], measureChrome)
 watchEffect(() => {
   document.documentElement.dataset.density = page.props.displayPreferences?.displayDensity ?? 'balanced'
-  document.documentElement.dataset.textSize = page.props.displayPreferences?.textSize ?? 'normal'
+  document.documentElement.dataset.textSize = String(page.props.displayPreferences?.textSize ?? 100)
   measureChrome()
 }, { flush: 'post' })
 onBeforeUnmount(() => {
@@ -55,7 +55,7 @@ const logoutError = ref<HTMLElement>()
 const failed = ref(false)
 const accessDenied = takeAccessDenial()
 const accountMenu = computed(() => [
-  [{ label: moreLinks.display.label, to: moreLinks.display.href, external: true, icon: 'i-lucide-settings-2' }],
+  [{ label: moreLinks.settings.label, to: moreLinks.settings.href, external: true, icon: 'i-lucide-settings-2' }],
   [{ label: '退出登录', icon: 'i-lucide-log-out', disabled: busy.value, onSelect: () => void signOut() }],
 ])
 

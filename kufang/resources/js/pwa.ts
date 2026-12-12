@@ -1,4 +1,53 @@
+import { computed, shallowRef } from 'vue'
+
+type InstallPrompt = Event & {
+  prompt: () => Promise<void>
+}
+
+const installPrompt = shallowRef<InstallPrompt>()
+const installed = shallowRef(false)
+export const installState = computed(() => installed.value ? 'installed' : installPrompt.value ? 'prompt' : 'guidance')
+
+function isAppleMobile() {
+  return /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+}
+
+function isStandalone(mode = window.matchMedia('(display-mode: standalone)')) {
+  return mode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
+}
+
+export function installInstructions() {
+  if (isAppleMobile()) return '在 Safari 点击分享，选择「添加到主屏幕」，再点击「添加」。'
+  if (/Android/i.test(navigator.userAgent)) return '在 Chrome 打开右上角菜单，选择「安装应用」或「添加到主屏幕」。'
+  if (/Edg\//.test(navigator.userAgent)) return '在 Edge 打开右上角菜单，选择「应用」→「将此站点安装为应用」。'
+  return '在浏览器菜单中选择「安装应用」或「添加到主屏幕」。'
+}
+
+export async function requestInstall() {
+  const prompt = installPrompt.value
+  if (!prompt) return
+  installPrompt.value = undefined
+  try {
+    await prompt.prompt()
+  } catch {
+    // Browser guidance stays available after a dismissed or unavailable prompt.
+  }
+}
+
 export function installPwa() {
+  const displayMode = window.matchMedia('(display-mode: standalone)')
+  installed.value = isStandalone(displayMode)
+  displayMode.addEventListener('change', () => { installed.value = isStandalone(displayMode) })
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault()
+    installPrompt.value = event as InstallPrompt
+  })
+  window.addEventListener('appinstalled', () => {
+    installed.value = true
+    installPrompt.value = undefined
+  })
+
   const manifest = document.createElement('link')
   manifest.rel = 'manifest'
   manifest.href = '/manifest.webmanifest'
@@ -34,11 +83,7 @@ function browserEnrollment(): BrowserEnrollment | null {
 }
 
 export function pushAvailability(): 'home-screen' | 'unsupported' | 'denied' | 'available' {
-  const appleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
-  const installed = window.matchMedia('(display-mode: standalone)').matches
-    || (navigator as Navigator & { standalone?: boolean }).standalone
-  if (appleMobile && !installed) return 'home-screen'
+  if (isAppleMobile() && !isStandalone()) return 'home-screen'
   if (!window.isSecureContext || !('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) return 'unsupported'
   return Notification.permission === 'denied' ? 'denied' : 'available'
 }

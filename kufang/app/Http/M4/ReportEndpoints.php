@@ -46,11 +46,12 @@ final class ReportEndpoints
     ];
 
     /** @param array<string,string> $target
+     * @param  array<string,mixed>|null  $pageQuery
      * @return array<string,mixed>
      */
-    public static function read(Store $store, Access $access, string $command, array $target, Request $request, string $now, bool $forPage = false): array
+    public static function read(Store $store, Access $access, string $command, array $target, Request $request, string $now, bool $forPage = false, ?array $pageQuery = null): array
     {
-        $query = InventoryQueries::query($request);
+        $query = $pageQuery ?? InventoryQueries::query($request);
         if (str_starts_with($command, 'GET /browse/')) {
             $view = basename($command);
             $filters = ReportBrowse::httpQuery($view, $query);

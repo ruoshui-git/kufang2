@@ -7,10 +7,13 @@ test.use({ timezoneId: 'Asia/Tokyo' })
 
 type Bounds = { from: string; through: string }
 const presetMenu = (page: Page) => page.getByRole('button', { name: /^日期预设/ })
-const presetStorage = (page: Page) => page.evaluate(() => Object.fromEntries(
-  Object.entries(localStorage).filter(([key]) => key.startsWith('kufang.period-preset.')),
-))
-const storageKey = (account: string, lens: string) => `kufang.period-preset.${account}.${lens}`
+// D-099.4 keeps explicit page ranges in the URL and moves the default to Settings.
+async function setDefault(page: Page, label: string) {
+  await page.goto('/settings')
+  await choosePreset(page, label)
+  await page.getByRole('button', { name: '保存默认日期范围' }).click()
+  await expect(page.getByRole('status').filter({ hasText: '默认日期范围已保存。' })).toBeVisible()
+}
 
 async function signIn(page: Page, actor: { login: string; password: string }) {
   await page.goto('/login')
@@ -69,8 +72,8 @@ test('dashboard applies site-date presets and retains manual movement bounds', a
   const year = now.getUTCFullYear()
   const date = (month: number, day: number) => new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10)
   const ranges: [string, Bounds][] = [
-    ['近 7 日', { from: date(now.getUTCMonth(), now.getUTCDate() - 6), through: today }],
-    ['近 30 日', { from: date(now.getUTCMonth(), now.getUTCDate() - 29), through: today }],
+    ['近7天', { from: date(now.getUTCMonth(), now.getUTCDate() - 6), through: today }],
+    ['近30天', { from: date(now.getUTCMonth(), now.getUTCDate() - 29), through: today }],
     ['本季度', { from: date(firstMonth, 1), through: today }],
     ['上季度', { from: date(firstMonth - 3, 1), through: date(firstMonth, 0) }],
     ['指定年份和季度', { from: '2024-10-01', through: '2024-12-31' }],
@@ -95,7 +98,7 @@ test('dashboard applies site-date presets and retains manual movement bounds', a
     await trigger.click()
     await expect(presetMenu(page)).toContainText(label === '指定年份和季度' ? '2024 年第 4 季度' : label)
   }
-  expect(await presetStorage(page)).toEqual({ [storageKey(seed.principal.accountId, 'dashboard')]: '2024-Q4' })
+  expect(new URL(page.url()).searchParams.get('periodMode')).toBe('explicit')
 
   await choosePreset(page, '手动')
   await start.fill('2024-02-28')
@@ -107,7 +110,7 @@ test('dashboard applies site-date presets and retains manual movement bounds', a
   await expect(presetMenu(page)).toContainText('手动')
   await expect(start).toHaveValue('2024-02-28')
   await expect(end).toHaveValue('2024-02-29')
-  expect(await presetStorage(page)).toEqual({ [storageKey(seed.principal.accountId, 'dashboard')]: 'manual' })
+  expect(new URL(page.url()).searchParams.get('periodMode')).toBe('explicit')
 })
 
 test('all dated operator lenses request absolute site-date bounds', async ({ page, baseURL }) => {
@@ -115,15 +118,14 @@ test('all dated operator lenses request absolute site-date bounds', async ({ pag
   // April 1 in Tokyo and UTC is still March 31 at the site.
   await page.clock.setFixedTime(new Date('2026-04-01T02:30:00Z'))
   await signIn(page, seed.principal)
-  const cases: [string, string, Bounds, string][] = [
-    ['movements', '近 7 日', { from: '2026-03-25', through: '2026-03-31' }, 'trailing-7'],
-    ['loans', '近 30 日', { from: '2026-03-02', through: '2026-03-31' }, 'trailing-30'],
-    ['counts', '本季度', { from: '2026-01-01', through: '2026-03-31' }, 'current-quarter'],
-    ['activities', '上季度', { from: '2025-10-01', through: '2025-12-31' }, 'previous-quarter'],
-    ['reconciliation', '指定年份和季度', { from: '2024-01-01', through: '2024-03-31' }, '2024-Q1'],
+  const cases: [string, string, Bounds][] = [
+    ['movements', '近7天', { from: '2026-03-25', through: '2026-03-31' }],
+    ['loans', '近30天', { from: '2026-03-02', through: '2026-03-31' }],
+    ['counts', '本季度', { from: '2026-01-01', through: '2026-03-31' }],
+    ['activities', '上季度', { from: '2025-10-01', through: '2025-12-31' }],
+    ['reconciliation', '指定年份和季度', { from: '2024-01-01', through: '2024-03-31' }],
   ]
-  const stored: Record<string, string> = {}
-  for (const [lens, label, range, key] of cases) {
+  for (const [lens, label, range] of cases) {
     await page.goto(`/browse/${lens}?profile=operator&placeId=${seed.temple}`)
     const dialog = await openBrowseFilters(page)
     await expect(presetMenu(page)).toContainText('手动')
@@ -133,9 +135,9 @@ test('all dated operator lenses request absolute site-date bounds', async ({ pag
     await expect(dialog.getByLabel('结束日期', { exact: true })).toHaveValue(range.through)
     await applyBrowsePeriod(page, lens, range)
     expect(new URL(page.url()).searchParams.get('placeId')).toBe(seed.temple)
-    stored[storageKey(seed.principal.accountId, lens)] = key
+    await page.reload()
+    expectBounds(new URL(page.url()), range)
   }
-  expect(await presetStorage(page)).toEqual(stored)
 
   await page.goto('/browse/movements?profile=operator&from=2025-03-01&through=2025-03-05')
   const pinned = await openBrowseFilters(page)
@@ -145,7 +147,7 @@ test('all dated operator lenses request absolute site-date bounds', async ({ pag
   await pinned.getByLabel('起始日期', { exact: true }).fill('2025-02-26')
   await expect(presetMenu(page)).toContainText('手动')
   await applyBrowsePeriod(page, 'movements', { from: '2025-02-26', through: '2025-03-05' })
-  expect(await presetStorage(page)).toEqual({ ...stored, [storageKey(seed.principal.accountId, 'movements')]: 'manual' })
+  expect(new URL(page.url()).searchParams.get('periodMode')).toBe('explicit')
 
   await page.goto('/browse/loans?profile=operator&through=2025-03-05')
   const partial = await openBrowseFilters(page)
@@ -154,7 +156,7 @@ test('all dated operator lenses request absolute site-date bounds', async ({ pag
   await expect(partial.getByLabel('结束日期', { exact: true })).toHaveValue('2025-03-05')
 })
 
-test('period preferences survive reload and stay separate by account and lens', async ({ page, baseURL }) => {
+test('account period defaults survive reload and span lenses while explicit changes and clears stay scoped', async ({ page, baseURL }) => {
   const origin = fixtureOrigin(baseURL)
   const { seed: first } = await seedScenario(origin, false)
   const { seed: second } = await seedScenario(origin, false)
@@ -166,46 +168,52 @@ test('period preferences survive reload and stay separate by account and lens', 
     await expect(page).toHaveURL(/\/login$/)
   }
   await signIn(page, first.principal)
+  await page.context().setExtraHTTPHeaders({ 'X-P3A-Clock': '2026-03-09T02:30:00.000000Z' })
+  await setDefault(page, '近7天')
   await page.goto(url)
+  await expect(page.getByText('默认日期范围 · 近7天 · 2026-03-02 至 2026-03-08')).toBeVisible()
   await openBrowseFilters(page)
-  await choosePreset(page, '近 7 日')
-  await applyBrowsePeriod(page, 'movements', { from: '2026-03-02', through: '2026-03-08' })
+  await choosePreset(page, '近30天')
+  await applyBrowsePeriod(page, 'movements', { from: '2026-02-07', through: '2026-03-08' })
   await page.reload()
   const dialog = await openBrowseFilters(page)
-  await expect(presetMenu(page)).toContainText('近 7 日')
-  await choosePreset(page, '近 30 日')
+  await expect(presetMenu(page)).toContainText('近30天')
+  await choosePreset(page, '今日')
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
-  expect(await presetStorage(page)).toEqual({ [storageKey(first.principal.accountId, 'movements')]: 'trailing-7' })
+  await expect(page.getByText('近30天 · 2026-02-07 至 2026-03-08')).toBeVisible()
+
   await page.goto('/browse/loans?profile=operator')
-  await openBrowseFilters(page)
-  await expect(presetMenu(page)).toContainText('手动')
-  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByText('默认日期范围 · 近7天 · 2026-03-02 至 2026-03-08')).toBeVisible()
+  const loans = await openBrowseFilters(page)
+  await choosePreset(page, '清除日期')
+  const cleared = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/browse/loans')
+  await loans.getByRole('button', { name: '应用', exact: true }).click()
+  const clearedUrl = new URL((await cleared).url())
+  expect(clearedUrl.searchParams.has('from')).toBe(false)
+  expect(clearedUrl.searchParams.has('periodMode')).toBe(false)
+  await expect(page).toHaveURL(url => url.searchParams.get('periodMode') === 'explicit')
+  const newTab = await page.context().newPage()
+  await newTab.goto(page.url())
+  await expect(newTab.getByText('默认日期范围', { exact: false })).toHaveCount(0)
+  await newTab.close()
   await signOut()
 
   await signIn(page, second.principal)
   await page.goto(url)
   await openBrowseFilters(page)
   await expect(presetMenu(page)).toContainText('手动')
-  await choosePreset(page, '近 30 日')
-  await applyBrowsePeriod(page, 'movements', { from: '2026-02-07', through: '2026-03-08' })
+  await setDefault(page, '近30天')
+  await page.goto(url)
+  await expect(page.getByText('默认日期范围 · 近30天 · 2026-02-07 至 2026-03-08')).toBeVisible()
   await signOut()
+
   await signIn(page, first.principal)
-  const defaults = page.waitForResponse(response => {
-    const url = new URL(response.url())
-    return response.request().isNavigationRequest() && url.pathname === '/browse/movements'
-      && url.searchParams.get('from') === '2026-03-02'
-  })
-  await page.goto(url, { waitUntil: 'commit' })
-  const response = await defaults
-  expect(response.status()).toBe(200)
-  expectBounds(new URL(response.url()), { from: '2026-03-02', through: '2026-03-08' })
-  await openBrowseFilters(page)
-  await expect(presetMenu(page)).toContainText('近 7 日')
-  expectBounds(new URL(page.url()), { from: '2026-03-02', through: '2026-03-08' })
-  expect(await presetStorage(page)).toEqual({
-    [storageKey(first.principal.accountId, 'movements')]: 'trailing-7',
-    [storageKey(second.principal.accountId, 'movements')]: 'trailing-30',
-  })
+  const response = await page.goto(url)
+  expect(response?.status()).toBe(200)
+  await expect(page.getByText('默认日期范围 · 近7天 · 2026-03-02 至 2026-03-08')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('默认日期范围 · 近7天 · 2026-03-02 至 2026-03-08')).toBeVisible()
+  expect(new URL(page.url()).searchParams.has('from')).toBe(false)
 })
 
 test('M7IR-R09 labels the dashboard server default and pinned bounds independently of preference', async ({ page, baseURL }) => {
@@ -214,14 +222,14 @@ test('M7IR-R09 labels the dashboard server default and pinned bounds independent
   const trigger = page.getByRole('button', { name: /^流动日期/ })
   const form = page.getByRole('form', { name: '流动日期' })
   await trigger.click()
-  await expect(presetMenu(page)).toContainText('近 7 日')
+  await expect(presetMenu(page)).toContainText('近7天')
   const start = form.getByRole('textbox', { name: /^流动起始日期/ })
   const end = form.getByRole('textbox', { name: /^流动结束日期/ })
   const today = await end.inputValue()
   const thirtyDaysAgo = new Date(`${today}T00:00:00Z`)
   thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 29)
   const trailingThirty = { from: thirtyDaysAgo.toISOString().slice(0, 10), through: today }
-  await page.evaluate(key => localStorage.setItem(key, 'trailing-30'), storageKey(seed.principal.accountId, 'dashboard'))
+  await setDefault(page, '近30天')
 
   const pinned = { from: '2024-04-01', through: '2024-06-30' }
   await page.goto(`/dashboard?from=${pinned.from}&through=${pinned.through}`)
@@ -231,14 +239,14 @@ test('M7IR-R09 labels the dashboard server default and pinned bounds independent
   await expect(end).toHaveValue(pinned.through)
   await form.getByRole('button', { name: '应用日期' }).click()
   await expect(page).toHaveURL(url => url.searchParams.get('profile') === 'operator')
-  expect(await presetStorage(page)).toEqual({ [storageKey(seed.principal.accountId, 'dashboard')]: 'trailing-30' })
+  expect(new URL(page.url()).searchParams.get('periodMode')).toBe('explicit')
 
   await page.goto(`/dashboard?placeId=${seed.origin}`, { waitUntil: 'commit' })
-  await expect(page).toHaveURL(url => url.searchParams.get('from') === trailingThirty.from)
-  expectBounds(new URL(page.url()), trailingThirty)
+  await expect(trigger).toContainText(`默认日期范围 · 近30天 · ${trailingThirty.from} 至 ${trailingThirty.through}`)
+  expect(new URL(page.url()).searchParams.has('from')).toBe(false)
   expect(new URL(page.url()).searchParams.get('placeId')).toBe(seed.origin)
   await trigger.click()
-  await expect(presetMenu(page)).toContainText('近 30 日')
+  await expect(presetMenu(page)).toContainText('近30天')
   const movementLink = await page.getByRole('link', { name: '查看记录', exact: true }).getAttribute('href')
   expectBounds(new URL(movementLink!, baseURL), trailingThirty)
 })

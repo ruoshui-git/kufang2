@@ -25,6 +25,7 @@ use App\Domain\Shared\Wire;
 use App\Http\ApiResponse;
 use App\Http\InventoryQueries;
 use App\Http\LoanCountQueries;
+use App\Http\M4\BrowserReportPeriod;
 use App\Http\M4\Endpoints;
 use App\Http\M4\MediaEndpoints;
 use App\Http\M4\ReportEndpoints;
@@ -84,9 +85,10 @@ final class PageController
                         ->read(InventoryQueries::query($request), settlementEditor: true)];
                 }
                 $sections = $this->sections($access);
+                $preferences = new DisplayPreferences($store, $access);
                 $props = $shell + [
                     'adminSections' => $sections,
-                    'displayPreferences' => (new DisplayPreferences($store, $access))->operator(),
+                    'displayPreferences' => $preferences->operator(),
                 ];
                 if (in_array($component, ['DraftReview', 'MovementDraft', 'LoanSettlement', 'CountReview', 'ApprovalReview'], true)) {
                     $props['editorUnitLabels'] = Inertia::always((object) ($access->mode('catalog_read') === 'direct'
@@ -95,11 +97,18 @@ final class PageController
                 $endpoint = Endpoints::forCommand($query);
                 if ($endpoint !== null) {
                     try {
+                        $pageQuery = null;
+                        if (in_array($component, ['Dashboard', 'ReportBrowse'], true)) {
+                            [$pageQuery, $inheritedRange] = BrowserReportPeriod::apply(
+                                InventoryQueries::query($request), $query, $preferences, Wire::siteDate($now),
+                            );
+                            $props['inheritedRange'] = $inheritedRange;
+                        }
                         $data = match ($component) {
                             'Dashboard' => (new OperatorDashboard($store, $access, $now))
-                                ->page(InventoryQueries::query($request) + ['profile' => 'operator']),
+                                ->page($pageQuery + ['profile' => 'operator']),
                             'ExportList' => (new ExportJobs($store, $access))->listing($request->query(), forPage: true),
-                            'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true),
+                            'ReportBrowse' => ReportEndpoints::read($store, $access, $query, $target, $request, $now, forPage: true, pageQuery: $pageQuery),
                             default => $endpoint::read($store, $access, $query, $target, $request, $now),
                         };
                         if ($component === 'OperatorItem') {
@@ -155,6 +164,9 @@ final class PageController
 
                         return $props + ['error' => $error->error, 'status' => $error->status(), 'data' => null];
                     }
+                }
+                if ($component === 'Settings') {
+                    return $props + $preferences->dateRange() + ['siteDay' => Wire::siteDate($now)];
                 }
                 if ($component === 'More') {
                     return $props;

@@ -21,6 +21,7 @@ use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\pageProps;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\quantities;
@@ -106,7 +107,7 @@ test('M8-01 live dashboard, item and activity destinations include a subsequent 
         $link = criteria($href);
         expect($link)->toMatchArray(PERIOD + $place + OPERATOR)
             ->and(array_intersect_key($link, ['asOf' => true, 'asOfDay' => true]))->toBe([]);
-        $target = get($href, time: LATER);
+        $target = pageProps($href, time: LATER)['data'];
         expect($target['asOf'])->toBe(LATER)->and(array_column($target['rows'], 'id'))->toBe([$next, $first]);
     }
     $distribution = array_column($operator['operator']['distribution'], 'buckets', 'dimension');
@@ -167,7 +168,7 @@ test('M8-01 resolves both historical selectors across DST and pins dashboard, it
     ] as [$href, $expected, $id]) {
         $link = criteria($href);
         expect($link)->toMatchArray($history + $expected + OPERATOR)->and($link)->not->toHaveKey('asOfDay');
-        expect(array_column(get($href, actor: Fixture::WEST, time: NOVEMBER_LATER)['rows'], 'id'))->toBe([$id]);
+        expect(array_column(pageProps($href, Fixture::WEST, NOVEMBER_LATER)['data']['rows'], 'id'))->toBe([$id]);
     }
     foreach ($panels['distribution'] as $dimension) {
         foreach ($dimension['buckets'] as $bucket) {

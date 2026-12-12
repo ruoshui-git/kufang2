@@ -33,6 +33,7 @@ foreach ([
     '/admin/access' => ['admin.access', 'AdminAccess', 'GET /admin/accounts'],
     '/admin/access/{id}' => ['admin.accounts.show', 'AdminAccount', 'GET /admin/accounts/{id}'],
     '/more' => ['more', 'More', ''],
+    '/settings' => ['settings', 'Settings', ''],
     '/operations' => ['operations.index', 'Operations', ''],
     '/movements/new/receipt' => ['movements.receipt', 'DraftReview', ''],
     '/movements/new/transfer' => ['movements.transfer', 'MovementDraft', ''],
