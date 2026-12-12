@@ -10,14 +10,14 @@ It defines Phases 1–7 and deliverables 1–11. This brief only adds how to run
 
 ## Where you work
 
-Two T3 worktrees were made for DR1. Work only in them, and give every worker their absolute paths:
+Two T3 worktrees were made for DR1. Work only in them and give every worker the paths recorded in the git-ignored `docs/investigation/dr1/STATE.local.md`.
 
 | Repo | Worktree | Branch | Visibility | Holds |
 |---|---|---|---|---|
-| kufang2 | `/home/ruoshui/.t3/worktrees/kufang2/integration-dr1-257421d12156d2a7` | `integration/dr1` | **PUBLIC** | the investigation package, `docs/investigation/dr1/` |
-| kufang-uploads | `/home/ruoshui/.t3/worktrees/kufang-uploads/research-dr1-15a989888a6468a9` | `research/dr1` | private | row-level data: the real-data report, the dataset, the review queue, the note-update dry run |
+| kufang2 | the DR1 kufang2 worktree | `integration/dr1` | **PUBLIC** | the investigation package, `docs/investigation/dr1/` |
+| kufang-uploads | the DR1 kufang-uploads worktree | `research/dr1` | private | row-level data: the real-data report, the dataset, the review queue, the note-update dry run |
 
-- **Never write in `/home/ruoshui/code/kufang2` or `/home/ruoshui/code/kufang-uploads`** (the main checkouts).
+- **Never write in the main checkouts of kufang2 or the kufang-uploads repo.**
   Another root and its M8 orchestrator are working in kufang2 right now; its worktrees `integration-m8-*`,
   `t3-m8-*` and threads are off-limits. Don't message them.
 - **Don't edit** `docs/project/{PROJECT_STATE,TASK_LEDGER,DECISIONS,REVIEW_FINDINGS,CONTRACTS}.md`,
@@ -41,19 +41,18 @@ Two T3 worktrees were made for DR1. Work only in them, and give every worker the
   `kufang/database/migrations`, the engine schema in `contract/schema.sql`). M8 is in progress: you may read
   `origin/integration/m8` with `git show`/`git diff` from your own worktree, never its worktree directory.
   The recommendations must say how they fit the v2 that exists: what is reused, what changes, what is new.
-- **Current app:** `/home/ruoshui/code/frappe_docker_wsl/development/frappe-bench/apps/temple_inventory`
+- **Current app:** the `temple_inventory` app in the reference Frappe bench listed in `AGENTS.md`
   (+ `frappe` v16.51.0, `erpnext` v16.50.0 source in the same bench). Its ERPNext Docker stack is stopped; leave it.
-- **Kufang Capture:** `/home/ruoshui/code/kufang-capture` (source).
+- **Kufang Capture:** the Capture repo (source).
 - **kufang-uploads:** read `AGENTS.md`, `docs/` (incl. `app-model.md`, `naming.md`, `workflow.md`, `v2-path.md`,
   `app-requests/2026-11-22-locations-and-recounts.md`, `chatgpt/`), `capture/` (fresh pull, tag
-  `capture-20261212T181824Z`; `capture/INDEX.md`; the **电子产品** folder holds `T1/105 E`, `T2/A11 E`, `T2/B04 E`),
+  `capture-20261212T181824Z` and `capture/INDEX.md`, especially the three collections in the 电子产品 Capture folder),
   `register/kufang-register.csv`, `ledger/`, `batches/*/` (notes, reports, review files), `excluded/`,
   `catalog-exports/20261208T095706Z-production/` (latest live catalog with notes),
-  `reconciliation/`. Photos: `/home/ruoshui/code/kufang-capture-photos` (`originals/` by sha256). Look at photos
+  `reconciliation/`. Photos: the private Capture photo repo (`originals/` by sha256). Look at photos
   where they help; they never leave the private repo or `kufang2-data`.
-- **Production copy (D-005):** container `kufang2-proddata-mariadb` (running; root started it), databases
-  `prod_20261204` (current production before the 2026-12-07 batch) and `prod_20261111`. Read-only `SELECT` only:
-  `docker exec kufang2-proddata-mariadb sh -c 'mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" prod_20261204 -e "SELECT ..."'`.
+- **Production copy (D-005):** use the approved local copies of the December 4 and November 11 snapshots.
+  Connection details stay in the git-ignored `STATE.local.md`. Read-only `SELECT` only.
   Row-level results go only to the private worktree; public docs get aggregates. Don't stop, restart or alter it.
   The 12-07 batch (81 items, the 电子产品 category) is in the 12-08 catalog export and the register, not in the DB.
 - **Web:** allowed for external software research and manufacturer documentation (prefer official docs, source
@@ -73,8 +72,9 @@ or personal data; generic item kinds, manufacturer model names and aggregate cou
 3. `03-existing-audit.md` — Kufang/ERPNext/v2/Capture/uploads: functionality, who provides it (Kufang vs ERPNext
    vs v2), dependencies, reusable parts, limits, migration risks, unfinished v2 work. A delta on `A-*`/`B-*`, not a rewrite.
 4. `04-real-data-summary.md` — aggregate findings and anonymized patterns; points to the private report
-7. `07-ui-ux.md` — workflows and screen designs (mockups as static HTML go to
-   `/home/ruoshui/code/kufang2-data/dr1-mockups/` with an `index.html`; real examples allowed there, it is outside the repo)
+7. `07-ui-ux.md` — workflows and screen designs. The standalone `index.html` is versioned in
+   `domain-research-dr1/mockups/` in the private uploads worktree so root can review the exact artifact with
+   its evidence package. This location follows the two-worktree restriction and keeps examples private.
 8. `08-domain-model.md` — conceptual model, proposed PostgreSQL schema sketch and integrity constraints, transaction
    and audit architecture, allocation/availability, sets, relationships, location records, management scope, permissions,
    API shape; competing designs with trade-offs, operational cost and migration impact
@@ -139,7 +139,7 @@ workers, places where the owner's proposals were rubber-stamped, missed v2 const
 - Every deliverable 1–11 exists, cross-linked, each claim labelled Verified / Assumption / Hypothesis / Recommendation
   with evidence per `AGENTS.md`.
 - The dataset validator passes; record counts by type and verification status match the private report.
-- Publication scan of the kufang2 diff (`git diff origin/main...integration/dr1`): no item codes (`ITM-`), Capture
+- Publication scan of the kufang2 diff (`git diff origin/main...integration/dr1`): no Item codes, Capture
   ULIDs, sha256 photo names, personal names, hostnames or secrets. Show the grep commands and results.
 - Challenge review done, findings dispositioned.
 

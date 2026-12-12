@@ -16,6 +16,23 @@
 
 **Verified.** The private `domain-research-dr1/` directory uses the uploads project’s versioned-JSON convention. It contains a schema, split records and evidence reports, an offline stdlib validator, a review queue and the note-update rehearsal. The record IDs remain usable independently of an eventual PostgreSQL primary key. The original Capture and uploads files remain the inputs referenced by stable identifiers. [Owner specification](00-owner-request.md#phase-5--preserve-data-before-v2-deployment), [private output map](04-real-data-summary.md).
 
+### Bounded import rehearsal
+
+**Verified.** The private `alias-manifest.json` uses `schema_version: 1` and maps three superseded draft IDs directly to their active dataset IDs. The offline rehearsal uses one actual location observation, the alias manifest and the validator’s per-kind business key. All approvals are simulated and cover the research dossier only. The exact case and evidence are in the private `REAL-DATA.md` and `import-dry-run.json`. [Private output map](04-real-data-summary.md).
+
+| Attempt | Verified in-memory result |
+|---|---|
+| First mapping through a draft alias | Resolved the alias and created a research dossier at revision 1, one source binding and one receipt. |
+| Exact replay | Returned the revision 1 receipt with zero writes. |
+| Second source ID for the same business fact | Reused the same dossier and added only a source binding and receipt. |
+| Explicitly approved revision under the same identity | Appended revision 2 and a receipt. Preserved revision 1. |
+| Missing reviewed place dependency | Held the proposed revision with zero writes. |
+| Stale approval, conflicting source identity, and changed body under the first request key | Rejected each attempt with its own reason and zero writes. |
+
+**Verified.** The deterministic report records eight attempts and five zero-write outcomes. The final in-memory state has one dossier, two revisions, two source bindings and three receipts. The private `import-dry-run.json` audit keeps the submitted and resolved IDs, request digest, simulated approval, revision basis and disposition for each attempt. [Private output map](04-real-data-summary.md).
+
+### Future import controls
+
 **Verified.** The local source audit found that Capture emits v4 ZIP data with structured movement and undo records, while uploads ZIP ingest currently admits v2/v3 and current movement inference consumes the prior note convention. **Recommendation.** Continue to preserve the original agent-feed mirror and versioned observations. Keep a v4 ZIP and structured movement adapter as a prerequisite for importing phone-local captures that require those paths. Test undo, retried movement and already-reflected stock before letting interpreted source moves produce any live stock operation. Treat a missing original or data that has yet to sync as a review status. [Capture and uploads audit](03-existing-audit.md#capture-and-uploads-handoff).
 
 **Recommendation.** Use the following sequence after the new v2 capabilities and write permissions are reviewed.

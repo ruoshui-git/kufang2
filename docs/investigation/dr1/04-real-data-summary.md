@@ -46,9 +46,11 @@
 
 | Deliverable | Private path within `domain-research-dr1/` |
 |---|---|
-| 4 · Full field report | `REAL-DATA.md`, `electronics.md`, `other.md` |
-| 5 · Structured dataset | `README.md`, `dataset.schema.json`, `electronics.json`, `other.json`, `validate_dataset.py`, `validation.tsv` |
+| Owner decisions for the pilot | `OWNER-BRIEF.md` |
+| 4 · Full field report and withdrawal dispositions | `REAL-DATA.md`, `electronics.md`, `other.md`, `historical-withdrawal-dispositions.json` |
+| 5 · Structured dataset | `README.md`, `dataset.schema.json`, `electronics.json`, `other.json`, `alias-manifest.json`, `validate_dataset.py`, `test_validate_dataset.py`, `validation.tsv` |
 | 6 · Review queue | `REVIEW-QUEUE.md` |
+| 9 · Import rehearsal | `import-dry-run.py`, `import-dry-run.json` |
 | Optional · Note proposals and diff | `propose_notes.py`, `note-proposals.json`, `note-proposals.diff` |
 | 7 · Workflow prototype | `mockups/index.html` |
 

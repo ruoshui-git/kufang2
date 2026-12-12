@@ -19,17 +19,41 @@
 
 **Verified.** Before closing C2, a focused Python fixture run passed 30 validator and note assertions. Four further C1 controls passed for an unrelated known code, mislabeled proximity evidence, a case-only relationship duplicate and a questioned mapping. The standalone HTML script passed `node --check`. A Node VM smoke rendered all six routes under four role fixtures and passed six scope, action and taxonomy assertions. Browser layout, accessibility on actual devices and live API behavior remain unverified. [UI verification limits](07-ui-ux.md#implementation-boundary-and-review).
 
-**Verified.** The public publication scan uses added lines in the full requested diff. Values matching the redaction patterns are counted for the gate. A separate baseline comparison attributes the pre-existing filesystem paths, three collection anchors and the literal Item-code pattern to the kickoff brief. `daa54de` is the supplied starting commit. The new investigation documents contain zero such paths or collection anchors. The remaining manual review covers names and source privacy. [Publication scope](../../project/briefs/DR1-orchestrator.md#deliverables-file-layout-adjust-names-if-needed-keep-the-numbering).
+## DR1R publication gate
+
+**Verified.** DR1R-01 moved the original brief's worktree and source paths to the git-ignored local state and replaced the three private collection labels with their shared Capture folder description. The earlier commits remain in branch history. This gate reads the current head versions of every file changed by the full merge range.
 
 ```sh
-added() {
-  git diff --no-ext-diff --no-color --unified=0 "$1" | sed -n '/^+[^+]/s/^+//p'
+range=origin/main...integration/dr1
+tip=integration/dr1
+mapfile -d '' changed < <(git diff --diff-filter=ACMRT --name-only -z "$range")
+test "${#changed[@]}" -gt 0
+scan() {
+    local label="$1" pattern="$2" matches status
+    if matches=$(git grep -I -n -i -E "$pattern" "$tip" -- "${changed[@]}"); then
+        printf '%s: %s matching lines\n' "$label" "$(wc -l <<< "$matches")"
+        return 1
+    else
+        status=$?
+        test "$status" -eq 1 || return "$status"
+        printf '%s: 0 matching lines\n' "$label"
+    fi
 }
-added origin/main...integration/dr1 | rg -ic '\bI[T]M-[0-9]+\b|\b[0-7][0-9A-HJKMNP-TV-Z]{25}\b|\b[0-9a-f]{64}\b'
-added origin/main...integration/dr1 | rg -ic '\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b|\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|\bkufang\.(?:org|online)\b'
-added origin/main...integration/dr1 | rg -ic 'BEGIN [A-Z ]*PRIVATE KEY|\b(?:ghp_|github_pat_|sk-proj-|sk-live-)[A-Z0-9_-]{12,}|\bBearer [A-Z0-9._-]{20,}|t3[-]thread://|node:delegated[-]task:'
-added daa54de...integration/dr1 | rg -ic '/[h]ome/|\bT[12]/[A-Z0-9]'
-git diff --check origin/main...integration/dr1
+scan 'Item codes and private IDs' '(^|[^[:alnum:]])I[T]M-[0-9]+|dr[1]:(location-record|relationship|set|scope-change|model-fact):|(^|[^[:alnum:]])[0-7][0-9A-HJKMNP-TV-Z]{25}([^[:alnum:]]|$)|(^|[^[:alnum:]])[0-9a-f]{64}([^[:alnum:]]|$)'
+scan 'Host paths and collection anchors' '/[h]ome/|/[m]nt/[a-z]/|/[U]sers/|[a-z]:[/\\][^/\\[:space:]]|(^|[^[:alnum:]])T[12]/[A-Z0-9]|(^|[^[:alnum:]])(kufang\.(org|online)|([0-9]{1,3}\.){3}[0-9]{1,3})([^[:alnum:]]|$)'
+scan 'Contacts and credential patterns' '[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|(^|[^[:alnum:]])(\+1[ .-]?)?\(?[2-9][0-9]{2}\)?[ .-][0-9]{3}[ .-][0-9]{4}([^[:alnum:]]|$)|BEGIN [A-Z ]*PRIVATE KEY|(ghp_|github_pat_|sk-proj-|sk-live-)[a-z0-9_-]{12,}|Bearer [a-z0-9._-]{20,}|t3[-]thread://|node:delegated[-]task:'
+git diff --check "$range"
+printf 'Changed head files scanned: %s\n' "${#changed[@]}"
 ```
 
-**Verified.** Each `rg` check above returned zero matching lines, which `rg` reports with exit status 1. The full-range comparison with the kickoff inputs yielded eight filesystem-path occurrences and three collection anchors in the pre-existing brief. `git diff --check` passed after removing whitespace-only context from the private review diff.
+**Verified.** All three pattern groups returned zero matching lines across 17 changed head files. The full-range whitespace check passed. A manual pass checked private examples and source references. [DR1R-01 disposition](reviews/DR1R-dispositions.md).
+
+## DR1R final verification
+
+**Verified.** On WSL Ubuntu, `python3 -B domain-research-dr1/validate_dataset.py` passed with 170 records, 115 confirmed by source, 52 proposed and three rejected. It resolved 276 Capture entry and 16 collection citations, checked 78 photo citations against pinned metadata (58 distinct digests), and checked 57 confirmed membership and 17 compatibility assertions. All 22 archived withdrawal lines are accounted for by 21 dataset records and one explicit skip. The refreshed private review queue still has 136 records and 113 source questions.
+
+**Verified.** `python3 -B -m unittest discover -s domain-research-dr1 -p 'test_validate_dataset.py'` passed 22 tests. The clean control passed against the preceding private head `f3a145f`. All five requested negative tests failed there because the prior validator accepted the mutated inputs. Standard schema validation also passed.
+
+**Verified.** The saved validator summary, both note outputs and the import rehearsal matched fresh stdout byte for byte under `cmp`. The note rehearsal still has zero eligible edits. The offline import report contains eight attempts, five with zero writes, and ends with one dossier, two revisions, two mappings and three receipts. All three aliases resolve. The mockup passed 24 route/role renders and six checklist/permission assertions in a Node VM. Actual deployment, physical confirmation and browser layout were outside this research gate.
+
+**Verified.** [DR1R dispositions](reviews/DR1R-dispositions.md) address all eight findings. DR1-17 records the remaining contract decision for any future implementation of scope corrections. The unmodified [frozen stock rules](../../project/CONTRACTS.md#2-transaction-and-policy-rules) remain authoritative.
