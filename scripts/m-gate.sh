@@ -420,6 +420,8 @@ for profile in ("dev", "dev-2", "dev-3", "production"):
     if profile != "production":
         totals[0] += tests
         totals[1] += assertions
+    elif sys.argv[2] == "m8" and (tests < 3 or assertions < 20):
+        sys.exit("Pest production regression counts are below the M7 baseline.")
 print(f"Pest native regression: {totals[0]} tests, {totals[1]} assertions")
 if totals[0] < minimum_tests or totals[1] < minimum_assertions:
     sys.exit(f"Pest native regression counts are below the {baseline} baseline.")
