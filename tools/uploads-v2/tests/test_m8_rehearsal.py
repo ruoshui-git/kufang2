@@ -2,7 +2,7 @@
 
 KUFANG_STACK=kufang2-m8-uploads-rehearsal P3A_HTTP_PORT=8350 \
     KUFANG_GATE_MIN_AVAILABLE_MIB=1536 KUFANG_P3A_TEST_HOOKS=0 kufang/run up
-KUFANG_M8_UPLOADS_REHEARSAL=1 uv run --locked --project tools/uploads-v2 pytest -q -s \
+P3A_HTTP_PORT=8350 KUFANG_M8_UPLOADS_REHEARSAL=1 uv run --locked --project tools/uploads-v2 pytest -q -s \
     tools/uploads-v2/tests/test_m8_rehearsal.py
 KUFANG_STACK=kufang2-m8-uploads-rehearsal P3A_HTTP_PORT=8350 kufang/run down
 """
@@ -26,7 +26,7 @@ from uploads_v2 import cli
 from uploads_v2.model import stable
 
 STACK = "kufang2-m8-uploads-rehearsal"
-PORT = "8350"
+PORT = os.getenv("P3A_HTTP_PORT", "8350")
 BASE_URL = f"http://127.0.0.1:{PORT}"
 REPO = Path(__file__).resolve().parents[3]
 REPLAY_TABLES = (
