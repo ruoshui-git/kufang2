@@ -140,9 +140,12 @@ test('warehouse structure opens the native editor and directly creates, renames 
   await edit.getByLabel('库位名称').fill('合成改名货架')
   await edit.getByRole('button', { name: '保存库位' }).click()
   await page.getByRole('button', { name: /合成改名货架 ·/ }).click()
+  const retire = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === `/api/v1/places/${id}/retire`)
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: '停用库位' }).click()
+  expect((await retire).status()).toBe(200)
   await expect(page).toHaveURL(url => url.pathname === '/warehouse' && url.searchParams.get('view') === 'structure'
-    && url.searchParams.get('includeRetired') === 'true')
+    && url.searchParams.get('includeRetired') === 'true' && !url.searchParams.has('q'))
   expect(await wire<AdminPlace>(page.request, `/places/${id}`)).toMatchObject({ retired: true, label: '合成改名货架' })
 })
