@@ -761,6 +761,10 @@ KUFANG_STACK=kufang2-m8-release-5b49187 flock /tmp/kufang2-m8-browser-suite.lock
 | Independent contract runner | Exact parity, 84 passed, 0 failed, 3 deferred | 716 s |
 | Chromium Playwright | 248 passed, 4 existing skips, 0 failed, 0 flaky | 903 s |
 
+**Verified by a fresh independent recheck.** Both Major findings were closed, as were the uncategorized scope and Settings clipping findings. The reviewer passed 59 targeted Pest cases with 1,932 assertions and 16 Chromium cases across the two viewports. Zero Blocker or Major findings remain.
+
+**Verified Minor findings.** Bounded activity drill-down links retain their date bounds and suppress account defaults. Their URLs omit the explicit period marker specified by M8-02. Single-item document and dashboard loan viewers can fall back to 物品图片. The proposed item-name projection awaits root’s contract ruling. [Activity links](app/Domain/Reports/OperatorActivityDetail.php) · [Viewer captions](resources/js/components/reports/DashboardPreview.vue) · [M8 contract](../docs/project/contracts/M8.md)
+
 **Verified.** The uploads-v2 suite passed 115 tests in 17.45 seconds with Ruff lint and format checks. A fresh PostgreSQL intake produced 15 categories including 14 top-level categories, three items, three rooms, two positive stock pairs and totals of 3 ea and 1.25 lb. The ERPNext root was absent. Reconciliation reported zero gaps and zero skips. Two exact envelope replays left 30 checked tables unchanged. [Rehearsal and command](../tools/uploads-v2/tests/test_m8_rehearsal.py)
 
 **Verified.** The owner index contains 128 synthetic screenshots, 64 each at 1440 × 900 and 390 × 844. The matrix includes stock, item editor and catalog category pickers, both warehouse modes, all five text scales, date presets and both custom date modes. The named browser captures and accessibility matrix passed their serious and critical axe checks. [Category states](tests/browser/m8-categories.spec.ts) · [Warehouse states](tests/browser/m8-warehouse.spec.ts) · [Settings states](tests/browser/m8-settings.spec.ts) · [Accessibility matrix](tests/browser/m6-accessibility.spec.ts)
