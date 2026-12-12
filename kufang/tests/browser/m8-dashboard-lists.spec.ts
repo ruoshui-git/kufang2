@@ -28,7 +28,7 @@ test('dashboard discloses capped categories and empty places and opens equivalen
       await db.query('INSERT INTO kufang.category (id,label) VALUES ($1,$2)', [item.categoryId, `合成分类 ${key} ${seed.tag}`])
       await db.query("INSERT INTO kufang.item (id,name,base_unit,tracking,category_id) VALUES ($1,$2,'ea','none',$3)",
         [item.itemId, `合成物品 ${key}`, item.categoryId])
-      await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [`SYN-DASHBOARD-${seed.tag}-${key}`, item.itemId])
+      await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [`SYN-DASHBOARD-${seed.tag.toUpperCase()}-${key}`, item.itemId])
       await db.query(
         "INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable) VALUES ($1,$2,$2,$3,$4,'shelf',true)",
         [randomUUID(), seed.origin, `EMPTY-${key}`, `合成空库位 ${key}`],
