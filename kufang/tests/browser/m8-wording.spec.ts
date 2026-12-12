@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { test } from './worker-fixture.ts'
 import { connectFixtureDb, fixtureOrigin, seedScenario, wire } from './fixtures.ts'
+import { documentTitle } from '../../resources/js/documentLabels.ts'
 
 async function login(page: Page, actor: { login: string; password: string }) {
   await page.goto('/login')
@@ -24,6 +25,17 @@ async function capture(page: Page, name: string) {
   await test.info().attach(`${name}-${test.info().project.name}`, { path, contentType: 'image/png' })
 }
 
+test('M8-07 browser title mapping covers every glossary document kind', () => {
+  const names: Record<string, string> = {
+    receipt: '入库单', issue: '出库单', distribution: '出库单', transfer: '调拨单', checkout: '借出单',
+    settle: '归还结算单', settlement: '归还结算单', count: '盘点单', damage: '损坏登记单', repair: '修复单',
+    dispose: '处置单', loss: '盘亏单', stock_loss: '盘亏单', reverse: '撤销单', correction: '更正单',
+    provenance: '补充说明单', custody_recovery: '收回单', opening: '期初单', opening_declaration: '期初单',
+  }
+  for (const [kind, expected] of Object.entries(names)) expect(documentTitle(kind), kind).toBe(expected)
+  expect(documentTitle('unknown')).toBe('业务单据')
+})
+
 test('M8-07 display audit keeps legacy print literals behind transformed renderers', async () => {
   const root = resolve(import.meta.dirname, '../..')
   const files = [
@@ -34,7 +46,8 @@ test('M8-07 display audit keeps legacy print literals behind transformed rendere
     'resources/js/pages/LoanDetail.vue', 'resources/js/components/ReceiptEditor.vue',
     'resources/js/components/IntakeEvidenceList.vue', 'resources/js/components/LoanHistory.vue',
     'resources/js/components/CorrectionEditor.vue', 'resources/js/components/media/EventMedia.vue',
-    'resources/js/locale.ts', 'resources/js/movement.ts', 'app/Http/OperatorResourceEndpoints.php',
+    'resources/js/locale.ts', 'resources/js/movement.ts', 'resources/js/documentLabels.ts',
+    'app/Http/OperatorResourceEndpoints.php',
   ]
   for (const file of files) expect(await readFile(resolve(root, file), 'utf8'), file).not.toContain('凭证')
   // These are deliberately frozen DTO / old queued payload literals. The browser and PDF

@@ -2,6 +2,7 @@
 import { Head } from '@inertiajs/vue3'
 import { computed, onScopeDispose, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
+import { documentTitle as displayDocumentTitle } from '../documentLabels'
 import { ApiError, api, errorMessage, handleAccessError, useCommand } from '../api'
 import { rememberPrintJob, type PrintJob } from '../printJobs'
 import type { PrintDocument, Session } from '../wire'
@@ -10,14 +11,7 @@ const props = defineProps<{ document: PrintDocument; session: Session }>()
 const { busy, error, showError, submit } = useCommand(() => props.session)
 const job = ref<PrintJob>()
 let checkTimer: number | undefined
-const documentNames: Record<string, string> = {
-  receipt: '入库单', issue: '出库单', transfer: '调拨单', checkout: '借出单', distribution: '出库单',
-  settle: '归还结算单', settlement: '归还结算单', count: '盘点单', damage: '损坏登记单',
-  repair: '修复单', dispose: '处置单', loss: '盘亏单', stock_loss: '盘亏单',
-  reverse: '撤销单', correction: '更正单', provenance: '补充说明单', custody_recovery: '收回单',
-  opening: '期初单', opening_declaration: '期初单',
-}
-const documentTitle = computed(() => documentNames[props.document.type] ?? '业务单据')
+const documentTitle = computed(() => displayDocumentTitle(props.document.type))
 const displayDetails = computed(() => Object.fromEntries(Object.entries(props.document.details)
   .map(([label, value]) => [label === '原始凭证' ? '原始单据' : label, value])))
 // Split cells into rows that fit inside Letter's printable area. Keep
