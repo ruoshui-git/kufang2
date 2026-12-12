@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
@@ -18,11 +18,9 @@ async function capture(page: Page, name: string) {
   const results = await new AxeBuilder({ page }).analyze()
   expect(results.violations.filter(rule => rule.impact === 'serious' || rule.impact === 'critical')).toEqual([])
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-  const directory = '/home/ruoshui/code/kufang2-data/m8-shots'
-  await mkdir(directory, { recursive: true })
-  const path = resolve(directory, `${name}-${test.info().project.name}.png`)
-  await page.screenshot({ path, fullPage: true })
-  await test.info().attach(`${name}-${test.info().project.name}`, { path, contentType: 'image/png' })
+  const path = test.info().outputPath(`${name}.png`)
+  await page.screenshot({ path, fullPage: true, animations: 'disabled' })
+  await test.info().attach(name, { path, contentType: 'image/png' })
 }
 
 test('M8-07 browser title mapping covers every glossary document kind', () => {
