@@ -150,7 +150,8 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['places', '/warehouse?view=structure'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
     ['people', '/admin/people'], ['activities', '/admin/activities'],
     ['access', '/admin/access'], ['account', `/admin/access/${seed.outsider.accountId}`],
-    ['holdings', '/browse/stock?profile=operator'], ['operations', '/operations'],
+    ['holdings', '/browse/stock?profile=operator'], ['more', '/more'], ['operations', '/operations'],
+    ['item-detail', `/items/${seed.lamp}`], ['place-detail', `/places/${seed.origin}`],
     ['receipt', '/movements/new/receipt'], ['transfer', '/movements/new/transfer'],
     ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/browse/damage?profile=operator'],
     ['approvals', '/approvals'], ['approval-proposer', `/approvals/${proposal}`],
@@ -162,7 +163,12 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['events', '/browse/movements?profile=operator'], ['event', `/events/${receipt.eventId}`],
     ['correction', `/events/${receipt.eventId}/correct`], ['event-print', `/events/${receipt.eventId}/print`],
   ]
-  for (const [label, path] of routes) await visit(page, label, path, 200, label === 'catalog-item')
+  const integrationScreenshots = new Set([
+    'catalog-item', 'room-go-live', 'more', 'operations', 'item-detail', 'place-detail', 'receipt', 'transfer', 'issue',
+    'damage', 'approval-proposer', 'drafts', 'transfer-draft', 'draft-print', 'count-start', 'count-review', 'count-print',
+    'checkout', 'loan', 'loan-settle', 'settlement', 'correction',
+  ])
+  for (const [label, path] of routes) await visit(page, label, path, 200, integrationScreenshots.has(label))
   await page.goto(`/approvals/${proposal}`)
   await expect(page.getByRole('button', { name: '批准并入账' })).toHaveCount(0)
 
@@ -172,7 +178,7 @@ test('axe matrix for administration, inventory and every R1 operations page', as
   try {
     observeCsp(review)
     await signInForFixture(review, origin, seed.outsider)
-    await visit(review, 'approval-reviewer', `/approvals/${proposal}`)
+    await visit(review, 'approval-reviewer', `/approvals/${proposal}`, 200, true)
     await activate(review, review.getByRole('button', { name: '批准并入账' }))
     await expect(review).toHaveURL(/\/events\/\d+$/)
     expect(cspConsole.get(review)).toEqual([])
