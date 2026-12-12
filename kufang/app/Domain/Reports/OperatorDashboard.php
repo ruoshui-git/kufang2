@@ -39,7 +39,7 @@ final class OperatorDashboard
      */
     private function dashboard(array $raw, bool $forPage): array
     {
-        $periodFields = ['from' => '?date', 'through' => '?date'];
+        $periodFields = ['from' => '?date', 'through' => '?date', 'movementPeriod' => '?all'];
         $period = Wire::normalize((object) array_intersect_key($raw, $periodFields), $periodFields);
         $allowed = array_diff_key($raw, $period);
         $fields = ['profile' => 'operator', 'placeId' => '?uuid', 'uncategorized' => '?queryBool'] + ReportQuery::CUTOFF_SELECTORS;
@@ -53,11 +53,12 @@ final class OperatorDashboard
             $categories = OperatorReportQuery::normalize('stock', ['profile' => 'operator', 'categoryIds' => $raw['categoryIds']], http: true);
             $criteria['categoryIds'] = $categories['categoryIds'];
         }
+        $all = $period['movementPeriod'] === 'all';
+        ApiError::require(! $all || (! isset($period['from']) && ! isset($period['through'])), 'INVALID_FIELD', '/movementPeriod');
         ApiError::require(($period['from'] === null) === ($period['through'] === null), 'INVALID_FIELD',
             $period['from'] === null ? '/from' : '/through');
         if (isset($period['from'], $period['through'])) {
-            ApiError::require($period['through'] >= $period['from'] && $period['through'] <= ReportQuery::shift($period['from'], 365),
-                'INVALID_FIELD', '/through');
+            DateRange::validateBounds($period['from'], $period['through']);
         }
 
         $base = ['profile' => 'operator'] + $criteria;
@@ -67,7 +68,7 @@ final class OperatorDashboard
         $pin = ReportQuery::navigationCutoff($filter, $cutoff);
         $base += $pin;
         $day = Wire::siteDate($cutoff);
-        $movementPeriod = ['from' => $period['from'] ?? ReportQuery::shift($day, -6), 'through' => $period['through'] ?? $day];
+        $movementPeriod = $all ? [] : ['from' => $period['from'] ?? ReportQuery::shift($day, -6), 'through' => $period['through'] ?? $day];
 
         $native = ReportDashboard::read($this->store, $this->access, $filter['placeId'], $cutoff, historical: $pin !== []);
         $places = $this->visibility->places($stockQuery);
@@ -76,14 +77,14 @@ final class OperatorDashboard
         [$recent, $recentDisplay] = $this->preview('movements', $movement, $places, $cutoff, $facets, includeMovementDisplay: $forPage);
         $kinds = [];
         foreach (((array) $facets->result())['kinds'] as $kind) {
-            $kinds[] = ['kind' => $kind['key'], 'count' => $kind['count'], 'href' => self::link('movements', ['kind' => $kind['key']] + $movement)];
+            $kinds[] = ['kind' => $kind['key'], 'count' => $kind['count'], 'href' => self::link('movements', ['kind' => $kind['key'], 'periodMode' => 'explicit'] + $movement)];
         }
         [$distribution, $empty] = $this->stockPanels($stockQuery, $base, $places, $cutoff);
         [$expiry] = $this->preview('expiry', $base, $places, $cutoff);
         [$loans] = $this->preview('loans', ['state' => 'outstanding'] + $base, $places, $cutoff);
         $restrictions = ReportRestrictions::list($this->store, $this->access, 'locations',
             array_replace($stockQuery, ['asOfDay' => $filter['asOfDay']]), $cutoff, $pin !== [], false);
-        $restrictions[] = ['key' => 'movementPeriod', 'label' => '流动日期', 'value' => $movementPeriod['from'].' 至 '.$movementPeriod['through']];
+        $restrictions[] = ['key' => 'movementPeriod', 'label' => '流动日期', 'value' => $all ? '全部时间' : $movementPeriod['from'].' 至 '.$movementPeriod['through']];
 
         return [
             'data' => $native + ['operator' => [
@@ -144,7 +145,7 @@ final class OperatorDashboard
 
             if ($historical) {
                 $href = self::link($view, $view === 'expiry' ? ['lotId' => $id[2], 'placeId' => $id[0]] + $criteria
-                    : ['recordId' => $id] + $criteria);
+                    : ['recordId' => $id] + ($view === 'movements' ? ['periodMode' => 'explicit'] : []) + $criteria);
             }
 
             return ['id' => $id, 'title' => $title, 'href' => $href,

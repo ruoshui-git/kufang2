@@ -84,7 +84,11 @@ async function run(row: SavedView) {
   error.value = undefined
   try {
     const result = await api<BrowseResult>(`/saved-views/${row.id}/run`)
-    window.location.assign(reportPath(`/browse/${result.view}`, result.query))
+    const datedOperator = result.query.profile === 'operator'
+      && periodViews.includes(result.view) && result.view !== 'reconciliation'
+    window.location.assign(reportPath(`/browse/${result.view}`, {
+      ...result.query, ...(datedOperator ? { periodMode: 'explicit' } : {}),
+    }))
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 404 && data.value) {
       data.value = { ...data.value, rows: data.value.rows.filter(entry => entry.id !== row.id) }

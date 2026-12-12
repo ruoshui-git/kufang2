@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import BrowsePlaceTree from '../components/browse/BrowsePlaceTree.vue'
 import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
@@ -10,12 +10,13 @@ import OperatorDashboardPanels from '../components/reports/OperatorDashboardPane
 import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
 import { listDate } from '../locale'
 import { navigationCutoff, reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
-import { defaultPeriod, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
+import { periodForBounds, periodSummary, readPeriodChoice, savePeriodChoice, type DateRange, type PeriodChoice } from '../reportPeriods'
 import type { Session } from '../wire'
 
 const props = defineProps<{
   session: Session
   data: DashboardData
+  inheritedRange?: DateRange | null
   dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }
 }>()
 const initial = new URLSearchParams(location.search)
@@ -32,13 +33,19 @@ const selectedPlace = computed({
 const categories = ref([...appliedCategories])
 const uncategorized = ref(appliedUncategorized)
 const period = ref<ReportQuery>({})
-const periodPreset = ref<PeriodPreset | null>(null)
+const periodChoice = ref<PeriodChoice | null>(null)
+const periodValid = ref(true)
 const nowDay = computed(() => listDate(props.data.asOf))
 const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
 const movementBounds = computed(() => {
+  if (movementPeriod.value === '全部时间') return { movementPeriod: 'all', from: null, through: null }
   const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
-  return { from, through }
+  return { movementPeriod: null, from, through }
 })
+const dateChoice = computed(() => props.inheritedRange
+  ?? (movementBounds.value.movementPeriod === 'all' ? { kind: 'preset', preset: 'all' } as const
+    : readPeriodChoice(props.session.accountId, 'dashboard', movementBounds.value) ?? periodForBounds(movementBounds.value, nowDay.value)))
+const movementSummary = computed(() => periodSummary(movementBounds.value, dateChoice.value, Boolean(props.inheritedRange)))
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
 const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
 const scope = computed(() => [
@@ -50,7 +57,10 @@ const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filte
 const linkScope = computed(() => ({ profile: 'operator', placeId: appliedPlace, asOf: asOf.value }))
 const movementHref = computed(() => {
   const kindHref = props.data.operator?.kindCounts[0]?.href
-  if (!kindHref) return reportPath('/browse/movements', { ...linkScope.value, ...movementBounds.value })
+  if (!kindHref) return reportPath('/browse/movements', {
+    ...linkScope.value, categoryIds: appliedCategories, uncategorized: appliedUncategorized || null,
+    from: movementBounds.value.from, through: movementBounds.value.through, periodMode: 'explicit',
+  })
   const url = new URL(kindHref, location.origin)
   url.searchParams.delete('kind')
   return url.pathname + url.search
@@ -76,20 +86,14 @@ function dashboardPath(overrides: ReportQuery) {
     profile: 'operator', placeId: appliedPlace, ...selectors,
     categoryIds: appliedCategories,
     uncategorized: appliedUncategorized || null,
-    from: initial.get('from'), through: initial.get('through'), ...overrides,
+    from: initial.get('from'), through: initial.get('through'), movementPeriod: initial.get('movementPeriod'),
+    periodMode: initial.get('periodMode'), ...overrides,
   })
 }
 
 function apply(overrides: ReportQuery = {}) {
   location.assign(dashboardPath(overrides))
 }
-
-onMounted(() => {
-  const bounds = defaultPeriod(initial, props.session.accountId, 'dashboard', nowDay.value)
-  if (bounds && (bounds.from !== movementBounds.value.from || bounds.through !== movementBounds.value.through)) {
-    location.replace(dashboardPath(bounds))
-  }
-})
 
 function resetScope(open: boolean) {
   if (!open) return
@@ -100,13 +104,15 @@ function resetScope(open: boolean) {
 
 function resetPeriod(open: boolean) {
   if (!open) return
-  period.value = movementBounds.value
-  periodPreset.value = null
+  period.value = { ...movementBounds.value }
+  periodChoice.value = dateChoice.value
+  periodValid.value = true
 }
 
 function applyPeriod() {
-  savePeriodPreset(props.session.accountId, 'dashboard', periodPreset.value)
-  apply(period.value)
+  if (!periodValid.value) return
+  savePeriodChoice(props.session.accountId, 'dashboard', period.value, periodChoice.value)
+  apply({ movementPeriod: null, ...period.value, periodMode: 'explicit' })
 }
 </script>
 
@@ -156,12 +162,12 @@ function applyPeriod() {
     <OperatorDashboardPanels :data="data" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
-          <UButton class="touch" color="neutral" variant="outline" type="button"
-            trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementPeriod }}</UButton>
+          <UButton class="touch max-w-full whitespace-normal text-start" color="neutral" variant="outline" type="button"
+            trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementSummary }}</UButton>
           <template #content>
             <form class="dashboard-popover stack" aria-label="流动日期" @submit.prevent="applyPeriod">
-              <ReportPeriodFields v-model="period" v-model:preset="periodPreset" :today="nowDay" dashboard />
-              <UButton type="submit">应用日期</UButton>
+              <ReportPeriodFields v-model="period" v-model:choice="periodChoice" v-model:valid="periodValid" :today="nowDay" dashboard />
+              <UButton type="submit" :disabled="!periodValid">应用日期</UButton>
             </form>
           </template>
         </UPopover>

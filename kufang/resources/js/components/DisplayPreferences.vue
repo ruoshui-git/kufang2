@@ -15,7 +15,8 @@ const densities = [
   { label: '均衡', value: 'balanced' },
   { label: '宽松', value: 'spacious' },
 ]
-const textSizes = [{ label: '标准', value: 'normal' }, { label: '大字', value: 'large' }]
+const scales = [100, 125, 150, 175, 200] as const
+const textSizes: { label: string; value: DisplayPreference['textSize'] }[] = scales.map(value => ({ label: `${value}%`, value }))
 
 watch([density, textSize], () => { status.value = '' })
 async function save() {
@@ -41,8 +42,31 @@ async function save() {
         <USelect v-model="textSize" class="touch w-full" :items="textSizes" :disabled="busy" />
       </UFormField>
     </fieldset>
+    <UCard role="group" aria-label="显示示例">
+      <div class="settings-sample" :data-preview-density="density" :style="{ '--preview-scale': textSize / 100 }">
+        <span>北殿 / 一号库房 / 东侧货架 · 法会用品</span>
+        <span>12 件</span>
+        <UButton type="button" variant="outline" disabled aria-hidden="true">查看库存</UButton>
+      </div>
+    </UCard>
     <UAlert v-if="error" color="error" role="alert" :description="errorMessage(error)" />
     <p v-if="status" role="status">{{ status }}</p>
     <UButton class="touch w-fit" type="submit" :disabled="busy">保存显示设置</UButton>
   </form>
 </template>
+
+<style scoped>
+.settings-sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  align-items: center;
+  padding-block: var(--preview-padding, .625rem);
+  font-size: calc(.875rem * var(--preview-scale));
+  overflow-wrap: anywhere;
+}
+.settings-sample button { font-size: inherit; line-height: inherit; }
+.settings-sample[data-preview-density="xcompact"] { --preview-padding: .125rem; }
+.settings-sample[data-preview-density="compact"] { --preview-padding: .375rem; }
+.settings-sample[data-preview-density="spacious"] { --preview-padding: 1rem; }
+</style>

@@ -24,7 +24,7 @@ export const moreLinks = {
   activities: { label: '活动', href: '/browse/activities?profile=operator' },
   reconciliation: { label: '对账', href: '/browse/reconciliation?profile=operator' },
   admin: { label: '管理', href: '/admin' },
-  display: { label: '显示设置', href: '/operations#display-preferences' },
+  settings: { label: '设置', href: '/settings' },
   notifications: { label: '通知设置', href: '/inbox#notification-settings' },
 } as const
 

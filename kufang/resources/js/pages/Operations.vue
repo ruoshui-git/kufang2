@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import Shell from '../OperatorShell.vue'
-import DisplayPreferences from '../components/DisplayPreferences.vue'
-import type { DisplayPreference, Session } from '../wire'
+import type { Session } from '../wire'
 
 const { data } = defineProps<{
   session: Session
   data: { actions: string[]; rooms: { id: string; label: string; codePath: string }[] }
-  displayPreferences: DisplayPreference
 }>()
 
 const entries = [
@@ -29,6 +27,15 @@ const entries = [
 const visible = computed(() => entries.filter(
   entry => !entry.actions.length || entry.actions.some(action => data.actions.includes(action)),
 ))
+function redirectSettings() {
+  if (location.hash === '#display-preferences') location.replace('/settings')
+}
+
+onMounted(() => {
+  redirectSettings()
+  window.addEventListener('hashchange', redirectSettings)
+})
+onBeforeUnmount(() => window.removeEventListener('hashchange', redirectSettings))
 </script>
 
 <template>
@@ -50,6 +57,5 @@ const visible = computed(() => entries.filter(
         </li>
       </ul>
     </section>
-    <DisplayPreferences id="display-preferences" :session="session" :initial="displayPreferences" />
   </Shell>
 </template>

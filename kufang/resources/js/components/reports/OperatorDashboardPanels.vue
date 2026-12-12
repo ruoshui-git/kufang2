@@ -80,7 +80,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
       </ul>
       <div class="dashboard-panel-heading mt-3">
         <h3 class="text-base">近期货物流动</h3>
-        <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters })"
+        <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters, periodMode: 'explicit' })"
           external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
       </div>
       <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
@@ -124,7 +124,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
       <template #header>
         <div class="dashboard-panel-heading">
           <h2>借出中</h2>
-          <UButton v-if="loans" :to="reportPath(loans.destination, { profile: 'operator', ...loans.filters })"
+          <UButton v-if="loans" :to="reportPath(loans.destination, { profile: 'operator', ...loans.filters, periodMode: 'explicit' })"
             external color="primary" variant="link">查看借用</UButton>
         </div>
       </template>

@@ -221,7 +221,7 @@ export type OperationAttribution = Partial<Record<'activityId' | 'recorderId' | 
 
 export type DisplayPreference = {
   displayDensity: 'xcompact' | 'compact' | 'balanced' | 'spacious'
-  textSize: 'normal' | 'large'
+  textSize: 100 | 125 | 150 | 175 | 200
 }
 export type RecordState = 'draft' | 'posted' | 'cancelled' | 'corrected'
 export type PrintDocument = {

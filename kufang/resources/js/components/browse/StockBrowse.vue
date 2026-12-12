@@ -26,16 +26,28 @@ import {
 import ScanLookup from '../ScanLookup.vue'
 import { listDate, siteCutoffTime, unitName } from '../../locale'
 import { filterLabels, navigationCutoff, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
-import { defaultPeriod } from '../../reportPeriods'
+import { periodForBounds, periodSummary, readPeriodChoice, savePeriodChoice, type DateRange, type PeriodChoice } from '../../reportPeriods'
 import type { Category, ScanMatch, Session } from '../../wire'
 
-const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
+const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi; inheritedRange?: DateRange | null }>()
 const view = props.data.view
 const stock = view === 'stock'
 const title = operatorTitles[view]
-const state = useOperatorBrowse(() => props.data, projection, rememberPosition)
+const dated = periodViews.includes(view)
+const state = useOperatorBrowse(() => props.data, projection, rememberPosition, () => Boolean(props.inheritedRange))
 const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
-  focusKey, pages, request } = state
+  focusKey, pages, request, periodMode } = state
+const explicitChoice = ref<PeriodChoice | null>(dated
+  ? readPeriodChoice(props.session.accountId, view, criteria.value) : null)
+const appliedChoice = computed(() => {
+  if (periodMode.value === 'default' && props.inheritedRange) return props.inheritedRange
+  if (explicitChoice.value) return explicitChoice.value
+  if (!criteria.value.from && !criteria.value.through) {
+    return periodMode.value === 'explicit' ? { kind: 'preset', preset: 'all' } as const : null
+  }
+  return periodForBounds(criteria.value, listDate(new Date().toISOString()))
+})
+const dateSummary = computed(() => dated ? periodSummary(criteria.value, appliedChoice.value, periodMode.value === 'default') : '')
 const grain = computed(() => typeof criteria.value.layout === 'string' ? criteria.value.layout
   : ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
 const { display, layout, widths } = useBrowseDisplay<string>(() => props.session.accountId, view, () => grain.value, stock ? columnKeys : lensDisplayKeys(view))
@@ -313,11 +325,15 @@ function clearSearch() {
   submitSearch(true)
 }
 
-function applyFilters(next: StockQuery, names: Record<string, string> = {}) {
+function applyFilters(next: StockQuery, names: Record<string, string> = {}, choice?: PeriodChoice | null) {
   clearTimeout(debounce)
   searchSession.value = false
   labels.value = { ...labels.value, ...names }
-  apply(next)
+  if (dated && (choice !== undefined || criteria.value.from !== next.from || criteria.value.through !== next.through)) {
+    explicitChoice.value = choice ?? null
+    savePeriodChoice(props.session.accountId, view, next, explicitChoice.value)
+  }
+  apply(next, 'push', choice !== undefined)
 }
 
 const chips = computed(() => {
@@ -352,11 +368,11 @@ function removeFilter(key: string) {
 function clearFilters() {
   const { q, searchFields, limit, columns, sort, direction, groupBy } = criteria.value
   applyFilters({ q, searchFields, limit, columns, sort, direction, groupBy, ...(documentGrain ? { layout: criteria.value.layout } : {}),
-    ...(view === 'loans' ? { state: 'all' } : {}) })
+    ...(view === 'loans' ? { state: 'all' } : {}) }, {}, dated ? null : undefined)
 }
 function reset() {
   search.value = ''
-  applyFilters({ limit: criteria.value.limit })
+  applyFilters({ limit: criteria.value.limit }, {}, dated ? null : undefined)
 }
 function sort(key: string) {
   applyFilters({ ...criteria.value, sort: key, direction: (criteria.value.sort ?? reportDefaults(view).sort) === key && criteria.value.direction !== 'desc' ? 'desc' : 'asc' })
@@ -469,18 +485,6 @@ watch(result, queuePosition, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('scroll', queuePosition, { passive: true })
   document.addEventListener('keydown', browseShortcut)
-  const search = new URLSearchParams(location.search)
-  const bounds = periodViews.includes(view)
-    ? defaultPeriod(search, props.session.accountId, view, listDate(new Date().toISOString()))
-    : undefined
-  if (bounds && (bounds.from !== criteria.value.from || bounds.through !== criteria.value.through)
-    && (view !== 'reconciliation' || bounds.from <= listDate(props.data.asOf))) {
-    search.delete('cursor')
-    search.set('from', bounds.from)
-    search.set('through', bounds.through)
-    location.replace(`${location.pathname}?${search}`)
-    return
-  }
   void loadMissingProjection().then(() => initializePosition(true))
 })
 onBeforeUnmount(() => {
@@ -503,6 +507,7 @@ onBeforeUnmount(() => {
           <template #chips>
               <UBadge v-if="!historical" color="neutral" variant="soft" class="browse-chip">截至：现在</UBadge>
               <UBadge v-if="stock && !criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
+              <UBadge v-if="dateSummary" color="neutral" variant="soft" class="browse-chip">{{ dateSummary }}</UBadge>
               <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
                 {{ chip.text }}
                 <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
@@ -514,7 +519,7 @@ onBeforeUnmount(() => {
               <UButton class="touch" type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
               <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
             </UModal>
-            <StockFilters :key="revision" :account-id="session.accountId" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
+            <StockFilters :key="revision" :initial-period="appliedChoice" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
           </template>
         </BrowseSearch>
 

@@ -3,6 +3,7 @@
 namespace App\Http;
 
 use App\Domain\Drafts\Drafts;
+use App\Domain\Reports\DateRange;
 use App\Domain\Shared\ApiError;
 use App\Domain\Shared\Wire;
 use Illuminate\Http\Request;
@@ -23,6 +24,9 @@ final class CommandInput
     /** @return array<array-key, mixed> */
     public static function normalize(string $command, mixed $body): array
     {
+        if ($command === 'PUT /operator/preferences/date-range') {
+            return DateRange::normalize($body);
+        }
         $schema = match ($command) {
             'POST /drafts' => ['id' => 'uuid', 'kind' => Drafts::KINDS, 'input' => 'body'],
             'PUT /drafts/{id}' => ['expectedVersion' => 'version', 'input' => 'body'],

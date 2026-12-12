@@ -92,7 +92,10 @@
   --space-field: var(--cell-pad-inline);
 }
 
-:root[data-text-size="large"] { --text-scale: 1.125; }
+:root[data-text-size="125"] { --text-scale: 1.25; }
+:root[data-text-size="150"] { --text-scale: 1.5; }
+:root[data-text-size="175"] { --text-scale: 1.75; }
+:root[data-text-size="200"] { --text-scale: 2; }
 
 :root[data-density="xcompact"] {
   --control-height: 28px;
@@ -239,6 +242,9 @@ html {
     flex-direction: column;
     gap: 0.2rem;
     padding-inline: 0.125rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
   }
   .operator-nav .operator-link[aria-current="page"] {
     background: var(--brand);

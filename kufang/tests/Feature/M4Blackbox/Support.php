@@ -240,3 +240,12 @@ function fixtureControl(string $operation, string $time, string ...$args): array
         fclose($output);
     }
 }
+
+/** @return array<string,mixed> */
+function pageProps(string $href, int $actor = ADMIN, string $time = NOW, int $expected = 200): array
+{
+    [$status, $body] = \sendRaw('GET', $href, actor: $actor, headers: clock($time) + ['X-Inertia' => 'true']);
+    expect($status)->toBe($expected);
+
+    return json_decode($body, true, flags: JSON_THROW_ON_ERROR)['props'];
+}
