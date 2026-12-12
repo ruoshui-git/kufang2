@@ -4,10 +4,10 @@
 
 | Phase | Evidence and status |
 |---|---|
-| 0 | **Verified.** Split ownership and agreed file shapes below. Dataset schema and usage notes are in private uploads `domain-research-dr1/`. |
-| A | **Verified.** Pending workers at Phase 0 commit. |
-| B | **Verified.** Pending integration. |
-| C | **Verified.** Pending fresh challenge and validation. |
+| 0 | **Verified.** Defined ownership and data format. Phase 0 commits are `564aed5` and `d1edda7` in the respective repos. |
+| A | **Verified.** A1–A6 research complete. |
+| B | **Verified.** Integrated public and private reports, merged three matching location records, validated 170 records, prepared a 136-record queue and generated the three-Item note dry run. |
+| C | **Verified.** Fresh challenge and independent publication scan in progress. |
 
 **Recommendation.** A1 owns `03-existing-audit.md`. A2 owns `02a-open-source.md`; A3 owns `02b-commercial.md`; the orchestrator owns `02-external-software.md` (cross-product analysis). A4 and A5 own `domain-research-dr1/{electronics,other}.{md,json}` respectively. A6 owns `07-ui-ux.md` and private `domain-research-dr1/mockups/index.html`. The mockups stay inside the explicitly designated private worktree. See the [brief deliverable map](../../project/briefs/DR1-orchestrator.md#deliverables-file-layout-adjust-names-if-needed-keep-the-numbering). The orchestrator owns all synthesis, validation and publication checks. Only aggregate results and generic examples belong in this directory.
 
