@@ -25,9 +25,10 @@ test('dashboard discloses capped categories and empty places and opens equivalen
     await db.query('BEGIN')
     for (const [index, item] of items.entries()) {
       const key = String(index + 1).padStart(2, '0')
-      await db.query('INSERT INTO kufang.category (id,label) VALUES ($1,$2)', [item.categoryId, `合成分类 ${key}`])
+      await db.query('INSERT INTO kufang.category (id,label) VALUES ($1,$2)', [item.categoryId, `合成分类 ${key} ${seed.tag}`])
       await db.query("INSERT INTO kufang.item (id,name,base_unit,tracking,category_id) VALUES ($1,$2,'ea','none',$3)",
         [item.itemId, `合成物品 ${key}`, item.categoryId])
+      await db.query('INSERT INTO kufang.item_code VALUES ($1,$2,true)', [`SYN-DASHBOARD-${seed.tag}-${key}`, item.itemId])
       await db.query(
         "INSERT INTO kufang.place (id,parent_id,room_id,code,label,kind,storable) VALUES ($1,$2,$2,$3,$4,'shelf',true)",
         [randomUUID(), seed.origin, `EMPTY-${key}`, `合成空库位 ${key}`],
@@ -55,6 +56,7 @@ test('dashboard discloses capped categories and empty places and opens equivalen
   })
 
   await page.goto('/dashboard')
+  await page.getByRole('tab', { name: '按库位', exact: true }).click()
   await expect(page.locator('[data-dashboard-cap=distribution]')).toHaveCount(0)
   await page.getByRole('tab', { name: '按类别', exact: true }).click()
   const categoryNote = page.locator('[data-dashboard-cap=distribution]')
