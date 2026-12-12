@@ -888,3 +888,74 @@ Answers to `docs/investigation/OWNER-QUESTIONNAIRE.md` (owner numbering in brack
 4. Image rollback across 000018 needs the matched pre-upgrade set (image, database, media).
 5. Until the fix is live on staging, the checkpoint timer runs every 10 minutes; afterwards it returns to 5 minutes.
 - **Approved by:** the owner approved the design and a temporary slower checkpoint on 2026-12-11; root chose 10 minutes over 15 to stay inside the 900-second staleness alerts.
+
+## D-092 — M8 owner feedback round 1: scope and process (2026-12-12, owner and root)
+**Context.** The owner's first review of the M7 app (2026-12-12) asked for 11 changes. Root confirmed each one in the code, Chrome and staging:
+- the browse lightbox has no overlay layer, so the sticky toolbar (`--layer-chrome`) shows above it;
+- display settings sit at the bottom of `/operations`, and text size has 2 steps where the original app had 5;
+- there is no warehouse management page;
+- the dashboard distribution is cut to 10 buckets without saying so (`OperatorDashboard.php` `array_slice($rows, 0, 10)`), and the empty places list too;
+- the ERPNext root category came over as a real category (staging: 1 root "All Item Groups", 14 children, 24 categories, depth 3, no item filed on the root);
+- drill-down links pin the page's sampled cutoff (D-093);
+- browse covers open a cover-only modal with no paging;
+- "凭证" is used about 50 times (D-094);
+- the PWA is installable (Chrome `Page.getInstallabilityErrors` is empty on staging; service worker active), but unlike the original app there is no in-app install entry.
+
+**Decision.** M8 carries these items under D-093..D-097.
+1. Every modal, slideover and drawer renders on `--layer-overlay`, set once in the app's Nuxt UI config and not per component, with a test that every overlay covers the sticky toolbars.
+2. One shared item image viewer opens from every cover (browse cards, table and list rows, the item page, the dashboard). It pages through all of the item's images the viewer may see, under the same permissions as the media, by arrow buttons, swipe and keyboard.
+3. Dashboard distribution and empty-place panels show "前 10 个 · 共 N 个" and a 查看全部 link to the full list.
+4. **Process (owner, 2026-12-12):**
+   - the orchestrator's gate comes first, then an independent review;
+   - if the review finds Blocker or Major items, the work goes back for a redo and a re-review before root spends a gate on it;
+   - only then does root read the diff, run its fresh-clone gate and check the UI in a browser, and merge.
+5. **Mockups before build:** the owner reviews Phase 0 mockups of the category system (D-095), the 库房 hub (D-096) and the default date range placement (D-097) before those slices are built.
+- **Approved by:** the owner (items, process, mockups); root for items 1–3.
+
+## D-093 — Live pages link live; only a chosen cutoff carries over (2026-12-12, owner)
+**Context.** M4 §dashboard says to "carry the actual cutoff and period into each drill-down so its totals can be compared", and M7 (`contracts/M7.md` R-activity detail, M7SR-03) pins the sampled instant into historical links. Dashboard drill-downs, the item page's 查看库存 link and its stock sections (`OperatorResourceEndpoints` `stock.asOf`, `OperatorItem.vue` `stockScope`) and activity detail links therefore carry the moment the page loaded. Opened later, or revisited, they show the past without the user having chosen a time.
+**Decision.**
+- A link built from a **live** read (no `asOf`/`asOfDay` in the request) carries no cutoff, so its target reads live.
+- A link built from a **historical** read (the user supplied `asOf` or `asOfDay`) keeps the cutoff as absolute `asOf`, as M7SR-03 says.
+- Period bounds (`from`/`through`) still carry over, since the user chose them, or they are the page's visible default period.
+- Exports, saved report manifests and print still record the instant they were made. Page-two echo of the original query is unchanged.
+- This amends M4 §dashboard ("carry the actual cutoff") and the M7 activity-detail and item rules for live reads. `contracts/M8.md` states the amended rule, with allowed and denied tests for the dashboard, item detail, activity detail and the stock-family location links.
+- **Accepted consequence:** a drill-down's totals can differ from the card the user clicked if a movement posts in between.
+- **Approved by:** the owner ("if the user didn't specifically select a time, it should stay on the current time").
+
+## D-094 — "单据" replaces "凭证" in the UI (2026-12-12, owner)
+**Decision.** User-facing text says 单据 for a generic posted or draft record, or names the specific document (入库单, 出库单, 调拨单, 借出单 or 借用单, 归还结算单, 盘点单, 损坏登记单, 更正单 and so on). Examples: 原始凭证 → 原始单据, 凭证附件 → 单据附件, 打印凭证 → 打印单据. Phase 0 delivers the full glossary (every current string, its replacement, and one name per document kind used consistently in titles, print headers, links and labels). Root freezes the glossary. Only labels change: API field names, error codes, routes and stored data stay as they are. Print templates change their visible titles only.
+- **Approved by:** the owner (option a).
+
+## D-095 — Categories: no synthetic root, one picker everywhere (2026-12-12, owner and root)
+**Decision.**
+1. Categories form a forest. The ERPNext root "All Item Groups" is not a category. A migration promotes its children to top level and removes it. If it still has items at migration time, they become uncategorized (`category_id` null); staging has none. The migration identifies the root by the ERPNext fixed name on a parentless category and does nothing when there is none.
+2. **未分类** (no category) is a first-class choice in filters and pickers.
+3. **One shared category picker** serves the stock filters and category rail, dashboard 按类别, item create and edit, admin catalog, saved views and any other category control:
+   - searchable tree with full-path labels (e.g. 服装 › 海青);
+   - selecting a parent includes its descendants, and the UI says so;
+   - the same chips and the same wording everywhere.
+4. **Importer:** `tools/uploads-v2` maps the ERPNext root to "no parent" and "no category", so later uploads batches can't recreate it. Uploads reconciliation and replay stay exact (the snapshot comparison treats the root as absent on both sides).
+5. **Owner review:** Phase 0 delivers the UI design and mockups. The owner reviews them before the build.
+- **Approved by:** the owner (redesign; mockups first); root (data rules).
+
+## D-096 — 库房 hub: rooms and place structure in one place (2026-12-12, owner and root)
+**Decision.** A new 库房 page under the 库存 destination is the single place to see and manage places. The owner meant both of these:
+- **Operations view (every operator, by readable scope):** every place grouped along the place tree (building → room → position), with:
+  - its status (调试中 or 已启用);
+  - item count and stock totals;
+  - quick actions: 查看库存, 盘点, 启用 (go-live, by capability; moved off `/operations`).
+- **Structure management (by admin capability):** create, rename, move and archive buildings, rooms and positions, with the existing M2 place rules and guards. The editor comes into the hub, and `/admin/places` either redirects to it or is reached from it (Phase 0 proposes which).
+
+The existing 库位 stock-by-location browse stays. Phase 0 shows how the two relate in the navigation. The owner didn't pick a navigation placement; root chose the 库存 destination, and the owner can change it at the mockup review.
+- **Approved by:** the owner (both scopes); root (placement, pending mockups).
+
+## D-097 — 设置 page: text size, density, default date range, install (2026-12-12, owner and root)
+**Decision.**
+1. A 设置 page (更多 → 设置; `/settings`) replaces the display form on `/operations`. `/operations#display-preferences` links go to `/settings`.
+2. **文字大小:** 100 / 125 / 150 / 175 / 200%, as in the original app, with a live sample. A migration maps stored `normal` → 100 and `large` → 125. The frozen native `PUT /preferences/display` keeps accepting `normal|large` and maps them; the operator endpoint takes the new scale (`contracts/M8.md`).
+3. **列表间距:** unchanged (four stops).
+4. **默认日期范围:** it returns. The owner said its placement needs more thought, so Phase 0 proposes where it is set and what it applies to (which date-filtered lists, the dashboard, explicit-versus-default display). The owner decides at the mockup review.
+5. **安装应用:** an entry with per-browser guidance, adapted from the original app's `installGuidance.ts` and its `beforeinstallprompt` button. It shows an installed state in standalone display mode; the owner's Edge on Windows 10 already has the app installed, so no prompt appears there.
+6. **No theme choice** (owner).
+- **Approved by:** the owner (items 2, 4, 6); root (the rest).
