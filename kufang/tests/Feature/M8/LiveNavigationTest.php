@@ -17,6 +17,7 @@ use function Tests\Feature\M2Blackbox\allocation;
 use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\lot;
+use function Tests\Feature\M2Blackbox\ok;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
@@ -133,6 +134,36 @@ test('M8-01 live dashboard, item and activity destinations include a subsequent 
         ->and(array_column($outstanding['rows'], 'id'))->toBe([$loan]);
     $general = get($detail['links'][1]['href'], time: LATER);
     expect($general['query']['state'])->toBe('all')->and($general['totals']['recordCount'])->toBe('2');
+});
+
+test('live item and activity drill-downs retain their unbounded period under a Today account default', function (): void {
+    $id = activity(seed());
+    $receipt = post('/receipts', receipt(A, qty: '5') + ['activityId' => $id], BASELINE)['eventId'];
+    $loan = checkout($id, 1987, BASELINE);
+    ok(request('PUT', '/operator/preferences/date-range', ['defaultDateRange' => ['kind' => 'preset', 'preset' => 'today']]), 200);
+    expect(pageProps('/browse/movements?profile=operator&placeId='.uid(A))['data']['rows'])->toBe([])
+        ->and(pageProps('/browse/loans?profile=operator&placeId='.uid(A))['data']['rows'])->toBe([]);
+
+    $scope = ['placeId' => uid(A)];
+    $activity = get('/operator/activities/'.$id, $scope);
+    $kind = array_column($activity['movementKinds'], null, 'kind')['receipt'];
+    $item = get('/operator/items/'.uid(ITEM), $scope);
+    $itemLinks = array_column($item['links'], 'href', 'label');
+    foreach ([
+        [$kind['href'], [$receipt]],
+        [$activity['links'][0]['href'], [$loan, $receipt]],
+        [$activity['links'][1]['href'], [$loan]],
+        [$activity['outstandingLoans']['href'], [$loan]],
+        [$itemLinks['查看货物流动'], [$loan, $receipt]],
+        [$itemLinks['查看借用'], [$loan]],
+    ] as [$href, $expectedIds]) {
+        $query = criteria($href);
+        expect($query)->toMatchArray($scope + ['periodMode' => 'explicit'])
+            ->and(array_intersect_key($query, array_flip(['from', 'through', 'asOf', 'asOfDay'])))->toBe([]);
+        $page = pageProps($href);
+        expect(array_column($page['data']['rows'], 'id'))->toBe($expectedIds)
+            ->and($page['inheritedRange'])->toBeNull();
+    }
 });
 
 test('M8-01 resolves both historical selectors across DST and pins dashboard, item and document targets', function (array $selector, string $cutoff, string $siteDay): void {

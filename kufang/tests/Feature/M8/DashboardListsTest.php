@@ -12,6 +12,7 @@ use function Tests\Feature\M2Blackbox\error;
 use function Tests\Feature\M2Blackbox\line;
 use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
+use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
@@ -51,6 +52,19 @@ test('dashboard full category list pages all tied buckets after the exact dashbo
     error(request('GET', path('/operator/dashboard-list', $scope + [
         'limit' => 10, 'cursor' => $first['nextCursor'], 'asOf' => '2026-10-15T17:00:00.000000Z',
     ])), 422, 'INVALID_FIELD', '/cursor');
+
+    $day = $scope + ['asOfDay' => '2026-10-15', 'limit' => 10];
+    $historicalFirst = get('/operator/dashboard-list', $day);
+    $later = '2026-10-15T18:00:00.000000Z';
+    $historicalSecond = get('/operator/dashboard-list', $day + ['cursor' => $historicalFirst['nextCursor']], time: $later);
+    expect($historicalFirst['asOf'])->toBe(Fixture::NOW)
+        ->and($historicalSecond['asOf'])->toBe(Fixture::NOW)
+        ->and($historicalSecond['count'])->toBe('11')
+        ->and(array_column($historicalSecond['rows'], 'key'))->toBe([end($categoryIds)])
+        ->and($historicalSecond['nextCursor'])->toBeNull();
+    error(request('GET', path('/operator/dashboard-list', array_replace($day, [
+        'asOfDay' => '2026-10-14', 'cursor' => $historicalFirst['nextCursor'],
+    ])), headers: clock($later)), 422, 'INVALID_FIELD', '/cursor');
 
     $dashboard = get('/dashboard', ['profile' => 'operator', 'placeId' => uid(A), 'categoryIds' => implode(',', $categoryIds)]);
     $categoryDimension = array_column($dashboard['operator']['distribution'], null, 'dimension')['category'];

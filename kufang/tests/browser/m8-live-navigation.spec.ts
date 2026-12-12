@@ -169,6 +169,20 @@ test('M8-01 stock locations and item sections use applied live or historical int
       await expect(page.getByRole('menuitem', { name: '图库与附件' })).toHaveCount(0)
     }
   }
+
+  await page.context().setExtraHTTPHeaders({ 'X-P3A-Clock': '2026-10-16T17:00:00.000000Z' })
+  await wire(page.request, '/operator/preferences/date-range', {
+    method: 'PUT', origin, csrf: csrfToken, status: 200,
+    data: { defaultDateRange: { kind: 'preset', preset: 'today' } },
+  })
+  await page.goto(`/items/${seed.bowl}`)
+  const itemMovements = page.getByRole('link', { name: '查看物品流动', exact: true })
+  expect((await destination(itemMovements, origin)).searchParams.get('periodMode')).toBe('explicit')
+  const readAll = navigation(page, '/browse/movements')
+  await itemMovements.click()
+  const all = await data<BrowseResult>(await readAll)
+  expect(all.query).toMatchObject({ from: null, through: null })
+  expect(all.rows.map(row => row.id)).toEqual([written.eventId, receipt.eventId])
 })
 
 test('M8-01 unscoped historical lot and serial sections use cutoff-aware browse reads', async ({ page, baseURL }) => {

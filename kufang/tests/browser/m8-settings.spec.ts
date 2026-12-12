@@ -59,6 +59,17 @@ test('D-097 applies five display scales and wraps keyboard-accessible settings a
     await page.keyboard.press('Enter')
     await expect(page.getByText('显示设置已保存。')).toBeVisible()
     await expect(page.locator('html')).toHaveAttribute('data-text-size', String(percent))
+    for (const name of ['列表间距', '文字大小']) {
+      const value = page.getByRole('combobox', { name }).locator('[data-slot=value]')
+      await expect.poll(() => value.evaluate(element => {
+        const text = new Range()
+        text.selectNodeContents(element)
+        const bounds = element.getBoundingClientRect()
+        const glyphs = text.getBoundingClientRect()
+        return glyphs.top >= bounds.top - 1 && glyphs.bottom <= bounds.bottom + 1
+          && glyphs.left >= bounds.left - 1 && glyphs.right <= bounds.right + 1
+      })).toBe(true)
+    }
     await captureSettings(page, `settings-${percent}`)
   }
   await page.reload()
