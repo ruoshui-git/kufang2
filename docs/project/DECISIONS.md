@@ -959,3 +959,29 @@ The existing 库位 stock-by-location browse stays. Phase 0 shows how the two re
 5. **安装应用:** an entry with per-browser guidance, adapted from the original app's `installGuidance.ts` and its `beforeinstallprompt` button. It shows an installed state in standalone display mode; the owner's Edge on Windows 10 already has the app installed, so no prompt appears there.
 6. **No theme choice** (owner).
 - **Approved by:** the owner (items 2, 4, 6); root (the rest).
+
+## D-098 — Staging data is disposable (2026-12-12, owner)
+**Decision.** The staging/sample site is for experiments only. Its data is ephemeral and need not be preserved across releases.
+- When a change alters the app's structure, regenerate staging data to fit it (reset, then reseed through the uploads v2 path from the register). Don't add compatibility code, data exceptions or alias rows to keep old staging records working.
+- Matched rollback sets (image, database, media) are no longer required before a staging release. Root may still take a database dump when convenient. Rollback means redeploying the previous image and reseeding.
+- This applies to staging only. Production cutover and production data keep every existing rule (D-005, D-055).
+- **Approved by:** the owner ("all data there is ephemeral ... regenerate to fit new app structure when needed"; prefer clean structure over embedded exceptions).
+
+## D-099 — M8 Phase 0 freeze rulings (2026-12-12, owner and root)
+Freezes `contracts/M8.md` at dea222c with these amendments:
+1. **Categories (M8-03, CONTRACT ISSUE M8-01):** no category data migration, no `m8_erpnext_category_root` marker, no intake replay exception and no special case for the label "All Item Groups" in the native catalog. Normalization lives only in `tools/uploads-v2`: the planner and snapshot treat the ERPNext root as absent, so children have no parent and items filed on it have no category. Staging is reseeded under D-098. Tests prove a fresh uploads-v2 run on an empty database creates no root and reconciles exactly. Replay of pre-M8 saved envelopes is no longer required.
+2. **Text size (M8-02, CONTRACT ISSUE M8-02):** one stored value, a smallint percent `100|125|150|175|200`. The migration converts the old column in place (`normal` → 100, `large` → 125) instead of keeping two projections. The frozen native `GET/PUT /preferences/display` maps at the boundary (`normal` ↔ 100, `large` ↔ 125, read 150–200 → `large`), so runner parity holds. No replay exception for old operator keys: an old enum payload gets 422 at `/textSize`.
+3. **Saved views and exports (CONTRACT ISSUE M8-03):** staging has none referring to the root (checked 2026-12-12). No repair and no alias.
+4. **Default date range: option A, made customizable (owner).**
+   - One setting in 设置 covers the A set: the dashboard's movement panels, 货物流动, 借用, 盘点记录 and 活动.
+   - It offers the original app's full preset list (`frontend/src/lib/browseQuery.ts` `periodLabels`): 全部时间, 今日, 本周, 本月, 本季度, 上季度, 本年, 去年, 第1–4季度, 近7/30/90/365天. It also offers 自定义: either 近 N 天 with N chosen by the user (relative, moves with time), or fixed start and end dates (labelled as not moving with time).
+   - Page date filters offer the same presets and custom range.
+   - The stored value is a typed object, not a free string. `contracts/M8.md` M8-02 amends its DTO accordingly.
+5. **Category picker fixes (root):**
+   - ticking a parent shows its descendants as included (ticked and dimmed, not separately toggleable) and says so;
+   - the admin catalog gets a complete category management design (create, rename, move through the same picker in single mode with 顶级, archive, item count per category).
+
+   The owner sees it at integration review; no second mockup round.
+6. **库房 (D-096) confirmed** as mocked, with the 库位 tab kept. The structure editor must never create hidden storage leaves: rooms and shelves hold stock directly and can contain shelves (`PlaceMaintenance::validateTree`). Each row shows a room's own stock separately from its subtree total.
+7. **Rollback sets:** none are needed for the staging release (D-098). Root reseeds staging after the release.
+- **Approved by:** the owner (items 1, 4, 6, and the clean-structure principle); root (the rest).
