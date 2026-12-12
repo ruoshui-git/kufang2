@@ -985,3 +985,17 @@ Freezes `contracts/M8.md` at dea222c with these amendments:
 6. **库房 (D-096) confirmed** as mocked, with the 库位 tab kept. The structure editor must never create hidden storage leaves: rooms and shelves hold stock directly and can contain shelves (`PlaceMaintenance::validateTree`). Each row shows a room's own stock separately from its subtree total.
 7. **Rollback sets:** none are needed for the staging release (D-098). Root reseeds staging after the release.
 - **Approved by:** the owner (items 1, 4, 6, and the clean-structure principle); root (the rest).
+
+## D-100 — DR1 domain research: owner rulings on sets, relationships and location records (2026-12-12, owner and root)
+**Context.** Research milestone DR1 (`docs/investigation/dr1/`, brief `briefs/DR1-orchestrator.md`) investigated tracking modes, 空间档案 location records, dynamic equipment sets, item relationships and 纳入管理/退出管理 against v2, other inventory software and the real Capture data. It ran beside M8 under a second root. Independent review DR1R and recheck DR1R2 passed after fixes; root re-verified the dataset validator with its own mutation controls. Row-level data stays private in kufang-uploads `domain-research-dr1/`.
+**Decision.** The owner's rulings DR1-OR-01..10 (`docs/investigation/dr1/11-decision-log.md`) are adopted:
+1. **Location records (空间档案)** come first, inside the M8 库房 hub. Operators with the room's grant draft them, and a manager with access confirms and publishes. A location record needs no Item, code, quantity or stock event.
+2. **No tracking states for untracked property.** 不统计 and 待盘点 are both stored as plain location records. "Will be counted later" is free text, since the owner uses 待盘点 only as a temporary marker.
+3. **Tracking choices:** Stock, Batch and Asset stay the managed choices on the existing trace rules; Reference is a location record, not a fourth trace mode.
+4. **Supply compatibility** links a printer (equipment) model to the supply code it accepts. Every stocked supply whose label carries that code is listed as a supply for it, OEM or third-party (e.g. TN-450). A manufacturer source backs printer → code. Every link passes the local review in kufang-uploads before import.
+5. **Accessories** such as cables and power strips are managed stock Items (quantity-tracked unless serial-tracked), not free-text set lines.
+6. **Equipment sets:** pilot a versioned set checklist with explicit add/remove/disband history, starting with one real desktop set. Checklist lines reference Items with a quantity and do not reserve stock. Sets may overlap. A manager may close a set during a loan, with a reason; the loan settles on its original lines. Assemblies staff count and lend whole stay one Item (D-011).
+7. **Dedicated pairings** (e.g. a statue and its base, a counter and its bracket) are linked independently of storage and sets.
+8. **Deferred:** stock reservation for sets, 纳入管理/退出管理 postings (after a single-cable trial; DR1-17 correction rules need a contract decision first), and one-step set lending or transfer.
+9. **No production note changes** now; the offline note rehearsal stays on hold.
+- **Approved by:** the owner (rulings on the owner brief, 2026-12-12); root (packaging). The next build milestone is planned after M8 and needs owner approval before work starts.
