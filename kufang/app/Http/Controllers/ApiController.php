@@ -19,11 +19,12 @@ final class ApiController
         '/counts/{id}', '/drafts/{id}', '/approvals/{id}', '/reports/{id}', '/jobs/{E}',
         '/attachments/{id}/original', '/attachments/{id}/thumbnail',
         '/drafts', '/events', '/events/{E}/record', '/print-jobs/{id}', '/print-jobs/{id}/pdf',
-        '/preferences/display', '/operator/preferences/display',
+        '/preferences/display', '/operator/preferences/display', '/operator/preferences/date-range',
         '/damage/pending', '/approvals', '/rooms/{id}/go-live-status',
     ];
 
     public const WRITES = [
+        'PUT /operator/catalog/categories/{id}/archive',
         'DELETE /items/{id}', 'POST /catalog/categories', 'PUT /catalog/categories/{id}', 'DELETE /catalog/categories/{id}',
         'POST /catalog/unit-categories', 'PUT /catalog/unit-categories/{code}', 'POST /catalog/units', 'PUT /catalog/units/{code}',
         'POST /places', 'PUT /places/{id}', 'DELETE /places/{id}',
@@ -42,7 +43,7 @@ final class ApiController
         'POST /drafts/{id}/confirm', 'POST /drafts/{id}/queue',
         'POST /approvals', 'POST /approvals/{id}/approve', 'POST /uploads', 'POST /reports',
         'POST /drafts/{id}/review', 'POST /events/{E}/signed-evidence', 'POST /print-jobs',
-        'PUT /preferences/display', 'PUT /operator/preferences/display',
+        'PUT /preferences/display', 'PUT /operator/preferences/display', 'PUT /operator/preferences/date-range',
     ];
 
     public function handle(Request $request, string $command, ApiRequest $action): Response

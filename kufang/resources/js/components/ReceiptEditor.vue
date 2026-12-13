@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { focusOverlayOnOpen } from './overlayFocus'
 import { useEditorUnitName } from './editors/editorUnitName'
 import { router, usePage } from '@inertiajs/vue3'
 import UDrawer from '@nuxt/ui/components/Drawer.vue'
@@ -758,13 +759,12 @@ function save() {
 
       <UFormField label="物品" :error="invalid(index, 'itemId') ? '请选择物品。' : undefined">
         <component :is="phone ? UDrawer : UModal" :open="selectedRow === row.key" title="选择入库物品"
-          description="可按物品名称或编码查找。" :ui="{
-            overlay: 'z-[var(--layer-overlay)]',
+          description="可按物品名称或编码查找。" :content="focusOverlayOnOpen" :ui="{
             ...(phone ? {
-              content: 'z-[var(--layer-overlay)] w-dvw max-w-full h-[calc(100dvh-env(safe-area-inset-top))]',
+              content: 'w-dvw max-w-full h-[calc(100dvh-env(safe-area-inset-top))]',
               container: 'min-h-0 min-w-0 flex-1 overflow-hidden', body: 'min-h-0 overflow-auto',
               footer: 'relative z-10 shrink-0 bg-default pb-[env(safe-area-inset-bottom)]',
-            } : { content: 'z-[var(--layer-overlay)]', body: 'stack' }),
+            } : { body: 'stack' }),
           }"
           @update:open="openPicker(row, $event)">
           <UButton type="button" color="neutral" variant="outline" class="touch w-full justify-start break-anywhere">
@@ -835,12 +835,12 @@ function save() {
         <FieldInput id="receipt-value" v-model="amount" label="申报金额" inputmode="decimal" :disabled="disabled" />
         <FieldInput id="receipt-currency" v-model="currency" label="货币代码（如 USD）" :disabled="disabled" />
       </div>
-      <UFormField label="入库凭证">
+      <UFormField label="单据附件">
         <UFileUpload id="receipt-evidence" :model-value="upload" accept="image/jpeg,image/png" label="选择图片（JPEG 或 PNG）"
           :description="upload?.name" layout="list" :preview="false" :disabled="disabled || uploading" @update:model-value="pickEvidence" />
       </UFormField>
       <div class="actions">
-        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存凭证</UButton>
+        <UButton class="touch w-fit" type="button" :disabled="disabled || uploading || !upload" @click="uploadEvidence">暂存附件</UButton>
         <UButton v-if="upload" class="touch w-fit" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
           @click="cancelEvidence">取消所选图片</UButton>
       </div>
@@ -848,7 +848,7 @@ function save() {
         <span>{{ item.filename }}</span>
         <UCheckbox v-model="item.required" label="必需" :disabled="disabled || uploading" />
         <UButton class="touch" type="button" color="neutral" variant="outline" :disabled="disabled || uploading"
-          @click="evidence.splice(index, 1)">移除凭证</UButton>
+          @click="evidence.splice(index, 1)">移除附件</UButton>
       </div>
       <OperationAttribution v-model="attribution" operation="receipt" :place-ids="attributionPlaces"
         :editor="editor" :disabled="disabled" @update:model-value="updateDirty" />

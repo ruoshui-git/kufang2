@@ -10,12 +10,12 @@ use App\Domain\Shared\Wire;
 final class ReportDashboard
 {
     /** @return array<string,mixed> */
-    public static function read(Store $store, Access $access, ?string $placeId, string $now): array
+    public static function read(Store $store, Access $access, ?string $placeId, string $cutoff, bool $historical = false): array
     {
         if ($placeId !== null) {
             $access->visiblePlace($placeId);
         }
-        $day = Wire::siteDate($now);
+        $day = Wire::siteDate($cutoff);
         $catalog = [
             ['库存', 'stock', []],
             ['近 30 日发放', 'movements', ['from' => ReportQuery::shift($day, -29), 'through' => $day, 'kind' => 'issue', 'purpose' => 'distribution']],
@@ -29,12 +29,22 @@ final class ReportDashboard
         ];
         $cards = [];
         foreach ($catalog as [$label, $view, $filters]) {
-            $filters += ['placeId' => $placeId, 'asOf' => $now];
+            $filters += ['placeId' => $placeId] + ($historical ? ['asOf' => $cutoff] : []);
             $cards[] = [
                 'label' => $label, 'destination' => '/browse/'.$view, 'filters' => $filters,
-                'totals' => ReportBrowse::summary($store, $access, $view, $filters, $now),
+                'totals' => ReportBrowse::summary($store, $access, $view, $filters, $cutoff),
             ];
         }
+
+        return [
+            'asOf' => $cutoff, 'restrictions' => ReportRestrictions::list($store, $access, 'dashboard', ['placeId' => $placeId], $cutoff, $historical, false),
+            'cards' => $cards, 'actions' => $historical ? [] : self::actions($store, $access, $placeId, $cutoff),
+        ];
+    }
+
+    /** @return list<array{label:string,href:string}> */
+    private static function actions(Store $store, Access $access, ?string $placeId, string $now): array
+    {
         $operations = new CountBrowse($store, $access, $now);
         $selected = $access->descendants($placeId);
         $actions = [];
@@ -50,9 +60,6 @@ final class ReportDashboard
             }
         }
 
-        return [
-            'asOf' => $now, 'restrictions' => ReportRestrictions::list($store, $access, 'dashboard', ['placeId' => $placeId], $now, false, false),
-            'cards' => $cards, 'actions' => $actions,
-        ];
+        return $actions;
     }
 }

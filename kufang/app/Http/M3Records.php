@@ -25,17 +25,19 @@ final class M3Records
             'GET /events/{E}/record' => (new EventRecords($store, $access, $now))->read($target['E']),
             'GET /print-jobs/{id}' => (new PrintJobs($store, $access, $now))->status($target['id']),
             'GET /preferences/display' => (new DisplayPreferences($store, $access))->read(),
-            'GET /operator/preferences/display' => self::operatorPreferences($store, $access, $request),
+            'GET /operator/preferences/display', 'GET /operator/preferences/date-range' => self::operatorPreferences($store, $access, $request, $command),
             default => throw new ApiError('NOT_FOUND'),
         };
     }
 
-    /** @return array{displayDensity:string,textSize:string} */
-    private static function operatorPreferences(Store $store, Access $access, Request $request): array
+    /** @return array<string,mixed> */
+    private static function operatorPreferences(Store $store, Access $access, Request $request, string $command): array
     {
         Wire::normalize((object) InventoryQueries::query($request), []);
 
-        return (new DisplayPreferences($store, $access))->operator();
+        $preferences = new DisplayPreferences($store, $access);
+
+        return $command === 'GET /operator/preferences/display' ? $preferences->operator() : $preferences->dateRange();
     }
 
     /** @return array<array-key, mixed> */

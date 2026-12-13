@@ -77,6 +77,34 @@ final class ItemMedia
         }
     }
 
+    /** @return array{itemId:string,images:list<array{attachmentId:string,placeId:?string,role:string,previewUrl:string,thumbnailUrl:string}>} */
+    public function images(string $item, ?string $selected): array
+    {
+        if ($selected !== null) {
+            $this->access->visiblePlace($selected);
+        }
+        $this->access->visibleCatalogReference($item);
+        $places = array_keys(array_filter($this->access->places, fn ($place) => $this->access->placeVisible($place->id)));
+        $rows = $this->store->table('attachment')
+            ->join('blob', 'blob.digest', '=', 'attachment.digest')
+            ->leftJoin('m4_media_item_attachment as layout', 'layout.attachment_id', '=', 'attachment.id')
+            ->where('attachment.item_id', $item)->where('attachment.detached', false)
+            ->whereRaw('layout.superseded IS DISTINCT FROM TRUE')
+            ->whereIn('attachment.role', ['cover', 'gallery'])
+            ->whereIn('blob.media_type', [...Media::NATIVE_IMAGE_TYPES, 'image/webp'])
+            ->where(fn (Builder $query) => $query->whereNull('attachment.place_id')->orWhereIn('attachment.place_id', $places))
+            ->orderByRaw('CASE WHEN attachment.place_id = CAST(? AS uuid) THEN 0 WHEN attachment.place_id IS NULL THEN 1 ELSE 2 END', [$selected])
+            ->orderBy('attachment.place_id')->orderBy('attachment.role')->orderBy('layout.position')->orderBy('attachment.id')
+            ->get(['attachment.id', 'attachment.place_id', 'attachment.role']);
+
+        return ['itemId' => $item, 'images' => $rows->map(static function (stdClass $row): array {
+            $url = '/api/v1/attachments/'.$row->id;
+
+            return ['attachmentId' => $row->id, 'placeId' => $row->place_id, 'role' => $row->role,
+                'previewUrl' => $url.'/preview', 'thumbnailUrl' => $url.'/thumbnail'];
+        })->all()];
+    }
+
     /** @return array{itemId:string,scopes:list<array<array-key,mixed>>} */
     public function read(string $item, ?string $selected): array
     {

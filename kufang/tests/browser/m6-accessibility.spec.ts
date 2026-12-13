@@ -21,10 +21,15 @@ function observeCsp(page: Page) {
   })
 }
 
-async function audit(page: Page, state: string, screenshot = false) {
+async function audit(page: Page, state: string, screenshot = false, dialog = false) {
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN')
-  await expect(page.getByRole('main')).toHaveCount(1)
-  await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
+  if (dialog) {
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(0)
+  } else {
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible()
+  }
   const { violations, incomplete } = await new AxeBuilder({ page }).analyze()
   if (violations.length || incomplete.length) {
     const summarize = (issues: typeof violations) => issues.map(({ id, impact, nodes }) => ({
@@ -142,10 +147,11 @@ test('axe matrix for administration, inventory and every R1 operations page', as
 
   const routes = [
     ['admin', '/admin'], ['catalog', '/admin/catalog'], ['catalog-item', `/admin/catalog/items/${seed.lamp}`],
-    ['places', '/admin/places'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
+    ['places', '/warehouse?view=structure'], ['room-go-live', `/admin/places/rooms/${room}/go-live`],
     ['people', '/admin/people'], ['activities', '/admin/activities'],
     ['access', '/admin/access'], ['account', `/admin/access/${seed.outsider.accountId}`],
-    ['holdings', '/browse/stock?profile=operator'], ['operations', '/operations'],
+    ['holdings', '/browse/stock?profile=operator'], ['more', '/more'], ['operations', '/operations'],
+    ['item-detail', `/items/${seed.lamp}`], ['place-detail', `/places/${seed.origin}`],
     ['receipt', '/movements/new/receipt'], ['transfer', '/movements/new/transfer'],
     ['issue', '/movements/new/issue'], ['damage', '/movements/new/damage'], ['damage-queue', '/browse/damage?profile=operator'],
     ['approvals', '/approvals'], ['approval-proposer', `/approvals/${proposal}`],
@@ -157,7 +163,12 @@ test('axe matrix for administration, inventory and every R1 operations page', as
     ['events', '/browse/movements?profile=operator'], ['event', `/events/${receipt.eventId}`],
     ['correction', `/events/${receipt.eventId}/correct`], ['event-print', `/events/${receipt.eventId}/print`],
   ]
-  for (const [label, path] of routes) await visit(page, label, path, 200, label === 'catalog-item')
+  const integrationScreenshots = new Set([
+    'catalog-item', 'room-go-live', 'more', 'operations', 'item-detail', 'place-detail', 'receipt', 'transfer', 'issue',
+    'damage', 'approval-proposer', 'drafts', 'transfer-draft', 'draft-print', 'count-start', 'count-review', 'count-print',
+    'checkout', 'loan', 'loan-settle', 'settlement', 'correction',
+  ])
+  for (const [label, path] of routes) await visit(page, label, path, 200, integrationScreenshots.has(label))
   await page.goto(`/approvals/${proposal}`)
   await expect(page.getByRole('button', { name: '批准并入账' })).toHaveCount(0)
 
@@ -167,7 +178,7 @@ test('axe matrix for administration, inventory and every R1 operations page', as
   try {
     observeCsp(review)
     await signInForFixture(review, origin, seed.outsider)
-    await visit(review, 'approval-reviewer', `/approvals/${proposal}`)
+    await visit(review, 'approval-reviewer', `/approvals/${proposal}`, 200, true)
     await activate(review, review.getByRole('button', { name: '批准并入账' }))
     await expect(review).toHaveURL(/\/events\/\d+$/)
     expect(cspConsole.get(review)).toEqual([])
@@ -215,7 +226,7 @@ test('axe matrix for reports, exports, media, inbox and the protected read error
   await activate(page, attachment.getByRole('button', { name: '关闭预览' }))
   await expect(preview).toBeFocused()
   await expect(attachment.locator('pre')).toHaveCount(0)
-  await dismissConfirm(page, attachment.getByRole('button', { name: '移除' }), '移除此凭证附件？')
+  await dismissConfirm(page, attachment.getByRole('button', { name: '移除' }), '移除此单据附件？')
   await expect(attachment).toBeVisible()
 
   await page.goto(`/items/${seed.lamp}/media?placeId=${seed.origin}`)
@@ -358,7 +369,7 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await activate(page, review)
   const warning = form.getByRole('alert')
   await expect(warning).toBeFocused()
-  await audit(page, 'place-move-confirmation', true)
+  await audit(page, 'place-move-confirmation', true, true)
   await page.keyboard.press('Tab')
   await focusedTarget(form.getByRole('button', { name: '确认移动' }))
   await page.keyboard.press('Escape')
@@ -374,10 +385,19 @@ test('keyboard confirmations retain focus and cancelled administration makes no 
   await page.goto(`/admin/catalog/items/${seed.lamp}`)
   await dismissConfirm(page, page.getByRole('button', { name: '删除物品' }), /删除物品/)
   await page.goto('/admin/catalog')
-  await activate(page, page.getByRole('button', { name: '分类和单位', exact: true }))
-  await chooseMenuOption(page, page.getByRole('button', { name: '记录', exact: true }), categoryLabel)
+  await activate(page, page.getByRole('button', { name: '管理分类', exact: true }))
+  const searchCategories = page.getByRole('searchbox', { name: '搜索分类' })
+  await tabTo(page, searchCategories)
+  await searchCategories.fill(categoryLabel)
+  await activate(page, page.getByRole('button', { name: categoryLabel, exact: true }))
   await audit(page, 'catalog-structure-expanded')
-  await dismissConfirm(page, page.getByRole('button', { name: '删除分类' }), /删除分类/)
+  const archive = page.getByRole('button', { name: '归档', exact: true })
+  await activate(page, archive)
+  const archiveDialog = page.getByRole('dialog', { name: '归档分类', exact: true })
+  await expect(archiveDialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(archiveDialog).toBeHidden()
+  await expect(archive).toBeFocused()
 
   await page.goto(`/admin/activities?q=${encodeURIComponent(activity)}`)
   await activate(page, page.getByRole('button', { name: activity, exact: true }))
@@ -418,9 +438,9 @@ test('keyboard review, settlement, count and report-result focus', async ({ page
     await chooseMenuOption(page, page.getByRole('button', { name: '来源库位', exact: true }), /合成起始库位/)
     await activate(page, page.getByRole('button', { name: '添加物品', exact: true }))
     const picker = page.getByRole('dialog', { name: '选择来源库存' })
-    const search = picker.getByRole('combobox', { name: '按名称或编码搜索物品' })
+    const search = picker.getByRole('textbox', { name: '按名称或编码搜索物品' })
     await search.fill(lampName)
-    await page.getByRole('option', { name: new RegExp(lampName) }).click()
+    await picker.getByRole('list', { name: '物品搜索结果' }).getByRole('button', { name: new RegExp(lampName) }).click()
     await expect(picker).toHaveCSS('opacity', '1')
     // The keyboard test owns the save while it tabs through the line controls.
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000))

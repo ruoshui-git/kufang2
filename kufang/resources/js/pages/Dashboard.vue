@@ -1,50 +1,78 @@
 <script setup lang="ts">
+import OverlayMenuScope from '../components/OverlayMenuScope.vue'
 import { Head } from '@inertiajs/vue3'
 import { computed, onMounted, ref } from 'vue'
 import Shell from '../OperatorShell.vue'
 import BrowsePlaceTree from '../components/browse/BrowsePlaceTree.vue'
-import StockCategoryRail from '../components/browse/StockCategoryRail.vue'
+import CategoryChips from '../components/categories/CategoryChips.vue'
+import CategoryFilterSheet from '../components/categories/CategoryFilterSheet.vue'
+import CategoryPicker from '../components/categories/CategoryPicker.vue'
+import { categoryCriteria, categoryFilter, categoryForest, useCategories } from '../categories'
 import ExportQueue from '../components/ExportQueue.vue'
 import ListDate from '../components/ListDate.vue'
 import OperatorDashboardPanels from '../components/reports/OperatorDashboardPanels.vue'
 import ReportPeriodFields from '../components/reports/ReportPeriodFields.vue'
 import { listDate } from '../locale'
-import { reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
-import { defaultPeriod, savePeriodPreset, type PeriodPreset } from '../reportPeriods'
+import { navigationCutoff, reportPath, views, type DashboardData, type RecentMovementDisplay, type ReportQuery } from '../reportBrowse'
+import { periodForBounds, periodSummary, readPeriodChoice, savePeriodChoice, type DateRange, type PeriodChoice } from '../reportPeriods'
 import type { Session } from '../wire'
 
 const props = defineProps<{
   session: Session
   data: DashboardData
+  inheritedRange?: DateRange | null
   dashboardUi?: { export: boolean; catalog: boolean; unitLabels: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }
 }>()
 const initial = new URLSearchParams(location.search)
+const selectors = { asOf: initial.get('asOf'), asOfDay: initial.get('asOfDay') }
+const asOf = computed(() => navigationCutoff(selectors, props.data.asOf))
 const appliedPlace = initial.get('placeId')
 const appliedCategories = (initial.get('categoryIds') ?? '').split(',').filter(Boolean)
-const appliedUncategorized = initial.get('uncategorized') === 'true'
+const appliedUncategorized = ['true', '1'].includes(initial.get('uncategorized') ?? '')
 const placeId = ref(appliedPlace)
 const selectedPlace = computed({
   get: () => placeId.value ? [placeId.value] : [],
   set: ids => { placeId.value = ids.at(-1) ?? null },
 })
-const categories = ref([...appliedCategories])
-const uncategorized = ref(appliedUncategorized)
+const appliedSelection = categoryFilter({ categoryIds: appliedCategories, uncategorized: appliedUncategorized })
+const categories = ref([...appliedSelection])
+const categorySource = useCategories()
+const categoryRows = categorySource.rows
+const forest = computed(() => categoryForest(categoryRows.value))
+onMounted(() => { if (props.dashboardUi?.catalog) void categorySource.load() })
 const period = ref<ReportQuery>({})
-const periodPreset = ref<PeriodPreset | null>(null)
+const periodChoice = ref<PeriodChoice | null>(null)
+const periodValid = ref(true)
 const nowDay = computed(() => listDate(props.data.asOf))
 const movementPeriod = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'movementPeriod')?.value)
 const movementBounds = computed(() => {
+  if (movementPeriod.value === '全部时间') return { movementPeriod: 'all', from: null, through: null }
   const [from = null, through = null] = movementPeriod.value?.split(' 至 ', 2) ?? []
-  return { from, through }
+  return { movementPeriod: null, from, through }
 })
+const dateChoice = computed(() => props.inheritedRange
+  ?? (movementBounds.value.movementPeriod === 'all' ? { kind: 'preset', preset: 'all' } as const
+    : readPeriodChoice(props.session.accountId, 'dashboard', movementBounds.value) ?? periodForBounds(movementBounds.value, nowDay.value)))
+const movementSummary = computed(() => periodSummary(movementBounds.value, dateChoice.value, Boolean(props.inheritedRange)))
 const placeName = computed(() => props.data.restrictions.find(entry => entry.key === 'placeId')?.value ?? '所有可查看库位')
-const categoryName = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
-const scope = computed(() => [
-  placeName.value,
-  [categoryName.value, appliedUncategorized ? '未分类' : null].filter(Boolean).join(' / ') || '全部类别',
-].join(' · '))
+const categoryFallback = computed(() => props.data.operator?.restrictions.find(entry => entry.key === 'categoryIds')?.value)
+const scope = computed(() => [placeName.value, appliedSelection.length ? null : '全部分类'].filter(Boolean).join(' · '))
+function applyCategories(ids: string[]) {
+  apply(categoryCriteria(ids))
+}
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
-const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters }))
+const exportQuery = computed(() => ({ profile: 'operator', ...stock.value?.filters, asOf: props.data.asOf }))
+const linkScope = computed(() => ({ profile: 'operator', placeId: appliedPlace, asOf: asOf.value }))
+const movementHref = computed(() => {
+  const kindHref = props.data.operator?.kindCounts[0]?.href
+  if (!kindHref) return reportPath('/browse/movements', {
+    ...linkScope.value, categoryIds: appliedCategories, uncategorized: appliedUncategorized || null,
+    from: movementBounds.value.from, through: movementBounds.value.through, periodMode: 'explicit',
+  })
+  const url = new URL(kindHref, location.origin)
+  url.searchParams.delete('kind')
+  return url.pathname + url.search
+})
 
 const quick = [
   { path: '/movements/new/receipt', label: '入库', icon: 'i-lucide-package-plus' },
@@ -56,17 +84,18 @@ const more = [
   ...props.data.actions.filter(action => !quick.some(entry => entry.path === action.href))
     .map(action => ({ label: action.label, to: action.href, external: true })),
   ...Object.entries(views).map(([view, label]) => ({
-    label, to: reportPath(`/browse/${view}`, { profile: 'operator', placeId: appliedPlace }), external: true,
+    label, to: view === 'movements' ? movementHref.value : reportPath(`/browse/${view}`, linkScope.value), external: true,
   })),
   { label: '已保存视图', to: '/saved-views', external: true },
 ]
 
 function dashboardPath(overrides: ReportQuery) {
   return reportPath('/dashboard', {
-    profile: 'operator', placeId: appliedPlace,
+    profile: 'operator', placeId: appliedPlace, ...selectors,
     categoryIds: appliedCategories,
     uncategorized: appliedUncategorized || null,
-    from: initial.get('from'), through: initial.get('through'), ...overrides,
+    from: initial.get('from'), through: initial.get('through'), movementPeriod: initial.get('movementPeriod'),
+    periodMode: initial.get('periodMode'), ...overrides,
   })
 }
 
@@ -74,29 +103,23 @@ function apply(overrides: ReportQuery = {}) {
   location.assign(dashboardPath(overrides))
 }
 
-onMounted(() => {
-  const bounds = defaultPeriod(initial, props.session.accountId, 'dashboard', nowDay.value)
-  if (bounds && (bounds.from !== movementBounds.value.from || bounds.through !== movementBounds.value.through)) {
-    location.replace(dashboardPath(bounds))
-  }
-})
-
 function resetScope(open: boolean) {
   if (!open) return
   placeId.value = appliedPlace
-  categories.value = [...appliedCategories]
-  uncategorized.value = appliedUncategorized
+  categories.value = [...appliedSelection]
 }
 
 function resetPeriod(open: boolean) {
   if (!open) return
-  period.value = movementBounds.value
-  periodPreset.value = null
+  period.value = { ...movementBounds.value }
+  periodChoice.value = dateChoice.value
+  periodValid.value = true
 }
 
 function applyPeriod() {
-  savePeriodPreset(props.session.accountId, 'dashboard', periodPreset.value)
-  apply(period.value)
+  if (!periodValid.value) return
+  savePeriodChoice(props.session.accountId, 'dashboard', period.value, periodChoice.value)
+  apply({ movementPeriod: null, ...period.value, periodMode: 'explicit' })
 }
 </script>
 
@@ -110,20 +133,21 @@ function applyPeriod() {
           @click="apply()">刷新</UButton>
         <UModal v-if="dashboardUi?.export && stock" title="导出库存概览" description="使用当前总览库位和截止时间预览库存导出。">
           <UButton class="touch" type="button" color="neutral" variant="outline" icon="i-lucide-file-down">导出</UButton>
-          <template #body><ExportQueue :session="session" view="stock" :query="exportQuery" /></template>
+          <template #body>
+            <OverlayMenuScope><ExportQueue :session="session" view="stock" :query="exportQuery" /></OverlayMenuScope>
+          </template>
         </UModal>
       </div>
       <div class="dashboard-scope-picker">
         <UPopover :content="{ align: 'end' }" @update:open="resetScope">
           <UButton class="touch" type="button" color="neutral" variant="outline" trailing-icon="i-lucide-chevron-down">总览范围</UButton>
           <template #content="{ close }">
-            <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, categoryIds: categories, uncategorized: uncategorized || null })">
+            <form class="dashboard-popover stack" aria-label="总览范围" @submit.prevent="apply({ placeId, ...categoryCriteria(forest.roots(categories)) })">
               <h2>总览范围</h2>
               <BrowsePlaceTree v-model="selectedPlace" />
               <UButton v-if="placeId" type="button" color="neutral" variant="ghost" @click="placeId = null">所有可查看库位</UButton>
               <template v-if="dashboardUi?.catalog">
-                <StockCategoryRail :selected="categories" @change="categories = $event" />
-                <UCheckbox v-model="uncategorized" label="包含未分类物品" />
+                <CategoryPicker v-model="categories" :source="categorySource" />
               </template>
               <div class="actions">
                 <UButton type="submit">应用范围</UButton>
@@ -133,7 +157,11 @@ function applyPeriod() {
           </template>
         </UPopover>
       </div>
-      <p class="dashboard-scope">范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
+      <div class="dashboard-scope">
+        <p>范围 {{ scope }} · <ListDate :value="data.asOf" cutoff /></p>
+        <span v-if="!categoryRows.length && categoryFallback" class="text-muted">{{ categoryFallback }}</span>
+        <CategoryChips :selected="appliedSelection" :rows="categoryRows" clear @change="applyCategories" />
+      </div>
       <nav class="dashboard-quick" aria-label="快捷作业">
         <UButton v-for="action in quick" :key="action.path" class="touch quick-action" :to="action.path" external
           color="neutral" variant="outline" :icon="action.icon">{{ action.label }}</UButton>
@@ -143,15 +171,19 @@ function applyPeriod() {
       </nav>
     </header>
 
-    <OperatorDashboardPanels :data="data" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay">
+    <OperatorDashboardPanels :data="data" :place-id="appliedPlace" :movement-href="movementHref" :unit-labels="dashboardUi?.unitLabels" :recent-movement-display="dashboardUi?.recentMovementDisplay"
+      :category-labels="Object.fromEntries(categoryRows.map(row => [row.id, forest.path(row.id)]))">
+      <template v-if="dashboardUi?.catalog" #category-filter>
+        <CategoryFilterSheet :source="categorySource" :selected="appliedSelection" label="筛选分类" @apply="applyCategories" />
+      </template>
       <template #period>
         <UPopover :content="{ align: 'start' }" @update:open="resetPeriod">
-          <UButton class="touch" color="neutral" variant="outline" type="button"
-            trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementPeriod }}</UButton>
+          <UButton class="touch max-w-full whitespace-normal text-start" color="neutral" variant="outline" type="button"
+            trailing-icon="i-lucide-chevron-down">流动日期 · {{ movementSummary }}</UButton>
           <template #content>
             <form class="dashboard-popover stack" aria-label="流动日期" @submit.prevent="applyPeriod">
-              <ReportPeriodFields v-model="period" v-model:preset="periodPreset" :today="nowDay" dashboard />
-              <UButton type="submit">应用日期</UButton>
+              <ReportPeriodFields v-model="period" v-model:choice="periodChoice" v-model:valid="periodValid" :today="nowDay" dashboard />
+              <UButton type="submit" :disabled="!periodValid">应用日期</UButton>
             </form>
           </template>
         </UPopover>

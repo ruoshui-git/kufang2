@@ -145,7 +145,8 @@ test('expiry uses site dates and the latest revision, and dashboard links use on
     $dashboard = onlyRead('/dashboard?placeId='.uid(Fixture::ROOM));
     expect($dashboard['cards'])->toHaveCount(9)->and($dashboard['actions'])->toHaveCount(5);
     foreach ($dashboard['cards'] as $card) {
-        expect($card['filters']['asOf'])->toBe($dashboard['asOf'])
+        expect($card['filters'])->not->toHaveKey('asOf')
+            ->and($card['filters'])->not->toHaveKey('asOfDay')
             ->and(browse(basename($card['destination']), $card['filters'])['totals'])->toBe($card['totals']);
     }
     error(request('GET', '/browse/stock?asOfDay=2026-10-16'), 422, 'INVALID_TIME', '/asOfDay');

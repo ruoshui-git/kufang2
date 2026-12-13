@@ -1,3 +1,4 @@
+import type { Cover } from './components/media/itemImageViewer'
 export const views = {
   stock: '库存', expiry: '效期', locations: '库位', damage: '损坏', loans: '借用',
   movements: '流动记录', counts: '盘点', activities: '活动', reconciliation: '库存收支',
@@ -43,6 +44,15 @@ export interface BrowseResult {
   groups: { key: GroupKey; label: string; totals: Totals }[]
   nextCursor: string | null
 }
+export type DashboardBucket = { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }
+export type DashboardEmptyPlace = { placeId: string; codePath: string; href: string }
+export type DashboardDistribution = {
+  dimension: 'category' | 'place'; count: string; allHref: string; buckets: DashboardBucket[]
+}
+export type DashboardList = { asOf: string; count: string; nextCursor: string | null } & (
+  { panel: 'category' | 'place'; rows: DashboardBucket[] }
+  | { panel: 'empty'; rows: DashboardEmptyPlace[] }
+)
 export interface DashboardData {
   asOf: string
   restrictions: Restriction[]
@@ -50,8 +60,8 @@ export interface DashboardData {
   actions: { label: string; href: string }[]
   operator?: {
     restrictions: Restriction[]
-    distribution: { dimension: 'category' | 'place'; buckets: { key: string | null; label: string; itemCount: string; quantities: UnitTotals[]; href: string }[] }[]
-    emptyPlaces: { count: string; rows: { placeId: string; codePath: string; href: string }[] }
+    distribution: DashboardDistribution[]
+    emptyPlaces: { count: string; allHref: string; rows: DashboardEmptyPlace[] }
     kindCounts: { kind: string; count: string; href: string }[]
     recentEvents: DashboardRow[]
     expiryPreview: DashboardRow[]
@@ -60,7 +70,7 @@ export interface DashboardData {
 }
 export type DashboardRow = {
   id: ReportRow['id']; title: string; href: string; effectiveAt: string | null; dueOn: string | null; expiryLast: string | null;
-  byUnit: UnitTotals[]; thumbnail: { state: 'ready' | 'pending' | 'failed'; url: string | null } | null
+  byUnit: UnitTotals[]; thumbnail: Cover | null
 }
 export type RecentMovementDisplay = {
   eventId: string
@@ -196,6 +206,10 @@ export function adaptQuery(view: View, source: ReportQuery, priorView = view) {
     dropped.push(headers[source.sort] ?? source.sort)
   }
   return { query, dropped: [...new Set(dropped)] }
+}
+
+export function navigationCutoff(query: { asOf?: QueryValue; asOfDay?: QueryValue }, cutoff: string) {
+  return query.asOf != null || query.asOfDay != null ? cutoff : null
 }
 
 export function reportPath(path: string, query: ReportQuery) {

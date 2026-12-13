@@ -104,6 +104,8 @@ export function useStagedOptions<T>(
   return { busy, message, resolved, accept, cancel }
 }
 
+type CountPickerHolding = EditorHolding & { thumbnail: Cover | null }
+
 export async function pickerHolding(row: PickerRow, signal: AbortSignal): Promise<EditorHolding> {
   if (typeof row.key === 'string' || row.remaining === null) throw new ApiError(502, 'RESPONSE_UNREADABLE')
   const key = row.key
@@ -120,9 +122,12 @@ export async function pickerHolding(row: PickerRow, signal: AbortSignal): Promis
 
 export async function readPickerHoldings(url: string, signal: AbortSignal) {
   const page = await api<PickerPage>(url, { signal })
-  const rows: EditorHolding[] = []
+  const rows: CountPickerHolding[] = []
   for (let index = 0; index < page.rows.length; index += 8) {
-    rows.push(...await Promise.all(page.rows.slice(index, index + 8).map(row => pickerHolding(row, signal))))
+    const batch = await Promise.all(page.rows.slice(index, index + 8).map(async row => ({
+      ...await pickerHolding(row, signal), thumbnail: row.thumbnail,
+    })))
+    rows.push(...batch)
   }
   return { ...page, rows }
 }

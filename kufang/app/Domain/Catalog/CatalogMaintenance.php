@@ -31,6 +31,7 @@ final class CatalogMaintenance
             $this->store->table('deleted_identity')->insert(['kind' => 'category', 'id' => $id]);
         } else {
             $parent = $input['parentId'];
+            self::requireActiveCategory($this->store, $parent, $row?->parent_id, '/parentId');
             $ancestor = $parent;
             while ($ancestor !== null) {
                 ApiError::require($id !== $ancestor, 'INVALID_FIELD', '/parentId');
@@ -51,6 +52,36 @@ final class CatalogMaintenance
         return $delete ? ['id' => $id, 'deleted' => true] : [
             'id' => $id, 'parentId' => $input['parentId'], 'label' => $input['label'], 'version' => $values['version'],
         ];
+    }
+
+    /** @return array{id:string,archived:true,version:int} */
+    public function archiveCategory(string $id, int $expectedVersion, string $now): array
+    {
+        $query = $this->store->table('category')->where('id', $id);
+        $row = $query->first();
+        ApiError::require($row !== null, 'NOT_FOUND');
+        ApiError::require($row->version === $expectedVersion
+            && ($row->archived_at !== null || $row->version < 2147483647), 'STALE_VERSION');
+        ApiError::require($this->access->mode('catalog_write') === 'direct', 'FORBIDDEN');
+        $version = $row->version;
+        if ($row->archived_at === null) {
+            ApiError::require(! $this->store->table('category')->where('parent_id', $id)->whereNull('archived_at')->exists(),
+                'REFERENCE_IN_USE');
+            $version++;
+            $query->update(['archived_at' => $now, 'version' => $version]);
+            $this->store->audit($this->access->actor, $now, 'category', $id, 'archive', ['expectedVersion' => $expectedVersion]);
+        }
+
+        return ['id' => $id, 'archived' => true, 'version' => $version];
+    }
+
+    /** Called after discovery and guards. Intake may reference a category staged for creation. */
+    public static function requireActiveCategory(Store $store, ?string $chosen, ?string $current, string $field): void
+    {
+        if ($chosen !== null && $chosen !== $current) {
+            ApiError::require(! $store->table('category')->where('id', $chosen)->whereNotNull('archived_at')->exists(),
+                'DEPENDENCY', $field);
+        }
     }
 
     /** @param array<array-key,mixed> $input

@@ -179,6 +179,7 @@ export type Display = {
 }
 export type Category = { id: string; parentId: string | null; label: string; version: number }
 export type UnitCategory = { code: string; label: string }
+export type OperatorCategory = Category & { archived: boolean; itemCount: string }
 export type CatalogUnit = UnitCategory & { categoryCode: string; scale: number }
 export type CatalogOptions = { categories: Category[]; units: CatalogUnit[]; unitCategories: UnitCategory[] }
 export type CatalogItem = ReceiptItem & {
@@ -221,7 +222,7 @@ export type OperationAttribution = Partial<Record<'activityId' | 'recorderId' | 
 
 export type DisplayPreference = {
   displayDensity: 'xcompact' | 'compact' | 'balanced' | 'spacious'
-  textSize: 'normal' | 'large'
+  textSize: 100 | 125 | 150 | 175 | 200
 }
 export type RecordState = 'draft' | 'posted' | 'cancelled' | 'corrected'
 export type PrintDocument = {

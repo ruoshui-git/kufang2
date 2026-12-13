@@ -49,9 +49,9 @@ if [[ $KUFANG_DISPOSABLE == 1 && $P3B_PROFILE != production ]]; then
     export KUFANG_TRUSTED_PROXIES=${KUFANG_TRUSTED_PROXIES:-$KUFANG_NETWORK_PREFIX.3}
 fi
 case "$KUFANG_STACK" in
-    kufang2-m[1-7]-*[!a-z0-9_-]*|kufang2-m[1-7]-|kufang2-mscale-*[!a-z0-9_-]*|kufang2-mscale-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
-    kufang2-m[1-7]-*|kufang2-mscale-*) ;;
-    *) echo 'KUFANG_STACK must start with kufang2-m1- through kufang2-m7-, or kufang2-mscale-' >&2; exit 2 ;;
+    kufang2-m[1-8]-*[!a-z0-9_-]*|kufang2-m[1-8]-|kufang2-mscale-*[!a-z0-9_-]*|kufang2-mscale-) echo 'Invalid KUFANG_STACK' >&2; exit 2 ;;
+    kufang2-m[1-8]-*|kufang2-mscale-*) ;;
+    *) echo 'KUFANG_STACK must start with kufang2-m1- through kufang2-m8-, or kufang2-mscale-' >&2; exit 2 ;;
 esac
 if [[ ! $KUFANG_DISPOSABLE =~ ^[01]$ ]]; then
     echo 'KUFANG_DISPOSABLE must be 0 or 1' >&2
@@ -398,7 +398,7 @@ php_tool() {
 }
 
 frontend_tool() {
-    tool frontend-tool --memory=1152m --memory-swap=1152m --env NODE_OPTIONS=--max-old-space-size=768 \
+    tool frontend-tool --memory=1536m --memory-swap=1536m --env NODE_OPTIONS=--max-old-space-size=1024 \
         "$KUFANG_STACK-frontend:local" "$@"
 }
 

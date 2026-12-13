@@ -3,6 +3,8 @@ import { Head } from '@inertiajs/vue3'
 import { nextTick, ref, shallowRef } from 'vue'
 import Shell from '../OperatorShell.vue'
 import { ApiError, api, errorMessage, useCommand } from '../api'
+import { categoryCriteria, categoryFilter, useCategories } from '../categories'
+import CategoryPicker from '../components/categories/CategoryPicker.vue'
 import StockFilters from '../components/browse/StockFilters.vue'
 import { cleanStockQuery } from '../components/browse/stockQuery'
 import { destinations } from '../operatorRoutes'
@@ -18,6 +20,14 @@ const reading = ref(false)
 const edit = ref<SavedView | null>(null)
 const confirmId = ref<string>()
 const filters = ref<ReportQuery>({})
+const categorySource = useCategories()
+function setCategories(ids: string[]) {
+  const { categoryIds, uncategorized } = categoryCriteria(ids)
+  const next: ReportQuery = { ...filters.value, uncategorized: uncategorized === true }
+  if (categoryIds) next.categoryIds = categoryIds
+  else delete next.categoryIds
+  filters.value = next
+}
 const filtersValid = ref(true)
 const relative = ref(false)
 const days = ref(30)
@@ -84,7 +94,11 @@ async function run(row: SavedView) {
   error.value = undefined
   try {
     const result = await api<BrowseResult>(`/saved-views/${row.id}/run`)
-    window.location.assign(reportPath(`/browse/${result.view}`, result.query))
+    const datedOperator = result.query.profile === 'operator'
+      && periodViews.includes(result.view) && result.view !== 'reconciliation'
+    window.location.assign(reportPath(`/browse/${result.view}`, {
+      ...result.query, ...(datedOperator ? { periodMode: 'explicit' } : {}),
+    }))
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 404 && data.value) {
       data.value = { ...data.value, rows: data.value.rows.filter(entry => entry.id !== row.id) }
@@ -171,7 +185,9 @@ async function remove(row: SavedView) {
               <UFormField :label="edit.view === 'stock' ? '搜索库存' : '搜索'">
                 <UInput :model-value="String(filters.q ?? '')" type="search" :maxlength="120" @update:model-value="editOperatorSearch(String($event ?? ''))" />
               </UFormField>
-              <StockFilters v-if="edit.view === 'stock'" :query="filters" layout="list" @apply="filters = { ...cleanStockQuery($event), profile: 'operator' }" />
+              <CategoryPicker :model-value="categoryFilter(filters)" :source="categorySource" @update:model-value="setCategories" />
+              <StockFilters v-if="edit.view === 'stock'" :query="filters" :category-source="categorySource" layout="list"
+                @apply="filters = { ...cleanStockQuery($event), profile: 'operator' }" />
             </template>
             <ReportFilters v-else-if="edit.query.profile !== 'operator'" :key="`${edit.view}:${relative}`" v-model="filters" v-model:valid="filtersValid" :view="edit.view" :relative="relative" />
             <div class="actions">

@@ -4,6 +4,7 @@ import vue from '@vitejs/plugin-vue'
 import laravel from 'laravel-vite-plugin'
 import { defineConfig, normalizePath } from 'vite'
 
+const overlaySlots = { overlay: 'z-[var(--layer-overlay)]', content: 'z-[var(--layer-overlay)]' }
 const nuxtPalettePlugin = normalizePath(fileURLToPath(import.meta.resolve('@nuxt/ui/runtime/plugins/colors.js')))
 
 export default defineConfig({
@@ -14,6 +15,9 @@ export default defineConfig({
       router: 'inertia',
       colorMode: false,
       ui: {
+        modal: { slots: overlaySlots },
+        slideover: { slots: overlaySlots },
+        drawer: { slots: overlaySlots },
         button: {
           compoundVariants: [{
             color: 'primary',

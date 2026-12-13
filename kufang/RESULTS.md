@@ -704,3 +704,78 @@ The wall times below are from the M4R worker gates at `2f052f5`. Root's final ga
 | Browser specs and fixtures | 20 | 1,410 | 228 |
 | Verification and runtime tooling | 13 | 1,548 | 125 |
 | Total | 236 | 16,465 | 2,412 |
+
+# Kufang M8 verification
+
+**Verified scope.** M8 integrates live navigation and historical cutoffs, account settings and date defaults, category management and uploads normalization, the warehouse hub, shared image viewing and overlay layering, dashboard full lists, and document captions. The frozen implementation baseline is `6176c8050b950f8d9ce2f51578984b572acfb2bf`. [M8 contracts](../docs/project/contracts/M8.md) · [Phase 0 freeze](../docs/project/DECISIONS.md#L963)
+
+## Fresh-clone milestone gate
+
+**Verified.** The clean clone of `integration/m8` at `98bf407a9d91aab722afc054ca3a2ca7cb6609c4` passed in 1,979.65 seconds on Ubuntu 24.04.4 LTS under WSL2 with Docker 29.8.1. Development, production-test and production used disposable loopback services. All owned containers, volumes, networks and image tags were removed. [Milestone gate and baseline checks](../scripts/m-gate.sh)
+
+```sh
+KUFANG_STACK=kufang2-m8-milestone-98bf407 flock /tmp/kufang2-m8-browser-suite.lock scripts/m-gate.sh milestone
+```
+
+| Check | Result | Wall time |
+| --- | --- | ---: |
+| Clean builds | Development, production-test and production passed | 303, 266 and 260 s |
+| Pint, Larastan, Vue type checking and ESLint | Passed | 159 s |
+| Dependency audit and license check | Passed | 12 s |
+| Publication scan | Passed | 21 s |
+| Pest development shard 1 | 221 tests, 6,271 assertions | 514 s |
+| Pest development shard 2 | 183 tests, 8,128 assertions | 625 s |
+| Pest development shard 3 | 257 tests, 7,753 assertions | 642 s |
+| Pest native total | 661 tests, 22,152 assertions | Parallel |
+| Production smoke and Pest | 3 tests, 20 assertions | 2 and 5 s |
+| Production-test SQL probes | 87 of 87 passed | 17 s |
+| Shared database tests | 45 of 45 passed | 3 s |
+| Independent contract runner | 84 passed, 0 failed, 3 deferred | 848 s |
+| Chromium Playwright | 248 passed, 4 existing skips, 0 failed, 0 flaky | 928 s |
+
+**Verified.** Runner parity was exact with 5,146 allowed cases, 1,073 denied cases, 39,747 assertions, 14 retries and zero reconciliation failures. The prior gate at `6673593` stopped before its final browser report and exposed an unscoped saved-view status locator. On the fixed revision the saved-view case passed in both viewports. [Exact runner expectations](../scripts/m-gate.sh) · [Saved-view case](tests/browser/m7-saved-views.spec.ts)
+
+## Gate after independent review fixes
+
+**Verified.** The first independent review found two Major and three Minor issues. The fixes preserve unbounded item and activity drill-downs, retain the first sampled instant for dashboard date pagination, recognize the uncategorized scope after returning or refreshing, and prevent clipping of the selected Settings values at 200%. The regression cases reproduced both Major issues before the fixes. The focused rerun passed 11 PostgreSQL tests with 1,149 assertions and six Chromium cases covering both viewports. [Live navigation](tests/Feature/M8/LiveNavigationTest.php) · [Dashboard pagination](tests/Feature/M8/DashboardListsTest.php) · [Dashboard browser coverage](tests/browser/m8-dashboard-lists.spec.ts) · [Settings layout](tests/browser/m8-settings.spec.ts)
+
+**Verified.** The clean clone at `5b49187321d49d299a0620b427f0614440b5d3d7` passed the full milestone gate in 1,906.97 seconds. The owner screenshot index was regenerated from this run. [Milestone gate](../scripts/m-gate.sh)
+
+```sh
+KUFANG_STACK=kufang2-m8-release-5b49187 flock /tmp/kufang2-m8-browser-suite.lock scripts/m-gate.sh milestone
+```
+
+| Check | Result | Wall time |
+| --- | --- | ---: |
+| Clean builds | Development, production-test and production passed | 299, 259 and 255 s |
+| Pint, Larastan, Vue type checking and ESLint | Passed | 154 s |
+| Dependency audit and license check | Passed | 10 s |
+| Publication scan | Passed | 20 s |
+| Pest development shard 1 | 221 tests, 6,269 assertions | 508 s |
+| Pest development shard 2 | 184 tests, 8,153 assertions | 619 s |
+| Pest development shard 3 | 257 tests, 7,766 assertions | 636 s |
+| Pest native total | 662 tests, 22,188 assertions | Parallel |
+| Production smoke and Pest | 3 tests, 20 assertions | 2 and 4 s |
+| Production-test SQL probes | 87 of 87 passed | 9 s |
+| Shared database tests | 45 of 45 passed | 3 s |
+| Independent contract runner | Exact parity, 84 passed, 0 failed, 3 deferred | 716 s |
+| Chromium Playwright | 248 passed, 4 existing skips, 0 failed, 0 flaky | 903 s |
+
+**Verified by a fresh independent recheck.** Both Major findings were closed, as were the uncategorized scope and Settings clipping findings. The reviewer passed 59 targeted Pest cases with 1,932 assertions and 16 Chromium cases across the two viewports. Zero Blocker or Major findings remain.
+
+**Verified Minor findings.** Bounded activity drill-down links retain their date bounds and suppress account defaults. Their URLs omit the explicit period marker specified by M8-02. Single-item document and dashboard loan viewers can fall back to 物品图片. The proposed item-name projection awaits root’s contract ruling. [Activity links](app/Domain/Reports/OperatorActivityDetail.php) · [Viewer captions](resources/js/components/reports/DashboardPreview.vue) · [M8 contract](../docs/project/contracts/M8.md)
+
+**Verified.** The uploads-v2 suite passed 115 tests in 17.45 seconds with Ruff lint and format checks. A fresh PostgreSQL intake produced 15 categories including 14 top-level categories, three items, three rooms, two positive stock pairs and totals of 3 ea and 1.25 lb. The ERPNext root was absent. Reconciliation reported zero gaps and zero skips. Two exact envelope replays left 30 checked tables unchanged. [Rehearsal and command](../tools/uploads-v2/tests/test_m8_rehearsal.py)
+
+**Verified.** The owner index contains 128 synthetic screenshots, 64 each at 1440 × 900 and 390 × 844. The matrix includes stock, item editor and catalog category pickers, both warehouse modes, all five text scales, date presets and both custom date modes. The named browser captures and accessibility matrix passed their serious and critical axe checks. [Category states](tests/browser/m8-categories.spec.ts) · [Warehouse states](tests/browser/m8-warehouse.spec.ts) · [Settings states](tests/browser/m8-settings.spec.ts) · [Accessibility matrix](tests/browser/m6-accessibility.spec.ts)
+
+**Verification scope.** Chromium and simulated browser-install states were exercised locally. Physical-device installation and the staging reseed remain for the release process under D-098 and D-099. [Installation checks](tests/browser/m8-settings.spec.ts) · [Staging decisions](../docs/project/DECISIONS.md#L963)
+
+## Existing test changes
+
+- **Verified.** Dashboard and report assertions exercise live links without a sampled cutoff and compare totals on the same read. The former future-period rejection test now permits a full quarter and proves the read excludes events after the selected cutoff. [Native dashboard coverage](tests/Feature/M4Reports/ReportsTest.php) · [Operator dashboard coverage](tests/Feature/M7/OperatorDashboardTest.php)
+- **Verified.** Settings and period tests cover percentage scales and shared account defaults across lenses, including separate accounts, explicit changes, and explicit clears. Navigation exercises the former Operations fragment leading to Settings. [Display preferences](tests/Feature/M7/DisplayPreferencesTest.php) · [Period presets](tests/browser/m7-period-presets.spec.ts) · [Navigation](tests/browser/m3-navigation.spec.ts)
+- **Verified.** Category browser tests follow the shared picker and archive confirmation. PostgreSQL tests cover native deletion and reference guards. The saved-view browser test targets the save confirmation while the category rail announces an empty forest. [Administration](tests/browser/admin.spec.ts) · [Keyboard and accessibility](tests/browser/m6-accessibility.spec.ts) · [Saved views](tests/browser/m7-saved-views.spec.ts) · [Archive](tests/Feature/M8/CategoryArchiveTest.php)
+- **Verified.** Warehouse tests follow the hub and check both room stock and subtree totals, scoped place structure, and commissioning discovery. [Warehouse test](tests/Feature/M8/WarehouseTest.php) · [Warehouse browser](tests/browser/m8-warehouse.spec.ts)
+- **Verified.** Cover fixtures compare authorized association identifiers for each derivative state. Editor tests use the picker result buttons and retain selection, cancellation, and exact-item checks. Browser assertions use frozen captions and preserve the same interactions. PostgreSQL print tests check authorization, queued labels, and immutable canonical input. [Covers](tests/Feature/M7/OperatorCoversTest.php) · [Draft overlays](tests/browser/m7-draft-overlays.spec.ts) · [Print publishing](tests/Feature/M3DraftAuditPrint/PublishingTest.php) · [Wording](tests/browser/m8-wording.spec.ts)
+- **Verified.** The snapshot test shares its synthetic fixture builder with the PostgreSQL rehearsal and uses a PNG accepted by the engine decoder. The browser endpoint validator accepts M8 disposable namespaces under the existing loopback and port checks. [Snapshot fixtures](../tools/uploads-v2/tests/test_snapshot.py) · [Browser endpoints](tests/browser/endpoints.ts)

@@ -9,6 +9,8 @@ use DateTimeZone;
 
 final class ReportQuery
 {
+    public const CUTOFF_SELECTORS = ['asOf' => '?instant', 'asOfDay' => '?date'];
+
     private const FIRST_DAY = '0001-01-01';
 
     private const LAST_DAY = '9999-12-31';
@@ -19,7 +21,7 @@ final class ReportQuery
     public static function schema(string $view): array
     {
         ApiError::require(in_array($view, ReportColumns::VIEWS, true), 'INVALID_FIELD', '/view');
-        $common = ['placeId' => '?uuid', 'q' => '?query', 'asOf' => '?instant', 'asOfDay' => '?date'];
+        $common = ['placeId' => '?uuid', 'q' => '?query'] + self::CUTOFF_SELECTORS;
         if ($view !== 'activities') {
             $common += ['itemId' => '?uuid', 'lotId' => '?uuid', 'unitId' => '?uuid'];
         }
@@ -110,7 +112,7 @@ final class ReportQuery
         foreach ($requiredGrain as $key => $required) {
             ApiError::require(! isset($schema[$key]) || ! $required || $query[$key], 'INVALID_FIELD', $path.'/'.$key);
         }
-        ApiError::require($query['asOf'] === null || $query['asOfDay'] === null, 'INVALID_FIELD', $path.'/asOfDay');
+        self::validateCutoffSelectors($query, $path);
         ApiError::require(! isset($query['from'], $query['through']) || $query['from'] <= $query['through'], 'INVALID_FIELD', $path.'/through');
         ApiError::require(! isset($query['purpose'], $query['kind']) || $query['kind'] === 'issue', 'INVALID_FIELD', $path.'/purpose');
         ApiError::require(! isset($query['limit']) || ($query['limit'] >= 1 && $query['limit'] <= 200), 'INVALID_FIELD', $path.'/limit');
@@ -129,6 +131,20 @@ final class ReportQuery
     {
         ApiError::require((! $required || $keys !== []) && array_diff($keys, $available) === []
             && count($keys) === count(array_unique($keys)), 'INVALID_FIELD', $path);
+    }
+
+    /** @param array<string,mixed> $query */
+    public static function validateCutoffSelectors(array $query, string $path = ''): void
+    {
+        ApiError::require(! isset($query['asOf'], $query['asOfDay']), 'INVALID_FIELD', $path.'/asOfDay');
+    }
+
+    /** @param array<string,mixed> $query
+     * @return array{asOf?:string}
+     */
+    public static function navigationCutoff(array $query, string $cutoff): array
+    {
+        return isset($query['asOf']) || isset($query['asOfDay']) ? ['asOf' => $cutoff] : [];
     }
 
     /**

@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect } from '@playwright/test'
 import { test } from './worker-fixture.ts'
-import { fixtureOrigin, lampName, seedScenario, synthetic } from './fixtures.ts'
+import { fixtureOrigin, lampName, seedScenario, synthetic, wire } from './fixtures.ts'
 
 test.skip(synthetic, 'M4 report acceptance uses the native ledger and HTTP authorization.')
 
@@ -34,7 +34,7 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await expect.soft(page.locator('.dashboard-scope')).toContainText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?（纽约时间）/)
   expect(await page.locator('.dashboard-stats-grid').evaluate(grid => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(2)
   const recent = page.locator('[data-dashboard-movement]').first()
-  await expect(recent.getByRole('link')).toHaveText(/^(入库|借出) · \d+$/)
+  await expect(recent.getByRole('link')).toHaveText(/^(入库单|借出单) \d+$/)
   await expect(recent).toContainText(/合成|\d+ 种物品/)
   await expect(recent.locator('[data-dashboard-movement-quantity]')).toHaveText(/^[+−]\d+(\.\d+)? 个 [↑↓]$/)
   await expect(recent).not.toContainText(/库存操作|可用增加|可用减少/)
@@ -57,8 +57,11 @@ test('dashboard, all browse routes, historical filters and saved views work at t
   await expect(page).toHaveURL(url => !!url.searchParams.get('from')?.endsWith('-01') && url.searchParams.get('placeId') === seed.origin)
   await evidence('m4-dashboard')
   await page.getByRole('link', { name: '查看库存', exact: true }).click()
-  await expect(page).toHaveURL(/\/browse\/stock\?.*asOf=/)
+  await expect(page).toHaveURL(url => url.pathname === '/browse/stock' && !url.searchParams.has('asOf') && !url.searchParams.has('asOfDay'))
   await expect(page.getByRole('cell', { name: lampName })).toBeVisible()
+  await expect(page.getByLabel('生效筛选条件')).toContainText('当前查询')
+  const { asOf } = await wire<{ asOf: string }>(page.request, `/browse/stock?placeId=${seed.origin}`)
+  await page.goto(`/browse/stock?placeId=${seed.origin}&asOf=${encodeURIComponent(asOf)}`)
   await expect(page.getByLabel('生效筛选条件')).toContainText('历史查询')
   const applied = page.getByLabel('生效筛选条件')
   await expect.soft(applied).not.toContainText(/GMT|T\d{2}:\d{2}:[\d.]+Z/)

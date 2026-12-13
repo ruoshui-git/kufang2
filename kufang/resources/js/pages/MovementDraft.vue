@@ -324,7 +324,7 @@ const errorText = computed(() => {
         @accept="staged.accept" @cancel="staged.cancel" />
       <section v-if="saved?.eventId" class="panel stack">
         <p>此草稿已入账。</p>
-        <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印凭证</a>
+        <a class="text-link touch" :href="`/events/${saved.eventId}/print`">打印单据</a>
       </section>
       <template v-else>
         <form class="stack" aria-label="编辑库存草稿" @submit.prevent="save">
@@ -410,7 +410,7 @@ const errorText = computed(() => {
           <UButton v-if="conflict?.status !== 'posted'" class="touch" type="button" :disabled="locked" @click="reapply">恢复本机修改</UButton>
         </div>
       </div>
-      <UButton v-if="navigationRetry" class="touch w-fit" type="button" @click="retryNavigation">继续打开记录</UButton>
+      <UButton v-if="navigationRetry" class="touch w-fit" type="button" @click="retryNavigation">继续打开单据</UButton>
       <template #summary>
         <p v-if="!rows.length" class="muted">尚未添加物品</p>
         <ul v-else class="stack" aria-label="明细摘要">

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import OverlayMenuScope from '../components/OverlayMenuScope.vue'
+import { computed, onMounted, ref } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
 import AdminSearch from '../components/AdminSearch.vue'
 import AdminShell from '../components/AdminShell.vue'
@@ -8,7 +9,10 @@ import type { Cover } from '../components/browse/stockRegistry'
 import CatalogStructure from '../components/CatalogStructure.vue'
 import ItemForm from '../components/ItemForm.vue'
 import OperatorUnitList from '../components/OperatorUnitList.vue'
-import { categoryName, queryPath } from '../admin'
+import { queryPath } from '../admin'
+import { categoryForest, uncategorized, useCategories } from '../categories'
+import CategoryManagement from '../components/categories/CategoryManagement.vue'
+import CategoryPicker from '../components/categories/CategoryPicker.vue'
 import type { CatalogItem, CatalogOptions, PageRows, Session } from '../wire'
 
 const { writable, catalogOptions } = defineProps<{
@@ -22,27 +26,26 @@ const original = {
   includeRetired: query.get('includeRetired'),
 }
 const q = ref(original.q ?? '')
-const appliedCategory = original.uncategorized === 'true' ? 'uncategorized' : original.categoryId ?? ''
-const category = ref(appliedCategory)
+const appliedCategory = original.uncategorized === 'true' ? uncategorized : original.categoryId
+const category = ref<string[]>(appliedCategory ? [appliedCategory] : [])
+const categorySource = useCategories()
 const inactive = ref(original.includeRetired === 'true')
-const categories = computed(() => [
-  { label: '全部分类', value: '' },
-  { label: '未分类', value: 'uncategorized' },
-  ...catalogOptions.categories.map(row => ({ label: categoryName(row, catalogOptions.categories), value: row.id })),
-])
+const categoryPath = computed(() => categoryForest(categorySource.rows.value.length ? categorySource.rows.value : catalogOptions.categories))
 const chips = computed(() => [
-  ...(original.categoryId || original.uncategorized === 'true' ? [{ key: 'category', label: '分类',
-    text: categories.value.find(choice => choice.value === appliedCategory)?.label ?? '分类' }] : []),
+  ...(appliedCategory ? [{ key: 'category', label: `分类 ${categoryPath.value.path(appliedCategory)}`,
+    text: categoryPath.value.path(appliedCategory) }] : []),
   ...(original.includeRetired === 'true' ? [{ key: 'retired', label: '停用物品筛选', text: '包含停用物品' }] : []),
 ])
+onMounted(() => { if (appliedCategory) void categorySource.load() })
 const creating = ref(writable && location.hash === '#new-item')
 const unitPath = ref('/operator/units')
 function search() {
   location.assign(queryPath(path, { ...original, q: q.value }))
 }
 function filter() {
-  location.assign(queryPath(path, { q: q.value, categoryId: category.value === 'uncategorized' ? null : category.value,
-    uncategorized: category.value === 'uncategorized' || null, includeRetired: inactive.value || null }))
+  const id = category.value[0]
+  location.assign(queryPath(path, { q: q.value, categoryId: id === uncategorized ? null : id ?? null,
+    uncategorized: id === uncategorized || null, includeRetired: inactive.value || null }))
 }
 function removeFilter(key: string) {
   location.assign(queryPath(path, key === 'category'
@@ -66,24 +69,25 @@ const columns: TableColumn<CatalogItem>[] = [
       <UModal title="计量单位" description="查看当前目录中引用每个单位的物品数。">
         <UButton class="touch" type="button" variant="outline" color="neutral">查看计量单位</UButton>
         <template #body>
-          <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+          <OverlayMenuScope>
+            <OperatorUnitList :key="unitPath" :path="unitPath" :categories="catalogOptions.unitCategories" @filter="unitPath = $event" />
+          </OverlayMenuScope>
         </template>
       </UModal>
       <UButton v-if="writable" class="touch" type="button" icon="i-lucide-plus" aria-controls="new-item"
         :aria-expanded="creating" @click="creating = !creating">{{ creating ? '关闭新建物品' : '新建物品' }}</UButton>
     </template>
     <AdminSearch v-model="q" label="物品名称或编码" :chips="chips" @submit="search"
-      @open-filters="category = appliedCategory; inactive = original.includeRetired === 'true'" @apply="filter" @remove="removeFilter">
+      @open-filters="category = appliedCategory ? [appliedCategory] : []; inactive = original.includeRetired === 'true'" @apply="filter" @remove="removeFilter">
       <template #filters>
-        <UFormField label="分类">
-          <USelectMenu v-model="category" :items="categories" value-key="value" class="w-full" />
-        </UFormField>
+        <CategoryPicker v-model="category" :source="categorySource" mode="subtree" />
         <UCheckbox v-model="inactive" label="包含停用物品" />
       </template>
     </AdminSearch>
+    <CategoryManagement :session="session" :source="categorySource" :writable="writable" />
     <CatalogStructure :session="session" :options="catalogOptions" :writable="writable" />
     <div v-if="creating" id="new-item">
-      <ItemForm :session="session" :options="catalogOptions" @saved="openItem" />
+      <ItemForm :session="session" :options="catalogOptions" :category-source="categorySource" @saved="openItem" />
     </div>
     <UTable v-if="data.rows.length" :data="data.rows" :columns="columns" caption="物品目录" class="table-scroll"
       :ui="{ th: 'whitespace-nowrap', td: 'whitespace-normal table-cell-middle' }">

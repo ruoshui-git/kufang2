@@ -46,6 +46,7 @@ MIN_APPLY_OVERHEAD = len(
         }
     )
 ) - len(b"null")
+CATEGORY_KEY_PREFIX = "uploads-item-group:"
 
 
 def write(path: Path, value: Object | list, *, fixture: bool = False) -> None:
@@ -64,6 +65,7 @@ class Part:
     gaps: set[str] = field(default_factory=set)
     retire: set[str] = field(default_factory=set)
     split_reasons: set[str] = field(default_factory=set)
+    categories: set[str] = field(default_factory=set)
 
     def join(self, other: "Part") -> "Part":
         return Part(
@@ -74,6 +76,7 @@ class Part:
             self.gaps | other.gaps,
             self.retire | other.retire,
             self.split_reasons | other.split_reasons,
+            self.categories | other.categories,
         )
 
 
@@ -110,6 +113,7 @@ class SnapshotSeed:
         units.extend(Part(media={key}) for key in sorted(part.media))
         units.extend(Part(gaps={key}) for key in sorted(part.gaps))
         units.extend(Part(retire={item}) for item in sorted(part.retire))
+        units.extend(Part(categories={name}) for name in sorted(part.categories))
         if len(units) > 1:
             middle = len(units) // 2
             left = reduce(Part.join, units[:middle])
@@ -161,15 +165,13 @@ class SnapshotSeed:
         for place in sorted(places):
             while place := source.places[place].get("parent"):
                 places.add(place)
-        categories = {source.items[item]["category"] for item in items}
-        for category in sorted(categories):
-            seen = {category}
-            while category := source.categories[category].get("parent_item_group"):
-                require(
-                    category not in seen, "catalog category hierarchy contains a cycle"
-                )
-                seen.add(category)
+        categories = set()
+        for category in part.categories | {
+            source.item_categories[item] for item in items
+        }:
+            while category is not None and category not in categories:
                 categories.add(category)
+                category = source.category_parents[category]
         return places, items, collections, lots, categories
 
     def exceeded_limits(self, part: Part) -> set[str]:
@@ -296,6 +298,11 @@ class SnapshotSeed:
         retired = {code for code, row in source.items.items() if row["disabled"]}
         for item in sorted(source.items.keys() - preferred_for_item.keys()):
             preferred_for_item[item] = add(Part(items={item}))
+        assigned_categories = set().union(
+            *(self.dependencies(part)[4] for part in parts)
+        )
+        for name in sorted(source.category_parents.keys() - assigned_categories):
+            add(Part(categories={name}))
         for key in sorted(self.media.attachments):
             add(Part(media={key}), preferred=preferred_for_item[key[0]])
         for identifier, gap in sorted(self.gaps.items()):
@@ -418,7 +425,7 @@ class SnapshotSeed:
             ):
                 fixtures["warehouses"].append({"short_name": place})
         for category in sorted(categories):
-            ref = "uploads-item-group:" + category
+            ref = CATEGORY_KEY_PREFIX + category
             identifier = stable("category", ref)
             if ("category", identifier) in self.state["catalog"]:
                 mapping["categories"][category] = {"id": identifier}
@@ -427,8 +434,7 @@ class SnapshotSeed:
                 fixtures["categories"].append(
                     {
                         "name": category,
-                        "parent": source.categories[category].get("parent_item_group")
-                        or None,
+                        "parent": source.category_parents[category],
                     }
                 )
         for lot in sorted(lots):
@@ -526,7 +532,7 @@ class SnapshotSeed:
                         "item_name": values["item_name"],
                         "note_hint": values.get("notes"),
                         "stock_uom": values["stock_uom"],
-                        "item_group": values["category"],
+                        "item_group": source.item_categories[item],
                         "has_batch_no": source.raw_items[item]["has_batch_no"],
                         "photos": photos,
                         "documents": documents,
@@ -751,6 +757,37 @@ class SnapshotSeed:
             == expected_places
             and len(self.state["rooms"]) == len(source.rooms),
             "planned room openings do not reproduce the source inventory",
+        )
+        category_ids = {
+            name: stable("category", CATEGORY_KEY_PREFIX + name)
+            for name in source.category_parents
+        }
+        require(
+            {
+                identifier: row["values"]
+                for (entity, identifier), row in catalog.items()
+                if entity == "category"
+            }
+            == {
+                category_ids[name]: {
+                    "label": name,
+                    "parentId": category_ids.get(parent),
+                }
+                for name, parent in source.category_parents.items()
+            },
+            "planned categories do not reproduce the normalized source taxonomy",
+        )
+        require(
+            {
+                identifier: row["values"]["categoryId"]
+                for (entity, identifier), row in catalog.items()
+                if entity == "item"
+            }
+            == {
+                stable("item", source.item_refs[item]): category_ids.get(category)
+                for item, category in source.item_categories.items()
+            },
+            "planned item categories do not reproduce the normalized source assignments",
         )
         for item, row in source.items.items():
             require(

@@ -32,10 +32,10 @@ const initial: DraftInitial = {
         <template v-if="loanContext?.activity"><dt>活动</dt><dd>{{ loanContext.activity.label }}</dd></template>
         <dt>应还日期</dt><dd>{{ data.dueOn ?? '未指定' }}</dd>
       </dl>
-      <a class="touch text-link" :href="`/loans/${data.checkoutId}`">查看借出记录</a>
+      <a class="touch text-link" :href="`/loans/${data.checkoutId}`">查看借出单</a>
     </template>
     <template v-if="!allocation" #editor>
-      <UEmpty :title="outstanding.length ? '当前没有可办理结算的借用明细' : '此借用记录已全部结算'" />
+      <UEmpty :title="outstanding.length ? '当前没有可办理结算的借用明细' : '此借出单已全部结算'" />
     </template>
   </DraftReview>
 </template>

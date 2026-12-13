@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import BrowseLightbox from './BrowseLightbox.vue'
 import type { TableColumn } from '@nuxt/ui'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, ref } from 'vue'
@@ -17,7 +16,6 @@ import { views, type ReportColumn } from '../../reportBrowse'
 const { data } = defineProps<{ data: OperatorResult }>()
 const phone = useMediaQuery('(max-width: 599px)')
 const collapsed = ref(new Set<string>())
-const preview = ref<{ name: string; url: string }>()
 const entries = computed(() => browseEntries(data, collapsed.value))
 const first = computed(() => entries.value[0]?.group ? entries.value[0] : undefined)
 const rows = computed(() => first.value ? entries.value.slice(1) : entries.value)
@@ -45,9 +43,6 @@ function text(row: OperatorRow, column: ReportColumn) {
   if (column.type === 'quantity') return decimal(String(value))
   return String(value)
 }
-function showCover(url: string, row: OperatorRow) {
-  preview.value = { url, name: String(row.cells.itemName ?? row.cells.recordId ?? views[data.view]) }
-}
 function nameOf(row: OperatorRow) {
   return identityColumn.value ? text(row, identityColumn.value) : views[data.view]
 }
@@ -66,7 +61,7 @@ function nameOf(row: OperatorRow) {
         <BrowseGroupBand v-if="entry.group" :group="entry.group" :collapsed="collapsed.has(identity(entry.group.key))"
           @toggle="toggle(entry.group)" />
         <UCard v-else data-m7-result-row :ui="{ body: 'projection-list-row' }">
-          <BrowseCover :cover="entry.row.operator?.thumbnail" :name="nameOf(entry.row)" interactive @open="showCover($event, entry.row)" />
+          <BrowseCover :cover="entry.row.operator?.thumbnail" :name="String(entry.row.cells.itemName ?? '物品图片')" :place-id="typeof data.query.placeId === 'string' ? data.query.placeId : null" />
           <div class="projection-list-name">
             <strong>{{ nameOf(entry.row) }}</strong>
             <dl>
@@ -93,8 +88,7 @@ function nameOf(row: OperatorRow) {
           @toggle="toggle(row.original.group)" />
       </template>
       <template #cover-cell="{ row }">
-        <BrowseCover v-if="row.original.row" :cover="row.original.row.operator?.thumbnail" :name="String(row.original.row.cells.itemName ?? views[data.view])"
-          interactive @open="showCover($event, row.original.row)" />
+        <BrowseCover v-if="row.original.row" :cover="row.original.row.operator?.thumbnail" :name="String(row.original.row.cells.itemName ?? '物品图片')" :place-id="typeof data.query.placeId === 'string' ? data.query.placeId : null" />
       </template>
       <template v-for="column in data.columns" :key="column.key" #[`${column.key}-cell`]="{ row }">
         <span v-if="row.original.row" :data-m7-result-row="column.key === identityKey ? '' : undefined">
@@ -102,7 +96,6 @@ function nameOf(row: OperatorRow) {
         </span>
       </template>
     </UTable>
-    <BrowseLightbox v-model="preview" />
   </section>
 </template>
 

@@ -211,7 +211,7 @@ function requestApproval() {
       <p v-if="error" ref="errorSummary" tabindex="-1" class="error" role="alert">{{ errorMessage(error) }}</p>
       <NavigationRetry :editor="editor" />
       <div v-if="countContext?.eventId" class="actions">
-        <a class="touch text-link" :href="`/events/${countContext.eventId}`">查看盘点凭证</a>
+        <a class="touch text-link" :href="`/events/${countContext.eventId}`">查看盘点单</a>
       </div>
       <div v-else-if="stale" class="actions">
         <a v-if="countContext?.binding" class="text-link touch"

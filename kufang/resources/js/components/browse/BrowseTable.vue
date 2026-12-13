@@ -12,6 +12,7 @@ import { formatColumn, type BrowseColumn, type OperatorRow, type PrefixGroup } f
 const props = defineProps<{
   entries: BrowseEntry[]; visible: K[]; collapsed: Set<string>; selected?: Set<string>;
   registry: Record<K, BrowseColumn>; identityColumn: K; coverColumn: K; caption: string;
+  placeId?: string | null;
   rowHref: (row: OperatorRow) => string | undefined;
   unitLabels?: Record<string, string>;
   sort: string; direction: 'asc' | 'desc'; sortable: string[];
@@ -19,7 +20,7 @@ const props = defineProps<{
 const widths = defineModel<Partial<Record<K, number>>>('widths', { required: true })
 const wantedFocus = defineModel<string>('focusKey', { required: true })
 const emit = defineEmits<{
-  sort: [key: K]; toggleGroup: [group: PrefixGroup]; select: [row: OperatorRow]; cover: [url: string, row: OperatorRow];
+  sort: [key: K]; toggleGroup: [group: PrefixGroup]; select: [row: OperatorRow];
 }>()
 
 // UTable provides a full-width expanded row after an anchor. Its hidden anchors have
@@ -205,8 +206,7 @@ defineExpose({ focus })
         <template v-for="key in visible" :key="key" #[`${key}-cell`]="{ row }">
           <template v-if="row.original.row">
             <BrowseCover v-if="key === coverColumn" :cover="row.original.row.operator?.thumbnail"
-              :name="cellText(row.original.row, identityColumn)" :interactive="!selection"
-              @open="emit('cover', $event, row.original.row)" />
+              :name="String(row.original.row.cells.itemName ?? '物品图片')" :place-id="(Array.isArray(row.original.row.id) ? row.original.row.id[0] : null) ?? placeId" />
             <div v-else-if="key === identityColumn" data-m7-result-row class="browse-cell browse-identity" :tabindex="active === row.original.id ? 0 : -1"
               :data-browse-focus="row.original.id" @focus="wantedFocus = row.original.id">
               <ULink v-if="!selection && rowHref(row.original.row)" :to="rowHref(row.original.row)" external

@@ -19,10 +19,10 @@ export function browserEndpoints(): BrowserEndpoint[] | undefined {
     throw new Error('Each browser worker requires a distinct disposable endpoint.')
   }
   for (const endpoint of endpoints) {
-    if (!/^kufang2-m7-[a-z0-9_-]+$/.test(endpoint.stack)
+    if (!/^kufang2-m[78]-[a-z0-9_-]+$/.test(endpoint.stack)
         || !/^838[0-9]$/.test(endpoint.httpPort) || !/^838[0-9]$/.test(endpoint.dbPort)
         || endpoint.baseURL !== `http://127.0.0.1:${endpoint.httpPort}`) {
-      throw new Error('Browser workers require M7 loopback fixture endpoints.')
+      throw new Error('Browser workers require milestone loopback fixture endpoints.')
     }
     const dsn = new URL(endpoint.seedDsn)
     if (dsn.protocol !== 'postgresql:' || dsn.hostname !== '127.0.0.1'

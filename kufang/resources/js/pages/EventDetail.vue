@@ -11,7 +11,8 @@ import EventMedia from '../components/media/EventMedia.vue'
 import type { EventMediaData } from '../media'
 import { ApiError, errorMessage, handleAccessError, useCommand } from '../api'
 import { stagedImage } from '../recordEvidence'
-import { conditions, kindName, recordStates } from '../locale'
+import { conditions, recordStates } from '../locale'
+import { documentTitle } from '../documentLabels'
 import { detailUnitName } from '../components/detailLabels'
 import type { EventRecord, Session } from '../wire'
 
@@ -25,9 +26,10 @@ let uploadKey = crypto.randomUUID()
 const eventPath = `/events/${props.data.posted.eventId}`
 const back = new URLSearchParams(window.location.search).get('back') ?? ''
 const historyPath = /^\/browse\/movements(?:\?|#|$)/.test(back) ? back : '/browse/movements?profile=operator'
-const relationship: Record<string, string> = { original: '原始凭证', reverse: '撤销', correction: '更正', provenance: '补充说明',
-  replacement: '替代凭证', replaced_correction: '被替代的更正', opening_predecessor: '前一份期初凭证',
-  opening_successor: '后一份期初凭证', custody_recovery: '收回物品' }
+const relationship: Record<string, string> = { original: '原始单据', reverse: documentTitle('reverse'),
+  correction: documentTitle('correction'), provenance: documentTitle('provenance'),
+  replacement: '替代单据', replaced_correction: '被替代的更正单', opening_predecessor: '前一份期初单',
+  opening_successor: '后一份期初单', custody_recovery: documentTitle('custody_recovery') }
 const peopleRoles: Record<string, string> = { activity: '活动', recorder: '录入人', handler: '经手人', witness: '见证人' }
 
 watch(file, () => {
@@ -54,7 +56,7 @@ async function attach() {
 function place(id: string) {
   return props.data.places.find(row => row.id === id)?.path.join(' / ') ?? id
 }
-const title = computed(() => `${kindName(props.data.posted.kind)}凭证 ${props.data.posted.eventId}`)
+const title = computed(() => `${documentTitle(props.data.posted.kind)} ${props.data.posted.eventId}`)
 const unit = (code: string) => detailUnitName(code, props.unitLabels)
 const allocationColumns: TableColumn<EventRecord['lines'][number]['allocations'][number]>[] = [
   { id: 'trace', header: '批次 / 单件' }, { id: 'legs', header: '库位与变化' }, numericColumn('qty', '数量'),
@@ -67,7 +69,7 @@ const openingColumns: TableColumn<NonNullable<EventRecord['opening']>['before'][
   { id: 'item', header: '物品' }, { id: 'place', header: '库位' }, { id: 'condition', header: '状态' }, numericColumn('qty', '数量'),
 ]
 const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
-  { id: 'id', header: '凭证' }, { id: 'effectiveAt', header: '生效时间' }, { accessorKey: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },
+  { id: 'id', header: '单据' }, { id: 'effectiveAt', header: '生效时间' }, { accessorKey: 'actorId', header: '操作人' }, { id: 'reason', header: '原因' },
 ]
 </script>
 
@@ -75,8 +77,8 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
   <Head :title="title" />
   <Shell :session="session" :title="title">
     <DetailHeader :title="title" :back="{ label: '业务记录', to: historyPath }"
-      :primary="{ label: '打印凭证', to: `${eventPath}/print`, icon: 'i-lucide-printer' }"
-      :actions="data.eligibleActions.length ? [{ label: '更正凭证', to: `${eventPath}/correct`, external: true, icon: 'i-lucide-pencil' }] : []" />
+      :primary="{ label: '打印单据', to: `${eventPath}/print`, icon: 'i-lucide-printer' }"
+      :actions="data.eligibleActions.length ? [{ label: '更正单据', to: `${eventPath}/correct`, external: true, icon: 'i-lucide-pencil' }] : []" />
     <UCard data-detail-event-summary>
       <dl class="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div><dt>状态</dt><dd><UBadge :color="data.state === 'posted' ? 'primary' : 'neutral'" variant="soft">{{ recordStates[data.state] }}</UBadge></dd></div>
@@ -121,7 +123,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
               <p v-if="row.original.loan" class="break-anywhere">
                 借用人 {{ row.original.loan.borrowerId }} · {{ place(row.original.loan.sourcePlaceId) }}
                 <template v-if="row.original.loan.activity"> · {{ row.original.loan.activity.label }}</template>
-                <ULink v-if="row.original.loan.checkoutId && row.original.loan.checkoutId !== data.posted.eventId" :to="`/loans/${row.original.loan.checkoutId}`" external class="text-link">借出凭证</ULink>
+                <ULink v-if="row.original.loan.checkoutId && row.original.loan.checkoutId !== data.posted.eventId" :to="`/loans/${row.original.loan.checkoutId}`" external class="text-link">借出单</ULink>
               </p>
             </template>
             <template #qty-cell="{ row }">{{ row.original.qty }} {{ unit(line.baseUnit) }}</template>
@@ -159,10 +161,10 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
       </div>
     </UCard>
     <UCard v-if="data.links.length">
-      <template #header><h2>关联凭证</h2></template>
-      <UTable :data="data.links" :columns="linkColumns" caption="关联凭证"
-        role="region" aria-label="关联凭证" tabindex="0" :ui="{ caption: 'sr-only' }">
-        <template #id-cell="{ row }"><ULink :to="`/events/${row.original.id}`" external class="text-link">{{ relationship[row.original.relation] ?? '关联凭证' }} {{ row.original.id }}</ULink></template>
+      <template #header><h2>关联单据</h2></template>
+      <UTable :data="data.links" :columns="linkColumns" caption="关联单据"
+        role="region" aria-label="关联单据" tabindex="0" :ui="{ caption: 'sr-only' }">
+        <template #id-cell="{ row }"><ULink :to="`/events/${row.original.id}`" external class="text-link">{{ relationship[row.original.relation] ?? '关联单据' }} {{ row.original.id }}</ULink></template>
         <template #effectiveAt-cell="{ row }"><ListDate :value="row.original.effectiveAt" show-time /></template>
         <template #reason-cell="{ row }">{{ row.original.reason ?? '—' }}</template>
       </UTable>
@@ -170,7 +172,7 @@ const linkColumns: TableColumn<EventRecord['links'][number]>[] = [
     <IntakeEvidenceList parent-type="event" :id="data.posted.eventId" />
     <EventMedia v-if="media" :data="media" :session="session" :signed="data.attachments" />
     <UCard v-if="!media && data.attachments.length">
-      <template #header><h2>凭证附件</h2></template>
+      <template #header><h2>单据附件</h2></template>
       <ul class="stack">
         <li v-for="attachment in data.attachments" :key="attachment.id">
           <a class="touch text-link break-anywhere" :href="`/api/v1/attachments/${attachment.id}/original`">{{ attachment.filename }}</a>

@@ -259,15 +259,29 @@ final class Access
         if (isset($this->itemVisibility[$cacheKey])) {
             return;
         }
-        ApiError::require($this->store->table('item')->where('id', $id)->exists(), 'NOT_FOUND');
+        ApiError::require($this->visibleItems([$id]) !== [], 'NOT_FOUND');
+    }
+
+    /** @param list<string> $ids
+     * @return list<string>
+     */
+    public function visibleItems(array $ids): array
+    {
+        $items = $this->store->table('item')->whereIn('item.id', $ids);
         if ($this->mode('catalog_read') !== 'direct') {
-            $holdings = $this->store->table('holding')->where('item_id', $id)->where('qty', '>', 0)
-                ->distinct()->pluck('place_id')->all();
-            $loans = $this->store->loan()->where('a.item_id', $id)->where('la.remaining', '>', 0)
-                ->select('la.source_place_id')->distinct()->pluck('la.source_place_id')->all();
-            ApiError::require(array_any([...$holdings, ...$loans], fn ($place) => $this->mode('read', $place) === 'direct'), 'NOT_FOUND');
+            $places = array_keys(array_filter($this->places, fn ($place) => $this->mode('read', $place->id) === 'direct'));
+            $holdings = $this->store->table('holding')->whereColumn('item_id', 'item.id')
+                ->where('qty', '>', 0)->whereIn('place_id', $places);
+            $loans = $this->store->loan()->whereColumn('a.item_id', 'item.id')
+                ->where('la.remaining', '>', 0)->whereIn('la.source_place_id', $places);
+            $items->where(fn ($query) => $query->whereExists($holdings)->orWhereExists($loans));
         }
-        $this->itemVisibility[$cacheKey] = true;
+        $visible = $items->pluck('id')->all();
+        foreach ($visible as $id) {
+            $this->itemVisibility['item:'.$id] = true;
+        }
+
+        return $visible;
     }
 
     public function visibleTraceItem(string $id, ?string $unit = null): void

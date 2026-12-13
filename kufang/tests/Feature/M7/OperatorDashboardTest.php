@@ -14,6 +14,7 @@ use function Tests\Feature\M2Blackbox\receipt;
 use function Tests\Feature\M2Blackbox\request;
 use function Tests\Feature\M4Blackbox\clock;
 use function Tests\Feature\M4Blackbox\get;
+use function Tests\Feature\M4Blackbox\pageProps;
 use function Tests\Feature\M4Blackbox\path;
 use function Tests\Feature\M4Blackbox\post;
 use function Tests\Feature\M4Blackbox\seed;
@@ -31,11 +32,19 @@ test('M7IR-12 dashboard checks range syntax before place visibility, and time af
     'valid format in the future' => [['from' => '2026-10-15', 'through' => '2026-10-16'], 404, 'NOT_FOUND', null],
 ]);
 
-test('M7 dashboard rejects a format-valid future range in readable scope', function (): void {
+test('M8 dashboard accepts a bounded full-quarter period without sampling events after the cutoff', function (): void {
     seed();
-    error(request('GET', path('/dashboard', [
-        'profile' => 'operator', 'placeId' => uid(A), 'from' => '2026-10-15', 'through' => '2026-10-16',
-    ]), actor: Fixture::WEST, headers: clock()), 422, 'INVALID_TIME', '/through');
+    $before = post('/receipts', receipt(A, qty: '5'))['eventId'];
+    post('/receipts', receipt(A, qty: '9'), Fixture::LATER);
+    $period = ['from' => '2026-10-01', 'through' => '2026-12-31'];
+    $dash = get('/dashboard', ['profile' => 'operator', 'placeId' => uid(A), 'asOfDay' => '2026-10-15'] + $period,
+        Fixture::WEST, Fixture::NOW);
+    expect(array_column($dash['operator']['recentEvents'], 'id'))->toBe([$before])
+        ->and(array_column($dash['operator']['restrictions'], 'value', 'key')['movementPeriod'])->toBe('2026-10-01 至 2026-12-31');
+    // M8-02 browser drill-downs carry a presentation marker that the page consumes.
+    $movements = pageProps($dash['operator']['recentEvents'][0]['href'], Fixture::WEST, Fixture::LATER)['data'];
+    expect($movements['query'])->toMatchArray($period + ['asOf' => Fixture::NOW])
+        ->and(array_column($movements['rows'], 'id'))->toBe([$before]);
 });
 
 test('operator dashboard shares whole-report predicates and excludes hidden places and records', function (): void {
@@ -75,7 +84,7 @@ test('operator dashboard shares whole-report predicates and excludes hidden plac
             'itemName' => get('/items/'.uid(ITEM), actor: Fixture::WEST)['name'], 'thumbnail' => null,
         ]]);
     $receipts = array_column($panels['kindCounts'], 'href', 'kind')['receipt'];
-    $browse = get($receipts, actor: Fixture::WEST, time: Fixture::LATER);
+    $browse = pageProps($receipts, Fixture::WEST, Fixture::LATER)['data'];
     expect(array_column($browse['rows'], 'id'))->toBe([$visible]);
     $distribution = array_column($panels['distribution'], 'buckets', 'dimension');
     $category = $distribution['category'][0];

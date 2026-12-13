@@ -212,6 +212,10 @@ final class ReportBrowse
         $operatorPage = $prefixes?->page($rows, count($query['groupBy']));
         $covers = $operator && $thumbnails && ! $all && $scope === null
             ? ItemCoverBatch::project($store, $access, array_column($rows, '_coverKey')) : [];
+        $linkedItems = $operator && $historical && ! $all && $scope === null && $rows !== []
+            && in_array($view, ReportColumns::STOCK, true) && $access->mode('catalog_read') !== 'direct'
+            ? array_fill_keys($access->visibleItems(array_values(array_unique(array_map(static fn ($row) => $row['id'][1], $rows)))), true)
+            : [];
         foreach ($rows as $index => &$row) {
             if (isset($row['_group']) && ! isset($groups[$row['_group']])) {
                 $group = $groupTotals[$row['_group']];
@@ -220,6 +224,12 @@ final class ReportBrowse
                 unset($groupTotals[$row['_group']]);
             }
             if ($operator && ! $all && $scope === null) {
+                if ($linkedItems !== [] && isset($linkedItems[$row['id'][1]])) {
+                    [$place, $item] = $row['id'];
+                    $row['links'][] = ['label' => '查看物品', 'href' => '/items/'.$item.'?'.http_build_query([
+                        'placeId' => $place ?? $query['placeId'], 'asOf' => $cutoff,
+                    ])];
+                }
                 $row['operator'] = ['thumbnail' => $covers[$index] ?? null, 'links' => $row['links']];
             }
             unset($row['_position'], $row['_group'], $row['_coverKey']);

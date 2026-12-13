@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import BrowseLightbox from './BrowseLightbox.vue'
+import OverlayMenuScope from '../OverlayMenuScope.vue'
+import { useItemImageViewer } from '../media/itemImageViewer'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { errorMessage, handleAccessError, type ApiError } from '../../api'
 import ExportQueue from '../ExportQueue.vue'
@@ -12,6 +13,9 @@ import SaveBrowseView from './SaveBrowseView.vue'
 import StageSelection from './StageSelection.vue'
 import { type SelectionRowId } from './stageSelection'
 import { visitStageHandoff } from '../../stageHandoff'
+import CategoryChips from '../categories/CategoryChips.vue'
+import CategoryFilterSheet from '../categories/CategoryFilterSheet.vue'
+import { categoryCriteria, categoryFilter, useCategories } from '../../categories'
 import StockCategoryRail from './StockCategoryRail.vue'
 import StockFilters from './StockFilters.vue'
 import { defaultColumns, useBrowseDisplay } from './browseDisplay'
@@ -25,17 +29,29 @@ import {
 } from './stockRegistry'
 import ScanLookup from '../ScanLookup.vue'
 import { listDate, siteCutoffTime, unitName } from '../../locale'
-import { filterLabels, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
-import { defaultPeriod } from '../../reportPeriods'
-import type { Category, ScanMatch, Session } from '../../wire'
+import { filterLabels, navigationCutoff, operatorTitles, periodViews, reportDefaults, reportPath } from '../../reportBrowse'
+import { periodForBounds, periodSummary, readPeriodChoice, savePeriodChoice, type DateRange, type PeriodChoice } from '../../reportPeriods'
+import type { ScanMatch, Session } from '../../wire'
 
-const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi }>()
+const props = defineProps<{ session: Session; data: OperatorResult; stockUi?: StockUi; inheritedRange?: DateRange | null }>()
 const view = props.data.view
 const stock = view === 'stock'
 const title = operatorTitles[view]
-const state = useOperatorBrowse(() => props.data, projection, rememberPosition)
+const dated = periodViews.includes(view)
+const state = useOperatorBrowse(() => props.data, projection, rememberPosition, () => Boolean(props.inheritedRange))
 const { apply, data: result, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical,
-  focusKey, pages, request } = state
+  focusKey, pages, request, periodMode } = state
+const explicitChoice = ref<PeriodChoice | null>(dated
+  ? readPeriodChoice(props.session.accountId, view, criteria.value) : null)
+const appliedChoice = computed(() => {
+  if (periodMode.value === 'default' && props.inheritedRange) return props.inheritedRange
+  if (explicitChoice.value) return explicitChoice.value
+  if (!criteria.value.from && !criteria.value.through) {
+    return periodMode.value === 'explicit' ? { kind: 'preset', preset: 'all' } as const : null
+  }
+  return periodForBounds(criteria.value, listDate(new Date().toISOString()))
+})
+const dateSummary = computed(() => dated ? periodSummary(criteria.value, appliedChoice.value, periodMode.value === 'default') : '')
 const grain = computed(() => typeof criteria.value.layout === 'string' ? criteria.value.layout
   : ['locationDetail', 'lotDetail', 'serialDetail'].filter(key => criteria.value[key] === true).join('-') || 'item')
 const { display, layout, widths } = useBrowseDisplay<string>(() => props.session.accountId, view, () => grain.value, stock ? columnKeys : lensDisplayKeys(view))
@@ -76,8 +92,12 @@ const stockRegistry = computed(() => ({
     href(row: OperatorRow) {
       const itemId = Array.isArray(row.id) ? row.id[1] : null
       if (!itemId || row.cells.locationCount === '1' || row.cells.locationCount == null) return
-      const { asOf, asOfDay, placeId, placeIds } = result.value?.query ?? {}
-      return reportPath('/browse/locations', { profile: 'operator', itemId, asOf, asOfDay, placeId, placeIds })
+      if (!result.value) return
+      const { query, asOf: cutoff } = result.value
+      const asOf = navigationCutoff(query, cutoff)
+      if (asOf && !props.stockUi?.catalog && !itemLink(row)) return
+      const { profile, placeId, placeIds } = query
+      return reportPath('/browse/locations', { profile, itemId, asOf, placeId, placeIds })
     },
   },
   baseUnit: { ...stockColumns.baseUnit, format: (row: OperatorRow) => unitLabel(String(row.cells.baseUnit ?? '—')) },
@@ -104,7 +124,10 @@ const entries = computed(() => {
 const sortable = computed(() => sortOptions.value.map(option => option.value))
 const awaitingResult = computed(() => busy.value || !!failure.value)
 const filtersChanging = computed(() => criteria.value !== appliedCriteria.value)
-const categoryIds = computed(() => Array.isArray(criteria.value.categoryIds) ? criteria.value.categoryIds : [])
+const categorySource = useCategories()
+const categorySelection = computed(() => categoryFilter(criteria.value))
+const categoryRows = categorySource.rows
+watch(categorySelection, selection => { if (selection.length) void categorySource.load() }, { immediate: true })
 const operationLinks: Record<string, { label: string; to: string; icon: string }> = {
   receipt: { label: '入库', to: '/movements/new/receipt', icon: 'i-lucide-package-plus' },
   issue: { label: '出库', to: '/movements/new/issue', icon: 'i-lucide-package-minus' },
@@ -127,7 +150,7 @@ const exportQuery = computed(() => {
   return columns.length ? { ...query, columns } : undefined
 })
 const moreMenu = computed(() => [
-  { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0, onSelect: clearFilters },
+  { label: '清除筛选', icon: 'i-lucide-filter-x', disabled: chips.value.length === 0 && categorySelection.value.length === 0, onSelect: clearFilters },
   { label: '恢复默认', icon: 'i-lucide-rotate-ccw', disabled: !changed.value, onSelect: reset },
   ...(props.stockUi?.export ? [{ label: '导出', icon: 'i-lucide-download', disabled: !exportQuery.value, onSelect: () => { exportOpen.value = true } }] : []),
 ])
@@ -140,7 +163,7 @@ const columnOpen = ref(false)
 const columnDraft = ref<string[]>([])
 const scanOpen = ref(false)
 const detail = ref<OperatorRow>()
-const lightbox = ref<{ url: string; name: string }>()
+const imageViewer = useItemImageViewer()
 const search = ref(String(criteria.value.q ?? ''))
 const selectionMode = ref(false)
 const selectionToggle = ref<{ $el: HTMLElement }>()
@@ -171,14 +194,24 @@ function unitLabel(code: string) {
 
 function rowHref(row: OperatorRow) {
   if (identityColumn.value !== 'itemName') return documentHref(row)
+  if (!result.value) return
+  const { query, asOf: cutoff } = result.value
+  const asOf = navigationCutoff(query, cutoff)
   const linked = itemLink(row)?.href
-  if (linked || !Array.isArray(row.id) || (historical.value && !props.stockUi?.catalog)) return linked
+  if (linked) {
+    const url = new URL(linked, location.origin)
+    url.searchParams.delete('asOfDay')
+    if (asOf) url.searchParams.set('asOf', asOf)
+    else url.searchParams.delete('asOf')
+    return url.pathname + url.search + url.hash
+  }
+  if (!Array.isArray(row.id) || (asOf && !props.stockUi?.catalog)) return
   const [placeId, item] = row.id
-  return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? appliedCriteria.value.placeId }) : undefined
+  return item ? reportPath(`/items/${encodeURIComponent(item)}`, { placeId: placeId ?? query.placeId, asOf }) : undefined
 }
 
-function chooseCategory(ids: string[], category: Category) {
-  applyFilters({ ...criteria.value, categoryIds: ids.length ? ids : null }, { [category.id]: category.label })
+function chooseCategory(values: string[]) {
+  applyFilters({ ...criteria.value, ...categoryCriteria(values) })
 }
 
 function chooseFacet(key: string) {
@@ -262,7 +295,7 @@ async function initializePosition(allowRestore: boolean) {
 }
 
 function closePrivateOverlays() {
-  lightbox.value = undefined
+  imageViewer.close()
   detail.value = undefined
   scanOpen.value = false
   exportOpen.value = false
@@ -299,11 +332,15 @@ function clearSearch() {
   submitSearch(true)
 }
 
-function applyFilters(next: StockQuery, names: Record<string, string> = {}) {
+function applyFilters(next: StockQuery, names: Record<string, string> = {}, choice?: PeriodChoice | null) {
   clearTimeout(debounce)
   searchSession.value = false
   labels.value = { ...labels.value, ...names }
-  apply(next)
+  if (dated && (choice !== undefined || criteria.value.from !== next.from || criteria.value.through !== next.through)) {
+    explicitChoice.value = choice ?? null
+    savePeriodChoice(props.session.accountId, view, next, explicitChoice.value)
+  }
+  apply(next, 'push', choice !== undefined)
 }
 
 const chips = computed(() => {
@@ -315,7 +352,7 @@ const chips = computed(() => {
   }
   return Object.entries(fieldLabels).flatMap(([key, label]) => {
     const value = criteria.value[key]
-    if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction'].includes(key) || value === 'all' || value === 'records'
+    if (['q', 'layout', 'columns', 'groupBy', 'sort', 'direction', 'categoryIds', 'uncategorized'].includes(key) || value === 'all' || value === 'records'
       || (key === 'locationDetail' && ['locations', 'expiry'].includes(view)) || (key === 'lotDetail' && view === 'expiry')) return []
     if (!value || (Array.isArray(value) && !value.length)) return []
     if (key === 'asOf' && typeof value === 'string') return [{ key, text: `${label} · ${siteCutoffTime(value)}` }]
@@ -338,11 +375,11 @@ function removeFilter(key: string) {
 function clearFilters() {
   const { q, searchFields, limit, columns, sort, direction, groupBy } = criteria.value
   applyFilters({ q, searchFields, limit, columns, sort, direction, groupBy, ...(documentGrain ? { layout: criteria.value.layout } : {}),
-    ...(view === 'loans' ? { state: 'all' } : {}) })
+    ...(view === 'loans' ? { state: 'all' } : {}) }, {}, dated ? null : undefined)
 }
 function reset() {
   search.value = ''
-  applyFilters({ limit: criteria.value.limit })
+  applyFilters({ limit: criteria.value.limit }, {}, dated ? null : undefined)
 }
 function sort(key: string) {
   applyFilters({ ...criteria.value, sort: key, direction: (criteria.value.sort ?? reportDefaults(view).sort) === key && criteria.value.direction !== 'desc' ? 'desc' : 'asc' })
@@ -366,10 +403,6 @@ function scan(match: ScanMatch) {
     if (match.type === 'unit') Object.assign(query, { unitId: match.id, ...(documentGrain || view === 'counts' ? {} : { serialDetail: true, stockless: null }) })
   }
   applyFilters(query, { [match.id]: match.codePath ?? match.label })
-}
-
-function openCover(url: string, row: OperatorRow) {
-  lightbox.value = { url, name: formatColumn(row, identityColumn.value, layout.value, registry.value[identityColumn.value]) }
 }
 
 function editColumns(value: boolean) {
@@ -455,18 +488,6 @@ watch(result, queuePosition, { flush: 'post' })
 onMounted(() => {
   window.addEventListener('scroll', queuePosition, { passive: true })
   document.addEventListener('keydown', browseShortcut)
-  const search = new URLSearchParams(location.search)
-  const bounds = periodViews.includes(view)
-    ? defaultPeriod(search, props.session.accountId, view, listDate(new Date().toISOString()))
-    : undefined
-  if (bounds && (bounds.from !== criteria.value.from || bounds.through !== criteria.value.through)
-    && (view !== 'reconciliation' || bounds.from <= listDate(props.data.asOf))) {
-    search.delete('cursor')
-    search.set('from', bounds.from)
-    search.set('through', bounds.through)
-    location.replace(`${location.pathname}?${search}`)
-    return
-  }
   void loadMissingProjection().then(() => initializePosition(true))
 })
 onBeforeUnmount(() => {
@@ -489,6 +510,8 @@ onBeforeUnmount(() => {
           <template #chips>
               <UBadge v-if="!historical" color="neutral" variant="soft" class="browse-chip">截至：现在</UBadge>
               <UBadge v-if="stock && !criteria.stockless && !criteria.stockStatus" color="neutral" variant="soft" class="browse-chip">库存状态：有库存或借用</UBadge>
+              <UBadge v-if="dateSummary" color="neutral" variant="soft" class="browse-chip">{{ dateSummary }}</UBadge>
+              <CategoryChips class="browse-category-chips" :selected="categorySelection" :rows="categoryRows" clear @change="chooseCategory" />
               <UBadge v-for="chip in chips" :key="chip.key" color="primary" variant="soft" class="browse-chip">
                 {{ chip.text }}
                 <UButton type="button" color="neutral" variant="ghost" size="xs" icon="i-lucide-x" class="browse-chip-remove"
@@ -500,7 +523,9 @@ onBeforeUnmount(() => {
               <UButton class="touch" type="button" variant="ghost" color="neutral" icon="i-lucide-scan-line" aria-label="扫码" title="扫码" />
               <template #body><ScanLookup v-if="scanOpen" @pick="scan" /></template>
             </UModal>
-            <StockFilters :key="revision" :account-id="session.accountId" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
+            <CategoryFilterSheet v-if="view !== 'activities'" mobile-only :source="categorySource"
+              :selected="categorySelection" @apply="chooseCategory" />
+            <StockFilters :category-source="categorySource" :key="revision" :initial-period="appliedChoice" :query="criteria" :layout="layout" :view="view" icon-only @apply="applyFilters" />
           </template>
         </BrowseSearch>
 
@@ -522,7 +547,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="browse-frame" :class="{ 'browse-frame--rail': stock && stockUi?.catalog }">
-        <StockCategoryRail v-if="stock && stockUi?.catalog" :selected="categoryIds" @change="chooseCategory" />
+        <StockCategoryRail v-if="stock && stockUi?.catalog" :source="categorySource" :model-value="categorySelection" @update:model-value="chooseCategory" />
         <div class="browse-body">
           <UAlert v-if="historical" color="info" variant="soft" icon="i-lucide-history" :title="stock ? '历史库存' : '历史结果'">
             <template #description>
@@ -610,13 +635,13 @@ onBeforeUnmount(() => {
             :data-m7-row-count="result.totals.rowCount" :data-m7-as-of="result.asOf">
             <UEmpty v-if="!result.rows.length" icon="i-lucide-package-search" :title="stock ? '没有匹配的库存' : '没有匹配的结果'" description="可修改搜索内容或筛选条件。" />
             <BrowseTable v-else-if="layout === 'table'" v-model:widths="widths" v-model:focus-key="focusKey"
-              :registry="registry" :identity-column="identityColumn" cover-column="cover" :caption="`${title}结果`"
+              :registry="registry" :identity-column="identityColumn" cover-column="cover" :place-id="typeof criteria.placeId === 'string' ? criteria.placeId : null" :caption="`${title}结果`"
               :row-href="rowHref" :entries="entries" :visible="visible" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
               :sort="String(appliedCriteria.sort ?? reportDefaults(view).sort)" :direction="appliedCriteria.direction === 'desc' ? 'desc' : 'asc'" :sortable="sortable" :unit-labels="unitLabels"
-              @sort="sort" @toggle-group="toggleGroup" @cover="openCover" @select="select" />
-            <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :row-href="rowHref"
+              @sort="sort" @toggle-group="toggleGroup" @select="select" />
+            <BrowseItems v-else :registry="registry" :identity-column="identityColumn" cover-column="cover" :place-id="typeof criteria.placeId === 'string' ? criteria.placeId : null" :row-href="rowHref"
               :layout="layout" :visible="visible" :entries="entries" :unit-labels="unitLabels" :loan-quantities="view === 'loans'" :collapsed="collapsed" :selected="selectionMode ? selected : undefined"
-              @toggle-group="toggleGroup" @cover="openCover" @details="detail = $event" @select="select" />
+              @toggle-group="toggleGroup" @details="detail = $event" @select="select" />
             <div v-if="result.nextCursor" class="browse-pagination">
               <span role="status">已加载 {{ result.rows.length }} / {{ result.totals.rowCount }} 行</span>
               <UButton data-m7-load-more type="button" variant="outline" color="neutral" :loading="moreBusy" @click="request(true)">
@@ -634,10 +659,11 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
-    <BrowseLightbox v-model="lightbox" />
     <UModal v-model:open="exportOpen" title="导出查询结果" description="导出当前查询的全部匹配记录。" :ui="{ content: 'max-w-4xl' }">
       <template #body>
-        <ExportQueue v-if="exportOpen && exportQuery" :session="session" :view="view" :query="exportQuery" />
+        <OverlayMenuScope v-if="exportOpen && exportQuery">
+          <ExportQueue :session="session" :view="view" :query="exportQuery" />
+        </OverlayMenuScope>
       </template>
     </UModal>
     <UModal :open="!!detail" :title="detail ? formatColumn(detail, identityColumn, layout, registry[identityColumn]) : '结果字段'" description="当前显示的字段。"
@@ -686,6 +712,7 @@ onBeforeUnmount(() => {
 .browse-field-details { display: grid; gap: .7rem; }
 .browse-field-details dt { color: var(--secondary); }
 .browse-field-details dd { overflow-wrap: anywhere; }
+.browse-category-chips { flex: none; }
 @media (min-width: 1024px) {
   .browse-frame--rail { grid-template-columns: clamp(12rem, 20vw, 17rem) minmax(0, 1fr); }
   .browse-frame--rail:has(> [data-collapsed="true"]) { grid-template-columns: 2.25rem minmax(0, 1fr); }

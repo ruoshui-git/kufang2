@@ -9,7 +9,7 @@ defineProps<{ session: Session; adminSections: string[] }>()
 const groups = [
   { label: '作业', links: [moreLinks.operations, moreLinks.drafts, moreLinks.approvals, moreLinks.counts] },
   { label: '记录与报表', links: [moreLinks.savedViews, moreLinks.inbox, moreLinks.exports, moreLinks.activities, moreLinks.reconciliation] },
-  { label: '管理与设置', links: [moreLinks.admin, moreLinks.display, moreLinks.notifications] },
+  { label: '管理与设置', links: [moreLinks.admin, moreLinks.settings, moreLinks.notifications] },
 ]
 </script>
 

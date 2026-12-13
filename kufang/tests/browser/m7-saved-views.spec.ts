@@ -17,7 +17,7 @@ test('save an operator stock view, edit its search and run the saved definition'
   const dialog = page.getByRole('dialog', { name: '保存视图' })
   await dialog.getByLabel('视图名称').fill('合成库存查询')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('视图已保存。')
+  await expect(page.getByRole('status').filter({ hasText: '视图已保存。' })).toBeVisible()
 
   await page.goto('/saved-views')
   await expect(page.getByRole('heading', { name: '合成库存查询' })).toBeVisible()

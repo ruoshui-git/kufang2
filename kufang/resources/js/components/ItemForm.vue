@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { computed, reactive, ref, useId } from 'vue'
+import { computed, onMounted, reactive, ref, useId } from 'vue'
 import FieldInput from './FieldInput.vue'
-import { categoryName, textList } from '../admin'
+import { textList } from '../admin'
+import { useCategories, type CategorySource } from '../categories'
+import CategoryField from './categories/CategoryField.vue'
 import { errorMessage, useCommand } from '../api'
 import type { CatalogItem, CatalogOptions, Session } from '../wire'
 
 const props = defineProps<{
   session: Session
   options: CatalogOptions
+  categorySource?: CategorySource
   item?: CatalogItem
   disabled?: boolean
   beginCreate?: () => { apply: (item: CatalogItem) => void; finish: () => void } | undefined
@@ -30,6 +33,9 @@ const form = reactive({
   compositionNote: props.item?.compositionNote ?? '',
   retired: props.item?.retired ?? false,
 })
+const localCategories = useCategories()
+const categories = props.categorySource ?? localCategories
+onMounted(() => { if (form.categoryId) void categories.load() })
 const aliases = ref(props.item?.aliases.join('\n') ?? '')
 let nextKey = 0
 const conversions = ref((props.item?.conversions ?? []).map(row => ({ ...row, key: nextKey++ })))
@@ -76,11 +82,9 @@ async function save() {
         <FieldInput :id="field('code')" v-model="form.code" label="物品编码" required />
         <FieldInput :id="field('name')" v-model="form.name" label="物品名称" required />
         <div class="field">
-          <label :for="field('category')">分类</label>
-          <select :id="field('category')" v-model="form.categoryId" class="touch">
-            <option :value="null">未分类</option>
-            <option v-for="category in options.categories" :key="category.id" :value="category.id">{{ categoryName(category, options.categories) }}</option>
-          </select>
+          <span>分类</span>
+          <CategoryField v-model="form.categoryId" :source="categories" :fallback="options.categories" mode="assign" :disabled="disabled || busy" />
+          <small>物品归入所选分类。</small>
           <small v-if="form.category">旧分类：{{ form.category }}</small>
         </div>
         <div class="field">

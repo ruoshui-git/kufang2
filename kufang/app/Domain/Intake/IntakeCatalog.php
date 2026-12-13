@@ -366,6 +366,8 @@ final class IntakeCatalog
     {
         $visited = [$id => true];
         $ancestor = $values['parentId'];
+        CatalogMaintenance::requireActiveCategory($this->store, $ancestor,
+            $this->current('category', $id)['values']->parentId ?? null, '/parentId');
         while ($ancestor !== null) {
             ApiError::require(! isset($visited[$ancestor]), 'INVALID_FIELD', '/parentId');
             $visited[$ancestor] = true;
@@ -394,6 +396,7 @@ final class IntakeCatalog
                 $scope->master('category_tree', 'tree', $write);
             }
             if ($write && $entity === 'item') {
+                $scope->master('category_tree', 'tree');
                 $old = (array) ($this->current($entity, $id)['values'] ?? []);
                 $values = (array) $row['values'] + $old;
                 foreach (array_merge([$old['code'] ?? null, $values['code'] ?? null], $old['aliases'] ?? [], $values['aliases'] ?? []) as $code) {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import BrowseCover from './browse/BrowseCover.vue'
+import type { Cover } from './media/itemImageViewer'
 import { useEditorUnitName } from './editors/editorUnitName'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import EditorActions from './editors/EditorActions.vue'
@@ -47,7 +49,7 @@ const scan = ref<Partial<Record<'placeId' | 'itemId' | 'unitId' | 'lotId', strin
 const selectedRows = computed(() => [...edits.value.values()].filter(row => row.qty !== ''))
 const { locked, blocking } = workflow.editor
 const baselineTime = ref<string>()
-const { page, busy, message, load } = useEditorPage<EditorHolding>('/operator/picker', () => ({
+const { page, busy, message, load } = useEditorPage<EditorHolding & { thumbnail?: Cover | null }>('/operator/picker', () => ({
   mode: 'count', placeIds: placeIds.value.join(','), placeId: selectedPlace.value,
   observedAt: after.value, q: q.value, limit: size.value, ...scan.value,
 }), workflow.editor, {
@@ -57,7 +59,7 @@ const { page, busy, message, load } = useEditorPage<EditorHolding>('/operator/pi
     return result
   },
 })
-const visibleRows = computed(() => [...page.value.rows, ...findings.value.filter(row =>
+const visibleRows = computed<(EditorHolding & { thumbnail?: Cover | null })[]>(() => [...page.value.rows, ...findings.value.filter(row =>
   !page.value.rows.some(current => holdingIdentity(current) === holdingIdentity(row)))])
 watch(page, () => {
   for (const row of page.value.rows) details.value.set(holdingIdentity(row), row)
@@ -266,7 +268,10 @@ onMounted(() => {
       </EditorDisclosure>
       <ul class="stack" aria-label="盘点录入明细">
         <li v-for="row in visibleRows" :key="holdingIdentity(row)" class="panel stack">
-          <h3>{{ observationLabel(row) }}</h3>
+          <div class="flex items-center gap-2">
+            <BrowseCover v-if="row.thumbnail" :cover="row.thumbnail" :name="row.itemName" :place-id="row.placeId" class="shrink-0" />
+            <h3>{{ observationLabel(row) }}</h3>
+          </div>
           <p>{{ row.itemCode }} · {{ location(row) }} · {{ conditions[row.condition] }}</p>
           <p>账面 {{ row.qty }} {{ unitName(row.baseUnit) }}</p>
           <div class="fields">

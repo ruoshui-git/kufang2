@@ -6,7 +6,7 @@ import BrowseTotals from '../browse/BrowseTotals.vue'
 import { decimal } from '../browse/stockRegistry'
 import DashboardPreview from './DashboardPreview.vue'
 
-const props = defineProps<{ data: DashboardData; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[] }>()
+const props = defineProps<{ data: DashboardData; movementHref: string; placeId?: string | null; unitLabels?: Record<string, string>; recentMovementDisplay?: RecentMovementDisplay[]; categoryLabels?: Record<string, string> }>()
 const panels = computed(() => props.data.operator)
 const stock = computed(() => props.data.cards.find(card => card.destination === '/browse/stock'))
 const categoryFiltered = computed(() => panels.value?.restrictions.some(entry =>
@@ -22,16 +22,13 @@ const distributionTab = ref<'place' | 'category'>('place')
 const distributions = computed(() => panels.value?.distribution.map(({ dimension }) => ({
   value: dimension, label: dimension === 'place' ? '按库位' : '按类别',
 })) ?? [])
-const buckets = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value)?.buckets ?? [])
+const distribution = computed(() => panels.value?.distribution.find(group => group.dimension === distributionTab.value))
+const buckets = computed(() => distribution.value?.buckets ?? [])
+const truncatedDistribution = computed(() => distribution.value && Number(distribution.value.count) > buckets.value.length
+  ? distribution.value : null)
+const truncatedEmpty = computed(() => panels.value && Number(panels.value.emptyPlaces.count) > panels.value.emptyPlaces.rows.length
+  ? panels.value.emptyPlaces : null)
 const maximum = computed(() => Number(buckets.value[0]?.itemCount ?? '1'))
-const movementHref = computed(() => {
-  const first = panels.value?.kindCounts[0]?.href
-  if (!first) return '/browse/movements?profile=operator'
-  const url = new URL(first, location.origin)
-  url.searchParams.delete('kind')
-  return url.pathname + url.search
-})
-
 const stockTiles = computed(() => stockMetrics.map(metric => ({
   ...metric,
   amounts: (stock.value?.totals.byUnit ?? []).flatMap(({ baseUnit, quantities }) => quantities[metric.key] === undefined ? [] : [{
@@ -88,19 +85,22 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
       </ul>
       <div class="dashboard-panel-heading mt-3">
         <h3 class="text-base">近期货物流动</h3>
-        <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters })"
+        <UButton v-if="recentDistribution" :to="reportPath(recentDistribution.destination, { profile: 'operator', ...recentDistribution.filters, periodMode: 'explicit' })"
           external color="primary" variant="link">{{ recentDistribution.label }}</UButton>
       </div>
-      <DashboardPreview :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
+      <DashboardPreview :place-id="placeId" :rows="panels.recentEvents" :unit-labels="unitLabels" :movement-display="recentMovementDisplay" />
     </UCard>
 
     <UCard class="dashboard-distribution">
       <template #header><h2>库存分布</h2></template>
       <UTabs v-if="distributions.length > 1" v-model="distributionTab" :items="distributions" :content="false" aria-label="库存分布维度" />
+      <div v-if="distributionTab === 'category' && $slots['category-filter']" class="mt-2">
+        <slot name="category-filter" />
+      </div>
       <UEmpty v-if="!buckets.length" icon="i-lucide-warehouse" title="暂无可查看的库存" />
       <ol v-else class="mt-3 grid gap-2">
         <li v-for="bucket in buckets" :key="bucket.key ?? 'uncategorized'" class="distribution-row">
-          <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ bucket.label }}</ULink>
+          <ULink :to="bucket.href" external class="text-primary underline underline-offset-2 break-anywhere">{{ distributionTab === 'category' && bucket.key ? categoryLabels?.[bucket.key] ?? bucket.label : bucket.label }}</ULink>
           <UProgress :model-value="Number(bucket.itemCount)" :max="maximum" :aria-label="`${bucket.label}物品种数`" />
           <strong class="tabular-nums">{{ bucket.itemCount }}</strong>
           <UPopover :content="{ align: 'end' }">
@@ -115,6 +115,10 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
           </UPopover>
         </li>
       </ol>
+      <div v-if="truncatedDistribution" class="mt-2 flex flex-wrap items-center justify-between gap-x-3" data-dashboard-cap="distribution">
+        <span class="text-muted">前 10 个 · 共 {{ truncatedDistribution.count }} 个</span>
+        <UButton :to="truncatedDistribution.allHref" external variant="link" class="touch">查看全部</UButton>
+      </div>
       <UCollapsible class="mt-4">
         <UButton class="touch" color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-down">空库位 · {{ panels.emptyPlaces.count }}</UButton>
         <template #content>
@@ -124,6 +128,10 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
               <ULink :to="place.href" external class="touch text-link">{{ place.codePath }}</ULink>
             </li>
           </ul>
+          <div v-if="truncatedEmpty" class="mt-2 flex flex-wrap items-center justify-between gap-x-3" data-dashboard-cap="empty">
+            <span class="text-muted">前 10 个 · 共 {{ truncatedEmpty.count }} 个</span>
+            <UButton :to="truncatedEmpty.allHref" external variant="link" class="touch">查看全部</UButton>
+          </div>
         </template>
       </UCollapsible>
     </UCard>
@@ -132,7 +140,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
       <template #header>
         <div class="dashboard-panel-heading">
           <h2>借出中</h2>
-          <UButton v-if="loans" :to="reportPath(loans.destination, { profile: 'operator', ...loans.filters })"
+          <UButton v-if="loans" :to="reportPath(loans.destination, { profile: 'operator', ...loans.filters, periodMode: 'explicit' })"
             external color="primary" variant="link">查看借用</UButton>
         </div>
       </template>
@@ -140,7 +148,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         <p v-if="categoryFiltered" class="text-xs text-muted">未归还总计仅按库位统计</p>
         <BrowseTotals :totals="loans.totals" :unit-labels="unitLabels" />
       </div>
-      <DashboardPreview :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
+      <DashboardPreview :place-id="placeId" :rows="panels.outstandingPreview" :unit-labels="unitLabels" />
     </UCard>
 
     <UCard class="dashboard-expiry">
@@ -153,7 +161,7 @@ const stockTiles = computed(() => stockMetrics.map(metric => ({
         </li>
       </ul>
       <h3 class="mt-3 text-base">批次效期</h3>
-      <DashboardPreview :rows="panels.expiryPreview" :unit-labels="unitLabels" />
+      <DashboardPreview expiry :place-id="placeId" :rows="panels.expiryPreview" :unit-labels="unitLabels" />
     </UCard>
   </div>
 </template>

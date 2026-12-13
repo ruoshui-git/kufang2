@@ -1,7 +1,8 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ApiError, api } from '../../api'
 import { requireLogin } from '../../privacy'
-import { reportPath } from '../../reportBrowse'
+import { periodViews, reportPath } from '../../reportBrowse'
+import type { PeriodMode } from '../../reportPeriods'
 import { lensQuery } from './lensRegistry'
 import { columnsFor, stockColumns, stockFilterLabels, type GroupKey, type OperatorResult, type StockQuery } from './stockRegistry'
 
@@ -74,10 +75,22 @@ export function stockUrl(query: StockQuery) {
 
 export const identity = (key: string | GroupKey | null) => JSON.stringify(key)
 
-export function useOperatorBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition?: () => void) {
+export function useOperatorBrowse(initial: () => OperatorResult, projection: () => string[], rememberPosition?: () => void, inherited?: () => boolean) {
   const view = initial().view
   const path = `/browse/${view}`
-  const url = (query: StockQuery) => view === 'stock' ? stockUrl(query) : reportPath(path, { ...query, profile: 'operator', cursor: null })
+  function initialMode(): PeriodMode {
+    if (!periodViews.includes(view) || view === 'reconciliation') return null
+    const search = new URLSearchParams(location.search)
+    if (search.get('periodMode') === 'explicit' || search.has('from') || search.has('through')) return 'explicit'
+    return inherited?.() ? 'default' : null
+  }
+  const periodMode = ref<PeriodMode>(initialMode())
+  function url(query: StockQuery, mode = periodMode.value) {
+    if (view === 'stock') return stockUrl(query)
+    const browserQuery: StockQuery = { ...query, profile: 'operator', cursor: null, periodMode: mode }
+    if (mode === 'default') browserQuery.from = browserQuery.through = null
+    return reportPath(path, browserQuery)
+  }
   const fromPage = (page: OperatorResult): StockQuery => view === 'stock'
     ? cleanStockQuery(readStockQuery(window.location.search))
     : lensQuery(view, { ...page.query, limit: new URLSearchParams(location.search).get('limit') })
@@ -110,6 +123,7 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
     controller?.abort()
     clearPrivate()
     data.value = next
+    periodMode.value = initialMode()
     criteria.value = fromPage(next)
     appliedCriteria.value = criteria.value
     failure.value = undefined
@@ -180,10 +194,17 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
     }
   }
 
-  function apply(source: StockQuery, history: 'push' | 'replace' | 'keep' = 'push') {
+  function apply(source: StockQuery, history: 'push' | 'replace' | 'keep' = 'push', periodEdited = false) {
     const previous = criteria.value
     const next = view === 'stock' ? cleanStockQuery(source) : lensQuery(view, source)
-    if (url(previous) === url(next)) return
+    const dated = periodViews.includes(view) && view !== 'reconciliation'
+    const historicalNext = Boolean(next.asOf || next.asOfDay)
+    if (periodMode.value === 'default' && historicalNext && !periodEdited) {
+      next.from = next.through = null
+    }
+    const changedPeriod = periodEdited || previous.from !== next.from || previous.through !== next.through
+    const nextMode = dated && changedPeriod ? 'explicit' : periodMode.value
+    if (url(previous) === url(next, nextMode)) return
     if (history === 'push') rememberPosition?.()
     if (grainChanged(previous, next)) {
       selected.value = new Set()
@@ -195,6 +216,7 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
       focusKey.value = ''
     }
     if (url({ groupBy: previous.groupBy }) !== url({ groupBy: next.groupBy })) collapsed.value = new Set()
+    periodMode.value = nextMode
     criteria.value = next
     restarted.value = false
     if (history === 'push') window.history.pushState(window.history.state, '', url(next))
@@ -203,7 +225,7 @@ export function useOperatorBrowse(initial: () => OperatorResult, projection: () 
   }
 
   onBeforeUnmount(() => controller?.abort())
-  return { data, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request, apply }
+  return { data, criteria, appliedCriteria, busy, moreBusy, failure, moreFailure, restarted, selected, collapsed, revision, historical, focusKey, pages, request, apply, periodMode }
 }
 
 function grainChanged(first: StockQuery, second: StockQuery) {

@@ -71,7 +71,7 @@ const editorContext: Record<string, { icon: string; description: string; back: s
   checkout: { icon: 'i-lucide-handshake', description: '选择借用人、借出物资和应还日期。', back: destinations.loans.href },
   settlement: { icon: 'i-lucide-undo-2', description: '登记借出物资的归还、损坏或遗失。', back: destinations.loans.href },
   count: { icon: 'i-lucide-clipboard-check', description: '记录实盘数量并复核库存差异。', back: '/browse/counts?profile=operator' },
-  correction: { icon: 'i-lucide-file-pen-line', description: '按原始凭证选择更正方式并填写原因。', back: destinations.movements.href },
+  correction: { icon: 'i-lucide-file-pen-line', description: '按原始单据选择更正方式并填写原因。', back: destinations.movements.href },
 }
 const heading = computed(() => ({
   ...(editorContext[kind] ?? { icon: 'i-lucide-arrow-right-left', back: destinations.movements.href }),
@@ -261,16 +261,16 @@ async function propose() {
         </LoanCountEditor>
         <template v-else-if="originalId">
           <template v-if="correctionRecord">
-            <a class="touch text-link" :href="`/events/${originalId}`">查看原始凭证</a>
+            <a class="touch text-link" :href="`/events/${originalId}`">查看原始单据</a>
             <CorrectionEditor :key="editorRevision" :record="correctionRecord" :workflow="workflow">
               <template #actions><ReviewActions /></template>
             </CorrectionEditor>
           </template>
           <div v-else-if="correctionError" class="panel actions">
             <p class="error" role="alert">{{ errorMessage(correctionError) }}</p>
-            <UButton class="touch" type="button" @click="retryRecord++">重试载入原始凭证</UButton>
+            <UButton class="touch" type="button" @click="retryRecord++">重试载入原始单据</UButton>
           </div>
-          <p v-else role="status">正在载入原始凭证…</p>
+          <p v-else role="status">正在载入原始单据…</p>
         </template>
         <section v-else-if="lines.length" class="stack" aria-labelledby="draft-lines">
           <h2 id="draft-lines">物品明细</h2>
@@ -297,20 +297,20 @@ async function propose() {
           </ol>
         </section>
         <section v-else-if="currentDraft?.kind === 'count'" class="panel stack">
-          <h2>盘点记录</h2>
+          <h2>盘点单</h2>
           <ul><li v-for="(row, index) in currentDraft.input.observations" :key="index">{{ row.key.itemId }} · {{ row.qty }}</li></ul>
           <a v-if="countReview && reviewVersion === currentDraft.version" class="touch text-link" :href="`/counts/${countReview.countId}`">查看盘点审核</a>
           <UButton v-else class="touch w-fit" type="button" :disabled="!canProceed" @click="reviewCount">生成盘点审核</UButton>
         </section>
         <section v-else-if="currentDraft?.kind === 'correction'" class="panel stack">
           <h2>更正原因</h2><p class="verbatim">{{ currentDraft.input.correction.reason }}</p>
-          <a class="touch text-link" :href="`/events/${currentDraft.input.originalId}`">查看原始凭证</a>
+          <a class="touch text-link" :href="`/events/${currentDraft.input.originalId}`">查看原始单据</a>
         </section>
       </template>
 
       <p v-if="notice && kind !== 'receipt'" class="muted" role="status">{{ notice }}</p>
       <div v-if="currentDraft?.eventId" class="actions">
-        <a class="text-link touch" :href="`/events/${currentDraft.eventId}/print`">查看打印凭证</a>
+        <a class="text-link touch" :href="`/events/${currentDraft.eventId}/print`">查看打印单据</a>
       </div>
       <EditorActions v-else-if="currentDraft && !inlineActions && !recovery && !conflict && !hasSaveToRetry" :count="rowCount">
         <ReviewActions />
@@ -337,7 +337,7 @@ async function propose() {
               <dt>申报金额</dt><dd>{{ currentDraft.input.declared.amount }} {{ currentDraft.input.declared.currency }}</dd>
             </template>
           </dl>
-          <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="凭证">
+          <ul v-if="currentDraft.kind === 'receipt' && currentDraft.input.evidence?.length" aria-label="单据附件">
             <li v-for="attachment in currentDraft.input.evidence" :key="attachment.uploadId">
               {{ attachment.filename }}（{{ attachment.required ? '必需' : '可选' }}）
             </li>
